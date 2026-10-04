@@ -24,6 +24,27 @@ class CallbackRequestEnum(StrEnum):
     WITHDRAWN = "withdrawn"
 
 
+class ControlAction(StrEnum):
+    STAY = "stay"
+    ROUTE = "route"
+    END = "end"
+    ESCALATE = "escalate"
+
+
+class SideActionEnum(StrEnum):
+    SCHEDULE_CALLBACK = "schedule_callback"
+    CANCEL_CALLBACK = "cancel_callback"
+    OPT_OUT = "opt_out"
+
+
+class CallerIntentEnum(StrEnum):
+    UNKNOWN = "unknown"
+    QUESTION = "question"
+    HOLD = "hold"
+    ASIDE = "aside"
+    OTHER = "other"
+
+
 REGION_CARRIERS: dict[CountryCodeEnum, TelephonyCarrierEnum] = {CountryCodeEnum.RU: TelephonyCarrierEnum.EXOLVE}
 
 DEFAULT_TELEPHONY_PROVIDER = TelephonyProviderEnum.LIVEKIT

@@ -1,8 +1,7 @@
-from src.config import CONFIG
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.realtime_provider import CascadeProvider, get_voice_provider
 
 
-def test_the_yandex_realtime_session_asks_yandex_not_to_log_the_call():
-    _, headers = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
+def test_the_voice_runtime_selects_native_intake():
+    provider = get_voice_provider()
 
-    assert headers["x-data-logging-enabled"] == "false"
+    assert isinstance(provider, CascadeProvider)

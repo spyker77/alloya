@@ -58,7 +58,7 @@ async def test_both_legs_keep_their_own_in_progress_turn():
 
 async def test_junk_transcripts_never_become_messages():
     handler = _handler()
-    for junk in (" ", "…", "м"):
+    for junk in (" ", "…", "?!"):
         await handler._commit_handover_transcript(SpeakerEnum.OPERATOR, TranscriptUpdate(junk, True))
 
     assert written(handler) == []

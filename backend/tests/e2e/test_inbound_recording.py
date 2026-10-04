@@ -1,8 +1,13 @@
 import logging
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.ai.models import SYNTHESIS_MODEL, VOICE_ANSWER_MODEL
+from src.infrastructure.db import engine
 from src.infrastructure.storage import get_file
+from src.models.cost_event import CostEvent
 from tests.e2e.speaking_participant import recording_channels
 
 pytestmark = [pytest.mark.e2e, pytest.mark.recording]
@@ -40,3 +45,8 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
 
     assert ratio == pytest.approx(1.0, abs=0.1)
     assert call.duration == int(wallclock)
+    assert "usage" not in (call.cost_details or {})
+    async with AsyncSession(engine) as db:
+        costs = list(await db.scalars(select(CostEvent).where(CostEvent.call_id == call.id)))
+    sources = {cost.source for cost in costs if (cost.detail or {}).get("cost_known") is True}
+    assert {VOICE_ANSWER_MODEL, SYNTHESIS_MODEL} <= sources

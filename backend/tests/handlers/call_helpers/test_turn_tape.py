@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, Mock
 
 from src.enums.assistant import EndpointReasonEnum
 from src.handlers.call_helpers.caller_turn_engine import CommitCallerTurn, ConfirmCallerTurn
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.turn_tape import (
     MAX_TAPE_ENTRIES,
     UNANSWERED_TURN_SECONDS,
@@ -36,7 +36,7 @@ def test_the_tape_records_every_kind_in_order_with_milliseconds():
     tape.note_vad(3.3, 1, "speech_started")
     tape.note_provider(3.4, 1, {"type": "response.created", "response": {"id": "resp_2"}})
     tape.note_playout(3.5, 1, True)
-    tape.note_played(3.6, 1, "item_2", 480)
+    tape.note_played(3.6, 1, "item_2", 480, True)
     tape.note_line(3.7, 1, "Одну секунду.", 900, [["Одну", 0, 300], ["секунду.", 300, 900]])
     tape.note_delivered(3.8, 1, "item_2", 400)
     tape.note_end(3.9, 1, "user_hangup")
@@ -78,7 +78,7 @@ def test_the_tape_is_bounded():
 
 def _quiet_web_handler():
     handler = make_web_handler(clock=DrivenClock())
-    handler.realtime = YandexRealtimeProvider()
+    handler.realtime = CascadeProvider()
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state.name = "OPEN"
     handler.update_call_messages = AsyncMock(return_value=True)
@@ -274,7 +274,7 @@ def test_the_tape_detector_finds_what_the_simulator_knows_happened():
     misses = []
     for leg in LEGS:
         for seed in CROSS_CHECK_SEEDS:
-            outcome = simulate(seed, leg, False)
+            outcome = simulate(seed, leg)
             truth = {violation.kind for violation in outcome.violations}
             found = {anomaly.kind.value for anomaly in tape_anomalies(outcome.tape)}
             if "provisional_turn_unheard" in truth and "provisional_turn_unheard" not in found:

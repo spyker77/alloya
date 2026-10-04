@@ -1,7 +1,5 @@
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from src.ai.models import voices_for
-from src.config import CONFIG
 from src.dependencies import WorkspaceViewer
 from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexAmpluaEnum, YandexVoiceEnum
 from src.services.voice_preview import MAX_PREVIEW_CHARS, SAMPLE_PHRASE, synthesize_preview
@@ -12,7 +10,7 @@ router = APIRouter(prefix="/voices", tags=["voices"])
 @router.get("")
 async def list_voices(ws: WorkspaceViewer) -> list[str]:
     """Возвращает голоса, совместимые с текущей моделью звонков."""
-    return list(voices_for(CONFIG.REALTIME_MODEL))
+    return list(YandexVoiceEnum)
 
 
 @router.get(

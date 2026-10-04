@@ -1,7 +1,19 @@
+import pytest
 from pydantic.json_schema import models_json_schema
 
-from src.main import app
+from src.main import app, verify_voice_model
 from src.schemas.live_events import live_event_models
+
+
+def test_the_shipped_voice_model_passes_boot_validation():
+    verify_voice_model()
+
+
+@pytest.mark.parametrize("model", ["unknown", "gpt-6-sol", "speech-realtime-max-tts-live"])
+def test_voice_boot_requires_a_registered_yandex_chat_model(monkeypatch, model):
+    monkeypatch.setattr("src.main.VOICE_ANSWER_MODEL", model)
+    with pytest.raises(RuntimeError, match="Yandex chat"):
+        verify_voice_model()
 
 
 def test_every_live_socket_event_is_published_in_the_api_contract():

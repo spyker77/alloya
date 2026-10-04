@@ -11,7 +11,6 @@ from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 from pydantic_ai.usage import RunUsage
 from tenacity import AsyncRetrying, RetryCallState, retry_if_exception, stop_after_attempt, wait_fixed
 
-from src.ai.agents.control_agent import SideActionEnum
 from src.ai.agents.post_call_agent import (
     ConclusionKindEnum,
     ExtractedData,
@@ -22,7 +21,14 @@ from src.ai.agents.post_call_agent import (
 )
 from src.ai.grounding import said_in_one_turn
 from src.enums.integration import IntegrationOutcomeStatusEnum
-from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import (
+    CallOutcomeEnum,
+    EndCallReasonEnum,
+    MessageKindEnum,
+    SentimentEnum,
+    SideActionEnum,
+    SpeakerEnum,
+)
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.conversation_context import recorded_outcome
 from src.handlers.call_helpers.messages import ACTION_SUMMARIES, MessageInput, is_meaningful_transcript

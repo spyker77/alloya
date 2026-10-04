@@ -2,27 +2,23 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-from src.config import CONFIG
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
+from src.handlers.call_helpers.cascade import CascadeSession
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import NOISE_SUPPRESSION
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
-from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.events import EventDispatcher
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
-from src.handlers.call_helpers.realtime_provider import (
-    OpenAIRealtimeProvider,
-    YandexRealtimeProvider,
-    get_realtime_provider,
-)
+from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.speech_gate import SpeechGate
 from src.handlers.call_helpers.state import (
     CallState,
     HangupState,
     TaskState,
-    TokenUsage,
     TurnLatencyTracker,
 )
 from src.handlers.call_helpers.telephony.base import TelephonyProvider
@@ -119,8 +115,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler._transcript_write_lock = asyncio.Lock()
     handler.hangup_state = HangupState()
     handler.tasks = TaskState()
-    handler.tokens = TokenUsage()
-    handler.realtime = YandexRealtimeProvider()
+    handler.realtime = CascadeProvider()
     handler.active_assistant_id = overrides.pop("active_assistant_id", handler.call.assistant_id)
     handler.clock = overrides.pop("clock", ConversationClock())
     handler.turn = TurnEngine(handler.clock.now)
@@ -138,10 +133,11 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.pcm_mirror_warned = set()
     handler.handover_transcriber = None
     handler.handover_offsets = {}
-    handler.openai_dispatcher = OpenAIEventDispatcher()
+    handler.event_dispatcher = EventDispatcher("Conversation")
     handler._setup_event_handlers()
     handler.recorder = None
     handler.provider_ws = AsyncMock()
+    handler.provider_ws.recognized = None
     handler.provider_ws.state.name = "OPEN"
     handler.owning_config = handler.assistant_config
     for name, value in overrides.items():
@@ -161,7 +157,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler.user_id = uuid4()
     handler.system_message = handler.assistant_config.system_prompt
     handler.tools = NO_TOOLS
-    handler.realtime = get_realtime_provider(CONFIG.REALTIME_MODEL)
+    handler.realtime = CascadeProvider()
     handler.clock = overrides.pop("clock", ConversationClock())
     handler.turn = TurnEngine(handler.clock.now)
     handler._cp_init_caller_turns()
@@ -184,6 +180,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
         transcript=handler.state.messages,
     )
     handler.provider_ws = AsyncMock()
+    handler.provider_ws.recognized = None
     handler.provider_ws.state.name = "OPEN"
     handler.send_to_browser = AsyncMock(return_value=True)
     handler.ending_task = None
@@ -226,12 +223,77 @@ async def drain_handlers(handlers: list[CallWebSocketHandler | WebCallHandler]) 
         raise ExceptionGroup("Handler background tasks failed", errors)
 
 
+async def run_native_turn(handler, pcm: bytes, tools: list[dict]) -> tuple[CascadeSession, list[dict]]:
+    session = await handler.realtime.open_session(handler)
+    handler.provider_ws = session
+    events = []
+    completed = asyncio.Event()
+    errors = []
+
+    async def consume():
+        try:
+            async for event in session:
+                events.append(provider_event(event))
+                await handler._cp_dispatch_provider_event(event)
+                if event["type"] == "response.done":
+                    completed.set()
+        except Exception as exc:
+            errors.append(exc)
+            completed.set()
+            raise
+
+    pump = asyncio.create_task(consume())
+    try:
+        await handler.realtime.send(
+            session, handler.realtime.build_session_update(handler.assistant_config, handler.system_message, tools)
+        )
+        if pcm:
+            await handler.realtime.send_audio(session, pcm)
+            await handler.realtime.send(session, {"type": "input_audio_buffer.commit"})
+        handler.turn.mark_response_requested()
+        await handler._cp_send_provider(session, {"type": "response.create"})
+        async with asyncio.timeout(3):
+            while True:
+                await completed.wait()
+                if errors:
+                    raise ExceptionGroup("Native lifecycle dispatch failed", errors)
+                reply = session.reply
+                await asyncio.wait({reply.task})
+                await handler._cp_await_tail()
+                if session.reply is reply:
+                    break
+                completed.clear()
+                if any(
+                    event["type"] == "response.done" and event["response"]["id"] == session.reply.identity
+                    for event in events
+                ):
+                    completed.set()
+        return session, events
+    finally:
+        await session.close()
+        pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
+        await handler._cp_drain_history()
+        await handler._cp_drain_costs()
+
+
+def native_response_created(handler, response_id: str) -> dict:
+    origin = handler._cp_reply_request_origin()
+    return {
+        "type": "response.created",
+        "response": {
+            "id": response_id,
+            "origin": {"generation": origin.generation, "caller_turn": origin.caller_turn},
+        },
+    }
+
+
 def make_openai_web_handler(**overrides) -> WebCallHandler:
     handler = make_web_handler(**overrides)
     handler.session_id = "leak-web"
     handler.state = WebCallState(session_id="leak-web")
     handler.tools = ToolClassification(frozenset({"transfer_to_assistant", "end_call"}), frozenset(), frozenset())
-    handler.realtime = OpenAIRealtimeProvider()
+    handler.realtime = CascadeProvider()
     handler._control_task = None
     handler._routed_this_utterance = False
     handler.debt.remedy_attempted = False

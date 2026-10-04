@@ -7,10 +7,9 @@ import orjson
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
-from src.ai.agents.control_agent import SideActionEnum
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.ai.models import POST_CALL_MODEL
-from src.enums.telephony import CallOutcomeEnum, SentimentEnum
+from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SideActionEnum
 from src.infrastructure.yandex import build_yandex_agent_model
 
 AnalyzedOutcome = Literal[

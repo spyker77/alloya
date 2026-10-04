@@ -30,11 +30,12 @@ async def send_frames(ws, frames: list[str]) -> None:
         await asyncio.sleep(FRAME_MS / 1000)
 
 
-async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_dead_air_budget(
+async def test_native_generation_answers_from_prefetched_knowledge_before_the_dead_air_budget(
     web_call,
     provider_shape,
+    provider_status,
 ):
-    await provider_shape(fault="narrated_search", script="сколько стоит окрашивание в один тон")
+    await provider_shape(script="сколько стоит окрашивание в один тон")
     frames = caller_speech_frames()
     events: list[tuple[float, str, dict]] = []
     answered = asyncio.Event()
@@ -86,8 +87,11 @@ async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_
     answer_started = next(
         t for t, kind, message in events if kind == "said_by_assistant" and message.get("sequence") == sequence
     )
-    injected = [t for t, kind, _ in events if kind == "injected" and asked_at <= t <= answer_started]
-    assert injected, timeline
+    native = [t for t, kind, _ in events if kind == "native" and asked_at <= t <= answer_started]
+    assert native, timeline
     assert answer_started - asked_at < ANSWER_WITHIN_SECONDS, timeline
-    native_before_answer = [t for t, kind, _ in events if kind == "native" and asked_at <= t < answer_started]
-    assert native_before_answer == []
+    status = await provider_status()
+    evidence = [
+        item for request in status["requests"] for item in request.get("messages", []) if item.get("role") == "tool"
+    ]
+    assert any("4000" in item["content"] for item in evidence), status

@@ -29,14 +29,3 @@ class EventDispatcher:
             await handler(data)
             return True
         return False
-
-
-class OpenAIEventDispatcher(EventDispatcher):
-    def __init__(self):
-        super().__init__(name="OpenAIDispatcher")
-
-    async def dispatch_openai_event(self, response: dict) -> bool:
-        event_type = response.get("type")
-        if not event_type:
-            return False
-        return await self.dispatch(event_type, response)

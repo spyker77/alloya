@@ -10,7 +10,7 @@ async def deliver_native_audio(leg, monkeypatch, response_id, pcm):
         await _lifecycle_event(leg, event)
         return pcm
 
-    normalize = leg.h._normalize_yandex_event
+    normalize = leg.h._normalize_conversation_event
     converted = []
 
     async def capture(message):
@@ -19,7 +19,7 @@ async def deliver_native_audio(leg, monkeypatch, response_id, pcm):
         return result
 
     with monkeypatch.context() as patch:
-        patch.setattr(leg.h, "_normalize_yandex_event", capture)
+        patch.setattr(leg.h, "_normalize_conversation_event", capture)
         await _lifecycle_event(leg, event)
 
     assert len(converted) == 1

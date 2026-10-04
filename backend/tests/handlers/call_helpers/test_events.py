@@ -1,7 +1,5 @@
 import time
 
-import pytest
-
 
 async def test_event_dispatcher_register_and_dispatch(event_dispatcher):
     called_with = []
@@ -20,24 +18,6 @@ async def test_event_dispatcher_unregistered_returns_false(event_dispatcher):
     result = await event_dispatcher.dispatch("unknown_event", {})
 
     assert result is False
-
-
-@pytest.mark.parametrize(
-    "response_data,expected_result",
-    [
-        ({"type": "response.done", "content": "Hello"}, True),
-        ({"type": "unknown.event"}, False),
-        ({"content": "no_type_key"}, False),
-    ],
-)
-async def test_openai_dispatcher_event_routing(openai_dispatcher, response_data, expected_result):
-    async def handler(data):
-        pass
-
-    openai_dispatcher.register("response.done", handler)
-    result = await openai_dispatcher.dispatch_openai_event(response_data)
-
-    assert result == expected_result
 
 
 async def test_observer_fires_before_handler(event_dispatcher):

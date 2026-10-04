@@ -13,12 +13,9 @@ from pathlib import Path
 import numpy as np
 import websockets
 
-from src.ai.models import price_usage
+from src.ai.models import Unit, price_usage
 from src.config import CONFIG
 from src.handlers.call_helpers.pcm_audio import pcm16_rms, resample_pcm16
-from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
-from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, build_openai_session_update
-from src.handlers.call_helpers.state import TokenUsage
 
 from ._caller_stream import (
     FRAME_BYTES,
@@ -38,8 +35,62 @@ from ._caller_stream import (
 )
 from ._conversation_spec import ConvResult
 from ._helper import API_BASE_URL, AuthHeaders
+from ._provider_socket import BROWSER_AUDIO_FORMAT, build_openai_session_update, openai_connection_params
 from ._web_call import WebCall, audio_frame, bearer_token, fold_transcript_events, web_call
 from .smart_turn._audio import add_noise, degrade_via_8k, ffmpeg, s16
+
+
+@dataclass
+class TokenUsage:
+    input_text: int = 0
+    input_audio: int = 0
+    cached_input_text: int = 0
+    cached_input_audio: int = 0
+    output_text: int = 0
+    output_audio: int = 0
+    input_audio_seconds: float = 0.0
+    output_audio_seconds: float = 0.0
+
+    def add_input_audio(self, num_bytes: int, sample_rate: int) -> None:
+        self.input_audio_seconds += num_bytes / (sample_rate * 2)
+
+    def add_output_audio(self, num_bytes: int, sample_rate: int) -> None:
+        self.output_audio_seconds += num_bytes / (sample_rate * 2)
+
+    def update_from_openai(self, usage: dict, cached_inclusive: bool = True) -> None:
+        if not usage:
+            return
+        input_details = usage.get("input_token_details") or {}
+        output_details = usage.get("output_token_details") or {}
+        cached_details = input_details.get("cached_tokens_details") or {}
+
+        text = int(input_details.get("text_tokens") or 0)
+        audio = int(input_details.get("audio_tokens") or 0)
+        cached_text = int(cached_details.get("text_tokens") or 0)
+        cached_audio = int(cached_details.get("audio_tokens") or 0)
+        if not cached_inclusive:
+            text += cached_text
+            audio += cached_audio
+
+        self.input_text += text
+        self.input_audio += audio
+        self.cached_input_text += cached_text
+        self.cached_input_audio += cached_audio
+        self.output_text += int(output_details.get("text_tokens") or 0)
+        self.output_audio += int(output_details.get("audio_tokens") or 0)
+
+    def to_units(self) -> dict[Unit, float]:
+        return {
+            Unit.INPUT_TEXT_TOKEN: max(0, self.input_text - self.cached_input_text),
+            Unit.CACHED_INPUT_TEXT_TOKEN: self.cached_input_text,
+            Unit.OUTPUT_TEXT_TOKEN: self.output_text,
+            Unit.INPUT_AUDIO_TOKEN: max(0, self.input_audio - self.cached_input_audio),
+            Unit.CACHED_INPUT_AUDIO_TOKEN: self.cached_input_audio,
+            Unit.OUTPUT_AUDIO_TOKEN: self.output_audio,
+            Unit.INPUT_AUDIO_SECOND: round(self.input_audio_seconds, 2),
+            Unit.OUTPUT_AUDIO_SECOND: round(self.output_audio_seconds, 2),
+        }
+
 
 CALLER_VOICE = "cedar"
 TRAILING_SILENCE_S = 1.2
@@ -365,7 +416,7 @@ class OpenAICaller:
         return False
 
     def connection(self) -> tuple[str, dict]:
-        url, headers = OpenAIRealtimeProvider().connection_params(CallerModel.REALTIME.value)
+        url, headers = openai_connection_params(CallerModel.REALTIME.value)
         return (LIVE_WS_URL if self.live else url), headers
 
     def start_frame(self, instructions: str, free: bool) -> dict:

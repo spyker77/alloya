@@ -14,21 +14,26 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.usage import RunUsage
 
-from src.ai import control as control_module
-from src.ai.agents.control_agent import (
-    CallerIntentEnum,
-    ControlAction,
-    ControlDecision,
-    SideActionEnum,
-    control_agent,
-)
-from src.ai.control import ControlOutcome, decide_action, decide_intent, with_caller_intent
+from src.ai.control import ControlOutcome
 from src.ai.models import MODEL_REGISTRY, ModelKind, ModelSpec, Unit, price_usage
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import (
+    CallerIntentEnum,
+    ControlAction,
+    SideActionEnum,
+    SpeakerEnum,
+)
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
+from tests.manual import _control_baseline as control_module
+from tests.manual._control_baseline import (
+    ControlDecision,
+    control_agent,
+    decide_action,
+    decide_intent,
+    with_caller_intent,
+)
 
 TURN_SAMPLES: list[tuple[float, RunUsage | None]] = []
 
@@ -1133,7 +1138,7 @@ async def main() -> None:
         )
 
     print(
-        f"Control-plane conformance | model={model.model_name} | base={model.base_url} | repeats={args.repeats} "
+        f"Historical classifier baseline | model={model.model_name} | base={model.base_url} | repeats={args.repeats} "
         f"| scenarios={len(scenarios)} | arms={list(arms)} | planned invocations={len(scenarios) * args.repeats * len(arms)} "
         f"| concurrency={args.concurrency}\n"
     )

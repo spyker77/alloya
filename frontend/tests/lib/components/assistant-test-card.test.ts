@@ -143,7 +143,7 @@ it.each(['stop_playback', 'user_speaking', 'natural'])(
 		playerContext.currentTime = stop === 'natural' ? 2 : 1.2;
 		if (stop === 'natural') playerContext.sources[0].onended?.();
 		else emit({ type: stop, speaking: true });
-		expect(sent.at(-2)).toMatchObject({ type: 'playback_position', item_id: 'first' });
+		expect(sent.at(-2)).toMatchObject({ type: 'playback_position', item_id: 'first', stopped: stop !== 'natural' });
 		expect(sent.at(-1)).toEqual({ type: 'playback', active: false });
 
 		emit({ type: 'audio', audio, item_id: 'next' });
@@ -155,7 +155,7 @@ it.each(['stop_playback', 'user_speaking', 'natural'])(
 			true,
 			false
 		]);
-		expect(sent.at(-2)).toMatchObject({ type: 'playback_position', item_id: 'next', played_ms: 1000 });
+		expect(sent.at(-2)).toMatchObject({ type: 'playback_position', item_id: 'next', played_ms: 1000, stopped: false });
 	}
 );
 

@@ -3,7 +3,7 @@ import base64
 import os
 import re
 from calendar import monthrange
-from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -26,8 +26,7 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 from openai import AsyncOpenAI
-from pydantic_ai.messages import ModelResponse, ToolCallPart
-from pydantic_ai.models.function import FunctionModel
+from openai.types.chat import ChatCompletion
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from redis.asyncio import Redis
@@ -49,14 +48,13 @@ import src.security.password as pw_module
 import src.taskiq.tasks.knowledge as knowledge_tasks
 from src.ai.agents.call_end_agent import CallEnding, call_end_agent
 from src.ai.agents.callback_extract_agent import ExtractedCallback, callback_extract_agent
-from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, control_agent
-from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict, kb_answer_agent
 from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
 from src.ai.agents.reflection_agent import ExcerptTurn
 from src.ai.agents.specialty_agent import specialty_agent
 from src.ai.agents.team_agent import team_agent
-from src.ai.control import ControlOutcome, IntentOutcome
+from src.ai.control import ControlOutcome
 from src.ai.eou.detector import end_of_utterance_detector
+from src.ai.models import VOICE_ANSWER_MODEL
 from src.ai.tool_definitions import ToolDefinition
 from src.api import live as live_api
 from src.config import CONFIG
@@ -86,6 +84,7 @@ from src.enums.telephony import (
     CallDirectionEnum,
     CallSessionStatusEnum,
     CallStatusEnum,
+    ControlAction,
     ExcerptSpeakerEnum,
     MessageKindEnum,
     PhoneNumberSourceEnum,
@@ -95,11 +94,12 @@ from src.enums.telephony import (
     TelephonyProviderEnum,
 )
 from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers import cascade as cascade_module
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
-from src.handlers.call_helpers.events import EventDispatcher, OpenAIEventDispatcher
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.events import EventDispatcher
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.state import CallState, HangupState
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.infrastructure.db import CONNECT_ARGS, async_session_maker, db_context, engine, get_db
@@ -109,8 +109,16 @@ from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.infrastructure.rate_limiter import RateLimitConfig
 from src.infrastructure.redis import get_redis, redis_context
-from src.infrastructure.speechkit import SPOKEN_LINES, SpeechWord, SynthesizedSpeech, close_tts_channels, get_ai_studio
+from src.infrastructure.speechkit import (
+    SPOKEN_LINES,
+    SpeechWord,
+    StreamingSynthesisUsage,
+    SynthesizedSpeech,
+    close_tts_channels,
+    get_ai_studio,
+)
 from src.infrastructure.storage import close_storage, init_storage, save_file
+from src.infrastructure.transcription import TranscriptUpdate
 from src.integrations import registry as integration_registry
 from src.integrations import token_cache
 from src.integrations.base import (
@@ -158,7 +166,7 @@ from src.services.campaign import CONSENT_ATTESTATION_VERSION, contact_digest
 from src.services.financial_lock import lock_workspace_subscription
 from src.services.fx import FX_REDIS_KEY
 from src.services.health import HealthService
-from src.services.knowledge_backends import FakeKnowledgeBackend, KbAnswer, get_knowledge_backend
+from src.services.knowledge_backends import FakeKnowledgeBackend, get_knowledge_backend
 from src.services.ledger import apply_balance_delta
 from src.services.live import LiveConnectionManager
 from src.services.mcp_client import close_mcp_http_clients
@@ -187,7 +195,7 @@ from tests._webhook_receiver import Receiver
 from tests.billing._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
 from tests.e2e.fake_speechkit import FakeSynthesizer
 from tests.handlers import _parity, _replay
-from tests.handlers._factories import DrivenClock, drain_handlers, make_call_handler, make_web_handler
+from tests.handlers._factories import DrivenClock, drain_handlers, make_assistant_config, make_call_handler
 
 MONEY_TEST_AREAS = re.compile(
     r"^tests/(billing/"
@@ -350,40 +358,13 @@ def _zero_tenacity_backoff(monkeypatch):
     monkeypatch.setattr(wait_random_exponential, "__call__", lambda *_: 0.0)
 
 
-def _stay_wire(messages, info):
-    return ModelResponse(
-        parts=[
-            ToolCallPart(
-                tool_name=info.output_tools[0].name,
-                args={"action": "stay", "target_index": 0, "confidence": 0.95, "reason": "test-wire"},
-            )
-        ]
-    )
-
-
 @pytest.fixture(autouse=True)
 def _control_plane_provider_seams(monkeypatch):
-    monkeypatch.setattr(control_agent, "model", FunctionModel(_stay_wire))
     monkeypatch.setattr(team_agent, "model", TestModel(call_tools=[], custom_output_args={"target_index": 0}))
-    monkeypatch.setattr(
-        control_plane_module,
-        "decide_intent",
-        AsyncMock(return_value=IntentOutcome(CallerIntentEnum.QUESTION, 0.95, None, False)),
-    )
     monkeypatch.setattr(
         call_end_agent,
         "run",
         AsyncMock(return_value=SimpleNamespace(output=CallEnding(finished=True), usage=RunUsage())),
-    )
-    monkeypatch.setattr(
-        kb_answer_agent,
-        "run",
-        AsyncMock(
-            return_value=SimpleNamespace(
-                output=KbAnswerVerdict(kind=KbAnswerKindEnum.INFORMATION),
-                usage=RunUsage(),
-            )
-        ),
     )
     monkeypatch.setattr(control_plane_module, "transcribe_clip", clip_recognizer(()))
 
@@ -2498,6 +2479,128 @@ def clear_eou_detector_cache():
 
 
 @pytest.fixture
+def native_vendor_seams(monkeypatch):
+    requests, streams, synthesized = [], [], []
+    reply = {"speech": "Цена 1500 рублей.", "tool": None, "usage": True, "intent": "question", "actions": []}
+
+    class Recognizer:
+        def __init__(self):
+            self.audio = bytearray()
+            self.finished = asyncio.Event()
+            streams.append(self)
+
+        async def send(self, pcm):
+            self.audio.extend(pcm)
+
+        async def finish(self):
+            self.finished.set()
+
+        async def __aiter__(self):
+            await self.finished.wait()
+            yield TranscriptUpdate("Сколько стоит?", True)
+
+    async def create(**kwargs):
+        requests.append(kwargs)
+        tool = reply["tool"] or {
+            "id": f"call_conversation_turn_{len(requests)}",
+            "type": "function",
+            "function": {
+                "name": "conversation_turn",
+                "arguments": orjson.dumps(
+                    {
+                        "action": "stay",
+                        "actions": reply["actions"],
+                        "intent": reply["intent"],
+                        "speech": reply["speech"],
+                    }
+                ).decode(),
+            },
+        }
+        return ChatCompletion.model_validate(
+            {
+                "id": f"chatcmpl_native_{len(requests)}",
+                "object": "chat.completion",
+                "created": 0,
+                "model": VOICE_ANSWER_MODEL,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [tool],
+                        },
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 1185,
+                    "completion_tokens": 7,
+                    "total_tokens": 1192,
+                    "prompt_tokens_details": {"cached_tokens": 1168},
+                }
+                if reply["usage"]
+                else None,
+            }
+        )
+
+    async def synthesize(fragments, voice, role, rate, timeout, usage):
+        async for fragment in fragments:
+            synthesized.append(fragment)
+            usage.submitted_characters += len(fragment)
+            pcm = b"\x01\x00" * 480
+            usage.received_bytes += len(pcm)
+            yield pcm
+        usage.completed = True
+
+    async def synthesize_line(text, voice, role, sample_rate, timeout, usage):
+        speech = SynthesizedSpeech(b"\x01\x00" * 480, (SpeechWord(text, 0, 20),))
+        usage.attempts.append(StreamingSynthesisUsage(len(text), len(speech.data), True))
+        return speech
+
+    def prime_prepared_lines(handler):
+        for line in handler._cp_spoken_lines_to_warm(handler.assistant_config):
+            SPOKEN_LINES.put(
+                handler._cp_spoken_line_key(line, handler.assistant_config),
+                SynthesizedSpeech(b"\x01\x00" * 480, (SpeechWord(line, 0, 20),)),
+            )
+
+    monkeypatch.setattr(
+        cascade_module, "get_speech_transcriber", lambda: SimpleNamespace(open=lambda *args: Recognizer())
+    )
+    monkeypatch.setattr(
+        cascade_module,
+        "get_yandex_vector_store_client",
+        lambda: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+        ),
+    )
+    monkeypatch.setattr(cascade_module, "stream_speech", synthesize)
+    monkeypatch.setattr(control_plane_module, "synthesize_timed_line", synthesize_line)
+    return SimpleNamespace(
+        requests=requests,
+        streams=streams,
+        synthesized=synthesized,
+        reply=reply,
+        prime_prepared_lines=prime_prepared_lines,
+    )
+
+
+@pytest.fixture
+def native_stage_database(db_session, monkeypatch):
+    session_maker = db_mod.async_session_maker
+    lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def serialized_session():
+        async with lock, session_maker() as db:
+            yield db
+
+    monkeypatch.setattr(db_mod, "async_session_maker", serialized_session)
+    return db_session
+
+
+@pytest.fixture
 def mock_call_handler():
     handler = MagicMock()
     handler.call_id = "test-call-123"
@@ -2508,11 +2611,6 @@ def mock_call_handler():
 @pytest.fixture
 def event_dispatcher():
     return EventDispatcher(name="TestDispatcher")
-
-
-@pytest.fixture
-def openai_dispatcher():
-    return OpenAIEventDispatcher()
 
 
 @pytest.fixture
@@ -2576,7 +2674,7 @@ async def control_handler():
     handler.transfer_count = 0
     handler._control_task = None
     handler._routed_this_utterance = False
-    handler.assistant_config = SimpleNamespace(
+    handler.assistant_config = make_assistant_config(
         teammates=[],
         team_id=uuid4(),
         workspace_id=uuid4(),
@@ -2651,29 +2749,6 @@ async def quiet_handler():
 
 
 @pytest.fixture
-def kb_web_handler():
-    @contextmanager
-    def _open(answer, store_id="vs-test", search="Балаяж — 6 000 ₽, занимает около трёх часов."):
-        handler = make_web_handler(clock=DrivenClock())
-        handler.dispatcher = SimpleNamespace(vector_store_id=store_id, generation=0)
-        handler.provider_ws = AsyncMock()
-        handler.provider_ws.state.name = "OPEN"
-        handler._cp_synthesize_line = AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00", ()))
-        handler._cp_play_prepared_reengagement = AsyncMock(return_value=True)
-        handler._cp_play_reengagement = AsyncMock(return_value=True)
-        backend = AsyncMock()
-        backend.search = AsyncMock(return_value=search)
-        backend.answer = answer if callable(answer) else AsyncMock(return_value=KbAnswer(answer))
-        with (
-            patch("src.handlers.call_helpers.control_plane.get_knowledge_backend", return_value=backend),
-            patch("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", new_callable=AsyncMock),
-        ):
-            yield handler, backend
-
-    return _open
-
-
-@pytest.fixture
 def brief_whisper_deadline(monkeypatch):
     monkeypatch.setattr(LiveConnectionManager, "WHISPER_DELIVERY_TIMEOUT", 0.2)
 
@@ -2684,9 +2759,19 @@ def every_fake_participant_is_the_caller(monkeypatch):
 
 
 @pytest.fixture
+def platform_speech_costs(monkeypatch):
+    recorded = AsyncMock()
+    monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
+    monkeypatch.setattr(control_plane_module.CostService, "record_estimate", AsyncMock())
+    return recorded
+
+
+@pytest.fixture
 def silent_line_synthesis(monkeypatch):
-    async def synthesize(text, voice, role, sample_rate=None, timeout=None):
-        return SynthesizedSpeech(b"\x00\x00" * 240, (SpeechWord(text, 0, 30),))
+    async def synthesize(text, voice, role, sample_rate, timeout, usage):
+        speech = SynthesizedSpeech(b"\x00\x00" * 240, (SpeechWord(text, 0, 30),))
+        usage.attempts.append(StreamingSynthesisUsage(len(text), len(speech.data), True))
+        return speech
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_timed_line", synthesize)
 
@@ -2719,9 +2804,8 @@ async def lifecycle_leg(create_call, db_session, monkeypatch):
         leg = make_leg(clock=clock)
         h = leg.h
         handlers.append(h)
-        h.realtime = YandexRealtimeProvider()
+        h.realtime = CascadeProvider()
         h.assistant_config = h.assistant_config.model_copy(update={"teammates": []})
-        h._cp_provider_vad_forced = True
         h._launch_control_decision = Mock()
         h._cp_spawn_control_tail = Mock()
         h._cp_spawn_tool_call = AsyncMock()
@@ -2763,6 +2847,7 @@ def withdrawn_callback(monkeypatch):
 async def parity_boundaries(monkeypatch):
     monkeypatch.setattr(control_plane_module, "can_workspace_make_calls", AsyncMock(return_value=(True, "")))
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", AsyncMock())
+    monkeypatch.setattr(control_plane_module.CostService, "record_estimate", AsyncMock())
     monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", AsyncMock())
     owners = set()
 
@@ -2809,7 +2894,7 @@ async def replay_boundaries(monkeypatch):
     monkeypatch.setattr(_replay, "make_web_handler", tracked(_replay.make_web_handler))
     monkeypatch.setattr(
         control_plane_module,
-        "decide_action",
+        "decide_route",
         AsyncMock(return_value=ControlOutcome(action=ControlAction.STAY, target=None, usage=None)),
     )
     result = Mock()
@@ -2820,6 +2905,7 @@ async def replay_boundaries(monkeypatch):
     context.__aexit__ = AsyncMock(return_value=False)
     monkeypatch.setattr("src.handlers.call.db_context", Mock(return_value=context))
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_cost", AsyncMock())
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_estimate", AsyncMock())
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", AsyncMock())
     yield
     await drain_handlers(handlers)

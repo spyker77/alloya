@@ -10,18 +10,17 @@ from pathlib import Path
 
 import orjson
 
-from src.enums.assistant import VoiceEngineEnum
-from tests.handlers._simulation import LEGS, OPEN_FINDINGS, simulate_engine
+from tests.handlers._simulation import LEGS, simulate
 
 OUTPUT = Path(__file__).resolve().parents[2] / "output" / "simulation"
 CHUNK_SIZE = 8
 
 
-def run(job: tuple[int, str, VoiceEngineEnum, bool]) -> dict:
-    seed, leg, engine, cancel_on_uncommitted_audio = job
-    outcome = simulate_engine(seed, leg, engine, cancel_on_uncommitted_audio)
+def run(job: tuple[int, str]) -> dict:
+    seed, leg = job
+    outcome = simulate(seed, leg)
     return {
-        "engine": engine.value,
+        "engine": "cascade",
         "seed": seed,
         "leg": leg,
         "virtual_seconds": outcome.virtual_seconds,
@@ -40,9 +39,8 @@ def percentile(values: list[float], share: float) -> float:
     return ordered[min(len(ordered) - 1, int(share * len(ordered)))] if ordered else 0.0
 
 
-def report(results: list[dict], wall: float, output: Path, engine: VoiceEngineEnum) -> int:
-    open_findings = {VoiceEngineEnum.REALTIME: OPEN_FINDINGS, VoiceEngineEnum.CASCADE: {}}[engine]
-    print(f"engine: {engine.value}; run output: {output}")
+def report(results: list[dict], wall: float, output: Path) -> int:
+    print(f"engine: cascade; run output: {output}")
     kinds: dict[str, list[tuple[str, int]]] = defaultdict(list)
     compensations: Counter[str] = Counter()
     knowledge: Counter[str] = Counter()
@@ -76,10 +74,9 @@ def report(results: list[dict], wall: float, output: Path, engine: VoiceEngineEn
         return 0
     for kind, found in sorted(kinds.items()):
         seeds = ", ".join(f"{leg}:{seed}" for leg, seed in found[:12])
-        label = "OPEN FINDING" if kind in open_findings else "VIOLATION"
-        print(f"{label} {kind}: {len(found)} calls — {seeds}{' …' if len(found) > 12 else ''}")
+        print(f"VIOLATION {kind}: {len(found)} calls — {seeds}{' …' if len(found) > 12 else ''}")
     print(f"failing calls written to {output}")
-    return int(bool(kinds.keys() - open_findings.keys()))
+    return 1
 
 
 def main() -> int:
@@ -88,10 +85,6 @@ def main() -> int:
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--legs", default=",".join(LEGS))
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
-    parser.add_argument("--cancel-on-uncommitted-audio", action="store_true")
-    parser.add_argument(
-        "--engine", type=VoiceEngineEnum, choices=list(VoiceEngineEnum), default=VoiceEngineEnum.REALTIME
-    )
     args = parser.parse_args()
     legs = [leg for leg in args.legs.split(",") if leg]
     if args.seeds <= 0 or args.workers <= 0 or not legs:
@@ -99,17 +92,13 @@ def main() -> int:
     unknown = sorted(set(legs) - set(LEGS))
     if unknown:
         parser.error(f"unknown legs {unknown}; known: {list(LEGS)}")
-    jobs = [
-        (seed, leg, args.engine, args.cancel_on_uncommitted_audio)
-        for seed in range(args.start, args.start + args.seeds)
-        for leg in legs
-    ]
+    jobs = [(seed, leg) for seed in range(args.start, args.start + args.seeds) for leg in legs]
     started = time.perf_counter()
     with ProcessPoolExecutor(args.workers) as pool:
         results = list(pool.map(run, jobs, chunksize=CHUNK_SIZE))
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix=f"{args.engine.value}-", dir=OUTPUT))
-    return report(results, time.perf_counter() - started, output, args.engine)
+    output = Path(tempfile.mkdtemp(prefix="cascade-", dir=OUTPUT))
+    return report(results, time.perf_counter() - started, output)
 
 
 if __name__ == "__main__":

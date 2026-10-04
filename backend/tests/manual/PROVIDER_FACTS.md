@@ -2,8 +2,8 @@
 
 Rows prefixed `contract-` are dated checks of linked primary documentation, not live observations.
 Rows prefixed `observation-` describe retained production events, not controlled experiments.
-Rows prefixed `experiment-` name their own reproducer and scope. Other rows were produced by `check_realtime_conformance.py`; re-derive them with
-`make manual M=check_realtime_conformance ARGS="gaps <probe>"`.
+Rows prefixed `experiment-` name their own reproducer and scope. Other rows were produced by historical STS probes, preserved at Git `5db8e3bd`.
+Reconstruct that isolated baseline to re-derive them; they are not native-runtime guarantees.
 
 **A row is evidence, not doctrine.** It records what the provider did on the date shown. Yandex ships
 changes we are not told about, so an answer older than a couple of months is a hypothesis again — re-run

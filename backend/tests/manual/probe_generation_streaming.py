@@ -7,17 +7,18 @@ import sys
 import time
 from pathlib import Path
 
-from src.ai.models import REALTIME_TO_CHAT_MODEL
-from src.ai.prompt_assembler import kb_synth_instructions, kb_synth_prompt
+from src.ai.models import VOICE_ANSWER_MODEL
 from src.config import CONFIG
-from src.services.knowledge_backends import (
+from src.services.knowledge_backends import VectorStoreBackend
+
+from ._conversation_spec import KB_SALON_PROMPT
+from ._grounded_chain import (
     FILE_SEARCH_MAX_RESULTS,
     KB_ANSWER_MAX_TOKENS,
     KB_ANSWER_REASONING_EFFORT,
-    VectorStoreBackend,
+    kb_synth_instructions,
+    kb_synth_prompt,
 )
-
-from ._conversation_spec import KB_SALON_PROMPT
 from ._rag_questions import QUESTIONS
 
 REPEATS = int(os.environ.get("GENERATION_REPEATS", "3"))
@@ -34,7 +35,7 @@ async def generate(backend: VectorStoreBackend, store_id: str, query: str) -> di
     evidence = await backend.search(store_id, query)
     searched = time.monotonic() - started
     instructions = kb_synth_instructions("Марина", "салон красоты", "marina", evidence, KB_SALON_PROMPT)
-    model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
+    model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{VOICE_ANSWER_MODEL}/latest"
     generation_started = time.monotonic()
     text = ""
     first_delta = first_sentence = completed = None

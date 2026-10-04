@@ -80,12 +80,12 @@ def test_tool_actions_preserve_every_outcome_without_exposing_vendor_content():
         )
 
 
-@pytest.mark.parametrize("junk", ["", " ", "…", "м", "а", "?!", ". ."])
+@pytest.mark.parametrize("junk", ["", " ", "…", "?!", ". ."])
 def test_junk_transcripts_are_not_meaningful(junk):
     assert is_meaningful_transcript(junk) is False
 
 
-@pytest.mark.parametrize("real", ["да", "нет", "ага", "всё", "хочу записаться", "55", "5"])
+@pytest.mark.parametrize("real", ["да", "нет", "ага", "всё", "хочу записаться", "55", "5", "а", "м", "I"])
 def test_real_transcripts_are_meaningful(real):
     assert is_meaningful_transcript(real) is True
 

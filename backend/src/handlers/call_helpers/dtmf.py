@@ -88,7 +88,6 @@ class CallDTMFHandler:
                 f"{DTMF_INPUT_PREFIX} {dtmf_input}. {DTMF_CONFIRM_STEER}",
             )
             async with self.handler._cp_sending():
-                await self.handler._cp_withdraw_directives(provider_ws)
                 if not await self.handler._cp_send_item(provider_ws, conversation_item):
                     return
                 await self.handler._cp_send_provider_sequence(provider_ws, {"type": "response.create"})

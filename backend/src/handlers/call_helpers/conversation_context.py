@@ -4,6 +4,7 @@ from uuid import UUID
 
 import orjson
 
+from src.ai.prompt_assembler import fence_tool_result
 from src.enums.telephony import MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput, speech_text
 from src.handlers.call_helpers.provider import StandingWhisper
@@ -12,6 +13,7 @@ from src.schemas.call import ActionOutcome
 
 PLATFORM_SPEECH_SOURCE = "Служебное сообщение платформы, уже произнесено собеседнику"
 PEER_SPEECH_SOURCE = "Ранее в этом звонке ответил другой специалист"
+TOOL_EVIDENCE_BYTES = 32768
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,19 @@ def chat_messages(items: Sequence[dict]) -> list[dict]:
 class ConversationContext:
     participants: dict[int, ConversationParticipant] = field(default_factory=dict)
     attributions: dict[int, SpokenAttribution] = field(default_factory=dict)
+    tool_results: dict[int, str] = field(default_factory=dict)
+
+    def remember_tool_result(self, sequence: int, result: str) -> None:
+        if len(orjson.dumps(fence_tool_result(result))) > TOOL_EVIDENCE_BYTES:
+            self.tool_results.pop(sequence, None)
+            return
+        self.tool_results[sequence] = result
+        while (
+            self.tool_results
+            and sum(len(orjson.dumps(fence_tool_result(value))) for value in self.tool_results.values())
+            > TOOL_EVIDENCE_BYTES
+        ):
+            del self.tool_results[next(iter(self.tool_results))]
 
     def project(
         self,
@@ -101,7 +116,18 @@ class ConversationContext:
                 inputs.extend(
                     [
                         {"type": "function_call", "call_id": call_id, "name": outcome.tool_name, "arguments": "{}"},
-                        {"type": "function_call_output", "call_id": call_id, "output": outcome.model_dump_json()},
+                        {
+                            "type": "function_call_output",
+                            "call_id": call_id,
+                            "output": orjson.dumps(
+                                {
+                                    "receipt": outcome.model_dump(mode="json"),
+                                    "result": fence_tool_result(result)
+                                    if (result := self.tool_results.get(index))
+                                    else None,
+                                }
+                            ).decode(),
+                        },
                     ]
                 )
         for entry in due:

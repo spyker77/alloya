@@ -1,15 +1,27 @@
 from itertools import pairwise
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 from src.handlers.call_helpers.messages import revises_transcript
-from src.infrastructure.speechkit import SpeechWord
+from src.infrastructure.speechkit import BufferedSynthesisUsage, SpeechWord, StreamingSynthesisUsage, SynthesizedSpeech
+from src.infrastructure.transcription import ClipTranscriptionUsage
 
 
 def clip_recognizer(words: tuple[SpeechWord, ...]) -> Mock:
-    async def recognize(pcm, rate):
+    async def recognize(pcm, rate, usage: ClipTranscriptionUsage):
+        if pcm:
+            usage.submitted_bytes = usage.sent_bytes = len(pcm)
         yield words
+        usage.completed = bool(pcm)
 
     return Mock(side_effect=recognize)
+
+
+def line_synthesizer(speech: SynthesizedSpeech) -> AsyncMock:
+    async def synthesize(text, voice, role, sample_rate, timeout, usage: BufferedSynthesisUsage):
+        usage.attempts.append(StreamingSynthesisUsage(len(text), len(speech.data), bool(speech.data)))
+        return speech
+
+    return AsyncMock(side_effect=synthesize)
 
 
 def echo_pairs(rows: list[tuple[str, str, str]]) -> list[tuple[str, str]]:

@@ -1,7 +1,7 @@
 import asyncio
 from collections import OrderedDict
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 
 import grpc
@@ -180,6 +180,11 @@ class StreamingSynthesisUsage:
     completed: bool = False
 
 
+@dataclass
+class BufferedSynthesisUsage:
+    attempts: list[StreamingSynthesisUsage] = field(default_factory=list)
+
+
 async def stream_speech(
     fragments: AsyncIterator[str],
     voice: str,
@@ -244,6 +249,7 @@ async def synthesize(
     role: str,
     audio_format: tts_pb2.AudioFormatOptions,
     timeout: float,
+    usage: BufferedSynthesisUsage,
 ) -> SynthesizedSpeech:
     request = tts_pb2.UtteranceSynthesisRequest(
         model="livetts",
@@ -271,8 +277,13 @@ async def synthesize(
                     timeout=max(0, deadline - loop.time()),
                     wait_for_ready=True,
                 )
+                submitted = StreamingSynthesisUsage(submitted_characters=len(text))
+                usage.attempts.append(submitted)
                 try:
-                    chunks = [chunk async for chunk in call]
+                    chunks = []
+                    async for chunk in call:
+                        chunks.append(chunk)
+                        submitted.received_bytes += len(chunk.audio_chunk.data)
                 finally:
                     call.cancel()
                 pcm = b"".join(chunk.audio_chunk.data for chunk in chunks)
@@ -283,6 +294,7 @@ async def synthesize(
                     for chunk in chunks
                     for word in chunk.word_timings
                 )
+                submitted.completed = True
                 return SynthesizedSpeech(pcm, words)
 
 
@@ -292,13 +304,14 @@ async def synthesize_timed_line(
     role: str,
     sample_rate: int,
     timeout: float,
+    usage: BufferedSynthesisUsage,
 ) -> SynthesizedSpeech:
-    return await synthesize(text, voice, role, pcm_audio_format(sample_rate), timeout)
+    return await synthesize(text, voice, role, pcm_audio_format(sample_rate), timeout, usage)
 
 
 async def synthesize_injected_line(text: str, voice: str, role: str, sample_rate: int, timeout: float) -> bytes:
-    return (await synthesize_timed_line(text, voice, role, sample_rate, timeout)).data
+    return (await synthesize_timed_line(text, voice, role, sample_rate, timeout, BufferedSynthesisUsage())).data
 
 
 async def synthesize_preview_clip(text: str, voice: str, role: str) -> bytes:
-    return (await synthesize(text, voice, role, MP3_FORMAT, TTS_PREVIEW_TIMEOUT_SECONDS)).data
+    return (await synthesize(text, voice, role, MP3_FORMAT, TTS_PREVIEW_TIMEOUT_SECONDS, BufferedSynthesisUsage())).data

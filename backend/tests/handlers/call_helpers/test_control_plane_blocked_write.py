@@ -12,13 +12,12 @@ from src.handlers.call_helpers.provider import (
     BLOCKED_ACTION_INSTRUCTIONS,
     READBACK_ACTION_INSTRUCTIONS,
     UNKNOWN_ACTION_INSTRUCTIONS,
+    provider_event,
 )
 from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.response_output import (
     dead_turn_recovery_command,
     endpoint_uncertain_command,
-    kb_dead_turn_recovery_command,
-    kb_grounded_recovery_command,
     midstream_continue_command,
     route_recovery_command,
     tool_grounded_recovery_command,
@@ -29,7 +28,7 @@ from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.integrations import registry as integration_registry
 from src.integrations.base import IntegrationOutcome
-from tests.handlers._factories import make_call_handler, make_web_handler
+from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
 from tests.handlers._wire import directed_requests
 
 DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
@@ -59,7 +58,7 @@ def _telephony_executor():
 
 
 def _sent_frames(ws) -> list[dict]:
-    return [orjson.loads(call.args[0]) for call in ws.send.call_args_list]
+    return [provider_event(call.args[0]) for call in ws.send.call_args_list]
 
 
 def _follow_up_turn(ws) -> dict:
@@ -70,15 +69,15 @@ def _follow_up_turn(ws) -> dict:
 
 @pytest.mark.parametrize("factory", [make_call_handler, make_web_handler])
 async def test_recovery_directives_leave_the_session_policy_in_charge_and_the_command_untouched(factory, subtests):
-    handler = factory(system_message="Помогай по доступным фактам. Подтверждай только выполненные действия.")
+    handler = factory(
+        system_message="Помогай по доступным фактам. Подтверждай только выполненные действия.", clock=DrivenClock()
+    )
     handler.provider_ws.state.name = "OPEN"
     policy = handler.system_message
     assert policy
     commands = (
-        dead_turn_recovery_command(False),
+        dead_turn_recovery_command(),
         endpoint_uncertain_command(),
-        kb_dead_turn_recovery_command(False),
-        kb_grounded_recovery_command("Адрес: улица Ленина, 5", ""),
         midstream_continue_command("Адрес:"),
         route_recovery_command(),
         tool_grounded_recovery_command("Свободно: 15:00", ""),
@@ -88,21 +87,19 @@ async def test_recovery_directives_leave_the_session_policy_in_charge_and_the_co
         handler.transfer_count = count
         facts = build_call_facts_section(handler._cp_caller_number)
         expected = "\n\n".join(part for part in (policy, facts, ROUTING_DISABLED_INSTRUCTION if count else "") if part)
-        await handler._cp_push_session(handler.provider_ws, None, policy)
-        assert handler._cp_push_session_update.await_args.args[2] == expected
+        await handler._cp_push_session(handler.provider_ws, policy)
+        assert handler._cp_push_session_update.await_args.args[1] == expected
         for command in commands:
             with subtests.test(count=count, command=command):
                 handler.provider_ws.send.reset_mock()
                 original = orjson.loads(orjson.dumps(command))
                 await handler._cp_send_provider(handler.provider_ws, command)
                 sent = _follow_up_turn(handler.provider_ws)
-                assert sent == {
-                    "type": "response.create",
-                    "response": {"tool_choice": original["response"]["tool_choice"]},
-                }
-                assert directed_requests(_sent_frames(handler.provider_ws)) == [original["response"]["instructions"]]
+                assert sent == original
+                instructions = original.get("response", {}).get("instructions")
+                assert directed_requests(_sent_frames(handler.provider_ws)) == [instructions]
                 assert command == original
-                assert handler.turn.take_reply_request() is True
+                assert handler.turn.last_response_request_monotonic == handler.clock.now()
     assert handler.system_message == policy
 
 
@@ -114,7 +111,10 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_browser_leg(
 
     await handler._handle_tool_call({"name": RESCHEDULE, "call_id": "c1", "arguments": "{}"}, lambda: True)
 
-    assert _follow_up_turn(handler.provider_ws) == {"type": "response.create", "response": {"tool_choice": "none"}}
+    assert _follow_up_turn(handler.provider_ws) == {
+        "type": "response.create",
+        "response": {"tool_choice": "none", "instructions": BLOCKED_ACTION_INSTRUCTIONS},
+    }
     assert directed_requests(_sent_frames(handler.provider_ws)) == [BLOCKED_ACTION_INSTRUCTIONS]
 
 
@@ -128,7 +128,7 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_telephony_le
 
     assert _follow_up_turn(executor.handler.provider_ws) == {
         "type": "response.create",
-        "response": {"tool_choice": "none"},
+        "response": {"tool_choice": "none", "instructions": BLOCKED_ACTION_INSTRUCTIONS},
     }
     assert directed_requests(_sent_frames(executor.handler.provider_ws)) == [BLOCKED_ACTION_INSTRUCTIONS]
 
@@ -167,7 +167,7 @@ async def test_typed_outcomes_keep_truthful_follow_up_instructions_on_both_legs(
         assert envelope == {"status": outcome.status.value, "result": outcome.text}
         expected = {"type": "response.create"}
         if instructions is not None:
-            expected["response"] = {"tool_choice": "none"}
+            expected["response"] = {"tool_choice": "none", "instructions": instructions}
         assert _follow_up_turn(ws) == expected
         assert directed_requests(_sent_frames(ws)) == [instructions]
 

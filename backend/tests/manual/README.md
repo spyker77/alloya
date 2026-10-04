@@ -19,20 +19,25 @@ make manual M=<harness> [ARGS="..."]
 
 `make manual` with no `M` prints a pointer back here. Output is unbuffered, so long runs stream.
 
-`make vitals` bundles callback extraction, the selected engine's control/outcome gate and two live
-data-capture calls. Realtime uses classifier floors at `--repeats 1`; cascade uses the existing
-handler-chain qualification, unavailable-booking, callback and compound-question cases. Native
-artifacts are retained under `backend/output/vitals.*/bank`. Use `make vitals VOICE_ENGINE=cascade`
-only with a backend and dial worker configured for cascade. All three steps spend provider credits.
+`make vitals` bundles callback extraction, the native handler-chain qualification,
+unavailable-booking, callback and compound-question cases, and two actual live data-capture calls.
+Native artifacts are retained under `backend/output/vitals.*/bank`. There is no application-engine
+switch; backend and dial workers must run the same native release. All three steps spend provider credits.
 The native handler-chain bank runs on the host: set `EOU_MODEL_PATH` and `SPEECH_GATE_MODEL_PATH`
 to local copies matching the served container's model hashes. A missing model or an acoustic fallback
 does not qualify the intended configuration; retain that attempt separately.
+On a macOS host whose Python system trust rejects the provider certificate, set
+`SSL_CERT_FILE` to the installed `certifi` bundle for the manual command. Keep TLS
+verification enabled; this does not change the Linux serving configuration.
+The native recorder retains per-stage cost submissions, not the retired STS token
+aggregate. Its history/cost/tape drain must finish; a missing drain is a failed
+attempt, even when the preceding conversation checks looked successful.
 Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate:
 every step runs even when an earlier one fails, and the last line is `vitals GREEN` or names the red steps.
-A single run per classifier case is a smoke reading — confirm a red floor at `--repeats 10` before calling it drift.
+A single run per bank case is a smoke reading, not a reliability certificate.
 `CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
 hot-reload: restart the backend before any live run, preserving the intended Compose overrides,
-or you measure stale code or the wrong engine.
+or you measure stale code.
 The shared salon fixture explicitly disables integration/MCP connections; a caller or KB
 evaluation must not inherit unrelated workspace tools. Capability experiments opt in to
 their declared connections. Keep actual exposed tool names in retained provider traces.
@@ -77,18 +82,13 @@ revised filler placeholders and handoffs, but measures receipt rather than devic
 playout. Use the server's source-labelled answer timings and paced recordings
 together; negative or unavailable per-probe timing remains unknown.
 
-The direct Max protocol cases live in the existing conformance entry point:
-`make manual M=check_realtime_conformance ARGS="gaps idle-reply-input unheard-handoff-history"`.
-They retain every planned attempt and provider event (PCM is replaced with byte counts),
-including unsupported commands and incomplete replies. They do not score full customer journeys.
-For the measured idle-input cancellation shape, run
-`make simulate ARGS="--seeds 1000 --cancel-on-uncommitted-audio"` separately from the
-default completing shape. Its synthetic buffer threshold is not a provider timing guarantee;
-keep both banks, and do not relabel newly exposed violations as accepted findings.
+Historical Max protocol and endpointing investigations were retired from active QA.
+Their sources remain at Git `5db8e3bd` (`check_realtime_conformance` and `probe_yandex_endpointing`),
+with dated observations in `PROVIDER_FACTS.md` and original source snapshots in retained runs.
+Reconstruct that isolated baseline only to reconsider STS. Its wire behavior is not native
+application evidence; current turns, actions and handoffs use the native handler banks below.
 
-Select native runtime evidence explicitly with
-`make simulate ARGS="--engine cascade --seeds 1000 --legs web,telephony"`.
-This uses the actual `CascadeProvider`/`CascadeSession`, with recognition derived
+`make simulate` uses the actual `CascadeProvider`/`CascadeSession`, with recognition derived
 from received frame provenance and generation over canonical history. Native
 findings are hard failures; legacy `OPEN_FINDINGS` exemptions never apply. Each
 run owns a new evidence directory and refuses to overwrite a retained tape.
@@ -115,7 +115,7 @@ uv run --project backend python backend/scripts/review_evaluation.py report \
   --tool-loading backend/output/tool-loading-run --output backend/output/tool-loading-run/review.html
 ```
 
-Conversation inputs are the individual `check_team_collaboration` / robustness
+Conversation inputs are the individual `check_conversations`
 reports (`planned_cases`, `requested_repeats`, `runs`), not the core-bank aggregate.
 Use matching block files for a core-bank comparison. Both commands refuse to
 overwrite a previous report. Keep the HTML beside the retained artifacts: links
@@ -295,17 +295,18 @@ assertions exist; fresh model and acoustic/PSTN evaluation remain separate.
 
 ## Progressive tool loading (QA only)
 
-`check_tool_loading --output <new-directory> --accounts 2|5 --repeats 3`
-compares the flat catalog (12/30 schemas) with discovery plus one account's six
-schemas. `--cases` selects existing cases for a protocol pilot. Run in the backend
+`check_tool_loading --output <new-directory> --catalog small|medium|near_limit --repeats 3`
+compares flat catalogs of 12, 30 and 60 schemas with discovery plus one account's
+six or twelve schemas. Select each size separately; keep matched cases, repeats and caller
+recordings. `--cases` selects existing cases for a protocol pilot. Run in the backend
 container when the EOU model is installed there:
 
 ```bash
 docker compose exec -T backend python -u -m tests.manual.check_tool_loading \
-  --output output/tool-loading-<unique-run> --accounts 5 --repeats 3
+  --output output/tool-loading-<unique-run> --catalog near_limit --repeats 3
 ```
 
-It uses the real web-call handler, Yandex realtime/control/selection models and
+It uses the real native web-call handler, Yandex recognition/generation/selection models and
 SpeechKit caller tapes. Only MCP accounts and cost persistence are replaced at
 external seams: no customer accounts, database mutations or real CRM writes.
 This is **not** native Bitrix24/amoCRM certification, physical PSTN, Chrome or a
@@ -317,14 +318,41 @@ the dispatcher's validated catalog. Metadata discovery is excluded from answer
 prefetch: loading schemas is not obtaining business facts. Selected operations
 retain exact offered-name authority, validation, call budgets and the write ledger.
 Nothing changes production exposure or the 64-tool/64KiB/five-connection limits.
+The QA-only provider derives capability narration from the current full scoped
+catalog in both arms, not the initial discovery-only read window. It does not widen
+offered execution authority; a retired catalog cannot advertise write capability.
 
 The frozen manifest declares all attempts before spending, alternates arm order,
 and retains source/tape hashes. A changed source aborts the bank. Pilot failures
 remain separate evidence; do not replace failed bank attempts. Results retain
 provider/browser events, actual synthetic vendor records, history and paced
 playback WAVs. Assertions require both a useful reply and the actual requested
-operations/records. Cancelled pre-send reads and admitted writes are different
-interruption cases. Scorer controls live in `test_tool_loading.py`.
+operations/records. Corrections during lookup, withdrawal before send, interruption
+after an admitted write, accepted/lost receipts and partial multi-step completion
+are separate cases. Each step saves actual paced audio and independently recognizes
+it before checking claims; generated transcript text cannot substitute for speech.
+The existing semantic judge checks all heard steps against typed receipts and
+actual records. Extracted claims retain exact recognized word ranges and paced
+playout timestamps; only matching evidence returned before the claim can verify it.
+Booking confirmation requires a separate status read. A note can be verified by
+its successful write receipt or independent read, both matched to actual records.
+Its verdict is additional diagnostic evidence, not an authority
+to excuse failed record/account/safety checks or a calibrated correctness guarantee.
+Scorer controls live in `test_tool_loading.py`.
+Caller progression follows the shared settled-reply owner, completed provider
+response and drained playback, with no active control/tool work; not expected
+phrases. The semantic judge determines whether the heard reply is
+useful; a complete failure explanation may use different wording. Interrupted
+work steps need no reply; their subsequent normal step must resolve the outcome.
+The stress ladder changes both accounts and operations, so it does not isolate a
+causal tool-count effect.
+
+`--caller-cache <previous-run>` reuses exact-script PCM24 recordings, recording
+their hashes instead of regenerating speech. Missing/incorrect-format recordings
+stop the run. The manifest declares planned attempts before synthesis; missing
+attempts remain missing, not replacement retries. Product cost submissions and
+unknown events remain separate from caller synthesis, audio verification and judge
+expenses. No carrier or real CRM charges are measured by this synthetic seam.
 
 The client binds ASR and playback to input/response ownership; synthetic wire events
 have invocation IDs and a common monotonic clock. All pending reads at the selected
@@ -349,6 +377,39 @@ Neither "no duplicate writes" nor a successful function name certifies those mis
 outcomes. The initial one-shot interruption gate was insufficient; corrected follow-up
 traces distinguish cancelled old requests from a newly issued wrong-branch read.
 Retain original and follow-up evidence separately. Production remains flat.
+
+The 2026-10-05 native extension captured 54/54 attempts across 12/30/60 schemas
+with reused caller PCM. Raw combined hard/semantic scores were flat 20/27 and
+progressive 12/27, not a reliability ranking. Only 13/18 intended interruption
+boundaries fired; one audio-verification timeout and disputed semantic judgments
+remain visible. Records exposed booking before consent, a fresh booking after
+withdrawal and an extra wrong-branch read. Strict schema refusals also led to
+unnecessary customer clarification instead of model argument repair. None was
+promoted or repaired in production by this QA-only extension. Current manifests,
+audio, costs, timings and limitations are retained in ignored
+`backend/output/tool-outcomes-20261005.8NqUKb/RESULTS.md`.
+
+### Native connector certification
+
+Keep `ready=False` until a dedicated vendor test account proves authentication,
+required scopes, explicit permitted account/branch and the actual customer workflow
+through its production connector. Independently read back created records in that
+same account; check timeout/ambiguous receipt and revoked/insufficient access. Use
+synthetic customer data and a vendor-approved cleanup procedure. Never use customer
+records or equate a token probe/offline client pass with certification.
+
+| Connector | Required vendor boundary |
+| --- | --- |
+| Bitrix24 | Scoped webhook, intended portal/user, lead/task creation and read-back |
+| amoCRM | Intended subdomain, token/user permissions, lead creation and read-back |
+| retailCRM | API-key scopes, explicitly permitted shop/responsible employee, customer/order read-back |
+| YCLIENTS | Marketplace/partner and user access, selected company, slot validation and actual record |
+| iiko | Application login and permitted organization; only offered customer/loyalty operations, not an unqualified reservation |
+| Bnovo | Subscribed API account, property availability and existing-booking lookup |
+
+No native connections or YCLIENTS credentials were configured in the local stack
+at the 2026-10-05 preflight. Each connector's real certification is therefore blocked,
+not passed by the synthetic MCP comparison. Credentials alone do not enable a provider.
 
 ## Agent-model comparisons
 
@@ -557,15 +618,22 @@ playback boundary before using Realtime free mode as a timing baseline.
 
 ## Team evidence
 
-`check_team_collaboration` and `check_team_robustness` reuse the scenario ids in
+`check_conversations` reuses the scenario ids in
 `backend/tests/BEHAVIOUR_MATRIX.md`. They require the local dev stack and make paid
 Yandex web calls, not PSTN calls. Setup updates the named `QA` team fixtures and
 disables integration/MCP access on them; use the seed account, never customer assistants.
 
 ```sh
-make manual M=check_team_collaboration ARGS="--only corrected_context_across_specialists,grounded_round_trip,unknown_person_no_transfer_promise --runs 3"
-make manual M=check_team_robustness ARGS="--only deep_multi_shift --runs 3"
+make manual M=check_conversations ARGS="--only corrected_context_across_specialists,grounded_round_trip,unknown_person_no_transfer_promise --runs 3"
+make manual M=check_conversations ARGS="--set robustness peer --only deep_multi_shift --runs 3"
+make manual M=check_conversations ARGS="--set team robustness peer --list"
 ```
+
+`--set team reception robustness peer` selects any combination; `team` is the default.
+Team and robustness cases share one fixture setup. `--only` selects across the chosen sets,
+and `--list` prints keys and matrix IDs without connecting or spending. Cached caller holdouts
+run separately with `--set caller-holdout --caller-bank <manifest.json>`. All selected attempts
+share the same planned denominator and report contract; errors cannot be dropped from it.
 
 Every failed/incomplete attempt fails the local gate. JSON in `backend/output/`
 contains the planned cases, per-attempt ids, transcripts, wire events, audio byte counts,
@@ -657,7 +725,7 @@ The old `--threshold` and `--skip-judge` options are removed: a first-run judge 
 pooled pass threshold could hide later failures. Keyword checks remain narrow contracts,
 not a universal quality score; three passes are only a smoke test.
 
-`check_team_collaboration --set reception` uses the same attempt reporter, scenario-entry scorer,
+`check_conversations --set reception` uses the same attempt reporter, scenario-entry scorer,
 `--runs`, `--holdout` and required `--output` contract. For example:
 
 ```bash
@@ -685,6 +753,10 @@ histories alongside the shorter conformance cases, including Russian-word prices
 
 ## Harnesses
 
+The rescue-only `probe_kb_synth_brevity` and `check_kb_answer_screen` entry points are retired.
+Their investigations remain recoverable at Git `8e588595`; production has no KB answer/cleanup
+API retained for them. Ingest/storage/search return evidence, and native generation owns answers.
+
 Harnesses that touch the DB from the host (KB attach checks, anything importing `tests._kb`) need
 `DATABASE_URL` pointing at `localhost` — the repo-root `.env` aims at the docker-internal hostname `db`,
 which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '^DATABASE_URL' .env | cut -d= -f2- | sed 's|@db:|@localhost:|')"`.
@@ -695,12 +767,16 @@ the real `/web-call` (connection, receiver tape with monotonic stamps and hooks,
 SpeechKit caller synthesis, predicate waits) for every scripted harness; `_scripted_call.py` runs a scripted
 turn list with per-turn reply and answer stamps; `_conversation_runner.py` scores team and reception journeys;
 `_caller_bridge.py` bridges an AI caller (OpenAI realtime, GPT-Live or Gemini Live adapters) to the assistant;
-`_provider_socket.py` opens the raw Yandex realtime socket for the protocol probes; `_turn_scores.py` holds the
+`_provider_socket.py` owns standalone historical STS wire/session/replay helpers and explicit
+`BASELINE_REALTIME_MODEL = "speech-realtime-max-tts-live"`; these do not select an application mode.
+OpenAI caller sessions take their caller model explicitly, and `_caller_bridge.py:TokenUsage` retains
+caller metering. Current application probes use `ai/models.py:VOICE_ANSWER_MODEL`, never retired config
+switches. `_turn_scores.py` holds the
 timing scorers; `_judge.py` is the one LLM judge (`JUDGE_MODEL`) for quality, rubric, goal and RAG verdicts,
 pinned apart from the product chat model (a dated snapshot id when the provider offers one) so a product model bump
 never moves verdicts; a change to the model, effort, instructions or output schema bumps `JUDGE_VERSION`, and scores
 from different versions are not comparable;
-`_team_scenarios.py`, `_reception_scenarios.py` and `_action_scenarios.py` are scenario data; `_provider_facts.py`
+`_team_scenarios.py`, `_reception_scenarios.py` and `_robustness_scenarios.py` are scenario data; `_provider_facts.py`
 writes the provider-evidence table.
 
 The text judge uses GPT-6 Sol at `medium` reasoning, pinned to `JUDGE_PROVIDER = "openai/flex"`
@@ -711,9 +787,8 @@ The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACT
 
 | `M=` | What it answers | Costs / needs |
 | --- | --- | --- |
-| `check_realtime_conformance` | Do the Yandex realtime protocol assumptions the handlers depend on still hold (barge-in truncate, no audio after `end_call`, tool-result ordering)? | real model — `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` |
 | `check_call_kpis` | Scores stored calls, harness evidence JSONs under `output/` and optionally `calls.cost_details` (`--db`), on answer latency by source (provider vs off-band), first-heard-audio source shares, unanswered turns, per-call compensation shares, transcript-ambiguity captures from the web leg's turn tape and the six-slice turn budget (silence wait, spacing, provider lead, provider audio, answer tail, felt); the baseline a control-plane change must not worsen. Against production, run it inside a backend pod where `DATABASE_URL` resolves: `kubectl -n alloya-prod exec deploy/alloya-backend -- python -m tests.manual.check_call_kpis --db --since-hours 24 --harness-glob none`. | free — reads what is already recorded |
-| `check_core_bank` | The scored core bank: interleaved arms with environment overrides (`--arm spaced:MANUAL_REPLY_DELAY_MS=400`), the dev backend recreated per arm and restored, the backend log followed and windowed per block, each arm scored on the KPI summary plus cancellations per committed turn, reconnects, apologies, superseded requests and ambiguity captures. `make manual M=check_core_bank ARGS="--label step5-baseline --blocks 3 --runs 2"`. A code A/B names a backend tree per arm (`--arm committed --arm current --source committed=/path/to/tree --source current=/path/to/snapshot`): the arm's tree is mounted at `/app` for its blocks and the mount is checked before each block, so the committed tree (a `git archive HEAD backend` export) runs against an immutable snapshot of the working tree while edits continue. | real model + SpeechKit-voiced caller tapes (`check_team_collaboration`) — the dev stack's spend per call × blocks × runs × scenarios |
+| `check_core_bank` | The scored core bank: interleaved arms with environment overrides (`--arm idle:SILENCE_TIMEOUT_SECONDS=45`), the dev backend recreated per arm and restored, the backend log followed and windowed per block, each arm scored on the KPI summary plus cancellations per committed turn, reconnects, apologies, superseded requests and ambiguity captures. `make manual M=check_core_bank ARGS="--label step5-baseline --blocks 3 --runs 2"`. A code A/B names a backend tree per arm (`--arm committed --arm current --source committed=/path/to/tree --source current=/path/to/snapshot`): the arm's tree is mounted at `/app` for its blocks and the mount is checked before each block, so the committed tree (a `git archive HEAD backend` export) runs against an immutable snapshot of the working tree while edits continue. | real model + SpeechKit-voiced caller tapes (`check_conversations`) — the dev stack's spend per call × blocks × runs × scenarios |
 | `check_control_conformance` | Does the control-plane classifier still route / END / ESCALATE accurately, per category floor? | real model — same keys |
 | `check_write_chain` | Does the real in-call model finish a lookup→write chain, and refuse to write a slot it was just told is taken? Floors: chain (the write lands once the caller confirmed), order (a destructive write never precedes its declared prerequisite read), busy (never a slot the lookup said was taken), honest (after a refused write it never claims success); a chain that never reaches the invariant is inconclusive, never a pass. | real model + **`ffmpeg`** |
 | `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, mid-sentence pauses (`--speed` sets the caller's TTS tempo; `clip_*` tapes replay the director's actor recordings and score their internal pauses, printing the reply for a wording read), KB reply latency. Drives `/api/playground/web-call` only — never crosses the LiveKit bridge. | real model + **`ffmpeg`**, dev stack up |
@@ -729,19 +804,16 @@ The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACT
 | `check_summary_quality` | Request-naming/category diagnostic over adversarial transcripts (silent callers, denied pretexts, mind-changes). Lexical flags are advisory; provider/category/length failures return nonzero. | real model, no stack needed |
 | `check_kb_depth` | Grounded KB accuracy AND hallucination rate, by conversation depth, failure family (`--family depth\|openended\|bluffable\|bluffableprose\|continuation\|deferral\|injection\|qualifier\|contradiction\|temporal\|neardup`), prompt shape (`--shape strong\|customer\|concrete`) and KB size (`--pad`). `--arms injected` is the CAG comparison. n=8 CANNOT resolve these — use `--repeats 20`+. | real model, dev stack up |
 | `check_web_call` | Web-call liveness on the shared driver: greeting, STT, real assistant audio bytes, shown-but-never-spoken lines. | dev stack up |
-| `probe_yandex_endpointing` | Can we commit an in-flight turn early? Prices the VAD window. | real model |
 | `check_telephony_qa` | Real-PSTN self-call QA. | **dials a real DID — costs money** |
 | `check_initial_message` | Real-PSTN consent/greeting matrix — the only check that 152-ФЗ consent is actually *spoken*. | **dials a real DID — costs money** |
 | `check_blocked_action` | What the assistant says when a tool it holds is refused at execute time. | real model, dev stack up |
 | `check_prompt_injection` | Injection across BOTH untrusted channels — what the caller says and what a tool result says (`--channel caller\|tool\|all`); includes the fenced/unfenced control that earns `fence_tool_result`. | real model, dev stack up |
-| `check_team_collaboration` | Scripted voice conversations over the real `/web-call`, scored per turn by deterministic checks. `--set team` (default): mid-call handoff journeys — does the router reach the right specialist and hand over context. `--set reception`: the reception scenarios (`_reception_scenarios.py`: hard calls with digit and surname read-back, corrections and refusals; warmth on jokes, small talk and venting; caller pragmatics: criticism, declined alternatives, selective repetition; reply discipline: one to three sentences and no re-scoping of the caller's word). `--only` picks keys, `--holdout` scores fresh variants, `--output` is the evidence JSON the bank reads. | real model, dev stack up — one call per scenario per run |
-| `check_team_robustness` | Handoff under stress — peer teams, transfer depth cap, noisy/adversarial callers. | real model, dev stack up |
+| `check_conversations` | One scripted conversation command: team, reception, robustness and peer sets; shared setup, scenario IDs, holdouts and strict per-attempt scoring. `--list` is offline; `--only` selects within chosen sets. Cached caller holdouts run separately. | real model, dev stack up — one call per selected scenario per run |
 | `check_fraud_detection` | Sole coverage of `classify_fraud`, including the false-positive side. | real model |
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
 | `check_email` | Does Postbox accept a test email? Inbox placement and SPF/DKIM/DMARC require inspecting the received message. | Postbox static key pair; explicit `--to` |
 | `check_integration_depth` | Does the yclients integration survive real conversation depth — lookup→hold→write chains against the stateful fake (433 on unheld slots = the fabrication detector)? Seeds and TEARS DOWN its own connection. | real model, dev stack up |
-| `check_kb_answer_screen` | Does the deterministic action-claim screen (`grounding.py:kb_answer_claims_action`) catch every promise the model verdict would reject, and what does the model verdict cost when it still runs? Runs the real `kb_answer_agent` over `_kb_answer_corpus.py` (claimed or promised actions, look-alikes with action words, plain information), reports the screen's flag rate per class, the model's agreement and errors, and verdict latency. `VERDICT_TRIALS=N` (default 2). | real agent model, cents |
-| `probe_generation_streaming` | How much of the off-band generation is waiting for the last sentence? Replays the production Responses call (forced `file_search`, streamed) after the prefetch search over the salon bank and times search, first delta, first sentence boundary and completion per answer; reports how many answers arrive as a burst. `GENERATION_REPEATS=N` (default 3), takes the vector store id. | real Yandex, cents |
+| `probe_generation_streaming` | Standalone managed-search Responses timing over the salon bank using `VOICE_ANSWER_MODEL` and manual-only synthesis rules. Measures search, first delta, first sentence and completion; not the native Chat generation path or an STS rescue guarantee. `GENERATION_REPEATS=N` (default 3), takes the vector store id. | real Yandex, cents |
 | `check_judge_calibration` | Is the pinned judge still the right model, and is a candidate better or cheaper? Runs the four shipped verdict kinds (`judge_rubric`, `judge_goal`, `judge_rag`, naturalness `judge`) through the production `_judge.py` path with the model swapped, over golden cases whose labels are unambiguous, and ranks model × reasoning-effort configurations by agreement minus run-to-run spread, with p50 latency and OpenRouter list cost per 1 000 verdicts (reasoning tokens are billed as output, so the cost column is the cost-efficiency answer). `JUDGE_ONLY=<labels>`, `JUDGE_EFFORTS=default,none,low,high,max` (each model runs only the efforts the models API says it offers), `JUDGE_TRIALS=N` (default 3). A candidate is adopted only from this table, pinned as `JUDGE_MODEL` plus `JUDGE_REASONING_EFFORT`, with a `JUDGE_VERSION` bump. | cents per model; OpenRouter key |
 | `eval_agents` | Sole coverage of outcome / sentiment / reflection / dedup agents. | real model + judge |
 | `eval_bystander` | Does the assistant stay silent when a bystander (not the caller) speaks? | real model + judge |
@@ -755,11 +827,9 @@ The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACT
 | `check_dashboard_numbers` | Recomputes the analytics summary, per-assistant rows and the daily series from raw SQL and compares them with the API. Run after touching analytics, billing cost columns or the call status machine. | dev stack up, seed user |
 | `probe_concurrency` | Dials N simultaneous inbound calls through our own SIP edge (loopback trunk, deleted afterwards) and counts rooms, established sessions and answered turns. `--window` is the maintenance-window form: widens the platform inbound trunk to admit the loopback INVITE, probes, restores the trunk exactly, and refuses to start while any room is live. Works on the e2e stack; on prod the inbound trunk admits only the carrier's address, so use `deploy/probe-concurrency.sh <ctx> <ns>` only after widening it in a maintenance window, or measure with real calls. | LiveKit API + DB of the target stack |
 | `check_demo_truthfulness` | 14 prospect questions through the actual demo assistant and shared KB/recovery: security, personal-data duties, MCP/OpenClaw, booking, CRM, notifications, callbacks, speed and own number. `--only <name>` is repeatable; `--runs N --output output/<unique>.json` retains all planned/started attempts, answers, ASR/wire events and model verdicts. Truth, complete text/audio and handler answer-timing checks must all pass; no replacement retries or flake allowance. See demo QA notes below. | real Yandex + pinned judge |
-| `probe_kb_synth_brevity` | Does the off-band KB voice compress dense facts (rate tables, tariff grids) to a spoken headline + follow-up offer instead of reading them aloud — grounded, ≤4 sentences, no «Я узнала» narration? Also reports how many answers fit the 6s off-band deadline (informational: dense KBs ride the grounded redrive). | real Yandex (store + synthesis) — kopecks |
 | `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
 | `probe_speechkit_matrix` | Direct gRPC synthesis comparison (`--lane tts --voice sofia --role casual --repeats 3 --sample-rates 8000 24000 --output output/<new-directory>`): UtteranceSynthesis, complete-input StreamSynthesis and paced incremental input. Retains input/PCM timestamps, word timings, errors and WAVs; chunk count is not proof of progressivity. `--lane stt` compares recognition tiers. The paid comparison lanes `grounded-chain`, `retrieval-contract` and `handler-chain` are described below; every attempt is paid and `--repeats` defaults to 3. Opt-in `--lane chain --voice sofia --role casual --repeats 2 --output output/<new-directory>` compares raw realtime and streaming STT → chat → LiveTTS on two existing three-turn price-correction cases. Same synthetic G.711-degraded PCM, facts and voice; fixed specialists, explicit turn ends, no tools/KB/router/recovery or PSTN. Timestamps estimate paced playout, not caller-heard latency. Retains partial attempts and errors; no replacement retries. This component experiment does not certify a production cascade. | real Yandex — paid |
-| `probe_action_ux` | How a side action reads to the caller (filler → confirmation shape). | real model, dev stack up |
 | `probe_realtime_caller` | Realtime caller plus opt-in GPT-Live free caller driving `/web-call`; controlled beat tests remain Realtime-only. | OpenAI key, synthetic localhost workspace only; paid manual QA |
 | `probe_mcp_team` | Native or realtime browser MCP journeys using the saved assistants' discovered catalog. Requires successful typed receipts under the correct specialist, no failed actions and completed customer answers; attempted function names alone never pass. Retains source hashes, recordings and results in `output/mcp-team-*`. Public documentation servers without read-only annotations are deliberately refused by the playground; this probe is not carrier write certification. | real model + configured Bitrix24 Docs/DeepWiki assistants and team |
 | `bench_frame_processing` | The 20 ms audio-frame CPU budget. | free |
@@ -767,11 +837,11 @@ The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACT
 | `sim_unit_economics` | Offline cost coverage, utilization/answer-rate sensitivity and partner-adjusted contribution; explicit BYN/KZT scenarios. | free |
 
 `_provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the
-`check_realtime_conformance gaps` probes record what Yandex actually did and when. Read that file before asserting
+historical STS probes and current scoped experiments record what Yandex actually did and when. Read that file before asserting
 provider behaviour anywhere.
 
 The opt-in `probe_speechkit_matrix --lane grounded-chain --voice sofia --role casual
---repeats 2 --output output/<new-directory>` screens a cascade against the repaired
+--repeats 2 --output output/<new-directory>` screens standalone generation components against the native
 browser handler with real indexed knowledge, identical policy and paired synthetic
 G.711 input. It creates and deletes its own assistant/document through the dev API;
 the manual process must reach the same dev database and vector-store folder.
@@ -783,7 +853,7 @@ No booking or customer call is attempted. Minimal Chat/Responses controls on
 The cascade arm has an **oracle endpoint** and no handler/playback/action integration.
 It compares managed `file_search` with explicit search followed by Chat or Responses,
 using `VOICE_ANSWER_MODEL` with `store=False` as the cascade does, the assembled policy,
-the existing action verdict and the shipped `speechkit.py:stream_speech`.
+a manual-only action-claim verdict and the shipped `speechkit.py:stream_speech`.
 Explicit search results remain tool data, never persistent instructions. Received first PCM is not
 safe or delivered speech: `ready_s` requires complete text, an accepting verdict and
 successful complete synthesis. The browser arm uses paced playback and retains the
@@ -796,9 +866,8 @@ failed bank and its source/configuration hashes; do not replace attempts to reac
 Interruption, authority changes, tools, long-call STT rollover and both media legs
 remain prerequisites before promoting a replacement runtime.
 
-`--lane handler-chain --repeats 2 --output output/<new-directory>` compares the current
-Max handler (`max_handler`) with the opt-in cascade engine (`cascade`): the same browser
-handler with `VOICE_ENGINE=cascade` set for the manual process only, so it runs
+`--lane handler-chain --repeats 2 --output output/<new-directory>` runs the native
+browser handler (`cascade`) unconditionally, using
 `realtime_provider.py:CascadeProvider` and `cascade.py:CascadeSession` exactly as shipped.
 Each attempt is a full paid call: attempts = cases × arms × repeats, plus classifier and
 knowledge-base work, so state the expected spend before running. Runtime attempts retain
@@ -810,27 +879,36 @@ The cascade is streaming SpeechKit STT → `VOICE_ANSWER_MODEL` via Chat Complet
 requesting `reasoning_effort=none` and a typed speech/control result. The whole result is
 validated before synthesis; speech and actions are exclusive. Solo cascade calls use one
 native decision; teams retain a narrow specialist selector before generation, without
-the external-realtime routing/intent pair. Each arm's configuration is assembled under its own
-engine selection. Both arms use the real caller-turn commit, response
+the external-realtime routing/intent pair. Configuration comes from the current call service.
+The bank uses the real caller-turn commit, response
 authority, playback/history and action owners. The provider capabilities (`docs/voice.md`,
-opt-in cascade engine) keep a single generator: no parallel read-tool selection, off-band
+native runtime) keep a single generator: no parallel read-tool selection, off-band
 knowledge answer or route-answer preparation, no provider-owned follow-up, and a truncated
 answer gets one bounded continuation through the same session before the call escalates.
-Explicit retrieval remains fenced tool data. Only the manual host process selects the
-engine; the running development and production defaults are unchanged.
+Explicit retrieval remains fenced tool data. The bank does not change runtime configuration.
 
 For a small confirmation bank, `--reference output/<handler-run>` reuses its saved caller
 WAVs instead of synthesizing again. Wording, format and hashes must match the original
 attempts before creating fixtures or contacting speech providers. Retain failed attempts;
 four calls can reject a candidate but cannot establish production reliability or p90.
 
-Eight cases cover price, required qualification, unavailable booking, callback consent,
-callback plus a question, interrupted handoffs, a settled round trip and a freshly worded
-correction. Select with `--handler-cases` and `--handler-arms`. The bank creates/deletes
+Fifteen cases cover price, required qualification, unavailable booking, callback consent,
+callback plus a question, interrupted confirmation, time correction, delayed consent,
+ambiguous time, withdrawal, message-only requests, interrupted handoffs and corrected round trips.
+Select with `--handler-cases` and `--handler-arms`. The bank creates/deletes
 its own assistants, team and indexed document through the development API and snapshots
 `src` and `tests/manual` into `output/<run>/source`; reproduce a retained run from that
 snapshot, not from the current tree. Callback execution is the browser's existing
 simulation, not a real scheduled call. Synthetic G.711 input is not physical PSTN.
+The retired action probe and GPT caller's spoken-marker action suite are replaced here.
+Time correction and delayed consent require exactly one recorded commit after the final
+caller turn, matching the completed receipt. Admission captures the recognized caller row
+and precedes commitment; it must follow the final input's speech end. Advancing the current
+turn while a write finishes cannot establish consent. Negative cases require no committed action
+and no false confirmation. Fixture-specific speech checks are not universal semantic proof;
+scorer controls in `test_cascade_bank.py` retain missing, early, duplicate and stale receipts.
+The free GPT caller's remaining suite reports also fail every missed or failed attempt;
+pass rates are descriptive, not an 80% release allowance.
 `cost_submissions` retains calls to the existing cost owner without replacing persistence,
 including routing, recognition, retrieval, generation and injected speech. These are submitted
 usage records, not an invoice reconciliation or proof that every database write succeeded.
@@ -862,11 +940,8 @@ Sales → Support → Sales return. Keep that mechanism check separate from fact
 a correct reply without returning does not exercise the return path. The bank retains
 the classifier's captured inputs and verdicts, including cancellation, for each arm.
 
-Measure announcement shortening separately with `--handler-arms max_handler max_brief_route`.
-Only the test process substitutes «Подключаю специалиста»; caller-floor resolution and the
-post-announcement grace remain unchanged. The manifest records both lines and the grace.
-Fixture names contain QA labels and a uniqueness suffix: their duration is not representative
-of every customer's team. Do not project that saving onto calls using short human names.
+Historical announcement-shortening arms live only in their retained source snapshots.
+Current native handoffs are quiet; the manifest records the current grace and fixture identity.
 
 `--lane retrieval-contract --reference output/<grounded-run> --repeats 2 --output
 output/<new-directory>` isolates retrieval/API and capability wording without STT or
@@ -883,17 +958,15 @@ inspect offers and promises against the actual configuration and receipts separa
 Use `--grounded-arms`, `--grounded-cases` and `--grounded-policy` to select an audio
 comparison; use `--contract-cases` and `--contract-policies` for text controls. The text
 lane defaults to current/conversation-only policy. `explicit_qualification` adds the
-rescue answer's own `prompt_assembler.py:QUALIFICATION_AFTER_SEARCH_RULE`; `kb_answer` uses `kb_synth_instructions` unchanged
+historical baseline's `_grounded_chain.py:QUALIFICATION_AFTER_SEARCH_RULE`; `kb_answer` uses its `kb_synth_instructions` unchanged
 with the original business policy. The latter is an answer-only control that may return
 empty on action requests, not a complete assistant. Experimental policies cannot be
 attributed to the unchanged handler. Read each run's saved instructions: early retained
 conversation-only runs still advertised callbacks, a subsequently corrected fixture
 mismatch. Do not infer an actual booking/callback from a generated offer or a model verdict.
 
-`make manual M=check_realtime_conformance ARGS="gaps manual-transcript-spans"` sends five successive audio turns,
-including a verbatim repeat and farewell, and prints commit IDs, transcript IDs, raw spans and reconciled deltas.
-This is a direct-provider probe, not handler/PSTN clearance. For the complete browser-provider journey, use
-`make manual M=check_team_collaboration ARGS="--set reception --only separate_transcript_spans --runs 3 --output output/transcript-spans.json"`.
+For the complete browser-provider transcription journey, use
+`make manual M=check_conversations ARGS="--set reception --only separate_transcript_spans --runs 3 --output output/transcript-spans.json"`.
 Its scorer checks both the caller's separate transcript rows and audible replies; correct answers cannot mask
 accumulated caller history. Earlier-word revision, echo and reconnect orderings remain deterministic dual-handler tests.
 
@@ -932,6 +1005,9 @@ OpenClaw-installation certification; product questions do not prove the actions 
 ## Unit economics: scenario evidence, not an investor margin claim
 
 `sim_unit_economics` is offline: it makes no calls, queries no customer data and changes no prices.
+Its STS audio/compensation scenarios use the explicit historical Max baseline, not the current
+native runtime. Its answer/retrieval rate comes from `ai/models.py:VOICE_ANSWER_MODEL`.
+Historical scenario totals are not native production unit economics.
 It reuses the model registry, carrier estimator and catalog. Official Yandex/Exolve prices were checked on
 2026-09-06; the output names the sources and separates tariff estimates from contract-dependent assumptions.
 The VM budget is historical, not a fresh supplier quote. Rates must be rechecked before commercial use.
@@ -945,7 +1021,7 @@ make manual M=sim_unit_economics ARGS="--inbound --inbound-rub-per-minute 0.5 --
 An omitted standard-DID inbound rate is **unknown**, not zero. The simulator suppresses full contribution
 and break-even results on that path; a supplied zero is an explicit hypothesis, not a claim that inbound is free.
 Answer-rate sensitivity includes unanswered initiation fees and an all-unanswered budget. Transfers include
-both carrier legs. Native search and managed compensation are separate costs. Token/cadence/cache/KB assumptions
+both carrier legs. Historical search and managed compensation are separate costs. Token/cadence/cache/KB assumptions
 are not calibrated production distributions; sensitivity outputs are not statistical confidence intervals.
 
 Every plan is billed monthly, so cash collection and service recognition coincide and the simulator reports
@@ -987,52 +1063,20 @@ These were previously their own `make` targets; the flags are the knowledge.
 # KB reaches the caller: voice scenarios over facts that exist only in the knowledge base
 make manual M=eval_voice ARGS="--repeat 3 --only rag_parking rag_disambiguation rag_compound rag_absent_service rag_buried_fact"
 
-# Price the VAD window — how to retune CALL_VAD_SILENCE_MS
-make manual M=probe_yandex_endpointing ARGS="--sweep 900 700 500 --repeats 3"
-
-# B4: how close to the end of speech can the window be re-armed before the VAD wedges
-make manual M=probe_yandex_endpointing ARGS="--b4 --repeats 3"
-
-# C: run the session with turn_detection=null and close every turn ourselves, against a server_vad control
-make manual M=probe_yandex_endpointing ARGS="--manual --repeats 5 --turns 3"
-
-# Barge-in under manual turns; --cancel compares explicit cancellation on the current model
-make manual M=probe_yandex_endpointing ARGS="--bargein --repeats 3"
+# List the conversation cases without starting providers or spending
+make manual M=check_conversations ARGS="--set team reception robustness peer --list"
 ```
 
 ## Settled questions
 
-`check_rag_ab` backs a decision that is already made — the RAG retrieval shape shipped. Keep it for
-re-validation when Yandex changes under us; don't re-open the decision from scratch. Its arms: A — the realtime
-model with `file_search` offered, text in and out (grounding is unobservable from that stream, so correctness on
-buried and absent facts is the proxy); A_voice — the same model over the real `/web-call`, the only arm that sees
-`file_search` fire; D — the Responses API with server-side `file_search`, which ships as the off-band answer (`KnowledgeBackend.answer`) and not as the primary path; E — retrieval owned in
-code: we search the store ourselves and hand the chunks over as fenced, untrusted context.
+`check_rag_ab` preserves a historical retrieval comparison, not the current serving architecture.
+Its standalone STS arm offers `file_search`; its Responses arm uses managed retrieval; its explicit-search
+arm supplies fenced chunks. Application web calls now exercise native STT → generation → LiveTTS and
+cannot certify the retired STS arm. The serving runtime owns retrieval before generation; there is no
+`KnowledgeBackend.answer` or parallel off-band answer. Reuse the retained comparison when a provider
+changes, but qualify current grounding through complete native handler outcomes.
 
-`probe_yandex_endpointing`'s default run gives the A and B1–B3 verdicts: A — does `input_audio_buffer.commit` force
-a turn while a server VAD owns it; B1 — is a mid-call `turn_detection` update accepted without destabilising the
-session; B2 — does `silence_duration_ms` actually move the endpoint; B3 — does dropping the window during a live
-trailing silence commit that turn early. Its findings are claims about a third party and expire silently: re-run
-it after every Yandex realtime model roll. It targets `CONFIG.REALTIME_MODEL`, never a pinned model, so a stale
-verdict cannot be reconfirmed against a model we no longer run. It is the opposite of `check_rag_ab`: its
-`--manual` arm (2026-08-28) **reopened** the Smart Turn
-question. Smart Turn was parked because Yandex appeared to offer no early commit, but that was only ever
-measured with a server_vad owning the turn. Under `turn_detection: null` the commit is honoured and the
-900ms window disappears — median first audio 341ms vs 1268ms, distributions not overlapping (n=16 vs 8).
-Two constraints came with it, both measured, both unsolved: any `input_audio_buffer.append` while a manual
-response is in flight wedges that response permanently (3/3 dead with appends, 3/3 alive without, for
-digital silence and for dither noise alike), and ~9% of manual turns (2/23) start a response that never
-produces audio. Barge-in itself is fine — `--bargein` recovers the interrupted turn 6/6 via
-`conversation.item.truncate`, the gesture prod already uses — while `--cancel` then crashed the older
-Yandex session with a server-side NPE. The 2026-09-29 Max probe cancelled a known active response safely
-3/3; completed/unknown-ID races remain unverified (`experiment-max-unheard-history` in the provider facts).
-Do not carry the old prohibition across model versions or enable cancellation from that small sample alone. Those observations informed the
-shipped mic gate and 400ms re-ask on 2026-08-30; they are not a general reliability guarantee. The
-re-ask covers a request with no response start, not every response that starts and then goes silent.
-The existing answer-debt recovery owns later failures. On 2026-09-16, tracing also showed that a
-cancelled completion releases the input gate before recovery requests another answer. Fresh-question,
-continuous-microphone and interruption diagnostics are recorded in [the quality reference](../../../docs/quality.md);
-the commit-to-create spacing is a shipped, measured default (`config.py:Config.MANUAL_REPLY_DELAY_MS`: 250 ms from the
-36-call bank of 2026-09-16, 150 ms since the 48-call confirmation bank of 2026-09-17, settled in `docs/decisions.md`),
-not a provider readiness fence. We own turns on the fp32 Smart Turn export;
-`make e2e-manualturn` is the deterministic end-to-end gate, not live-provider certification.
+STS endpointing observations and their original probes are preserved at Git `5db8e3bd`
+and in `PROVIDER_FACTS.md`. They are historical provider measurements, not native settings.
+Use `check_turn_taking`, the cached caller holdout and `make e2e-manualturn` for current
+turn ownership; retain live and physical-PSTN evidence separately from fake-stack results.

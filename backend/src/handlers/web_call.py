@@ -3,7 +3,7 @@ import base64
 import contextlib
 import logging
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -28,8 +28,8 @@ from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.realtime_provider import get_voice_provider
 from src.handlers.call_helpers.response_lifecycle import ResponseCompletion
 from src.handlers.call_helpers.response_output import ResponseOrigin
-from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, BROWSER_BYTES_PER_MS
-from src.handlers.call_helpers.state import ConversationState, TokenUsage
+from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
+from src.handlers.call_helpers.state import ConversationState
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
@@ -41,7 +41,6 @@ from src.handlers.call_helpers.turn_engine import (
 )
 from src.integrations.base import IntegrationOutcome
 from src.schemas.call import AssistantConfig
-from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -54,11 +53,9 @@ class WebCallState(ConversationState):
     end_time: datetime | None = None
     ending: bool = False
     call_ended_sent: bool = False
-    tokens: TokenUsage = field(default_factory=TokenUsage)
 
 
 class WebCallHandler(ControlPlaneMixin):
-    SUPPORTS_MANUAL_TURNS = True
     state: WebCallState
     _cp_audio_rate = 24000
     _cp_bytes_per_ms = BROWSER_BYTES_PER_MS
@@ -80,7 +77,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.system_message = assistant_config.system_prompt
         self.state = WebCallState(session_id=self.session_id)
         self.provider_ws: Any | None = None
-        self.realtime = get_voice_provider(self._cp_effective_vad_engine)
+        self.realtime = get_voice_provider()
         self.silence_monitor_task: asyncio.Task | None = None
         self.max_duration_task: asyncio.Task | None = None
         self.ending_task: asyncio.Task | None = None
@@ -118,7 +115,7 @@ class WebCallHandler(ControlPlaneMixin):
             self.provider_ws = await self._cp_connect_fresh_session()
 
             await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
-            self._cp_provider_task = asyncio.create_task(self.send_to_browser_from_openai())
+            self._cp_provider_task = asyncio.create_task(self.send_to_browser_from_provider())
             await self.initialize_session(self.provider_ws)
 
             self.silence_monitor_task = asyncio.create_task(self._silence_monitor_loop())
@@ -159,8 +156,6 @@ class WebCallHandler(ControlPlaneMixin):
             await self._cp_drain_history()
             await self._cp_drain_costs()
 
-            await self._record_session_cost()
-
             logger.info(f"Web call session {self.session_id} ended")
 
     async def initialize_session(self, ws) -> None:
@@ -175,9 +170,7 @@ class WebCallHandler(ControlPlaneMixin):
     async def _cp_push_session_update(
         self,
         ws,
-        turn_detection: dict | None,
         system_message: str,
-        arm_turn_detection: bool,
     ) -> None:
         tools = await self.dispatcher.build_tools()
         self.tools = classify_tools(tools)
@@ -185,9 +178,6 @@ class WebCallHandler(ControlPlaneMixin):
             config=self.assistant_config,
             system_message=system_message,
             tools=tools,
-            turn_detection=turn_detection,
-            arm_turn_detection=arm_turn_detection,
-            audio_format=BROWSER_AUDIO_FORMAT,
         )
         await self.realtime.send(ws, session_update)
 
@@ -202,19 +192,15 @@ class WebCallHandler(ControlPlaneMixin):
                 if event_type == "audio":
                     ws = self.provider_ws
                     if (ws is not None and ws.state.name == "OPEN") or self._cp_session_suspended:
-                        if self._cp_owns_caller_turns:
-                            pcm24k = base64.b64decode(data["audio"])
-                            await self._cp_caller_turns_frame(pcm24k, 24000)
-                            for voice in self.voice_probe.observe(pcm24k, 24000):
-                                await self._cp_caller_vad_event(voice)
-                        else:
-                            audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
-                            await self.realtime.send(ws, audio_append)
-                            if self.realtime.meters_audio_seconds:
-                                self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
+                        pcm24k = base64.b64decode(data["audio"])
+                        await self._cp_caller_turns_frame(pcm24k, 24000)
+                        for voice in self.voice_probe.observe(pcm24k, 24000):
+                            await self._cp_caller_vad_event(voice)
 
                 elif event_type == "playback_position":
-                    self._cp_on_playback_position(data.get("item_id"), int(data.get("played_ms") or 0))
+                    self._cp_on_playback_position(
+                        data.get("item_id"), data.get("played_ms"), data.get("stopped") is True
+                    )
 
                 elif event_type == "playback":
                     await self._cp_own_playout(bool(data.get("active")))
@@ -262,21 +248,17 @@ class WebCallHandler(ControlPlaneMixin):
             return
         pcm24k = pcm if rate == 24000 else resample_pcm16(pcm, rate, 24000)
         await self.realtime.send_audio(ws, pcm24k)
-        if self.realtime.meters_audio_seconds:
-            self.state.tokens.add_input_audio(len(pcm24k), 24000)
 
-    async def send_to_browser_from_openai(self) -> None:
+    async def send_to_browser_from_provider(self) -> None:
         await self._cp_pump_provider()
 
     async def _cp_dispatch_provider_event(self, raw_message: str | bytes | dict) -> None:
         event = provider_event(raw_message)
         self.tape.note_provider(self.clock.now(), self._cp_caller_turns, event)
-        await self._handle_openai_message(event)
+        await self._handle_provider_message(event)
 
-    async def _handle_openai_message(self, response: dict) -> None:
+    async def _handle_provider_message(self, response: dict) -> None:
         kind = response.get("type", "")
-        if self.realtime.meters_audio_seconds and kind in ("response.audio.delta", "response.output_audio.delta"):
-            self.state.tokens.add_output_audio(len(base64.b64decode(response.get("delta", ""))), 24000)
         if not self._cp_response_event_is_current(response):
             return
         if kind == "response.created":
@@ -285,13 +267,6 @@ class WebCallHandler(ControlPlaneMixin):
             self.turn.mark_provider_event(kind)
         event_type = response.get("type")
         match event_type:
-            case "error":
-                err = response.get("error", response)
-                if await self._recover_if_recoverable_error(err):
-                    return
-                logger.error(f"Web call {self.session_id} - provider error: {response}")
-                await self.send_to_browser({"type": "error", "message": "Realtime provider error"})
-                await self._end_the_session("provider_error", True)
             case "response.output_text.delta" if "delta" in response:
                 self._cp_on_text_delta(response["delta"], self.tools.names)
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
@@ -320,19 +295,12 @@ class WebCallHandler(ControlPlaneMixin):
                 self._cp_hold_through_playback()
                 if not self._idle_nudge_in_flight:
                     self.clock.mark_activity()
-                await self._cp_arm_greeting_vad()
             case "conversation.item.input_audio_transcription.completed":
                 await self._cp_ingest_caller_transcript(response)
             case "response.done":
                 await self._handle_response_done(response)
-            case "input_audio_buffer.speech_started":
-                await self._cp_provider_speech_started()
-            case "input_audio_buffer.speech_stopped":
-                await self._cp_provider_speech_stopped()
             case "session.updated":
                 await self._cp_on_session_updated()
-            case "session.created":
-                pass
 
     async def _force_end(self, reason: str) -> None:
         await self._end_the_session(reason, False)
@@ -460,11 +428,7 @@ class WebCallHandler(ControlPlaneMixin):
         }
 
     async def _cp_record_response_usage(self, completion: ResponseCompletion) -> None:
-        if completion.usage:
-            self.state.tokens.update_from_openai(
-                completion.usage,
-                cached_inclusive=self.realtime.cached_tokens_inclusive,
-            )
+        return
 
     async def _cp_commit_caller_turn(self, text: str, placement: TurnPlacementEnum) -> None:
         messages = self.state.messages
@@ -670,7 +634,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.assistant_config = target_config
         self.assistant_id = target_config.assistant_id
         self.system_message = prepend_handoff_preamble(target_config.system_prompt)
-        self.realtime = get_voice_provider(self._cp_effective_vad_engine)
+        self.realtime = get_voice_provider()
         self.dispatcher.retarget(
             ToolContext(
                 assistant_config=target_config,
@@ -687,16 +651,6 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _cp_on_receive_fatal(self) -> None:
         await self._end_the_session("provider_closed", True)
-
-    async def _record_session_cost(self) -> None:
-        await CostService.record_cost(
-            self.assistant_config.workspace_id,
-            None,
-            CostCategoryEnum.PLAYGROUND,
-            CONFIG.REALTIME_MODEL,
-            self.state.tokens.to_units(),
-            {"session_type": "web_call_playground"},
-        )
 
     async def send_to_browser(self, data: dict) -> bool:
         try:

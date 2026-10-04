@@ -5,12 +5,17 @@ from pathlib import Path
 
 import pytest
 
-from src.ai.agents.control_agent import SideActionEnum
+from src.enums.telephony import SideActionEnum
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
+from src.infrastructure import speechkit, transcription
+from tests._transcript import clip_recognizer, line_synthesizer
+from tests.handlers._simulation import NativeWorld, World
+from tests.handlers._turn_replay import RecordedLines
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 SEAM_BASES = frozenset({"Protocol", "ABC"})
 MAX_SEAM_METHODS = 40
+AUXILIARY_VOICE_SEAMS = (speechkit.synthesize, speechkit.synthesize_timed_line, transcription.transcribe_clip)
 
 
 def _methods(node: ast.ClassDef) -> set[str]:
@@ -128,3 +133,88 @@ def undispatched_side_actions() -> list[str]:
 
 def test_every_side_action_the_classifier_can_emit_has_a_branch_that_performs_it():
     assert undispatched_side_actions() == []
+
+
+@pytest.mark.parametrize("function", AUXILIARY_VOICE_SEAMS, ids=lambda function: function.__name__)
+def test_auxiliary_voice_seams_require_explicit_progress(function):
+    parameter = inspect.signature(function).parameters["usage"]
+    assert parameter.default is inspect.Parameter.empty
+    assert parameter.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    expected = (
+        transcription.ClipTranscriptionUsage
+        if function is transcription.transcribe_clip
+        else speechkit.BufferedSynthesisUsage
+    )
+    assert parameter.annotation is expected
+
+
+def _auxiliary_voice_call_gaps(tree: ast.AST) -> list[int]:
+    signatures = {function.__name__: inspect.signature(function) for function in AUXILIARY_VOICE_SEAMS}
+    gaps = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+        if name not in signatures:
+            continue
+        if name == "synthesize" and not (
+            isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "speechkit"
+        ):
+            continue
+        if any(isinstance(arg, ast.Starred) for arg in node.args) or any(
+            keyword.arg is None for keyword in node.keywords
+        ):
+            gaps.append(node.lineno)
+            continue
+        try:
+            signatures[name].bind(*[None for _ in node.args], **{keyword.arg: None for keyword in node.keywords})
+        except TypeError:
+            gaps.append(node.lineno)
+    return gaps
+
+
+def test_auxiliary_voice_callers_bind_the_current_signature():
+    gaps = [
+        f"{path.relative_to(SRC.parent)}:{line}"
+        for root in (SRC, SRC.parent / "tests")
+        for path in sorted(root.rglob("*.py"))
+        for line in _auxiliary_voice_call_gaps(ast.parse(path.read_text(encoding="utf-8")))
+    ]
+    assert gaps == []
+
+
+def test_the_auxiliary_voice_signature_guard_rejects_missing_progress():
+    tree = ast.parse(
+        "synthesize_timed_line('текст', 'sofia', 'casual', 24000, 2)\n"
+        "transcribe_clip(b'pcm', 24000)\n"
+        "speechkit.synthesize('текст', 'sofia', 'casual', audio_format, 2)\n"
+        "transcribe_clip(b'pcm', 24000, usage)\n"
+        "synthesize_timed_line('текст', 'sofia', 'casual', 24000, 2, usage=usage)\n"
+    )
+    assert _auxiliary_voice_call_gaps(tree) == [1, 2, 3]
+
+
+def test_shared_auxiliary_voice_fakes_accept_the_required_progress():
+    synthesis = inspect.signature(speechkit.synthesize_timed_line)
+    recognition = inspect.signature(transcription.transcribe_clip)
+    speech = speechkit.SynthesizedSpeech(b"pcm", ())
+    fakes = (
+        (line_synthesizer(speech).side_effect, synthesis, False),
+        (clip_recognizer(()).side_effect, recognition, False),
+        (World.synthesize, synthesis, True),
+        (RecordedLines.synthesize, synthesis, True),
+        (NativeWorld.recognize_clip, recognition, True),
+    )
+    for fake, signature, method in fakes:
+        parameters = inspect.signature(fake)
+        assert parameters.parameters["usage"].default is inspect.Parameter.empty
+        args = [None] * len(signature.parameters)
+        parameters.bind(*([None, *args] if method else args))
+    tree = ast.parse((SRC.parent / "tests/conftest.py").read_text(encoding="utf-8"))
+    for owner, name in (("native_vendor_seams", "synthesize_line"), ("silent_line_synthesis", "synthesize")):
+        scope = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == owner)
+        fake = next(node for node in scope.body if isinstance(node, ast.AsyncFunctionDef) and node.name == name)
+        assert [arg.arg for arg in fake.args.args] == [*synthesis.parameters]
+        assert not fake.args.defaults and not fake.args.kwonlyargs

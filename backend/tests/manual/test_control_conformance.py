@@ -8,17 +8,18 @@ import pytest
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import RunUsage
 
-from src.ai.agents.control_agent import ControlDecision, control_agent
-from src.ai.control import ControlOutcome, IntentOutcome
+from src.ai.control import ControlOutcome
 from src.ai.models import DEFAULT_AGENT_MODEL, MODEL_REGISTRY, Unit
 from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from src.infrastructure import yandex
 from src.infrastructure.timeweb import TIMEWEB_BASE_URL
 from tests.manual import check_control_conformance as conformance
+from tests.manual._control_baseline import ControlDecision, IntentOutcome, control_agent
 
 
 def _isolated_conformance(monkeypatch):
+    monkeypatch.setattr(conformance.control_module, "control_agent", control_agent)
     monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
     monkeypatch.delenv("AGENT_MODEL_OVERRIDE", raising=False)
     monkeypatch.setattr(
@@ -217,7 +218,7 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
         monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", "1"])
         asyncio.run(harness.main())
         output = capsys.readouterr().out
-        assert output.startswith(f"Control-plane conformance | model={model.model_name} | base={model.base_url}")
+        assert output.startswith(f"Historical classifier baseline | model={model.model_name} | base={model.base_url}")
         assert f"cost/turn: {expected_cost}" in output, (provider, model_name)
         assert f"n={len(harness.SCENARIOS)}" in output
 

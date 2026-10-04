@@ -10,7 +10,6 @@ from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.ai.agents.reflection_agent import INSTRUCTIONS as REFLECTION_INSTRUCTIONS
 from src.ai.agents.reflection_agent import Guideline
 from src.ai.agents.specialty_agent import INSTRUCTIONS as SPECIALTY_INSTRUCTIONS
-from src.ai.agents.tool_intent_agent import INSTRUCTIONS as TOOL_INTENT_INSTRUCTIONS
 
 TRANSCRIPT_CONSUMERS = {
     "callback_extract_agent": CALLBACK_INSTRUCTIONS,
@@ -18,7 +17,6 @@ TRANSCRIPT_CONSUMERS = {
     "post_call_agent": POST_CALL_INSTRUCTIONS,
     "reflection_agent": REFLECTION_INSTRUCTIONS,
     "specialty_agent": SPECIALTY_INSTRUCTIONS,
-    "tool_intent_agent": TOOL_INTENT_INSTRUCTIONS,
 }
 
 AGENTS_DIR = Path(src.ai.agents.__file__).parent

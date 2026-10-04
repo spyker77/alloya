@@ -26,7 +26,6 @@ from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.settings import ModelSettings
 
-from src.ai.agents.control_agent import SideActionEnum
 from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.post_call_agent import post_call_agent
 from src.ai.agents.reflection_agent import ExcerptTurn, reflection_agent
@@ -36,7 +35,7 @@ from src.ai.self_improve import normalize_guideline, run_reflection, should_refl
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.integration import IntegrationOutcomeStatusEnum
-from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import ACTION_SUMMARIES, MessageBuilder, MessageInput
 from src.infrastructure.openrouter import get_openrouter_provider
 from src.infrastructure.timeweb import get_timeweb_provider

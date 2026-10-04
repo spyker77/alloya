@@ -21,6 +21,7 @@ from src.handlers.call_helpers.constants import (
 
 EOU_WINDOW_SECONDS = 8.0
 CLOCK_EPSILON_SECONDS = 1e-6
+QUIET_LISTENING_PREFIX_MS = 2000
 
 
 class CallerTurnState(StrEnum):
@@ -152,7 +153,9 @@ class CallerTurnEngine:
     _reask_at: float = 0.0
     _reasked: bool = False
     _window: deque[bytes] = field(default_factory=deque, repr=False)
-    _held: deque[bytes] = field(default_factory=lambda: deque(maxlen=MANUAL_MIC_BUFFER_FRAMES), repr=False)
+    _held: deque[tuple[float, bytes, bool]] = field(
+        default_factory=lambda: deque(maxlen=MANUAL_MIC_BUFFER_FRAMES), repr=False
+    )
     _barge_started_at: float | None = None
     _barge: deque[bytes] = field(default_factory=lambda: deque(maxlen=MANUAL_MIC_BUFFER_FRAMES), repr=False)
     _clip_playing: bool = False
@@ -191,7 +194,10 @@ class CallerTurnEngine:
                 return []
             return [StopSelfSpeech(), *self._release_pending_speech(rate)]
         if not self.voice_active:
-            self._held.append(pcm)
+            quiet = (
+                self.state is CallerTurnState.LISTENING and not self.own_speech_open and not self.provisional_pending
+            )
+            self._held.append((self.clock(), pcm, quiet))
             return self.tick()
         speech_frames = len(self._onset_frames()) + 1 if self.state is CallerTurnState.SPEAKING else 0
         frames = (*self._take_held(), pcm)
@@ -210,7 +216,11 @@ class CallerTurnEngine:
         self._window.clear()
         for frame in frames:
             self._remember(frame, rate)
-        return [NotifyCallerSpeaking(True), ForwardCallerAudio(frames, rate, len(frames)), *resumed]
+        return [
+            *([] if self._began_through_clip else [NotifyCallerSpeaking(True)]),
+            *([ForwardCallerAudio(frames, rate, len(frames))] if frames else []),
+            *resumed,
+        ]
 
     def _open_barge(self) -> None:
         self._barge_started_at = self.clock()
@@ -222,7 +232,7 @@ class CallerTurnEngine:
             return []
         frames: list[bytes] = []
         remaining = self.rate * MANUAL_SPEECH_LOOKBACK_MS // 1000 * 2
-        for frame in reversed(self._held):
+        for _, frame, _ in reversed(self._held):
             if not remaining:
                 break
             kept = frame[-remaining:]
@@ -315,7 +325,7 @@ class CallerTurnEngine:
             self._reset_endpointing()
             onset = self._onset_frames()
             self._held.clear()
-            self._held.extend(onset)
+            self._held.extend((self.clock(), frame, False) for frame in onset)
             return []
         now = self.clock()
         if self._began_through_clip and not self.own_speech_open:
@@ -331,16 +341,38 @@ class CallerTurnEngine:
 
     def _release_held_continuation(self) -> list[CallerIntent]:
         eligible, self._pending_continuation = self._pending_continuation, False
-        if not eligible or self.state is not CallerTurnState.AWAITING_REPLY or self.own_speech_open or not self._held:
+        quiet = self.state is CallerTurnState.LISTENING and not self.provisional_pending
+        if (
+            not (quiet or (eligible and self.state is CallerTurnState.AWAITING_REPLY))
+            or self.own_speech_open
+            or not self._held
+        ):
             return []
         onset = tuple(self._onset_frames())
-        remaining = sum(map(len, self._held)) - sum(map(len, onset))
+        onset_bytes = sum(map(len, onset))
+        remaining = sum(len(frame) for _, frame, _ in self._held) - onset_bytes
         prefix = []
-        for frame in self._held:
+        for at, frame, fresh_quiet in self._held:
             if remaining <= 0:
                 break
-            prefix.append(frame[:remaining])
-            remaining -= len(frame)
+            kept = frame[:remaining]
+            remaining -= len(kept)
+            if not quiet or (
+                fresh_quiet and at + QUIET_LISTENING_PREFIX_MS / 1000 + CLOCK_EPSILON_SECONDS >= self.clock()
+            ):
+                prefix.append(kept)
+        if quiet:
+            bounded = []
+            remaining = self.rate * QUIET_LISTENING_PREFIX_MS // 1000 * 2 - onset_bytes
+            for frame in reversed(prefix):
+                if remaining <= 0:
+                    break
+                kept = frame[-remaining:]
+                bounded.append(kept)
+                remaining -= len(kept)
+            prefix = list(reversed(bounded))
+            if not prefix:
+                return []
         frames = (*prefix, *onset)
         self._held.clear()
         for frame in frames:
@@ -360,6 +392,10 @@ class CallerTurnEngine:
 
     def voice_ended(self) -> list[CallerIntent]:
         if self.state is CallerTurnState.SELF_SPEAKING:
+            if self._barge_started_at is not None:
+                self._began_through_clip = True
+                self._speaking_since = self._barge_started_at
+                return [*self._release_pending_speech(self.rate), *self.voice_ended()]
             self._clear_barge()
             self._held.clear()
             return []
@@ -479,6 +515,7 @@ class CallerTurnEngine:
 
     def session_replaced(self) -> None:
         self._pending_continuation = False
+        self._held.clear()
         now = self.clock()
         self._reasked = True
         if self.score_in_flight is not None:
@@ -548,9 +585,9 @@ class CallerTurnEngine:
             return self._release_pending_speech(self.rate)
         self._began_through_clip = False
         self.state = CallerTurnState.LISTENING
-        onset = self._onset_frames() if self.echo_free_input else []
+        onset = self._onset_frames()
         self._held.clear()
-        self._held.extend(onset)
+        self._held.extend((self.clock(), frame, False) for frame in onset)
         self._invalidate_endpointing()
         return [] if self.echo_free_input else [ResetCallerVoiceSource()]
 

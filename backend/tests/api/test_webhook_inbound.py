@@ -6,10 +6,9 @@ from uuid import uuid4
 
 import pytest
 
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
+from src.ai.prompt_assembler import assemble_system_prompt
 from src.api.webhook import handle_media_stream
-from src.config import CONFIG
-from src.enums.assistant import FirstMessageModeEnum, VoiceEngineEnum, YandexVoiceEnum
+from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum
 from src.enums.websocket import WebSocketCloseEnum
 from src.security.jwt import create_stream_token
@@ -141,7 +140,6 @@ async def test_media_admission_reassembles_only_platform_instructions_from_the_f
     teammate = await create_assistant(name="Мария", description="Технические вопросы")
     await create_team(member_ids=[assistant.id, teammate.id], entry_assistant_id=assistant.id)
     service = CallService(db_session)
-    monkeypatch.setattr(CONFIG, "VOICE_ENGINE", VoiceEngineEnum.REALTIME)
     queued = await service.load_assistant_config(assistant.id, test_user.workspace_id)
     assert [member.assistant_id for member in queued.teammates] == [teammate.id]
     assert queued.enabled_integration_connection_ids == allowlists[0]
@@ -164,7 +162,6 @@ async def test_media_admission_reassembles_only_platform_instructions_from_the_f
     await db_session.commit()
     await CallSessionService(db_session).acquire_slot(call.id, None, test_user.workspace_id)
     admission = current_business_time() + timedelta(days=2)
-    monkeypatch.setattr(CONFIG, "VOICE_ENGINE", VoiceEngineEnum.CASCADE)
     monkeypatch.setattr("src.services.call.current_business_time", lambda: admission)
     monkeypatch.setattr("src.services.call.can_workspace_make_calls", AsyncMock(return_value=(False, "")))
     handler = AsyncMock()
@@ -180,9 +177,7 @@ async def test_media_admission_reassembles_only_platform_instructions_from_the_f
         False,
         bool(queued.forward_phone_number),
         False,
-        PromptModeEnum.CASCADE,
         queued.voice,
-        [{"name": member.name, "description": member.covers} for member in queued.teammates],
         admission,
     )
     assert runtime.system_prompt == expected

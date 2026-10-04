@@ -14,6 +14,7 @@ class SpeechPlayback:
     sent_bytes: int = 0
     queued_until: float = 0.0
     stopped_ms: int | None = None
+    confirmed_stop_ms: int | None = None
     pcm: bytearray = field(default_factory=bytearray)
     words: tuple[SpeechWord, ...] = ()
 

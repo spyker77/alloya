@@ -196,17 +196,13 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
 
 DEFAULT_CHAT_MODEL = "gpt-6-sol"
 DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
+VOICE_ANSWER_MODEL = "deepseek-v4.1-flash"
 POST_CALL_MODEL = "deepseek-v4.1-flash"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
 SYNTHESIS_MODEL = "speechkit-livetts-v3"
 SYNTHESIS_CHARS_PER_REQUEST = 250
 STT_BILLING_BLOCK_SECONDS = 15
-
-REALTIME_TO_CHAT_MODEL: dict[str, str] = {
-    "gpt-realtime-2.1": "gpt-6-sol",
-    "speech-realtime-max-tts-live": "deepseek-v4.1-flash",
-}
 
 
 def synthesis_requests(text: str) -> int:
@@ -226,8 +222,3 @@ def price_usage(model_id: str, units: dict[Unit, float]) -> float:
 
 def serialize_units(units: dict[Unit, float]) -> dict[str, float]:
     return {unit.value: qty for unit, qty in units.items() if qty}
-
-
-def voices_for(model: str) -> tuple[str, ...]:
-    spec = MODEL_REGISTRY.get(model)
-    return spec.voices if spec else ()

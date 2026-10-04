@@ -8,8 +8,6 @@ import pytest
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
 from src.handlers.call_helpers.response_output import (
-    KB_DEAD_TURN_RECOVERY_INSTRUCTIONS,
-    KB_GROUNDED_RECOVERY_INSTRUCTIONS,
     TOOL_GROUNDED_RECOVERY_INSTRUCTIONS,
     ResponseOutput,
     TurnVerdictEnum,
@@ -79,23 +77,12 @@ async def test_only_a_completed_generation_can_dispatch_a_new_tool(status, neste
     assert out.dispatched_tool is (status is CompletionStatusEnum.COMPLETED)
 
 
-def test_dead_turn_recovery_command_forbids_tools():
-    cmd = dead_turn_recovery_command(False)
-    assert cmd["type"] == "response.create"
-    assert cmd["response"]["tool_choice"] == "none"
-    assert cmd["response"]["instructions"]
+def test_dead_turn_recovery_requests_the_same_native_generator():
+    assert dead_turn_recovery_command() == {"type": "response.create"}
 
 
-def test_every_kb_spoken_arm_forbids_narrating_the_search():
-    for arm in (KB_GROUNDED_RECOVERY_INSTRUCTIONS, KB_DEAD_TURN_RECOVERY_INSTRUCTIONS):
-        assert "«Я узнала»" in arm
-        assert "как будто знаешь его всегда" in arm
-
-
-def test_every_spoken_recovery_arm_carries_a_length_cap():
-    assert "Одно-три" in KB_GROUNDED_RECOVERY_INSTRUCTIONS
+def test_the_tool_recovery_arm_carries_a_length_cap():
     assert "Одно-три" in TOOL_GROUNDED_RECOVERY_INSTRUCTIONS
-    assert "одним-тремя" in KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
 
 
 def test_the_tool_arm_bans_mechanical_result_openers():

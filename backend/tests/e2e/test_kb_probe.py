@@ -25,11 +25,13 @@ async def test_grounding_uses_received_audio_after_the_question_and_waits_for_pl
     settled = AsyncMock()
     line = SimpleNamespace(heard_pcm=[(99.0, b"old"), (100.0, b"first"), (100.1, b"last")])
 
-    async def transcribe(pcm, rate):
+    async def transcribe(pcm, rate, usage):
         settled.assert_awaited_once_with(line, 100.0)
         assert pcm == b"firstlast" and rate == SAMPLE_RATE
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
         yield (SpeechWord("тысяча", 0, 500),)
         yield (SpeechWord("пятьсот", 500, 1000),)
+        usage.completed = True
 
     monkeypatch.setattr(_kb_probe, "line_settled", settled)
     monkeypatch.setattr(_kb_probe, "transcribe_clip", transcribe)

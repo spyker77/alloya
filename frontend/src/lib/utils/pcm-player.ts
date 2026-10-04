@@ -17,6 +17,7 @@ export class PCMPlayer {
 	private sources: AudioBufferSourceNode[] = [];
 	private currentItemId: string | null = null;
 	private utteranceStartTime = 0;
+	private itemPlayedSeconds = 0;
 
 	onUtteranceEnd: ((position: PlaybackPosition) => void) | null = null;
 	onUtteranceStart: (() => void) | null = null;
@@ -62,10 +63,16 @@ export class PCMPlayer {
 
 			const now = ctx.currentTime;
 			const idle = this.nextStartTime < now;
+			const itemChanged = itemId !== this.currentItemId;
+			if (itemChanged || (idle && itemId === null)) {
+				this.itemPlayedSeconds = 0;
+			} else if (idle) {
+				this.itemPlayedSeconds += Math.max(0, this.nextStartTime - this.utteranceStartTime);
+			}
 			if (idle) {
 				this.nextStartTime = now;
 			}
-			if (idle || (itemId !== null && itemId !== this.currentItemId)) {
+			if (idle || itemChanged || this.nextStartTime === 0) {
 				this.currentItemId = itemId;
 				this.utteranceStartTime = this.nextStartTime;
 				this.onUtteranceStart?.();
@@ -91,7 +98,7 @@ export class PCMPlayer {
 		const playhead = Math.min(this.audioContext.currentTime, this.nextStartTime);
 		return {
 			itemId: this.currentItemId,
-			playedMs: Math.max(0, Math.round((playhead - this.utteranceStartTime) * 1000))
+			playedMs: Math.max(0, Math.round((this.itemPlayedSeconds + playhead - this.utteranceStartTime) * 1000))
 		};
 	}
 
@@ -111,6 +118,7 @@ export class PCMPlayer {
 		this.sources = [];
 		this.nextStartTime = 0;
 		this.currentItemId = null;
+		this.itemPlayedSeconds = 0;
 		return position;
 	}
 
@@ -128,6 +136,7 @@ export class PCMPlayer {
 		this.sources = [];
 		this.nextStartTime = 0;
 		this.currentItemId = null;
+		this.itemPlayedSeconds = 0;
 		if (this.audioContext) {
 			this.audioContext.close();
 			this.audioContext = null;

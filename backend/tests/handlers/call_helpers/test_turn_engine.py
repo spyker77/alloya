@@ -4,11 +4,10 @@ import inspect
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-import orjson
 import pytest
 
 from src.handlers.call_helpers import turn_engine
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.turn_engine import (
     ForwardAudio,
@@ -359,23 +358,23 @@ CUT = TruncateResponse("item-7", 1200)
 async def test_a_cut_reaches_the_provider_in_the_shared_shape():
     ws = AsyncMock()
 
-    sent = await send_truncate(ws, CUT, "Call test", YandexRealtimeProvider().send)
+    sent = await send_truncate(ws, CUT, "Call test", CascadeProvider().send)
 
     assert sent is True
-    assert orjson.loads(ws.send.await_args.args[0]) == truncate_command(CUT)
+    assert ws.send.await_args.args[0] == truncate_command(CUT)
 
 
 async def test_a_failed_cut_never_takes_the_call_down_with_it():
     ws = AsyncMock()
     ws.send = AsyncMock(side_effect=ConnectionResetError("socket gone"))
 
-    sent = await send_truncate(ws, CUT, "Call test", YandexRealtimeProvider().send)
+    sent = await send_truncate(ws, CUT, "Call test", CascadeProvider().send)
 
     assert sent is False
 
 
 async def test_a_closed_leg_is_not_a_failure_to_report():
-    assert await send_truncate(None, CUT, "Call test", YandexRealtimeProvider().send) is False
+    assert await send_truncate(None, CUT, "Call test", CascadeProvider().send) is False
 
 
 def test_production_never_builds_a_clockless_turn_engine():
@@ -513,35 +512,3 @@ def test_a_new_response_forgets_the_previous_words_hold():
     engine.on_response_started()
 
     assert engine.awaiting_words is False
-
-
-def test_a_reply_awaiting_the_control_pre_verdict_is_held_until_it_lands():
-    engine = _engine()
-    engine.awaiting_verdict = True
-
-    assert engine.gate_audio("item-1", "AAAA") == []
-    assert engine.release_due() == []
-    engine.awaiting_verdict = False
-    released = engine.release_due()
-
-    assert [intent.delta for intent in released] == ["AAAA"]
-
-
-def test_a_barge_in_during_the_verdict_hold_discards_the_held_reply():
-    engine = _engine()
-    engine.awaiting_verdict = True
-    engine.gate_audio("item-1", "AAAA")
-
-    truncates = engine.discard_reply()
-
-    assert engine.awaiting_verdict is False
-    assert engine.held_deltas == []
-    assert [t.item_id for t in truncates] == ["item-1"]
-
-
-def test_a_created_response_consumes_one_admitted_request():
-    eng = _engine()
-    eng.mark_response_requested()
-    eng.mark_response_requested()
-
-    assert [eng.take_reply_request() for _ in range(3)] == [True, True, False]

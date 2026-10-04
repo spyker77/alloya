@@ -156,16 +156,3 @@ def test_the_persona_rule_covers_every_gender_and_never_falls_back_silently():
     assert set(prompt_assembler.PERSONA_RULES) == set(VoiceGenderEnum)
     assert prompt_assembler._build_persona_rule("a-voice-we-have-never-shipped").strip()
     assert voice_gender(YandexVoiceEnum.SERGEY) is VoiceGenderEnum.MASCULINE
-
-
-@pytest.mark.parametrize(
-    ("feminine", "masculine"),
-    [
-        ("в базе я не нашла таких данных", "в базе я не нашёл таких данных"),
-        ("я не совсем поняла вопрос", "я не совсем понял вопрос"),
-    ],
-)
-def test_the_knowledge_denial_guard_reads_both_genders(feminine, masculine):
-    detects = (prompt_assembler.KB_FACT_DENIAL_PATTERN, prompt_assembler.KB_CLARIFICATION_PATTERN)
-    assert any(pattern.search(feminine) for pattern in detects)
-    assert any(pattern.search(masculine) for pattern in detects)

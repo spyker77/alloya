@@ -33,13 +33,73 @@ def test_every_unsettled_commit_replays_with_its_own_audio_and_the_speech_after_
     ]
 
 
+def test_rejecting_latest_commit_preserves_prior_debt_and_following_speech(subtests):
+    for seconds, prior, reconnect in product((0.05, 30), (False, True), (False, True)):
+        with subtests.test(seconds=seconds, prior=prior, reconnect=reconnect):
+            replay = CallerReplay(max_seconds=seconds)
+            if prior:
+                replay.forwarded(frames(2, 1), RATE, 2)
+                replay.committed()
+                replay.requested()
+            replay.forwarded(frames(6, 2), RATE, 6)
+            replay.committed()
+            replay.forwarded(frames(1, 3), RATE, 1)
+            if reconnect:
+                replay.session_replaced()
+            expected = [ReplaySegment(frames(1, 3), RATE, False)]
+            if prior and seconds == 30:
+                expected.insert(0, ReplaySegment(frames(2, 1), RATE, True))
+
+            replay.reject_latest_commit()
+
+            assert replay.segments() == expected
+            replay.session_replaced()
+            assert replay.segments() == expected
+            assert replay.buffered_seconds() == pytest.approx(
+                sum(len(frame) / (RATE * 2) for segment in expected for frame in segment.frames)
+            )
+            replay.committed()
+            replay.requested()
+            settled = replay.settled(None)
+            expected_seconds = 0.06 if prior and seconds == 30 else 0.02
+            assert settled.consumed_speech_seconds == pytest.approx(expected_seconds)
+
+
+def test_native_input_settlement_preserves_expired_recognition_and_later_speech(subtests):
+    for seconds, coalesced in product((0.05, 30), (False, True)):
+        with subtests.test(seconds=seconds, coalesced=coalesced):
+            replay = CallerReplay(max_seconds=seconds)
+            replay.forwarded(frames(6, 1), RATE, 6)
+            replay.committed()
+            replay.bind_input("input_0123")
+            replay.reject_latest_commit()
+            replay.forwarded(frames(2, 2), RATE, 2)
+            assert not replay.is_current_input("input_0123")
+            replay.committed()
+            replay.bind_input("input_0123" if coalesced else "input_4567")
+            replay.requested()
+
+            assert replay.is_current_input("input_0123") is coalesced
+            assert replay.settled("input_unknown") is None
+            assert replay.segments() == [ReplaySegment(frames(2, 2), RATE, True)]
+            settled = replay.settled("input_0123")
+            expected = 0.16 if coalesced else 0.12
+            assert settled.consumed_speech_seconds == pytest.approx(expected)
+            assert settled.available_speech_seconds == pytest.approx(expected)
+            assert settled.ambiguous is False
+            if not coalesced:
+                assert replay.segments() == [ReplaySegment(frames(2, 2), RATE, True)]
+                assert replay.settled("input_4567").consumed_speech_seconds == pytest.approx(0.04)
+            assert replay.segments() == []
+
+
 def test_settling_forgets_the_acknowledged_commit_and_keeps_later_speech():
     replay = CallerReplay(max_seconds=30.0)
     replay.forwarded(frames(2, 1), RATE, 2)
     replay.committed()
     replay.forwarded(frames(2, 2), RATE, 2)
 
-    replay.settled()
+    replay.settled(None)
 
     assert replay.segments() == [ReplaySegment(frames(2, 2), RATE, False)]
     assert replay.buffered_seconds() == 2 * len(frames(1, 2)[0]) / 2 / RATE
@@ -64,10 +124,10 @@ def test_a_late_transcript_does_not_acknowledge_the_next_requested_commit():
     replay.committed()
     replay.requested()
 
-    replay.settled()
+    replay.settled(None)
 
     assert replay.segments() == [ReplaySegment(frames(2, 2), RATE, True)]
-    replay.settled()
+    replay.settled(None)
     assert replay.segments() == []
     assert replay.buffered_seconds() == 0.0
 
@@ -81,7 +141,7 @@ def test_commits_combined_before_one_request_settle_together():
     replay.requested()
     replay.forwarded(frames(1, 3), RATE, 1)
 
-    replay.settled()
+    replay.settled(None)
 
     assert replay.segments() == [ReplaySegment(frames(1, 3), RATE, False)]
 
@@ -96,7 +156,7 @@ def test_reconnect_replays_pending_commits_as_one_new_request():
     replay.session_replaced()
     assert len(replay.segments()) == 2
     replay.requested()
-    replay.settled()
+    replay.settled(None)
 
     assert replay.segments() == []
     assert replay.buffered_seconds() == 0.0
@@ -109,13 +169,13 @@ def test_replay_reports_uncertain_coverage_when_the_provider_may_have_coalesced_
         replay.committed()
         replay.requested()
 
-    assert replay.settled() == ReplaySettlement(0.04, 0.08, False)
+    assert replay.settled(None) == ReplaySettlement(0.04, 0.08, False)
     assert replay.segments() == [ReplaySegment(frames(2, 2), RATE, True)]
     replay.session_replaced()
     replay.requested()
 
-    assert replay.settled() == ReplaySettlement(0.04, 0.04, True)
-    assert replay.settled() == ReplaySettlement(None, None, False)
+    assert replay.settled(None) == ReplaySettlement(0.04, 0.04, True)
+    assert replay.settled(None) == ReplaySettlement(None, None, False)
     assert replay.buffered_seconds() == 0.0
 
 
@@ -128,11 +188,11 @@ def test_a_silent_commit_after_the_settled_one_leaves_nothing_a_replay_could_rep
     replay.committed()
     replay.requested()
 
-    assert replay.settled() == ReplaySettlement(0.04, 0.04, False)
+    assert replay.settled(None) == ReplaySettlement(0.04, 0.04, False)
     replay.session_replaced()
     replay.requested()
 
-    assert replay.settled() == ReplaySettlement(0.0, 0.0, False)
+    assert replay.settled(None) == ReplaySettlement(0.0, 0.0, False)
 
 
 def test_fully_evicted_commits_are_not_replayed():
@@ -164,11 +224,11 @@ def test_eviction_preserves_speech_duration_until_the_commit_is_acknowledged(sub
 
                     assert replay.buffered_seconds() <= 0.05
                     assert sum(len(segment.frames) for segment in replay.segments()) == 2
-                    settled = replay.settled()
+                    settled = replay.settled(None)
                     assert settled.consumed_speech_seconds == pytest.approx(0.12)
                     assert settled.available_speech_seconds == pytest.approx(0.12)
                     assert settled.ambiguous is False
-                    assert replay.settled() == ReplaySettlement(None, None, False)
+                    assert replay.settled(None) == ReplaySettlement(None, None, False)
 
 
 def test_evicted_request_frontiers_do_not_spend_the_next_turns_allowance(subtests):
@@ -185,16 +245,16 @@ def test_evicted_request_frontiers_do_not_spend_the_next_turns_allowance(subtest
             replay.requested()
 
             assert replay.segments() == [ReplaySegment(frames(2, 3), RATE, True)]
-            settled = replay.settled()
+            settled = replay.settled(None)
             assert settled.consumed_speech_seconds == pytest.approx(0.12 if separate_requests else 0.16)
             assert settled.available_speech_seconds == pytest.approx(0.16)
             if separate_requests:
                 assert replay.segments() == [ReplaySegment(frames(2, 3), RATE, True)]
-                settled = replay.settled()
+                settled = replay.settled(None)
                 assert settled.consumed_speech_seconds == pytest.approx(0.04)
                 assert settled.available_speech_seconds == pytest.approx(0.04)
             assert replay.segments() == []
-            assert replay.settled() == ReplaySettlement(None, None, False)
+            assert replay.settled(None) == ReplaySettlement(None, None, False)
 
 
 def test_reconnect_uses_only_retained_speech_for_its_new_request(subtests):
@@ -215,7 +275,7 @@ def test_reconnect_uses_only_retained_speech_for_its_new_request(subtests):
             replay.requested()
 
             assert replay.segments() == retained
-            settled = replay.settled()
+            settled = replay.settled(None)
             expected = 0.0 if later_speech == 0 else 0.04
             assert settled.consumed_speech_seconds == pytest.approx(expected)
             assert settled.available_speech_seconds == pytest.approx(expected)
@@ -233,9 +293,13 @@ def test_pending_speech_accounting_does_not_depend_on_pcm_retention():
                 for replay in (bounded, retained):
                     replay.forwarded(frames(3, 1), RATE, 3 if action == "speech" else 0)
             else:
-                assert getattr(bounded, action)() == getattr(retained, action)(), actions
+                bounded_result = getattr(bounded, action)(None) if action == "settled" else getattr(bounded, action)()
+                retained_result = (
+                    getattr(retained, action)(None) if action == "settled" else getattr(retained, action)()
+                )
+                assert bounded_result == retained_result, actions
         for _ in range(5):
-            assert bounded.settled() == retained.settled(), actions
+            assert bounded.settled(None) == retained.settled(None), actions
         assert bounded.buffered_seconds() <= 0.05, actions
 
 
@@ -249,11 +313,11 @@ def test_transport_replays_idle_audio_without_spending_it_as_speech():
     replay.forwarded(frames(2, 4), RATE, 2)
 
     assert replay.segments()[0].frames == (*frames(10, 1), *frames(10, 2))
-    assert replay.settled() == ReplaySettlement(0.04, 0.04, False)
+    assert replay.settled(None) == ReplaySettlement(0.04, 0.04, False)
     assert replay.segments() == [ReplaySegment((*frames(5, 3), *frames(2, 4)), RATE, False)]
     replay.committed()
     replay.requested()
-    assert replay.settled() == ReplaySettlement(0.04, 0.04, False)
+    assert replay.settled(None) == ReplaySettlement(0.04, 0.04, False)
 
 
 def test_a_wordless_commit_has_zero_speech_not_an_unknown_duration():
@@ -262,5 +326,5 @@ def test_a_wordless_commit_has_zero_speech_not_an_unknown_duration():
     replay.committed()
     replay.requested()
 
-    assert replay.settled() == ReplaySettlement(0.0, 0.0, False)
-    assert replay.settled() == ReplaySettlement(None, None, False)
+    assert replay.settled(None) == ReplaySettlement(0.0, 0.0, False)
+    assert replay.settled(None) == ReplaySettlement(None, None, False)

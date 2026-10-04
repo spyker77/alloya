@@ -1,6 +1,5 @@
 import importlib
 import pkgutil
-from uuid import uuid4
 
 import httpx2
 import orjson
@@ -11,15 +10,7 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
 import src.ai.agents
-from src.ai.agents.control_agent import INSTRUCTIONS, ControlAction, ControlDecision, SideActionEnum
-from src.ai.control import decide_action
-from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.messages import MessageInput
-from src.schemas.call import TeammateRef
 from tests.e2e.fake_classifier import build_app
-
-TECH = TeammateRef(assistant_id=uuid4(), name="Техподдержка", description="технические проблемы, ошибки, вход")
-CALLER_TURN = [MessageInput(speaker=SpeakerEnum.CALLER, content="приложение выдаёт ошибку при входе, не могу зайти")]
 
 
 def _model_against(app) -> OpenAIChatModel:
@@ -29,19 +20,6 @@ def _model_against(app) -> OpenAIChatModel:
         http_client=httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app)),
     )
     return OpenAIChatModel("gpt://folder/aliceai-llm-flash/latest", provider=OpenAIProvider(openai_client=client))
-
-
-def _point_control_agent_at(
-    monkeypatch,
-    action: str,
-    target_index: int,
-    confidence: float,
-    actions: list[str] | None = None,
-    pending_actions: list[str] | None = None,
-) -> None:
-    app = build_app(action, target_index, confidence, actions or [], pending_actions or [])
-    agent = Agent(_model_against(app), output_type=ControlDecision, instructions=INSTRUCTIONS, defer_model_check=True)
-    monkeypatch.setattr("src.ai.control.control_agent", agent)
 
 
 def _agents() -> dict[str, Agent]:
@@ -57,80 +35,6 @@ async def test_fake_classifier_satisfies_every_agent_schema(label):
     probe = Agent(_model_against(build_app()), output_type=_agents()[label].output_type, defer_model_check=True)
 
     assert (await probe.run("проверка")).output is not None
-
-
-async def test_fake_classifier_forces_a_route(monkeypatch):
-    _point_control_agent_at(monkeypatch, action="route", target_index=1, confidence=0.95)
-
-    out = await decide_action(CALLER_TURN, [TECH], "Координатор", "приём обращений", False, {}, False)
-
-    assert out.action == ControlAction.ROUTE
-    assert out.target is not None and out.target.name == "Техподдержка"
-
-
-async def test_fake_classifier_stay_is_the_default(monkeypatch):
-    _point_control_agent_at(monkeypatch, action="stay", target_index=0, confidence=0.95)
-
-    out = await decide_action(CALLER_TURN, [TECH], "Координатор", "приём обращений", False, {}, False)
-
-    assert out.action == ControlAction.STAY
-    assert out.target is None
-
-
-async def test_route_below_floor_degrades_to_stay(monkeypatch):
-    _point_control_agent_at(monkeypatch, action="route", target_index=1, confidence=0.4)
-
-    out = await decide_action(CALLER_TURN, [TECH], "Координатор", "приём обращений", False, {}, False)
-
-    assert out.action == ControlAction.STAY
-
-
-async def test_route_to_out_of_range_index_degrades_to_stay(monkeypatch):
-    _point_control_agent_at(monkeypatch, action="route", target_index=5, confidence=0.95)
-
-    out = await decide_action(CALLER_TURN, [TECH], "Координатор", "приём обращений", False, {}, False)
-
-    assert out.action == ControlAction.STAY
-
-
-async def test_fake_classifier_decodes_a_confirmed_side_action(monkeypatch):
-    _point_control_agent_at(monkeypatch, action="stay", target_index=0, confidence=0.95, actions=["schedule_callback"])
-
-    out = await decide_action(CALLER_TURN, [TECH], "Координатор", "приём обращений", False, {}, False)
-
-    assert out.action == ControlAction.STAY
-    assert out.actions == [SideActionEnum.SCHEDULE_CALLBACK]
-
-
-async def test_fake_classifier_keeps_a_pending_action_unfired(monkeypatch):
-    _point_control_agent_at(
-        monkeypatch,
-        action="stay",
-        target_index=0,
-        confidence=0.95,
-        pending_actions=["schedule_callback"],
-    )
-
-    out = await decide_action(CALLER_TURN, [TECH], "Координатор", "приём обращений", False, {}, False)
-
-    assert out.actions == []
-
-
-async def test_a_degraded_decision_drops_the_side_action_with_it(monkeypatch):
-    _point_control_agent_at(monkeypatch, action="route", target_index=1, confidence=0.4, actions=["schedule_callback"])
-
-    out = await decide_action(CALLER_TURN, [TECH], "Координатор", "приём обращений", False, {}, False)
-
-    assert out.action == ControlAction.STAY
-    assert out.actions == []
-
-
-async def test_a_confident_decision_still_carries_its_side_action(monkeypatch):
-    _point_control_agent_at(monkeypatch, action="route", target_index=1, confidence=0.9, actions=["schedule_callback"])
-
-    out = await decide_action(CALLER_TURN, [TECH], "Координатор", "приём обращений", False, {}, False)
-
-    assert out.actions == [SideActionEnum.SCHEDULE_CALLBACK]
 
 
 async def _decide(app, parameters: dict) -> dict:

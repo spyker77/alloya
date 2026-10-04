@@ -9,7 +9,6 @@ import pytest
 import websockets
 
 from src.config import CONFIG
-from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT
 from tests.e2e._kb_probe import GROUNDED, HEARD_STEMS, INVENTED, QUESTION, heard_answer, hits
 from tests.e2e.conftest import login, ws_subprotocols, ws_url
 from tests.e2e.seed import WEB_CALLER_PASSWORD, seed_dashboard_user
@@ -18,7 +17,7 @@ from tests.e2e.speaking_participant import CALLER_SPEED, CALLER_VOICE, speaking_
 pytestmark = [pytest.mark.e2e, pytest.mark.kbgrounding]
 
 
-WEB_RATE = BROWSER_AUDIO_FORMAT["rate"]
+WEB_RATE = 24000
 WEB_FRAME = WEB_RATE * 2 * 20 // 1000
 TRAILING_SILENCE_S = 1.2
 RUNS = int(os.environ.get("KB_GROUNDING_RUNS", "1"))

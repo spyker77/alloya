@@ -2,29 +2,31 @@ import asyncio
 import base64
 import contextlib
 from dataclasses import replace
+from datetime import UTC, datetime
 from itertools import product
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, call
+from unittest.mock import AsyncMock, Mock
 
 import orjson
 import pytest
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 
-from src.ai.agents.control_agent import ControlAction
 from src.ai.control import CONTROL_TIMEOUT, ControlOutcome
 from src.ai.prompt_assembler import ROUTING_DISABLED_INSTRUCTION
-from src.config import CONFIG
-from src.enums.assistant import VoiceEngineEnum
-from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
+from src.enums.billing import CostCategoryEnum
+from src.enums.telephony import ControlAction, MessageKindEnum, SideActionEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers import call as call_module
 from src.handlers.call import PROVIDER_SESSION_CLOSED_MESSAGE
+from src.handlers.call_helpers import cascade as cascade_module
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, ReplyKindEnum, RequestReply, ScoreEndpoint
-from src.handlers.call_helpers.constants import AUDIO, LIMITS, REALTIME_WS, TIMEOUTS
-from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE
+from src.handlers.call_helpers.constants import AUDIO, LIMITS, TIMEOUTS
+from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
-from src.handlers.call_helpers.realtime_provider import CascadeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
+from src.handlers.call_helpers.response_debt import MAX_CANCELLED_REDRIVES
 from src.handlers.call_helpers.response_output import (
     ENDPOINT_UNCERTAIN_INSTRUCTIONS,
     ResponseOrigin,
@@ -45,9 +47,11 @@ from src.handlers.call_helpers.write_ledger import write_key
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
 from src.integrations.base import IntegrationOutcome
 from src.integrations.yclients.tools import SEARCH_SERVICES
+from src.models.cost_event import CostEvent
 from src.models.message import Message
+from src.services.cost_tracking import CostService
 from tests._transcript import clip_recognizer
-from tests.handlers._factories import DrivenClock
+from tests.handlers._factories import DrivenClock, native_response_created, run_native_turn
 from tests.handlers._parity import (
     B_ID,
     B_REF,
@@ -60,44 +64,20 @@ from tests.handlers._parity import (
     SPECIALIST,
     _assert_lifecycle_history,
     _team_web_leg,
+    _wire_reconnect,
 )
 from tests.handlers._parity import TEAM_LEG_IDS as LEG_IDS
 from tests.handlers._parity import TEAM_LEGS as LEGS
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event, _Tape
 from tests.handlers._tool_catalog import offer_integrations
-from tests.handlers._wire import conversation_turns, whisper_text, wire_frames
+from tests.handlers._wire import wire_frames
 
 pytestmark = pytest.mark.usefixtures("team_swap_leaves", "parity_boundaries", "silent_line_synthesis")
+RECORD_ESTIMATE = CostService.record_estimate
 
 
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize(
-    "transcript,filtered_by",
-    [
-        ("", "empty"),
-        ("  ", "empty"),
-        ("э", "junk"),
-        ("...", "junk"),
-        ("Здравствуйте, чем могу помочь?", "self_echo"),
-        ("Какой у вас адрес?", "duplicate"),
-    ],
-    ids=["empty", "blank", "filler", "punctuation", "self-echo", "duplicate"],
-)
-async def test_a_transcript_the_filters_drop_never_leaves_a_team_reply_held(make_leg, transcript, filtered_by):
-    leg = make_leg()
-    h = leg.h
-    if filtered_by == "self_echo":
-        h._cp_self_speech = transcript
-    if filtered_by == "duplicate":
-        h.state.messages.append(MessageBuilder.caller_message(transcript))
-        h._cp_caller_transcript.accept(transcript, transcript, ("item_duplicate", 0))
-    h.turn.routing_pending = True
-    h._cp_control_turn = -1
-
-    await h._cp_ingest_caller_transcript({"transcript": transcript, "item_id": "item_duplicate"})
-
-    assert h.turn.routing_pending is False
-    assert not any(m.speaker is SpeakerEnum.CALLER and m.content == transcript for m in h.state.messages[1:])
+def _canonical_content(host) -> list[str]:
+    return [item["content"] for item in host._cp_composed_context(host._cp_tool_generation(), []) if "content" in item]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -106,7 +86,7 @@ async def test_routing_releases_a_healthy_answer_before_drained_accounting(make_
     clock.advance(1)
     leg = make_leg(clock=clock)
     h = leg.h
-    h.realtime = YandexRealtimeProvider()
+    h.realtime = CascadeProvider()
     h.state.messages.append(MessageBuilder.caller_message("Какой у вас адрес?"))
     h._cp_caller_turns = 1
     h._cp_owe_the_caller()
@@ -122,7 +102,7 @@ async def test_routing_releases_a_healthy_answer_before_drained_accounting(make_
     monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", cost)
     monkeypatch.setattr(
         control_plane_module,
-        "decide_action",
+        "decide_route",
         AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, RunUsage(input_tokens=20, output_tokens=3))),
     )
     async with asyncio.timeout(2):
@@ -150,43 +130,39 @@ async def test_routing_releases_a_healthy_answer_before_drained_accounting(make_
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_handoff_speaks_the_validated_target_before_switching(make_leg):
+async def test_parity_a_handoff_selects_the_validated_target_without_invented_speech(make_leg):
     clock = DrivenClock()
     leg = make_leg(clock=clock)
-    announced_by = []
 
-    async def speak(text, source, purpose):
-        announced_by.append((leg.active_name, text))
-        clock.advance(2)
-        return True
-
-    leg.h._cp_play_reengagement = AsyncMock(side_effect=speak)
     await leg.route(B_REF)
 
-    assert announced_by == [("Координатор", "С вами продолжит Техподдержка.")]
-    assert leg.active_name == "Техподдержка"
-    assert 2 + TIMEOUTS.ACTION_GRACE <= clock.now() < 2 + TIMEOUTS.ACTION_GRACE + TIMEOUTS.SILENCE_CHECK_INTERVAL
+    leg.h._cp_play_reengagement.assert_not_awaited()
+    assert leg.active_name == B_REF.name
+    assert leg.transfer_count == 1
+    assert clock.now() == 0
     assert not leg.reply_driven()
     await leg.session_updated()
     assert leg.reply_driven()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_cancelled_announcement_never_switches_assistant(make_leg):
+async def test_parity_a_caller_correction_during_floor_preparation_never_switches_assistant(make_leg):
     leg = make_leg()
     leg.h.clock = DrivenClock()
+    correction = "Нет, не переводите. Скажите адрес."
 
-    async def cancel(text, source, purpose):
+    async def cancel():
         leg.h._cp_on_caller_turn()
-        leg.h.state.messages.append(MessageBuilder.caller_message("Нет, не переводите. Скажите адрес."))
-        return False
+        leg.h.state.messages.append(MessageBuilder.caller_message(correction))
 
-    leg.h._cp_play_reengagement = AsyncMock(side_effect=cancel)
+    leg.h._cp_supersede_playback = AsyncMock(side_effect=cancel)
     await leg.route(B_REF)
 
-    assert leg.active_name == "Координатор"
+    leg.h._cp_supersede_playback.assert_awaited_once()
+    assert leg.active_name == COORDINATOR.name
     assert leg.transfer_count == 0
     assert not leg.reply_pending
+    assert [message.content for message in leg.h.state.messages] == [correction]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -197,11 +173,13 @@ async def test_parity_handoff_resolves_caller_input_before_switching(make_leg):
         h = leg.h
         if leg.name == "web" and resolution not in ("active", "confirmed"):
             return
+        prepared = False
 
-        async def announce(text, source, purpose):
-            if text != control_plane_module.ROUTE_ANNOUNCEMENT_LINE.format(name=B_REF.name):
-                return True
-            clock.advance(2)
+        async def supersede():
+            nonlocal prepared
+            if prepared:
+                return
+            prepared = True
             if resolution == "active":
                 h.turn.caller_speaking = True
             elif resolution == "confirmed":
@@ -213,7 +191,6 @@ async def test_parity_handoff_resolves_caller_input_before_switching(make_leg):
                 h.caller_turn.endpoint_scored(score.score_id, True, 0.99)
                 h.caller_turn.self_speech_finished()
                 assert h.caller_turn.provisional_pending
-            return True
 
         async def resolve(seconds):
             if resolution == "echo":
@@ -222,16 +199,19 @@ async def test_parity_handoff_resolves_caller_input_before_switching(make_leg):
                 await h._cp_run_caller_intents(h.caller_turn.tick())
 
         clock.on_wait = resolve
-        h._cp_play_reengagement = AsyncMock(side_effect=announce)
-        await leg.route(B_REF)
+        h._cp_supersede_playback = AsyncMock(side_effect=supersede)
+        try:
+            await leg.route(B_REF)
+        finally:
+            h._cancel_post_swap_fallback()
 
+        h._cp_supersede_playback.assert_awaited()
         assert leg.transfer_count == int(resolution == "echo")
         assert leg.active_name == (B_REF.name if resolution == "echo" else COORDINATOR.name)
         assert leg.handoff_announced() is (resolution == "echo")
         if resolution == "echo":
-            assert (
-                2 + TIMEOUTS.ACTION_GRACE <= clock.now() < 2 + TIMEOUTS.ACTION_GRACE + TIMEOUTS.SILENCE_CHECK_INTERVAL
-            )
+            assert clock.now() <= TIMEOUTS.SILENCE_CHECK_INTERVAL
+            h._cp_play_reengagement.assert_not_awaited()
 
     for resolution in ("active", "confirmed", "echo", "unresolved", "lapsed"):
         await check(resolution)
@@ -246,9 +226,11 @@ async def test_parity_route_preparation_excludes_new_native_replies_and_watchdog
     leg.h._cp_owe_the_caller()
     old_reply = "К сожалению, таких сведений у меня нет"
 
-    async def announce(text, source, purpose):
+    created = native_response_created(leg.h, "late-native")
+
+    async def supersede():
         for event in [
-            {"type": "response.created", "response": {"id": "late-native"}},
+            created,
             {"type": "response.output_text.delta", "response_id": "late-native", "delta": old_reply},
             {
                 "type": "response.output_audio.delta",
@@ -260,6 +242,7 @@ async def test_parity_route_preparation_excludes_new_native_replies_and_watchdog
                 "type": "response.done",
                 "response": {
                     "id": "late-native",
+                    "status": "completed",
                     "output": [{"type": "message", "content": [{"type": "output_text", "text": old_reply}]}],
                 },
             },
@@ -275,8 +258,9 @@ async def test_parity_route_preparation_excludes_new_native_replies_and_watchdog
         assert not any(m.content == old_reply for m in leg.h.state.messages)
         return True
 
-    leg.h._cp_play_reengagement = AsyncMock(side_effect=announce)
+    leg.h._cp_supersede_playback = AsyncMock(side_effect=supersede)
     await leg.route(B_REF)
+    leg.h._cp_supersede_playback.assert_awaited_once()
     assert leg.active_name == "Техподдержка"
 
 
@@ -308,16 +292,32 @@ async def test_parity_a_new_caller_turn_during_route_preparation_invalidates_the
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_handoff_withdraws_the_directive_the_previous_assistant_left_open(make_leg):
+async def test_parity_a_specialists_native_generation_cannot_inherit_the_outgoing_reply_directive(
+    make_leg,
+    monkeypatch,
+    native_vendor_seams,
+):
     leg = make_leg()
-    ws = leg.h.provider_ws
-    await leg.h._cp_send_provider(ws, endpoint_uncertain_command())
-    [invite] = [f for f in wire_frames(ws) if whisper_text(f) == ENDPOINT_UNCERTAIN_INSTRUCTIONS]
+    h = leg.h
+    question = "Что делать с ошибкой семнадцать?"
+    h._cp_on_accepted_caller_turn()
+    h.state.messages.append(MessageBuilder.caller_message(question))
+    await h._cp_send_provider(h.provider_ws, endpoint_uncertain_command())
+    assert wire_frames(h.provider_ws)[-1]["response"]["instructions"] == ENDPOINT_UNCERTAIN_INSTRUCTIONS
 
     await leg.route(B_REF)
+    await leg.session_updated()
+    native_vendor_seams.reply["speech"] = "Перезапустите приложение."
+    native_vendor_seams.prime_prepared_lines(h)
+    await run_native_turn(h, b"", [])
 
-    assert leg.active_name == "Техподдержка"
-    assert {"type": "conversation.item.delete", "item_id": invite["item"]["id"]} in wire_frames(ws)
+    assert leg.active_name == B_REF.name
+    assert len(native_vendor_seams.requests) == 1
+    messages = native_vendor_seams.requests[0]["messages"]
+    assert question in str(messages)
+    assert B_REF.name in messages[0]["content"]
+    assert ENDPOINT_UNCERTAIN_INSTRUCTIONS not in str(messages)
+    assert native_vendor_seams.synthesized == ["Перезапустите приложение."]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -350,7 +350,7 @@ async def test_parity_single_handoff_swaps_announces_and_drives_reply(make_leg):
     assert leg.reply_pending is True
 
     stages = [entry["stage"] for entry in leg.h.tape.stages()]
-    assert stages == ["announcement_started", "announcement_done", "swap_done"]
+    assert stages == ["swap_done"]
 
     await leg.session_updated()
     assert leg.reply_driven() is True
@@ -366,32 +366,36 @@ async def test_parity_consumed_asr_preserves_the_specialist_reply(make_leg, life
         with subtests.test(suffix=suffix, held=held, arrival=arrival):
             leg = await lifecycle_leg(make_leg)
             h = leg.h
-            h.realtime = YandexRealtimeProvider()
+            h.realtime = CascadeProvider()
             h.assistant_config = COORDINATOR
             h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
             h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x02\x00" * 1200, ()))
             transcript = {
                 "type": "conversation.item.input_audio_transcription.completed",
-                "item_id": "item_caller_license_request",
+                "item_id": cascade_module.CallerInput(None).identity,
+                "content_index": 0,
                 "transcript": question,
+                "incomplete": False,
             }
             await _lifecycle_event(leg, transcript)
             await leg.route(D_REF)
             await leg.session_updated()
             assert leg.active_name == "Продажи"
-            assert h._cp_caller_transcript.consumed == question
+            assert h._cp_caller_transcript.open_text == question
             await h._cp_drain_history()
             history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
-            assert any(text == "С вами продолжит Продажи." for text, _, _ in history)
+            assert not any(text == "С вами продолжит Продажи." for text, _, _ in history)
             audio_before = _routing_audio_bytes(leg)
             caller_turn = h._cp_caller_turns
             generation = h._cp_tool_generation()
             response_id = f"resp_specialist_{arrival}_{len(suffix)}"
             h.turn.routing_pending = held
+            completion = _lifecycle_done(response_id, answer)
+            completion["control"] = {"action": "stay", "target": None, "actions": [], "intent": "question"}
             events = [
-                {"type": "response.created", "response": {"id": response_id}},
+                native_response_created(h, response_id),
                 _lifecycle_audio(response_id),
-                _lifecycle_done(response_id, answer),
+                completion,
             ]
             for event in events[:arrival]:
                 await _lifecycle_event(leg, event)
@@ -401,20 +405,38 @@ async def test_parity_consumed_asr_preserves_the_specialist_reply(make_leg, life
                 if arrival == 3:
                     assert h.turn.held_commit is not None
                     assert h.turn.held_response_done
-            await _lifecycle_event(
-                leg,
-                {
-                    **transcript,
-                    "item_id": "item_cumulative_repeat",
-                    "transcript": question.replace("моей сети", "моей небольшой сети")
-                    if suffix == "revision"
-                    else question + suffix,
-                },
+            revised = (
+                question.replace("моей сети", "моей небольшой сети") if suffix == "revision" else question + suffix
             )
+            assert h._cp_caller_transcript.is_open is (arrival < 3 or held)
+            open_revision = bool(suffix) and (arrival < 3 or held)
+            await _lifecycle_event(leg, {**transcript, "transcript": revised})
+            if open_revision:
+                caller_turn += 1
+                assert h._cp_caller_transcript.open_text == revised
+                assert h._cp_caller_transcript.open_source == (transcript["item_id"], 0)
+                history = [
+                    (revised if text == question else text, offset, citations) for text, offset, citations in history
+                ]
+                if arrival == 0:
+                    await h._cp_send_provider(h.provider_ws, {"type": "response.create"})
+                    events[0] = native_response_created(h, response_id)
+                else:
+                    origin = h._cp_response_origins[response_id]
+                    assert origin.caller_turn == caller_turn and not origin.retired
+                    assert h._cp_response_turn == caller_turn
+            else:
+                assert h._cp_caller_transcript.open_text == question
+                if arrival == 3 and not held:
+                    assert not h._cp_caller_transcript.is_open
             for event in events[arrival:]:
                 await _lifecycle_event(leg, event)
             assert h._cp_caller_turns == caller_turn
             assert h._cp_tool_generation() == generation
+            origin = h._cp_response_origins[response_id]
+            assert origin.caller_turn == caller_turn and not origin.retired
+            assert origin.control is not None and origin.control.action is ControlAction.STAY
+            await h._cp_apply_control_tail(*h._cp_spawn_control_tail.call_args.args, origin)
             assert h.debt.answered_turn == caller_turn
             assert _routing_audio_bytes(leg) > audio_before
             citations = [{"file_id": "file-price", "filename": "Цены"}]
@@ -426,10 +448,7 @@ async def test_parity_consumed_asr_preserves_the_specialist_reply(make_leg, life
                 db_session,
                 [*history, (answer, offset, citations)],
             )
-            tokens = h.state.tokens if leg.name == "web" else h.tokens
-            assert tokens.output_text == 7
-            assert tokens.output_audio == 3
-            sent = [orjson.loads(call.args[0]) for call in h.provider_ws.send.await_args_list]
+            sent = [provider_event(call.args[0]) for call in h.provider_ws.send.await_args_list]
             assert not any(
                 event.get("type") == "conversation.item.truncate" and event.get("item_id") == f"item_{response_id}"
                 for event in sent
@@ -540,30 +559,90 @@ async def test_parity_a_failed_swap_reconnects_instead_of_parking_recovery_forev
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_swap_recovery_answers_the_question_before_the_handoff_line(make_leg, monkeypatch):
-    leg = make_leg()
-    leg.h.clock = DrivenClock()
+@pytest.mark.parametrize("failure", ["session-push", "destination-after-callback-notice"])
+async def test_parity_swap_recovery_answers_the_question_before_the_handoff_line(
+    make_leg,
+    monkeypatch,
+    failure,
+    lifecycle_leg,
+    db_session,
+):
+    leg = _wire_reconnect(await lifecycle_leg(make_leg))
+    h = leg.h
+    h.assistant_config = COORDINATOR
+    del h._cp_spawn_control_tail
     question = "Что делать с ошибкой семнадцать?"
-    leg.h._cp_on_accepted_caller_turn()
-    leg.h.state.messages.append(MessageBuilder.caller_message(question))
+    h._cp_on_accepted_caller_turn()
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
 
     async def speak(text, source, purpose):
         leg.h.state.messages.append(MessageBuilder.assistant_message(text))
         return True
 
-    leg.h._cp_play_reengagement = AsyncMock(side_effect=speak)
-    leg.h._cp_push_active_config = AsyncMock(side_effect=ConnectionError("session push failed"))
-    await leg.route(B_REF)
+    if failure == "session-push":
+        h._cp_play_reengagement = AsyncMock(side_effect=speak)
+        h._cp_push_active_config = AsyncMock(side_effect=ConnectionError("session push failed"))
+        await leg.route(B_REF)
+    else:
+        h._cp_play_reengagement = control_plane_module.ControlPlaneMixin._cp_play_reengagement.__get__(h)
+        receipt = "2099-01-02T12:00:00+00:00|"
+        line = "Готово, перезвоним вам завтра в 15:00."
+        h._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, receipt)
+        notice = control_plane_module.CallbackResultNotice(
+            receipt,
+            line,
+            "Перезвон уже оформлен.",
+            control_plane_module.CallbackDeliveryEnum.PENDING,
+        )
+        h._cp_callback_result_notice = notice
+        h._cp_create_callback = AsyncMock(side_effect=AssertionError("An admitted callback cannot book twice"))
+        response_id = "resp_route_pending_callback_notice"
+        await _lifecycle_event(leg, native_response_created(h, response_id))
+        done = _lifecycle_done(response_id, "")
+        done["response"]["output"] = []
+        done["control"] = {
+            "action": "route",
+            "target": B_REF.model_dump(mode="json"),
+            "actions": [],
+            "intent": "unknown",
+        }
+        await _lifecycle_event(leg, done)
+        await h._cp_await_tail()
+        assert notice.delivery is control_plane_module.CallbackDeliveryEnum.HEARD
+        assert _routing_audio_bytes(leg)
+        assert h.debt.answered_turn < h._cp_last_accepted_turn
+        await leg.session_updated()
+        await leg.session_updated()
+        assert len([frame for frame in wire_frames(h.provider_ws) if frame["type"] == "response.create"]) == 1
+        for attempt in range(MAX_CANCELLED_REDRIVES + 2):
+            response_id = f"resp_destination_failed_{attempt}"
+            await _lifecycle_event(leg, native_response_created(h, response_id))
+            done = _lifecycle_done(response_id, "")
+            done["response"].update(status="failed", output=[])
+            await _lifecycle_event(leg, done)
+            await h._cp_await_tail()
+        assert h._reconnect_requested
+        h._cp_create_callback.assert_not_awaited()
     replacement = AsyncMock()
     replacement.state.name = "OPEN"
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    replacement.recognized = None
+    replacement.reply = None
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
     await leg.h._cp_reconnect_session()
 
-    commands = [orjson.loads(c.args[0]) for c in replacement.send.call_args_list]
+    commands = [provider_event(c.args[0]) for c in replacement.send.call_args_list]
     assert leg.h.provider_ws is replacement
     assert any(c.get("type") == "response.create" for c in commands)
-    assert any(question in orjson.dumps(c).decode() for c in commands if c.get("type") == "conversation.item.create")
+    assert question in _canonical_content(leg.h)
     assert "Техподдержка" in next(c["session"]["instructions"] for c in commands if c["type"] == "session.update")
+    assert len([c for c in commands if c.get("type") == "response.create"]) == 1
+    if failure != "session-push":
+        assert [row.content for row in h.state.messages].count(line) == 1
+        assert h.debt.answered_turn < h._cp_last_accepted_turn
+        assert not any(c.get("type") == "input_audio_buffer.commit" for c in commands)
+        await _assert_lifecycle_history(
+            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        )
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -576,15 +655,15 @@ async def test_parity_reconnected_history_survives_a_later_handoff(make_leg, mon
     ]
     replacement = AsyncMock()
     replacement.state.name = "OPEN"
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
 
     await leg.h._cp_reconnect_session()
     await leg.route(B_REF)
     await leg.session_updated()
 
-    commands = [orjson.loads(c.args[0]) for c in replacement.send.call_args_list]
+    commands = [provider_event(c.args[0]) for c in replacement.send.call_args_list]
     instructions = [c["session"]["instructions"] for c in commands if c["type"] == "session.update"][-1]
-    conversation = [c["item"]["content"][0]["text"] for c in commands if c["type"] == "conversation.item.create"]
+    conversation = _canonical_content(leg.h)
     assert leg.active_name == "Техподдержка"
     assert "Северстроя" not in instructions
     assert "Я Сергей из Северстроя, нужно тринадцать лицензий" in conversation
@@ -607,11 +686,15 @@ async def test_parity_reconnected_history_survives_a_later_handoff(make_leg, mon
     ]
     second = AsyncMock()
     second.state.name = "OPEN"
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=second))
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=second))
 
     await leg.h._cp_reconnect_session()
 
-    assert conversation_turns(wire_frames(second)) == expected_history
+    assert [
+        (item["role"], item["content"])
+        for item in leg.h._cp_composed_context(leg.h._cp_tool_generation(), [])
+        if item.get("role") in ("user", "assistant")
+    ] == expected_history
     assert leg.h.provider_ws is second
     replacement.close.assert_awaited_once()
 
@@ -632,7 +715,7 @@ async def test_parity_reconnect_records_the_interrupted_history_of_an_unsequence
     h._cp_record_response_history = AsyncMock()
     replacement = AsyncMock()
     replacement.state.name = "OPEN"
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
 
     await h._cp_reconnect_session()
 
@@ -669,17 +752,19 @@ async def test_parity_reconnect_uses_current_caller_state_after_waits(make_leg, 
             change_caller_state()
         return True
 
-    async def connect(url, headers):
+    async def connect(provider, host):
+        assert provider is h.realtime
+        assert host is h
         if boundary == "connect":
             change_caller_state()
         return replacement
 
     h._cp_play_reengagement = AsyncMock(side_effect=speak)
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", connect)
+    monkeypatch.setattr(CascadeProvider, "open_session", connect)
 
     await h._cp_reconnect_session()
 
-    sent = [orjson.loads(call.args[0]) for call in replacement.send.await_args_list]
+    sent = [provider_event(call.args[0]) for call in replacement.send.await_args_list]
     if hangup:
         assert h.provider_ws is not replacement
         assert not any(event["type"] == "response.create" for event in sent)
@@ -687,7 +772,7 @@ async def test_parity_reconnect_uses_current_caller_state_after_waits(make_leg, 
             replacement.close.assert_awaited_once()
     else:
         restored = [
-            event["item"]["content"][0]["text"] for event in sent if event["type"] == "conversation.item.create"
+            item["content"] for item in h._cp_composed_context(h._cp_tool_generation(), []) if item["role"] == "user"
         ]
         assert restored == ["Я Сергей, тринадцать лицензий", correction]
         assert any(event["type"] == "response.create" for event in sent)
@@ -709,16 +794,14 @@ async def test_parity_reconnect_does_not_redrive_an_already_heard_answer(make_le
     assert any(message.content == answer for message in h.state.messages)
     h.clock.advance(1.1)
     replacement = _Tape([])
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
 
     await h._cp_reconnect_session()
 
     assert h.provider_ws is replacement
     assert h.debt.answered_turn == h._cp_caller_turns
     assert not any(event["type"] == "response.create" for event in replacement.sent)
-    restored = "\n".join(
-        event["item"]["content"][0]["text"] for event in replacement.sent if event["type"] == "conversation.item.create"
-    )
+    restored = "\n".join(_canonical_content(h))
     assert question in restored and answer in restored
     h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
     await h._cp_tick_response_debt()
@@ -734,22 +817,16 @@ async def test_reconnect_reclassifies_the_owed_question_before_releasing_team_au
     lifecycle_leg,
     db_session,
     monkeypatch,
+    native_vendor_seams,
 ):
     leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
     h = leg.h
     old_ws = h.provider_ws
-    replacement = AsyncMock()
-    replacement.state.name = "OPEN"
-    entered, release = asyncio.Event(), asyncio.Event()
-    old_entered = asyncio.Event()
-    old_wait = asyncio.Event()
-    h._cp_tail_lock = asyncio.Lock()
-    blocked_tail = classification_finished
-    if classification_finished:
-        await h._cp_tail_lock.acquire()
+    entered, release, old_entered, old_wait = (asyncio.Event() for _ in range(4))
 
-    async def classify(*args, **kwargs):
-        if h.provider_ws is old_ws:
+    async def classify(messages, context):
+        assert any(message.content == question for message in messages)
+        if context[0] is old_ws:
             old_entered.set()
             if not classification_finished:
                 await old_wait.wait()
@@ -759,65 +836,73 @@ async def test_reconnect_reclassifies_the_owed_question_before_releasing_team_au
         return ControlOutcome(ControlAction.ROUTE, B_REF, None)
 
     h._run_control = AsyncMock(side_effect=classify)
-    h._cp_play_filler = AsyncMock(return_value=False)
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
     question = "При входе ошибка семнадцать. Как её исправить?"
     h._cp_on_accepted_caller_turn()
     await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
     h._launch_control_decision(h.state.messages, TurnPlacementEnum.NEW_TURN)
-    async with asyncio.timeout(1):
-        await old_entered.wait()
-    old_tail = h._cp_tail_task
-    h._cp_contaminated_ws = old_ws
-
+    await asyncio.wait_for(old_entered.wait(), 2)
+    old_selection = h._control_task
+    if classification_finished:
+        await old_selection
+    replacement = await h.realtime.open_session(h)
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
+    answer = "Отключите VPN и перезапустите приложение."
+    native_vendor_seams.reply["speech"] = answer
+    native_vendor_seams.prime_prepared_lines(h)
     try:
         await h._cp_reconnect_session()
-        assert h.turn.routing_pending
-        if classification_finished:
-            h._cp_tail_lock.release()
-            blocked_tail = False
-        async with asyncio.timeout(1):
-            await entered.wait()
-        await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_reconnect_wrong"}})
-        await _lifecycle_event(leg, _lifecycle_audio("resp_reconnect_wrong"))
-        assert _routing_audio_bytes(leg) == 0
+        h._cp_provider_task = asyncio.create_task(h._cp_pump_provider())
+        await asyncio.wait_for(entered.wait(), 2)
+        assert not native_vendor_seams.requests and not native_vendor_seams.synthesized
+        bridge_audio = _routing_audio_bytes(leg)
+        assert bridge_audio == (2400 if leg.name == "web" else 1200)
+        bridge_history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        assert [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT] == [RECONNECT_BRIDGE_LINE]
+        await _assert_lifecycle_history(leg, db_session, bridge_history)
         release.set()
-        await h._cp_await_tail()
-        await old_tail
-        assert leg.active_name == SPECIALIST.name
-        assert leg.transfer_count == 1
-        await leg.session_updated()
-        answer = "Отключите VPN и перезапустите приложение."
-        await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_reconnect_support"}})
-        await _lifecycle_event(leg, _lifecycle_audio("resp_reconnect_support"))
-        await _lifecycle_event(leg, _lifecycle_done("resp_reconnect_support", answer))
+        async with asyncio.timeout(3):
+            while not any(message.content == answer for message in h.state.messages):
+                await asyncio.sleep(0)
         await h._cp_await_tail()
         await h._cp_drain_history()
-        spoken = [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
-        assert answer in spoken
-        assert not any(SALES.name in text for text in spoken)
-        assert _routing_audio_bytes(leg) > 0
-        if leg.name == "telephony":
-            rows = (await db_session.scalars(select(Message).where(Message.call_id == h.call.id))).all()
-            assert answer in [row.content for row in rows]
+        assert leg.active_name == SPECIALIST.name and leg.transfer_count == 1
+        assert native_vendor_seams.synthesized == [answer]
+        assert len(native_vendor_seams.requests) == 1
+        assert question in str(native_vendor_seams.requests[0]["messages"])
+        assert SPECIALIST.name in native_vendor_seams.requests[0]["messages"][0]["content"]
+        assert not any(
+            SALES.name in message.content for message in h.state.messages if message.speaker is SpeakerEnum.ASSISTANT
+        )
+        assert _routing_audio_bytes(leg) > bridge_audio
+        assert [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT] == [
+            RECONNECT_BRIDGE_LINE,
+            answer,
+        ]
+        await _assert_lifecycle_history(
+            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        )
         assert h.debt.answered_turn == h._cp_caller_turns
     finally:
         release.set()
         old_wait.set()
-        if blocked_tail:
-            h._cp_tail_lock.release()
+        await replacement.close()
+        h._cancel_post_swap_fallback()
+        h._cancel_pending_control()
+        if h._cp_provider_task is not None:
+            h._cp_provider_task.cancel()
+            await asyncio.gather(h._cp_provider_task, return_exceptions=True)
+        await asyncio.gather(old_selection, return_exceptions=True)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_failed_history_restore_closes_the_unadopted_session(make_leg, monkeypatch):
+async def test_parity_failed_native_configuration_closes_the_unadopted_session(make_leg, monkeypatch):
     leg = make_leg()
     leg.h.state.messages.append(MessageBuilder.caller_message("Сколько стоит лицензия?"))
-    leg.h._cp_send_session_config = AsyncMock()
     leg.h._cp_on_reopen_failure = AsyncMock()
     replacement = AsyncMock()
     replacement.state.name = "OPEN"
-    replacement.send.side_effect = ConnectionError("history send failed")
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    replacement.send.side_effect = ConnectionError("native configuration send failed")
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
 
     await leg.h._cp_reconnect_session()
 
@@ -831,7 +916,7 @@ async def test_parity_a_queued_control_tail_never_consumes_a_later_turns_decisio
     leg = make_leg()
     leg.h._cp_tail_lock = asyncio.Lock()
     async with leg.h._cp_tail_lock:
-        leg.h._cp_spawn_control_tail(False, True, None, TurnVerdictEnum.COMPLETE, "Секунду, пожалуйста")
+        leg.h._cp_spawn_control_tail(False, True, TurnVerdictEnum.COMPLETE, "Секунду, пожалуйста")
         leg.h._cp_on_caller_turn()
         decision = ControlOutcome(action=ControlAction.ROUTE, target=B_REF, usage=None)
         pending = asyncio.get_running_loop().create_future()
@@ -844,7 +929,7 @@ async def test_parity_a_queued_control_tail_never_consumes_a_later_turns_decisio
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_failed_announcement_recovers_without_claiming_a_handoff(
+async def test_parity_failed_floor_preparation_recovers_without_claiming_a_handoff(
     make_leg,
     lifecycle_leg,
     db_session,
@@ -856,6 +941,7 @@ async def test_parity_failed_announcement_recovers_without_claiming_a_handoff(
     await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
     h._cp_mark_turn_answered(h._cp_caller_turns)
     h._cp_synthesize_reengagement.return_value = None
+    h._cp_prepare_route = AsyncMock(return_value=False)
 
     await leg.route(B_REF)
 
@@ -939,7 +1025,10 @@ async def test_parity_route_failure_is_terminal_until_a_new_caller_revision(
         assert leg.active_name == (COORDINATOR.name if at_cap else SPECIALIST.name)
         assert leg.transfer_count == (LIMITS.MAX_TRANSFERS_PER_CALL if at_cap else 1)
         assert leg.reply_driven() is not at_cap
-        assert _routing_audio_bytes(leg) > audible
+        assert _routing_audio_bytes(leg) == audible + (2400 if leg.name == "web" else 1200) * int(at_cap)
+        await _assert_lifecycle_history(
+            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        )
     finally:
         h._cancel_post_swap_fallback()
 
@@ -1019,7 +1108,7 @@ async def test_parity_route_notice_retires_responses_started_before_playback_fin
     assert not leg.reply_driven()
     assert h.debt.answered_turn == h._cp_caller_turns
     assert not h.debt.continuation_expected
-    sent = [orjson.loads(call.args[0]) for call in h.provider_ws.send.await_args_list]
+    sent = [provider_event(call.args[0]) for call in h.provider_ws.send.await_args_list]
     assert not any(event.get("item", {}).get("type") == "function_call_output" for event in sent)
 
 
@@ -1039,7 +1128,6 @@ async def test_parity_route_terminal_reply_never_authorizes_new_tool_or_kb_work(
     vendor = await _routing_read_catalog(leg, monkeypatch, price)
     backend = SimpleNamespace(
         search=AsyncMock(return_value=price),
-        answer=AsyncMock(return_value=control_plane_module.KbAnswer(price)),
     )
     monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: backend)
     h._cp_on_caller_turn()
@@ -1054,7 +1142,9 @@ async def test_parity_route_terminal_reply_never_authorizes_new_tool_or_kb_work(
             h.tools_executor.tools |= classification
         h._cp_launch_kb_prefetch(question)
         await h._cp_kb_prefetch
-        assert h._cp_prefetched_snippets() == price
+        assert h._cp_kb_prefetch_query == question
+        assert h._cp_kb_prefetch_turn == h._cp_caller_turns
+        assert await h._cp_kb_snippets_lookup(question) == price
     fallback = completion == "fallback-read"
     if fallback:
         h._cp_synthesize_reengagement.return_value = None
@@ -1087,14 +1177,13 @@ async def test_parity_route_terminal_reply_never_authorizes_new_tool_or_kb_work(
     await h._cp_await_tail()
     vendor.assert_not_awaited()
     assert backend.search.await_count == int(completion == "narrated-kb")
-    backend.answer.assert_not_awaited()
     assert _routing_audio_bytes(leg) == audible
     offset = 2000 - AUDIO.OFFSET_REWIND_MS if leg.name == "telephony" else None
     expected = [(question, offset, None)]
     if not fallback:
         expected.append((control_plane_module.ROUTE_UNAVAILABLE_LINE, offset, None))
     await _assert_lifecycle_history(leg, db_session, expected)
-    sent = [orjson.loads(call.args[0]) for call in h.provider_ws.send.await_args_list]
+    sent = [provider_event(call.args[0]) for call in h.provider_ws.send.await_args_list]
     assert not any(event.get("item", {}).get("type") == "function_call_output" for event in sent)
     if fallback:
         assert h.debt.answered_turn != h._cp_caller_turns
@@ -1111,10 +1200,10 @@ async def test_parity_route_terminal_reply_never_authorizes_new_tool_or_kb_work(
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("prefetched", [False, True], ids=["no-evidence", "actual-prefetch"])
+@pytest.mark.parametrize("completed_read", [False, True], ids=["no-evidence", "completed-read"])
 async def test_parity_empty_route_fallback_has_one_narrow_remedy_before_reconnect(
     make_leg,
-    prefetched,
+    completed_read,
     lifecycle_leg,
     db_session,
     monkeypatch,
@@ -1128,19 +1217,14 @@ async def test_parity_empty_route_fallback_has_one_narrow_remedy_before_reconnec
     await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
     offset = 2000 - AUDIO.OFFSET_REWIND_MS if leg.name == "telephony" else None
     expected = [(question, offset, None)]
-    if prefetched:
+    if completed_read:
         arguments = {"query": "стрижка"}
-        selection = AsyncMock(
-            return_value=SimpleNamespace(
-                usage=None,
-                output=SimpleNamespace(tool_name=SEARCH_SERVICES.name, arguments=arguments),
-            )
-        )
-        monkeypatch.setattr(control_plane_module.tool_intent_agent, "run", selection)
-        h._cp_launch_tool_prefetch()
-        await h._cp_tool_prefetch
-        assert h._cp_prefetched_tool_result() == (SEARCH_SERVICES.name, price)
-        selection.assert_awaited_once()
+        assert await h._cp_dispatch_off_band_tool(
+            SEARCH_SERVICES.name,
+            arguments,
+            leg.dispatcher.generation,
+            h._cp_capture_tool_authority(),
+        ) == IntegrationOutcome.read(price)
         vendor.assert_awaited_once()
         assert vendor.await_args.kwargs["arguments"] == arguments
         context = leg.dispatcher.ctx
@@ -1182,7 +1266,7 @@ async def test_parity_empty_route_fallback_has_one_narrow_remedy_before_reconnec
     h.provider_ws.close.assert_awaited_once()
     assert leg.forced_steering() == initial_commands * 2
     assert _routing_audio_bytes(leg) == 0
-    assert vendor.await_count == int(prefetched)
+    assert vendor.await_count == int(completed_read)
     assert [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages] == expected
     if leg.name == "telephony":
         rows = (
@@ -1196,7 +1280,7 @@ async def test_parity_empty_route_fallback_has_one_narrow_remedy_before_reconnec
     else:
         frames = [call.args[0] for call in h.send_to_browser.await_args_list]
         assert [frame["text"] for frame in frames if frame.get("type") == "transcript"] == [question]
-        assert len([frame for frame in frames if frame.get("type") == "tool_call"]) == int(prefetched)
+        assert len([frame for frame in frames if frame.get("type") == "tool_call"]) == int(completed_read)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1266,8 +1350,8 @@ async def test_parity_the_last_allowed_route_disables_further_routing_on_every_s
     assert instructions
     assert all(text.count(ROUTING_DISABLED_INSTRUCTION) == 1 for text in instructions)
     decision = AsyncMock(return_value=ControlOutcome(action=ControlAction.STAY, target=None, usage=None))
-    monkeypatch.setattr(control_plane_module, "decide_action", decision)
-    await leg.h._start_control([MessageBuilder.caller_message("Теперь хочу поговорить о цене")], False)
+    monkeypatch.setattr(control_plane_module, "decide_route", decision)
+    await leg.h._start_control([MessageBuilder.caller_message("Теперь хочу поговорить о цене")])
     assert decision.await_args.args[1] == []
 
 
@@ -1281,7 +1365,7 @@ async def test_parity_a_route_resolved_after_the_caller_changed_their_mind_is_di
         return ControlOutcome(action=ControlAction.ROUTE, target=B_REF, usage=None)
 
     leg.h._control_task = asyncio.create_task(delayed_decision())
-    await leg.h._cp_apply_control_tail(False, True, None, TurnVerdictEnum.COMPLETE, "Секунду, пожалуйста", None)
+    await leg.h._cp_apply_control_tail(False, True, TurnVerdictEnum.COMPLETE, "Секунду, пожалуйста", None)
 
     assert leg.active_name == "Координатор"
     assert leg.transfer_count == 0
@@ -1331,16 +1415,85 @@ async def test_parity_transfer_cap_holds_across_a_chain(make_leg):
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_write_ledger_survives_a_handoff(make_leg):
-    leg = make_leg()
+@pytest.mark.parametrize("confirmation", ["absent", "pending", "superseded"])
+async def test_parity_write_ledger_survives_a_handoff(make_leg, confirmation, lifecycle_leg, db_session):
+    leg = _wire_reconnect(await lifecycle_leg(make_leg))
+    h = leg.h
+    h.assistant_config = COORDINATOR
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    del h._cp_spawn_control_tail
     ledger = leg.dispatcher.ledger
     ledger.reserve(write_key("yclients_book_appointment", {"service_id": 42}), True)
+    if confirmation != "absent":
+        h._cp_on_accepted_caller_turn()
+        await h._cp_commit_caller_turn("Перезвоните завтра в три. А что делать с ошибкой?", TurnPlacementEnum.NEW_TURN)
+        h._cp_callback_request_sequence = 0
+        when = datetime(2099, 1, 2, 12, tzinfo=UTC)
+        terms = control_plane_module.CallbackTerms(when, False, None, when.isoformat() + "|")
+        ask = control_plane_module.CallbackConfirmationAsk(
+            h._cp_caller_turns,
+            0,
+            terms,
+            "Ошибка семнадцать",
+            {"datetime": "02.01 в 15:00"},
+        )
+        h._cp_callback_confirmation_ask = ask
+        h._cp_create_callback = AsyncMock(side_effect=AssertionError("A read-back is not consent"))
+        if confirmation == "superseded":
+            h._cp_on_accepted_caller_turn()
+            await h._cp_commit_caller_turn("Нет, пока не перезванивайте", TurnPlacementEnum.NEW_TURN)
 
     await leg.route(B_REF)
 
     assert leg.dispatcher.ledger is ledger
     assert leg.dispatcher.ledger.writes == 1
     assert leg.dispatcher.ctx.assistant_config.name == "Техподдержка"
+    if confirmation != "absent":
+        current = h._cp_callback_confirmation_ask
+        assert current.terms is terms and current.request_sequence == ask.request_sequence
+        assert current.notes == ask.notes and current.spoken == ask.spoken
+        assert h._cp_callback_confirmation_owed_now() is (confirmation == "pending")
+        if confirmation == "pending":
+            await leg.session_updated()
+            requests_before = len([frame for frame in wire_frames(h.provider_ws) if frame["type"] == "response.create"])
+            response_id = "resp_readback_destination_failure"
+            await _lifecycle_event(leg, native_response_created(h, response_id))
+            done = _lifecycle_done(response_id, "")
+            done["response"].update(status="failed", output=[])
+            await _lifecycle_event(leg, done)
+            await h._cp_await_tail()
+            assert not _routing_audio_bytes(leg)
+            assert h._cp_callback_confirmation_ask is current
+            assert h.debt.answered_turn != h._cp_caller_turns
+            assert (
+                len([frame for frame in wire_frames(h.provider_ws) if frame["type"] == "response.create"])
+                == requests_before + 1
+            )
+            h._cp_extract_callback_time = AsyncMock(return_value=None)
+            response_id = "resp_readback_destination_answer"
+            await _lifecycle_event(leg, native_response_created(h, response_id))
+            await _lifecycle_event(leg, _lifecycle_audio(response_id))
+            done = _lifecycle_done(response_id, "Отключите VPN и перезапустите приложение.")
+            done["control"] = {"action": "stay", "target": None, "actions": [], "intent": "question"}
+            await _lifecycle_event(leg, done)
+            await h._cp_await_tail()
+            await h._cp_drain_history()
+            assert any(row.content == "Отключите VPN и перезапустите приложение." for row in h.state.messages)
+            assert h.debt.answered_turn == h._cp_caller_turns
+            delivered = True
+        else:
+            delivered = await h._cp_ask_owed_callback_confirmation(h._cp_caller_turns)
+            assert not delivered
+        h._cp_create_callback.assert_not_awaited()
+        line = control_plane_module.callback_confirmation_line(ask.spoken, False)
+        assert [row.content for row in h.state.messages].count(line) == int(delivered)
+        assert bool(_routing_audio_bytes(leg)) is delivered
+        if delivered:
+            assert h._cp_current_callback_readback().line == line
+            assert not await h._cp_ask_owed_callback_confirmation(h._cp_caller_turns)
+        await _assert_lifecycle_history(
+            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        )
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1391,24 +1544,6 @@ async def test_parity_a_tool_call_authored_after_the_swap_still_runs(make_leg):
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_no_forced_steering_between_the_swap_and_its_ack(make_leg):
-    leg = make_leg(clock=DrivenClock())
-    await leg.route(B_REF)
-    leg.h._cancel_post_swap_fallback()
-
-    await leg.dead_turn()
-
-    assert leg.forced_steering() == []
-    assert leg.h.debt.remedy_attempted is False
-
-    await leg.session_updated()
-    leg.h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE)
-    await leg.dead_turn()
-
-    assert leg.forced_steering() != []
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_tool_prewarm_overlaps_the_playback_supersede(make_leg):
     leg = make_leg()
     order: list[str] = []
@@ -1436,7 +1571,6 @@ async def test_parity_tool_prewarm_overlaps_the_playback_supersede(make_leg):
 @pytest.mark.parametrize("search_finished", [False, True])
 @pytest.mark.parametrize("change", ["unchanged", "announcement", "swap", "before_ack", "repeat", "socket", "store"])
 async def test_composed_handoff_reuses_only_current_destination_search(make_leg, monkeypatch, search_finished, change):
-    monkeypatch.setattr(CONFIG, "VOICE_ENGINE", VoiceEngineEnum.CASCADE)
     leg = make_leg()
     h = leg.h
     h.realtime = CascadeProvider()
@@ -1503,21 +1637,25 @@ async def test_composed_handoff_reuses_only_current_destination_search(make_leg,
         if change != "unchanged":
             expected.append((h._cp_vector_store_id, question))
         assert searched == expected
-    assert h._cp_kb_speculation is None
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("change", ["unchanged", "during_announcement", "during_swap", "before_ack", "socket", "store"])
-async def test_handoff_adopts_only_current_target_preparation(make_leg, lifecycle_leg, db_session, monkeypatch, change):
+@pytest.mark.parametrize("change", ["unchanged", "caller", "generation", "socket"])
+async def test_handoff_adopts_only_current_target_preparation(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+    change,
+    native_vendor_seams,
+):
     leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
     h = leg.h
     question = "Мы юридическое лицо. Сколько за восемь лицензий?"
     reply = "За восемь лицензий — 29600 рублей в месяц."
-    target = SALES.model_copy(update={"raw_system_prompt": "До цены уточни тип организации"})
-    backend = SimpleNamespace(
-        search=AsyncMock(return_value=reply),
-        answer=AsyncMock(return_value=control_plane_module.KbAnswer(reply)),
-    )
+    policy = "До цены уточни тип организации"
+    target = SALES.model_copy(update={"raw_system_prompt": policy, "system_prompt": policy})
+    backend = SimpleNamespace(search=AsyncMock(return_value=reply))
     monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: backend)
     monkeypatch.setattr(
         control_plane_module,
@@ -1530,130 +1668,114 @@ async def test_handoff_adopts_only_current_target_preparation(make_leg, lifecycl
     )
 
     async def knowledge(dispatcher):
-        dispatcher.vector_store_id = (
-            ("vs-replacement" if change == "store" else "vs-sales") if dispatcher.ctx.assistant_id == D_ID else None
-        )
+        dispatcher.vector_store_id = "vs-sales" if dispatcher.ctx.assistant_id == D_ID else None
         return dispatcher.vector_store_id is not None
 
     monkeypatch.setattr(type(leg.dispatcher), "check_knowledge", knowledge)
-    prepared = asyncio.Event()
-
-    async def synthesize(*args):
-        prepared.set()
-        return SynthesizedSpeech(b"\x10\x27" * (h._cp_audio_rate // 10), ())
-
-    async def announce(_name, _turn):
-        async with asyncio.timeout(1):
-            await prepared.wait()
-        if change == "during_announcement":
-            h._cp_on_caller_turn()
-        return True
-
-    h._cp_synthesize_line = AsyncMock(side_effect=synthesize)
-    h._cp_prepare_route = announce
-    swap = h._cp_swap
-
-    async def swap_and_correct(*args):
-        await swap(*args)
-        if change == "during_swap":
-            h._cp_on_caller_turn()
-
-    h._cp_swap = swap_and_correct
     h._cp_on_caller_turn()
     await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
     await leg.route(D_REF)
-    assert prepared.is_set()
-    if change == "before_ack":
-        h._cp_on_caller_turn()
-    elif change == "socket":
-        h.provider_ws = AsyncMock()
-        h.provider_ws.state.name = "OPEN"
     await leg.session_updated()
-    await asyncio.sleep(0)
-    if h._cp_kb_answer_task is not None:
-        await h._cp_kb_answer_task
-    await h._cp_drain_history()
+    assert leg.active_name == target.name
+    assert _routing_audio_bytes(leg) == 0
+    native_vendor_seams.reply["speech"] = reply
+    native_vendor_seams.prime_prepared_lines(h)
+    client = cascade_module.get_yandex_vector_store_client()
+    generate = client.chat.completions.create
+    entered, release = asyncio.Event(), asyncio.Event()
+    captured = []
 
-    assert backend.answer.await_args_list[0].args[:2] == ("vs-sales", question)
-    assert question in backend.answer.await_args_list[0].args[2]
-    assert target.raw_system_prompt in backend.answer.await_args_list[0].args[4]
-    delivered = change == "unchanged"
-    assert any(message.content == reply for message in h.state.messages) is delivered
-    assert (_routing_audio_bytes(leg) > 0) is delivered
-    if delivered:
-        assert h._cp_synthesize_line.await_args_list.count(call(reply, target)) == 1
-        assert h.debt.answered_turn == h._cp_caller_turns
-        assert not leg.reply_driven()
-    if leg.name == "telephony":
-        rows = (await db_session.execute(select(Message.content).where(Message.call_id == h.call.id))).scalars().all()
-        assert (reply in rows) is delivered
+    async def gated(**kwargs):
+        captured.append(kwargs)
+        entered.set()
+        await release.wait()
+        return await generate(**kwargs)
+
+    client.chat.completions.create = gated
+    monkeypatch.setattr(cascade_module, "get_yandex_vector_store_client", lambda: client)
+    task = asyncio.create_task(run_native_turn(h, b"", []))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        assert question in str(captured[0]["messages"])
+        assert policy in captured[0]["messages"][0]["content"]
+        if change == "caller":
+            h._cp_on_caller_turn()
+        elif change == "generation":
+            leg.dispatcher.retarget(leg.dispatcher.ctx)
+        elif change == "socket":
+            h.provider_ws = AsyncMock()
+            h.provider_ws.state.name = "OPEN"
+        release.set()
+        await task
+        delivered = change == "unchanged"
+        assert any(message.content == reply for message in h.state.messages) is delivered
+        assert (_routing_audio_bytes(leg) > 0) is delivered
+        assert native_vendor_seams.synthesized == ([reply] if delivered else [])
+        assert len(native_vendor_seams.requests) == 1
+        await _assert_lifecycle_history(
+            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        )
+        if delivered:
+            assert h.debt.answered_turn == h._cp_caller_turns
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("outcome", ["waiting", "failed", "rejected"])
+@pytest.mark.parametrize("outcome", ["waiting", "failed", "empty"])
 async def test_handoff_never_waits_for_or_speaks_unavailable_target_preparation(make_leg, monkeypatch, outcome):
     leg = make_leg()
     h = leg.h
-    entered = asyncio.Event()
-    cancelled = asyncio.Event()
+    entered, release = asyncio.Event(), asyncio.Event()
 
-    async def answer(*args):
+    async def search(*args):
         entered.set()
         if outcome == "failed":
             raise TimeoutError()
-        if outcome == "rejected":
-            return control_plane_module.KbAnswer(None)
-        try:
-            await asyncio.Event().wait()
-        finally:
-            cancelled.set()
+        if outcome == "empty":
+            return ""
+        await release.wait()
+        return "Факты специалиста"
 
-    backend = SimpleNamespace(search=AsyncMock(return_value="Факты специалиста"), answer=AsyncMock(side_effect=answer))
-    monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
     monkeypatch.setattr(
         "src.services.knowledge.KnowledgeService.get_assistant_vector_store_id",
         AsyncMock(return_value="vs-sales"),
     )
 
-    async def announce(_name, _turn):
+    async def knowledge(dispatcher):
+        dispatcher.vector_store_id = "vs-sales"
+        return True
+
+    monkeypatch.setattr(type(leg.dispatcher), "check_knowledge", knowledge)
+
+    async def prepare(_name, _turn):
         await entered.wait()
         return True
 
-    h._cp_prepare_route = announce
+    h._cp_prepare_route = prepare
     h._cp_on_caller_turn()
     h.state.messages.append(MessageBuilder.caller_message("Сколько стоят восемь лицензий?"))
-    async with asyncio.timeout(2):
-        await leg.route(D_REF)
-    assert leg.active_name == SALES.name
-    assert cancelled.is_set() is (outcome == "waiting")
-    assert h._cp_kb_speculation is None
-    assert _routing_audio_bytes(leg) == 0
-    await leg.session_updated()
-    assert leg.reply_driven()
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_failed_ready_speculation_cannot_escape_the_handoff_ack(make_leg):
-    leg = make_leg()
-    h = leg.h
-    question = "Сколько стоит лицензия?"
-    h._cp_on_caller_turn()
-    h.state.messages.append(MessageBuilder.caller_message(question))
-
-    async def failed():
-        raise TimeoutError()
-
-    task = asyncio.create_task(failed())
-    with pytest.raises(TimeoutError):
-        await task
-    h._cp_kb_speculation = task
-    h._cp_kb_speculation_key = (h.provider_ws, h._cp_tool_generation(), h._cp_caller_turns, question)
-    h._pending_post_swap_reply = True
-    await leg.session_updated()
-    await asyncio.gather(*tuple(h._caller_side_tasks or ()))
-    assert leg.reply_driven()
-    assert _routing_audio_bytes(leg) == 0
-    assert h._cp_kb_speculation is None
+    try:
+        async with asyncio.timeout(2):
+            await leg.route(D_REF)
+        assert leg.active_name == SALES.name
+        assert _routing_audio_bytes(leg) == 0
+        await leg.session_updated()
+        assert leg.reply_driven()
+        release.set()
+        assert await h._cp_kb_snippets_lookup(h._cp_kb_prefetch_query) == (
+            "Факты специалиста" if outcome == "waiting" else ""
+        )
+    finally:
+        release.set()
+        if h._cp_kb_prefetch is not None:
+            await asyncio.gather(h._cp_kb_prefetch, return_exceptions=True)
+        h._cp_drop_kb_prefetch()
+        await h._cp_drain_costs()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1771,7 +1893,6 @@ async def test_parity_a_spent_leg_ends_rather_than_holding_a_silent_caller(
 ):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
-    h._cp_provider_vad_forced = False
     h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
     pcm = b"\x02\x00" * 1200
     provider_ws = h.provider_ws
@@ -1817,7 +1938,7 @@ async def test_parity_a_spent_leg_ends_rather_than_holding_a_silent_caller(
 
     assert not h._caller_turn_lock.locked()
     assert h._cp_playback_lock is None or not h._cp_playback_lock.locked()
-    assert not any(orjson.loads(c.args[0])["type"] == "response.create" for c in provider_ws.send.call_args_list)
+    assert not any(provider_event(c.args[0])["type"] == "response.create" for c in provider_ws.send.call_args_list)
     assert h._cp_call_over is spent
     assert h._reconnect_requested is not spent
     encoded_size = len(pcm) // 2 if leg.name == "telephony" else len(pcm)
@@ -1881,7 +2002,7 @@ async def test_parity_the_real_silence_loop_drives_the_debt_on_both_legs(make_le
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_the_real_loop_reaches_the_greeting_rung_on_both_legs(make_leg, monkeypatch):
+async def test_parity_unheard_opening_reaches_bounded_recovery_on_both_legs(make_leg, monkeypatch):
     leg = make_leg()
     fast = replace(
         control_plane_module.TIMEOUTS,
@@ -1893,7 +2014,6 @@ async def test_parity_the_real_loop_reaches_the_greeting_rung_on_both_legs(make_
     monkeypatch.setattr("src.handlers.web_call.TIMEOUTS", fast)
     leg.h.turn.audio_forwarded = False
     leg.h.state.waiting_for_initial_greeting = True
-    vad = leg.spy_on_vad()
     leg.h._cp_owe_the_caller()
 
     loop = asyncio.create_task(leg.h._silence_monitor_loop())
@@ -1903,7 +2023,9 @@ async def test_parity_the_real_loop_reaches_the_greeting_rung_on_both_legs(make_
     with contextlib.suppress(asyncio.CancelledError):
         await loop
 
-    vad.assert_awaited()
+    assert leg.h.state.waiting_for_initial_greeting
+    assert leg.h._reconnect_requested
+    assert any(frame["type"] == "response.create" for frame in wire_frames(leg.h.provider_ws))
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1928,21 +2050,26 @@ async def test_parity_a_handoff_reconfigures_the_session_for_the_specialist(make
     assert SPECIALIST.name in pushed
 
 
-async def _prefetched(value: str) -> str:
-    return value
-
-
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_handoff_drops_the_previous_assistants_kb_evidence(make_leg):
+async def test_parity_a_handoff_drops_the_previous_assistants_kb_evidence(make_leg, monkeypatch):
     leg = make_leg()
-    leg.h._cp_kb_prefetch = asyncio.create_task(_prefetched("Стрижка — 1500 ₽"))
-    await asyncio.sleep(0.01)
-    assert leg.h._cp_kb_has_an_answer() is True
+    query = "Сколько стоит стрижка?"
+    backend = SimpleNamespace(search=AsyncMock(return_value="Стрижка — 1500 ₽"))
+    monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", AsyncMock())
+    leg.dispatcher.vector_store_id = "vs-coordinator"
+    leg.h._cp_launch_kb_prefetch(query)
+    assert leg.h._cp_kb_prefetch_query == query
+    assert leg.h._cp_kb_prefetch_turn == leg.h._cp_caller_turns
+    assert await leg.h._cp_kb_snippets_lookup(query) == "Стрижка — 1500 ₽"
 
     await leg.route(B_REF)
 
     assert leg.h._cp_kb_prefetch is None
-    assert leg.h._cp_kb_has_an_answer() is False
+    assert leg.h._cp_vector_store_id is None
+    assert await leg.h._cp_kb_snippets_lookup(query) == ""
+    backend.search.assert_awaited_once_with("vs-coordinator", query)
+    await leg.h._cp_drain_costs()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1951,60 +2078,53 @@ async def test_handoff_keeps_the_question_pending_and_prepares_the_specialists_k
     lifecycle_leg,
     db_session,
     monkeypatch,
+    native_vendor_seams,
 ):
     leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
     h = leg.h
     h._cp_prewarm_tools = AsyncMock()
     question = "Нужно девять лицензий. Сколько за одну и за все?"
     reply = "Одна лицензия — 3700 рублей, за девять — 33300 рублей в месяц."
-    backend = SimpleNamespace(
-        search=AsyncMock(return_value=reply),
-        answer=AsyncMock(return_value=control_plane_module.KbAnswer(reply)),
+    backend = SimpleNamespace(search=AsyncMock(return_value=reply))
+    monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr(
+        "src.services.knowledge.KnowledgeService.get_assistant_vector_store_id",
+        AsyncMock(return_value="vs-sales"),
     )
-    monkeypatch.setattr(control_plane_module, "get_knowledge_backend", Mock(return_value=backend))
 
     async def knowledge(dispatcher):
         dispatcher.vector_store_id = "vs-sales" if dispatcher.ctx.assistant_id == D_ID else None
         return dispatcher.vector_store_id is not None
 
     monkeypatch.setattr(type(leg.dispatcher), "check_knowledge", knowledge)
-    h._cp_synthesize_line = AsyncMock(return_value=h._cp_synthesize_reengagement.return_value)
     h._cp_on_caller_turn()
     await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
-
     await leg.route(D_REF)
     await h._cp_drain_history()
     assert leg.active_name == SALES.name
     assert h.debt.answered_turn != h._cp_caller_turns
     assert h._cp_pending_caller_text() == question
-    assert _routing_audio_bytes(leg) > 0
-    assert any(
-        message.content == control_plane_module.ROUTE_ANNOUNCEMENT_LINE.format(name=SALES.name)
-        for message in h.state.messages
-    )
-
+    assert _routing_audio_bytes(leg) == 0
+    expected = [(MessageKindEnum.SPEECH, question)]
+    if leg.name == "telephony":
+        expected.append((MessageKindEnum.HANDOFF, SALES.name))
+    assert [(m.kind, m.content) for m in h.state.messages] == expected
     await leg.session_updated()
     await leg.session_updated()
-    assert h._cp_kb_speculation is not None
-    await h._cp_kb_speculation
+    await h._cp_kb_prefetch
     backend.search.assert_awaited_once_with("vs-sales", question)
-    assert backend.answer.await_args.args[:2] == ("vs-sales", question)
     assert h._cp_pending_caller_text() == question
     assert leg.reply_driven()
-    assert not any(message.content == reply for message in h.state.messages)
-    response_id = "resp_specialist_native_after_swap"
-    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
-    await _lifecycle_event(leg, _lifecycle_audio(response_id))
-    await _lifecycle_event(leg, _lifecycle_done(response_id, reply))
-    await h._cp_await_tail()
-    await h._cp_drain_history()
-    assert h.state.messages[-1].content == reply
+    native_vendor_seams.reply["speech"] = reply
+    native_vendor_seams.prime_prepared_lines(h)
+    await run_native_turn(h, b"", [])
+    assert len(native_vendor_seams.requests) == 1
+    assert native_vendor_seams.synthesized == [reply]
+    assert [(m.kind, m.content) for m in h.state.messages] == [*expected, (MessageKindEnum.SPEECH, reply)]
     assert h._cp_pending_caller_text() is None
     assert h.debt.answered_turn == h._cp_caller_turns
     await _assert_lifecycle_history(
-        leg,
-        db_session,
-        [(message.content, message.audio_offset_ms, message.citations) for message in h.state.messages],
+        leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
     )
 
 
@@ -2034,9 +2154,9 @@ async def test_parity_interrupted_history_survives_late_completion(
     await _lifecycle_event(leg, _lifecycle_audio("resp_old_1"))
     assert h.turn.audio_forwarded
     h.clock.advance(0.4)
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
     assert h.turn.was_interrupted()
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+    await leg.h._cp_leg_speech_stopped()
     h._cp_on_caller_turn()
     h.clock.advance(3)
     pending = asyncio.get_running_loop().create_future()
@@ -2094,8 +2214,6 @@ async def test_parity_interrupted_history_survives_late_completion(
         expected.append((new_text, None if new_offset is None else new_offset - AUDIO.OFFSET_REWIND_MS, citations))
     assert h.state.messages[0].interrupted
     await _assert_lifecycle_history(leg, db_session, expected)
-    tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-    assert tokens.output_text == (14 if arrival in ("new-done-first", "new-held-done-first") else 7)
     pending.cancel()
     h._control_task = None
 
@@ -2146,7 +2264,7 @@ async def test_parity_fabricated_evidence_never_enters_heard_history(
     elif completion == "tag-free":
         done["response"]["output"][0]["content"][0]["transcript"] = prefix + " Стоимость — 4500 рублей."
     if interrupted:
-        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+        await leg.h._cp_leg_speech_started()
     if completion != "missing":
         await _lifecycle_event(leg, done)
         await _lifecycle_event(leg, done)
@@ -2169,30 +2287,24 @@ async def test_parity_fabricated_evidence_never_enters_heard_history(
     if completion != "missing":
         await _assert_lifecycle_history(leg, db_session, expected)
     replacement = _Tape([])
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
     await h._cp_reconnect_session()
     assert h.provider_ws is replacement
     await _assert_lifecycle_history(leg, db_session, expected)
-    restored = "\n".join(
-        event["item"]["content"][0]["text"] for event in replacement.sent if event["type"] == "conversation.item.create"
-    )
+    restored = "\n".join(_canonical_content(h))
     if expected and prefix:
         assert restored.count(prefix) == 1
     else:
         assert "…" not in restored
     assert "4500" not in restored and "tool_result" not in restored
     assert "4500" not in h._build_conversation_transcript()
-    tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-    assert tokens.output_text == (0 if completion == "missing" else 7)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("arrival", ["rejected-done-first", "admitted-done-first"])
-@pytest.mark.parametrize("identified_rejected", [False, True], ids=["anonymous-B", "identified-B"])
 async def test_parity_tainted_socket_rejects_unsolicited_start_without_displacing_its_answer(
     make_leg,
     arrival,
-    identified_rejected,
     lifecycle_leg,
     db_session,
 ):
@@ -2213,14 +2325,15 @@ async def test_parity_tainted_socket_rejects_unsolicited_start_without_displacin
     )
     audible = _routing_audio_bytes(leg)
     before = (vars(h.turn).copy(), h.turn.streamed_text(), h.caller_turn.state, h.state.response_start_offset_ms)
-    rejected_id = "resp_unsolicited_B" if identified_rejected else None
+    rejected_id = "resp_unsolicited_B"
+    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": rejected_id}})
     await _lifecycle_event(
         leg,
-        {"type": "response.created", "response": {"id": rejected_id} if identified_rejected else {}},
-    )
-    await _lifecycle_event(
-        leg,
-        {"type": "response.output_text.delta", "response_id": rejected_id, "delta": "Стоимость — 4500 рублей."},
+        {
+            "type": "response.output_text.delta",
+            "response_id": rejected_id,
+            "delta": "Стоимость — 4500 рублей.",
+        },
     )
     await _lifecycle_event(leg, _lifecycle_audio(rejected_id))
     assert (
@@ -2233,7 +2346,12 @@ async def test_parity_tainted_socket_rejects_unsolicited_start_without_displacin
     admitted_done["response"]["output"][0]["content"][0].pop("annotations")
     rejected_done = _lifecycle_done(rejected_id, "Стоимость — 4500 рублей.")
     rejected_done["response"]["output"].append(
-        {"type": "function_call", "name": BOOK, "call_id": "call_rejected_B", "arguments": "{}"}
+        {
+            "type": "function_call",
+            "name": BOOK,
+            "call_id": "call_rejected_B",
+            "arguments": "{}",
+        }
     )
     for done in (rejected_done, admitted_done) if arrival == "rejected-done-first" else (admitted_done, rejected_done):
         await _lifecycle_event(leg, done)
@@ -2248,17 +2366,15 @@ async def test_parity_tainted_socket_rejects_unsolicited_start_without_displacin
     )
     assert h._reconnect_requested
     assert h.debt.answered_turn != h._cp_caller_turns
-    sent = [orjson.loads(call.args[0]) for call in h.provider_ws.send.await_args_list]
+    sent = [provider_event(call.args[0]) for call in h.provider_ws.send.await_args_list]
     assert not any(event["type"] == "response.create" for event in sent)
     assert not any(event.get("item", {}).get("call_id") == "call_rejected_B" for event in sent)
-    tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-    assert tokens.output_text == 14
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("arrival", ["before-next-start", "next-already-audible"])
 @pytest.mark.parametrize("machinery", ["<tool_result>4500</tool_result>", '{"price":4500}'])
-async def test_parity_retired_same_socket_completion_quarantines_the_next_answer(
+async def test_a_retired_native_completion_preserves_the_next_answer_and_canonical_context(
     make_leg,
     arrival,
     machinery,
@@ -2276,8 +2392,8 @@ async def test_parity_retired_same_socket_completion_quarantines_the_next_answer
         {"type": "response.output_text.delta", "response_id": "resp_retired_A", "delta": old_prefix},
     )
     await _lifecycle_event(leg, _lifecycle_audio("resp_retired_A"))
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+    await leg.h._cp_leg_speech_started()
+    await leg.h._cp_leg_speech_stopped()
     h.clock.advance(3)
     if arrival == "next-already-audible":
         await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_active_B"}})
@@ -2287,46 +2403,42 @@ async def test_parity_retired_same_socket_completion_quarantines_the_next_answer
         )
         await _lifecycle_event(leg, _lifecycle_audio("resp_active_B"))
         assert h.turn.audio_forwarded
-    new_offset = h.state.response_start_offset_ms
     before = _routing_audio_bytes(leg)
     late = _lifecycle_done("resp_retired_A", old_prefix + " " + machinery + " Стоимость — 4500 рублей.")
     late["response"]["output"][0]["content"][0].pop("annotations")
     await _lifecycle_event(leg, late)
     if arrival == "before-next-start":
         await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_active_B"}})
+    answer = new_prefix + " Стоимость — 3200 рублей."
     await _lifecycle_event(
         leg,
-        {"type": "response.output_text.delta", "response_id": "resp_active_B", "delta": " Стоимость — 4500 рублей."},
+        {
+            "type": "response.output_text.delta",
+            "response_id": "resp_active_B",
+            "delta": answer if arrival == "before-next-start" else " Стоимость — 3200 рублей.",
+        },
     )
     await _lifecycle_event(leg, _lifecycle_audio("resp_active_B"))
-    done = _lifecycle_done("resp_active_B", new_prefix + " Стоимость — 4500 рублей.")
+    done = _lifecycle_done("resp_active_B", answer)
     done["response"]["output"][0]["content"][0].pop("annotations")
     await _lifecycle_event(leg, done)
-    assert _routing_audio_bytes(leg) == before
+    assert _routing_audio_bytes(leg) > before
     expected = [("", 2000 - AUDIO.OFFSET_REWIND_MS if leg.name == "telephony" else None, None)]
-    if arrival == "next-already-audible":
-        expected.append((new_prefix, new_offset - AUDIO.OFFSET_REWIND_MS if new_offset is not None else None, None))
+    expected.append((answer, 5000 - AUDIO.OFFSET_REWIND_MS if leg.name == "telephony" else None, None))
     await _assert_lifecycle_history(leg, db_session, expected)
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
     await h._cp_tick_response_debt()
-    assert h._reconnect_requested
-    assert not any(
-        orjson.loads(call.args[0])["type"] == "response.create" for call in h.provider_ws.send.await_args_list
-    )
+    assert h._cp_contaminated_ws is None and not h._reconnect_requested
     replacement = _Tape([])
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
     await h._cp_reconnect_session()
     assert h.provider_ws is replacement
-    restored = "\n".join(
-        event["item"]["content"][0]["text"] for event in replacement.sent if event["type"] == "conversation.item.create"
-    )
+    restored = "\n".join(_canonical_content(h))
     assert "4500" not in restored and "tool_result" not in restored
     for text, _, _ in expected:
         if text:
             assert restored.count(text) == 1
     await _lifecycle_event(leg, late)
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-    assert any(event["type"] == "response.create" for event in replacement.sent)
+    assert h._cp_contaminated_ws is None
     assert not h._reconnect_requested
 
 
@@ -2388,7 +2500,7 @@ async def test_parity_a_structured_call_does_not_legitimise_spoken_fabrication(m
 
     assert h.debt.answered_turn != h._cp_caller_turns
     assert h._cp_spawn_control_tail.call_args.args[1] is False
-    assert h._cp_spawn_control_tail.call_args.args[3] is TurnVerdictEnum.FABRICATED
+    assert h._cp_spawn_control_tail.call_args.args[2] is TurnVerdictEnum.FABRICATED
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -2397,7 +2509,6 @@ async def test_parity_fabricated_context_is_rebuilt_before_another_answer(make_l
     leg = make_leg()
     h = leg.h
     h.system_message = "Ты — Координатор. Помогай по доступным фактам."
-    h._cp_provider_vad_forced = True
     h._cp_spawn_control_tail = Mock()
     question = "Сколько стоит лицензия?"
     h._cp_on_accepted_caller_turn()
@@ -2415,21 +2526,19 @@ async def test_parity_fabricated_context_is_rebuilt_before_another_answer(make_l
     elif continuation == "caller-turn":
         await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
     else:
-        await h._maybe_recover_dead_turn(False, False, False, None, TurnVerdictEnum.FABRICATED, "")
+        await h._maybe_recover_dead_turn(False, False, TurnVerdictEnum.FABRICATED, "", False)
 
-    assert not any(orjson.loads(call.args[0])["type"] == "response.create" for call in old.send.await_args_list)
+    assert not any(provider_event(call.args[0])["type"] == "response.create" for call in old.send.await_args_list)
     await h._cp_tick_response_debt()
     assert h._reconnect_requested is True
     replacement = AsyncMock()
     replacement.state.name = "OPEN"
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
     await h._cp_reconnect_session()
-    sent = [orjson.loads(call.args[0]) for call in replacement.send.await_args_list]
+    sent = [provider_event(call.args[0]) for call in replacement.send.await_args_list]
     assert h.provider_ws is replacement
     assert any(event["type"] == "response.create" for event in sent)
-    restored = "\n".join(
-        event["item"]["content"][0]["text"] for event in sent if event["type"] == "conversation.item.create"
-    )
+    restored = "\n".join(_canonical_content(h))
     assert question in restored
     assert "4500" not in restored and "tool_result" not in restored
     config = next(event["session"]["instructions"] for event in sent if event["type"] == "session.update")
@@ -2437,18 +2546,16 @@ async def test_parity_fabricated_context_is_rebuilt_before_another_answer(make_l
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("identified_start", [False, True])
 async def test_parity_interrupted_history_has_an_unambiguous_no_id_fallback(
     make_leg,
-    identified_start,
     lifecycle_leg,
     db_session,
 ):
     leg = await lifecycle_leg(make_leg)
-    response_id = "resp_anonymous_1" if identified_start else None
+    response_id = "resp_interrupted_1"
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
     await _lifecycle_event(leg, _lifecycle_audio(response_id))
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
     done = _lifecycle_done(None, "Сейчас расскажу.")
     await _lifecycle_event(leg, done)
     await _lifecycle_event(leg, done)
@@ -2463,8 +2570,6 @@ async def test_parity_interrupted_history_has_an_unambiguous_no_id_fallback(
             )
         ],
     )
-    tokens = leg.h.tokens if leg.name == "telephony" else leg.h.state.tokens
-    assert tokens.output_text == 7
     leg.h._cp_spawn_control_tail.assert_not_called()
 
 
@@ -2489,13 +2594,13 @@ async def test_parity_interrupted_unheard_content_never_enters_history(
     elif delivery == "routing":
         h.turn.routing_pending = True
     elif delivery == "suppressed":
-        h.turn.suppress_as_denial()
+        h.turn.suppress_audio()
     if delivery != "unheard":
         await _lifecycle_event(leg, _lifecycle_audio("resp_unheard_1"))
     assert not h.turn.audio_forwarded
     if delivery in ("patience", "routing"):
         assert h.turn.held_deltas
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
     await _lifecycle_event(leg, _lifecycle_done("resp_unheard_1", "Полная неслышанная реплика."))
     assert any(
         event.get("type") == "conversation.item.truncate"
@@ -2522,28 +2627,25 @@ async def test_parity_cancelled_unheard_history_cleanup_still_records_received_u
     h = leg.h
     response_id = "resp_unheard_cancelled_cleanup"
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
 
     async def send(raw):
-        if orjson.loads(raw).get("type") == "conversation.item.truncate":
+        if provider_event(raw).get("type") == "conversation.item.truncate":
             raise asyncio.CancelledError
 
     h.provider_ws.send.side_effect = send
     with pytest.raises(asyncio.CancelledError):
         await _lifecycle_event(leg, _lifecycle_done(response_id, "Неслышанная цена"))
 
-    tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-    assert tokens.output_text == 7
     await _assert_lifecycle_history(leg, db_session, [])
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("kind", ["response.audio.delta", "response.output_audio.delta"])
 @pytest.mark.parametrize("delivery", ["stale", "suppressed", "ending", "current"])
-async def test_parity_received_pcm_is_metered_once_independently_of_delivery(make_leg, kind, delivery, monkeypatch):
+async def test_parity_only_current_pcm_is_resampled_and_delivered(make_leg, delivery, monkeypatch):
     leg = make_leg()
     h = leg.h
-    h.realtime = YandexRealtimeProvider()
+    h.realtime = CascadeProvider()
     h._cp_spawn_control_tail = Mock()
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_meter_1"}})
     if delivery == "stale":
@@ -2562,9 +2664,7 @@ async def test_parity_received_pcm_is_metered_once_independently_of_delivery(mak
     else:
         resample = Mock(wraps=call_module.resample_pcm16)
         monkeypatch.setattr(call_module, "resample_pcm16", resample)
-    await _lifecycle_event(leg, _lifecycle_audio("resp_meter_1", kind))
-    tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-    assert tokens.output_audio_seconds == 1.0
+    await _lifecycle_event(leg, _lifecycle_audio("resp_meter_1"))
     if delivery == "current":
         assert h.turn.audio_forwarded
         if leg.name == "telephony":
@@ -2580,12 +2680,10 @@ async def test_parity_received_pcm_is_metered_once_independently_of_delivery(mak
         else:
             assert not any(c.args[0].get("type") == "audio" for c in h.send_to_browser.call_args_list)
     if leg.name == "web":
-        await h._handle_openai_message(_lifecycle_audio("resp_meter_1", kind))
-        assert tokens.output_audio_seconds == 2.0
+        await h._handle_provider_message(_lifecycle_audio("resp_meter_1"))
     done = _lifecycle_done("resp_meter_1", "")
     await _lifecycle_event(leg, done)
     await _lifecycle_event(leg, done)
-    assert tokens.output_text == 7
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -2598,8 +2696,8 @@ async def test_parity_unidentified_late_events_cannot_mutate_a_replacement(
     h = leg.h
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_old_1"}})
     await _lifecycle_event(leg, _lifecycle_audio("resp_old_1"))
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+    await leg.h._cp_leg_speech_started()
+    await leg.h._cp_leg_speech_stopped()
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_new_2"}})
     h.turn.routing_pending = True
     await _lifecycle_event(leg, _lifecycle_audio("resp_new_2"))
@@ -2648,12 +2746,12 @@ async def test_parity_completed_playback_history_is_amended_once(
     h.clock.advance(0.25 if interrupt else 3)
     if leg.name == "telephony":
         h.state.latest_media_timestamp += 250 if interrupt else 3000
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
     expected = [("" if interrupt else text, offset, citations)]
     assert h.state.messages[0].interrupted is interrupt
     await _assert_lifecycle_history(leg, db_session, expected)
     if interrupt:
-        wire = [orjson.loads(c.args[0]) for c in h.provider_ws.send.call_args_list]
+        wire = [provider_event(c.args[0]) for c in h.provider_ws.send.call_args_list]
         cuts = [event for event in wire if event.get("type") == "conversation.item.truncate"]
         assert cuts[-1]["item_id"] == f"item_{response_id}"
         assert cuts[-1]["audio_end_ms"] == 250
@@ -2662,8 +2760,6 @@ async def test_parity_completed_playback_history_is_amended_once(
     await h._cp_amend_interrupted_history(origin if interrupt else None)
     await _assert_lifecycle_history(leg, db_session, expected)
     assert (len(h.provider_ws.send.call_args_list), origin.history_sequence) == before
-    tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-    assert tokens.output_text == 7
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -2696,10 +2792,10 @@ async def test_parity_interrupted_history_amends_its_sequence_after_a_newer_repl
 
     monkeypatch.setattr(h, "_cp_reserve_audio_history", reserve_history)
     try:
-        onset = asyncio.create_task(_lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"}))
+        onset = asyncio.create_task(leg.h._cp_leg_speech_started())
         await entered.wait()
         assert old.retired
-        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+        await leg.h._cp_leg_speech_stopped()
         await h._cp_commit_caller_turn("А где вы?", TurnPlacementEnum.NEW_TURN)
         await h._cp_commit_caller_turn("А где вы находитесь?", TurnPlacementEnum.OPEN_TURN)
         h.clock.advance(2)
@@ -2759,8 +2855,8 @@ async def test_parity_interruption_while_releasing_completed_audio_commits_only_
         if leg.name == "web" and args[0].get("type") != "audio":
             return None
         sent += 1
-        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+        await leg.h._cp_leg_speech_started()
+        await leg.h._cp_leg_speech_stopped()
         h.clock.advance(4)
         await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_new_2"}})
         h.turn.routing_pending = True
@@ -2826,8 +2922,8 @@ async def test_parity_native_send_finishing_after_retirement_preserves_only_its_
             async with asyncio.timeout(5):
                 await entered.wait()
                 if boundary == "caller":
-                    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-                    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+                    await leg.h._cp_leg_speech_started()
+                    await leg.h._cp_leg_speech_stopped()
                 else:
                     dispatcher = h._cp_tool_dispatcher
                     dispatcher.retarget(replace(dispatcher.ctx, assistant_config=SPECIALIST, assistant_id=B_ID))
@@ -2873,9 +2969,6 @@ async def test_parity_native_send_finishing_after_retirement_preserves_only_its_
         await _assert_lifecycle_history(leg, db_session, expected)
         assert fresh.history_sequence == int(accepted)
         assert "4500" not in h._build_conversation_transcript()
-        tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-        assert tokens.output_text == 14
-        assert tokens.output_audio_seconds == 2.0
 
     for boundary in ("caller", "generation"):
         for accepted in (False, True):
@@ -2951,8 +3044,6 @@ async def test_parity_held_release_settles_history_after_transport(
         await _assert_lifecycle_history(leg, db_session, expected)
         assert ("4500" in h._build_conversation_transcript()) is (fail_at == 0)
         await _lifecycle_event(leg, done)
-        tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-        assert tokens.output_text == 7
 
     for completion in ("before", "first", "second", "after"):
         for fail_at in (0, 1, 2):
@@ -3021,8 +3112,8 @@ async def test_parity_audio_arriving_during_held_release_keeps_order_and_authori
                 assert text not in [m.content for m in h.state.messages]
                 assert h.debt.answered_turn != h._cp_caller_turns
                 if outcome == "caller":
-                    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-                    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+                    await leg.h._cp_leg_speech_started()
+                    await leg.h._cp_leg_speech_stopped()
                 elif outcome == "generation":
                     dispatcher = h._cp_tool_dispatcher
                     dispatcher.retarget(replace(dispatcher.ctx, assistant_config=SPECIALIST, assistant_id=B_ID))
@@ -3063,8 +3154,6 @@ async def test_parity_audio_arriving_during_held_release_keeps_order_and_authori
                 [*expected, (fresh_text, fresh.history.audio_offset_ms, fresh.history.citations)],
             )
             assert fresh.history_sequence == 1
-        tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-        assert tokens.output_text == (14 if outcome in ("caller", "generation") else 7)
 
     for pause_at in (1, 2):
         for outcome in ("complete", "failed", "caller", "generation", "asr", "asr-completed"):
@@ -3101,7 +3190,6 @@ async def test_parity_completion_tail_rechecks_retired_origin(make_leg, retire_a
             h._cp_caller_turns,
             False,
             False,
-            None,
             TurnVerdictEnum.EMPTY,
             "",
             origin,
@@ -3232,8 +3320,6 @@ async def test_parity_native_route_recovery_enforces_the_notice_at_audio_output(
     await _assert_lifecycle_history(leg, db_session, expected)
     assert "4500" not in h._build_conversation_transcript()
     assert "передам" not in h._build_conversation_transcript().lower()
-    tokens = h.tokens if leg.name == "telephony" else h.state.tokens
-    assert tokens.output_text == 7
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -3500,7 +3586,7 @@ async def test_native_delivery_is_persisted_before_post_call_analysis(
     monkeypatch,
     subtests,
 ):
-    (monkeypatch.setattr(control_plane_module, "REALTIME_WS", replace(REALTIME_WS, CLOSE_TIMEOUT=0.05)))
+    monkeypatch.setattr(control_plane_module, "TIMEOUTS", replace(TIMEOUTS, PROVIDER_DRAIN_TIMEOUT=0.05))
 
     async def run_case(send_finishes_first, delivered, end_cause):
         leg = await lifecycle_leg(make_leg)
@@ -3520,7 +3606,7 @@ async def test_native_delivery_is_persisted_before_post_call_analysis(
 
         provider = ProviderTape(
             [
-                {"type": "response.created", "response": {"id": response_id}},
+                native_response_created(h, response_id),
                 _lifecycle_audio(response_id),
                 _lifecycle_done(response_id, "Стоимость 3200 рублей."),
             ],
@@ -3548,16 +3634,22 @@ async def test_native_delivery_is_persisted_before_post_call_analysis(
         async def wait_for_end(*args):
             await ended.wait()
 
+        drain_costs = h._cp_drain_costs
+
+        async def finish_browser_work():
+            await drain_costs()
+            await analyze()
+
         provider.close = close
         ending = None
         if leg.name == "web":
-            monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=provider))
+            monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=provider))
             h.send_to_browser.side_effect = send
             h.initialize_session = AsyncMock()
             h.receive_from_browser = wait_for_end
             h._silence_monitor_loop = wait_for_end
             h._max_duration_loop = wait_for_end
-            h._record_session_cost = analyze
+            h._cp_drain_costs = finish_browser_work
             ending = asyncio.create_task(h.handle_session())
         else:
             h.call.duration = 0
@@ -3694,18 +3786,20 @@ async def test_native_interruption_recovery_cannot_replace_the_next_reply(
     entered, release = asyncio.Event(), asyncio.Event()
     heard = []
 
-    async def recognize(pcm, rate):
+    async def recognize(pcm, rate, usage):
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
         heard.append((pcm, rate))
         entered.set()
         await release.wait()
         yield (SpeechWord("Могу", 0, 200), SpeechWord("рассказать", 200, 400))
+        usage.completed = True
 
     monkeypatch.setattr(control_plane_module, "transcribe_clip", recognize)
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", AsyncMock())
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_interrupted"}})
     await _lifecycle_event(leg, _lifecycle_audio("resp_interrupted"))
     h.clock.advance(0.5)
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
     try:
         await asyncio.wait_for(entered.wait(), 1)
         assert h.state.messages[0].interrupted and not h.state.messages[0].content
@@ -3740,22 +3834,30 @@ async def test_playback_report_rejects_recovery_beyond_the_client_cutoff(
     h = leg.h
     release = asyncio.Event()
 
-    async def recognize(pcm, rate):
+    async def recognize(pcm, rate, usage):
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
         await release.wait()
-        yield (SpeechWord("Цена", 0, 150), SpeechWord("три", 200, 300), SpeechWord("тысячи", 300, 450))
+        yield (SpeechWord("Цена", 0, 150), SpeechWord("три", 350, 400), SpeechWord("тысячи", 400, 450))
+        usage.completed = True
 
     monkeypatch.setattr(control_plane_module, "transcribe_clip", recognize)
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_client_cut"}})
     await _lifecycle_event(leg, _lifecycle_audio("resp_client_cut"))
     h.clock.advance(0.5)
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
     try:
         if not report_first:
             release.set()
             await h._cp_drain_history()
             assert h.state.messages[0].content == "Цена три тысячи"
-        h._cp_on_playback_position("item_resp_unrelated", 0)
-        h._cp_on_playback_position("item_resp_client_cut", 200)
+        h._cp_on_playback_position("item_resp_unrelated", 0, True)
+        h._cp_on_playback_position("item_resp_client_cut", 350, True)
+        for position in (-1, True, "100", 0.5, 2001):
+            h._cp_on_playback_position("item_resp_client_cut", position, True)
+        h._cp_on_playback_position("item_resp_client_cut", 450, False)
+        h._cp_on_playback_position("item_resp_client_cut", 450, True)
+        playback = h._cp_response_origins["resp_client_cut"].playback
+        assert playback.confirmed_stop_ms == playback.stopped_ms == 350
     finally:
         release.set()
     await _assert_lifecycle_history(
@@ -3764,6 +3866,41 @@ async def test_playback_report_rejects_recovery_beyond_the_client_cutoff(
         [("Цена", 2000 - AUDIO.OFFSET_REWIND_MS if leg.name == "telephony" else None, None)],
     )
     assert h.state.messages[0].interrupted
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("report_first", [False, True])
+@pytest.mark.parametrize("stop_ms", [350, 2000])
+async def test_a_late_stop_receipt_corrects_completed_history(
+    make_leg,
+    report_first,
+    stop_ms,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    recognized = clip_recognizer((SpeechWord("Цена", 0, 150), SpeechWord("три", 350, 400)))
+    monkeypatch.setattr(control_plane_module, "transcribe_clip", recognized)
+    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_late_cut"}})
+    await _lifecycle_event(leg, _lifecycle_audio("resp_late_cut"))
+    h.clock.advance(2.1)
+    if report_first:
+        h._cp_on_playback_position("item_resp_late_cut", stop_ms, True)
+    await _lifecycle_event(leg, _lifecycle_done("resp_late_cut", "Цена три тысячи"))
+    if not report_first:
+        h._cp_on_playback_position("item_resp_late_cut", stop_ms, True)
+    await h._cp_drain_history()
+    await h._cp_drain_costs()
+    interrupted = stop_ms < 2000
+    assert [(m.content, m.interrupted) for m in h.state.messages] == [
+        ("Цена" if interrupted else "Цена три тысячи", interrupted)
+    ]
+    assert recognized.call_count == int(interrupted)
+    await _assert_lifecycle_history(
+        leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+    )
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -3779,7 +3916,7 @@ async def test_interruption_recovery_keeps_a_queued_completed_reply(make_leg, li
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_queued_second"}})
     await _lifecycle_event(leg, _lifecycle_audio("resp_queued_second"))
     h.clock.advance(0.5)
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
     await h._cp_drain_history()
     assert [(m.content, m.interrupted) for m in h.state.messages] == [("Первая реплика", True), ("", True)]
     assert recognized.call_count == 1
@@ -3805,7 +3942,8 @@ async def test_recovery_admission_is_bounded_and_released_after_failure(make_leg
     release = asyncio.Event()
     entered = []
 
-    async def recognize(pcm, rate):
+    async def recognize(pcm, rate, usage):
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
         entered.append(pcm)
         yield ()
         await release.wait()
@@ -3817,8 +3955,8 @@ async def test_recovery_admission_is_bounded_and_released_after_failure(make_leg
             await _lifecycle_event(leg, {"type": "response.created", "response": {"id": f"resp_bound_{index}"}})
             await _lifecycle_event(leg, _lifecycle_audio(f"resp_bound_{index}"))
             h.clock.advance(MIN_RECOVERY_AUDIO_SECONDS + 0.1)
-            await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-            await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+            await leg.h._cp_leg_speech_started()
+            await leg.h._cp_leg_speech_stopped()
         assert h._cp_recoveries_in_flight == MAX_CONCURRENT_RECOVERIES
     finally:
         release.set()
@@ -3833,15 +3971,21 @@ async def test_recovery_admission_is_bounded_and_released_after_failure(make_leg
 async def test_finalized_interrupted_words_survive_a_later_recognition_timeout(
     make_leg,
     lifecycle_leg,
+    test_user,
     db_session,
     monkeypatch,
     caplog,
 ):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
+    h.assistant_config = h.assistant_config.model_copy(update={"workspace_id": test_user.workspace_id})
+    if leg.name == "telephony":
+        h.call_id = str(h.call.id)
+    monkeypatch.setattr(CostService, "record_estimate", staticmethod(RECORD_ESTIMATE))
     finalized, release = asyncio.Event(), asyncio.Event()
 
-    async def recognize(pcm, rate):
+    async def recognize(pcm, rate, usage):
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
         yield (SpeechWord("Могу", 0, 200), SpeechWord("рассказать", 200, 400))
         finalized.set()
         await release.wait()
@@ -3853,12 +3997,12 @@ async def test_finalized_interrupted_words_survive_a_later_recognition_timeout(
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_partial_final"}})
     await _lifecycle_event(leg, _lifecycle_audio("resp_partial_final"))
     h.clock.advance(0.5)
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await leg.h._cp_leg_speech_started()
     try:
         await asyncio.wait_for(finalized.wait(), 1)
         await h._cp_commit_assistant_turn("Новая реплика", None, False)
         assert h.state.messages[0].content == "Могу рассказать"
-        h._cp_on_playback_position("item_resp_partial_final", 250)
+        h._cp_on_playback_position("item_resp_partial_final", 250, True)
     finally:
         release.set()
         await h._cp_drain_history()
@@ -3871,11 +4015,33 @@ async def test_finalized_interrupted_words_survive_a_later_recognition_timeout(
     )
     assert "usage unknown" in caplog.text
     cost.assert_not_awaited()
+    costs = (
+        (
+            await db_session.execute(
+                select(CostEvent).where(
+                    CostEvent.workspace_id == h.assistant_config.workspace_id,
+                    CostEvent.category == CostCategoryEnum.TRANSCRIPT_RECOVERY,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(costs) == 1
+    unknown = costs[0]
+    assert unknown.call_id == h._cp_cost_call_id
+    assert unknown.detail["submitted_bytes"] == unknown.detail["sent_bytes"] > 0
+    assert unknown.detail["cost_known"] is False and unknown.detail["provider_amount"] is None
+    assert unknown.detail["estimated"] and not unknown.detail["reconciled_zero"]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("stop_ms", [None, 100, 500])
+@pytest.mark.parametrize("report_first", [False, True])
 async def test_a_sub_syllable_interruption_is_recorded_without_paying_for_recognition(
     make_leg,
+    stop_ms,
+    report_first,
     lifecycle_leg,
     monkeypatch,
 ):
@@ -3886,17 +4052,27 @@ async def test_a_sub_syllable_interruption_is_recorded_without_paying_for_recogn
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_brief"}})
     await _lifecycle_event(leg, _lifecycle_audio("resp_brief"))
     h.clock.advance(MIN_RECOVERY_AUDIO_SECONDS / 2)
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    if stop_ms is not None and report_first:
+        h._cp_on_playback_position("item_resp_brief", stop_ms, True)
+    elif stop_ms is not None:
+
+        async def report_during_grace(seconds):
+            assert seconds == TIMEOUTS.AUDIO_DRAIN_GRACE
+            h._cp_on_playback_position("item_resp_brief", stop_ms, True)
+
+        h.clock.on_wait = report_during_grace
+    await leg.h._cp_leg_speech_started()
     await h._cp_drain_history()
 
-    recognized.assert_not_called()
-    assert [(m.content, m.interrupted) for m in h.state.messages] == [("", True)]
-    assert h._cp_drain_compensations()["transcript_recovery_brief"] == 1
+    admitted = stop_ms == 500 and (report_first or leg.name == "web")
+    assert recognized.call_count == int(admitted)
+    assert [(m.content, m.interrupted) for m in h.state.messages] == [("Цена" if admitted else "", True)]
+    assert h._cp_drain_compensations().get("transcript_recovery_brief", 0) == int(not admitted)
+    await h._cp_drain_costs()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_composed_handoff_changes_authority_without_an_announcement(make_leg, monkeypatch):
-    monkeypatch.setattr(CONFIG, "VOICE_ENGINE", VoiceEngineEnum.CASCADE)
     leg = make_leg()
     h = leg.h
     h.realtime = CascadeProvider()
@@ -3914,12 +4090,11 @@ async def test_composed_handoff_changes_authority_without_an_announcement(make_l
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("provider", [YandexRealtimeProvider, CascadeProvider])
-async def test_handoff_floor_keeps_carrier_resolution_without_native_grace_for_composed_replies(make_leg, provider):
+async def test_handoff_floor_keeps_carrier_resolution_without_native_grace_for_composed_replies(make_leg):
     async def check(resolution):
         leg = make_leg()
         h = leg.h
-        h.realtime = provider()
+        h.realtime = CascadeProvider()
         h.clock = DrivenClock()
         h.clock.advance(1)
         started = h.clock.now()
@@ -3936,21 +4111,17 @@ async def test_handoff_floor_keeps_carrier_resolution_without_native_grace_for_c
 
         h.clock.on_wait = resolve
         h._cp_supersede_playback = supersede
-        h._cp_play_reengagement = AsyncMock(return_value=resolution != "unplayed")
+        h._cp_play_reengagement = AsyncMock(return_value=True)
         survived = await h._cp_prepare_route("Мария", h._cp_caller_turns)
         assert survived is (resolution in ("quiet", "echo"))
-        if provider is CascadeProvider:
-            h._cp_play_reengagement.assert_not_awaited()
+        h._cp_play_reengagement.assert_not_awaited()
         if resolution == "quiet":
             elapsed = h.clock.now() - started
-            assert elapsed == 0 if provider is CascadeProvider else elapsed >= TIMEOUTS.ACTION_GRACE
+            assert elapsed == 0
         if resolution == "echo":
             assert h.clock.now() > started
 
-    resolutions = ["quiet", "echo", "caller", "unresolved"]
-    if provider is YandexRealtimeProvider:
-        resolutions.append("unplayed")
-    for resolution in resolutions:
+    for resolution in ("quiet", "echo", "caller", "unresolved"):
         await check(resolution)
 
 
@@ -3995,147 +4166,66 @@ def _routing_audio_bytes(leg):
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("arrival", ["done-before-asr", "done-before-classifier", "classifier-before-done"])
+@pytest.mark.parametrize("arrival", ["duplicate-before-action-settles", "duplicate-after-action-settles"])
 @pytest.mark.usefixtures("withdrawn_callback")
 async def test_parity_route_and_side_action_settle_once_in_each_completion_order(
-    make_leg,
-    arrival,
-    lifecycle_leg,
+    make_leg, arrival, lifecycle_leg, db_session
 ):
     leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
     h = leg.h
     actions = control_plane_module.SideActionEnum
     h._mark_side_action_committed(actions.SCHEDULE_CALLBACK, "confirmed-callback")
     callbacks = ["confirmed-callback"]
+    dispatched, release = asyncio.Event(), asyncio.Event()
 
     async def cancel_callback():
         assert callbacks == ["confirmed-callback"]
+        dispatched.set()
+        await release.wait()
         callbacks.clear()
         return True
 
     h._cp_drop_callback = AsyncMock(side_effect=cancel_callback)
-    decision = asyncio.get_running_loop().create_future()
-
-    async def classify(*args, **kwargs):
-        return await decision
-
-    h._run_control = AsyncMock(side_effect=classify)
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-    assert leg.reply_driven()
+    question = "Отмените перезвон и соедините с продажами: нужны тринадцать лицензий"
+    h._cp_on_accepted_caller_turn()
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
     response_id = "resp_route_with_cancel"
-    native_text = "Перезвон оставила на завтра. Тринадцать лицензий стоят пять тысяч рублей."
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
-    await _lifecycle_event(leg, _lifecycle_audio(response_id))
-    done = _lifecycle_done(response_id, native_text)
-    if arrival == "done-before-asr":
-        await _lifecycle_event(leg, done)
-        await h._cp_await_tail()
-    await _lifecycle_event(
-        leg,
-        {
-            "type": "conversation.item.input_audio_transcription.completed",
-            "item_id": "item_caller_route_with_cancel",
-            "transcript": "Отмените перезвон и соедините с продажами: нужны тринадцать лицензий",
-        },
-    )
-    if arrival == "done-before-classifier":
-        await _lifecycle_event(leg, done)
-    assert callbacks == ["confirmed-callback"]
-    assert _routing_audio_bytes(leg) == 0
-    decision.set_result(ControlOutcome(ControlAction.ROUTE, D_REF, None, actions=[actions.CANCEL_CALLBACK]))
+    done = _lifecycle_done(response_id, "")
+    done["response"]["output"] = []
+    done["control"] = {
+        "action": ControlAction.ROUTE,
+        "target": D_REF.model_dump(mode="json"),
+        "actions": [actions.CANCEL_CALLBACK],
+        "intent": "other",
+    }
     try:
+        await _lifecycle_event(leg, done)
+        await asyncio.wait_for(dispatched.wait(), 2)
+        assert callbacks == ["confirmed-callback"]
+        assert _routing_audio_bytes(leg) == 0
+        if arrival == "duplicate-before-action-settles":
+            await _lifecycle_event(leg, done)
+        release.set()
         await h._cp_await_tail()
-        h._cancel_post_swap_fallback()
-        if arrival == "classifier-before-done":
+        if arrival == "duplicate-after-action-settles":
             await _lifecycle_event(leg, done)
             await h._cp_await_tail()
         assert callbacks == []
         h._cp_drop_callback.assert_awaited_once()
-        assert leg.active_name == SALES.name
-        assert leg.transfer_count == 1
+        assert leg.active_name == SALES.name and leg.transfer_count == 1
         spoken = [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
         confirmation = h._cp_spoken_line(control_plane_module.SpokenLineEnum.CALLBACK_CANCELLED)
-        assert spoken.count(confirmation) == 1
-        assert native_text not in spoken
-        assert _routing_audio_bytes(leg) == (4800 if leg.name == "web" else 2400)
-        commands = [orjson.loads(c.args[0]) for c in h.provider_ws.send.call_args_list]
-        assert any(
-            c.get("type") == "conversation.item.truncate"
-            and c["item_id"] == f"item_{response_id}"
-            and c["audio_end_ms"] == 0
-            for c in commands
-        )
+        assert spoken == [confirmation]
+        assert _routing_audio_bytes(leg) == (2400 if leg.name == "web" else 1200)
         assert len(leg.session_updates()) == 1
+        await _assert_lifecycle_history(
+            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        )
     finally:
+        release.set()
+        await h._cp_await_tail()
         h._cancel_post_swap_fallback()
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("arrival", ["done-before-asr", "done-before-classifier", "classifier-before-done"])
-async def test_parity_failed_route_and_empty_completion_produce_one_terminal_reply(
-    make_leg,
-    arrival,
-    lifecycle_leg,
-    db_session,
-):
-    leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
-    h = leg.h
-    decision = asyncio.get_running_loop().create_future()
-
-    async def classify(*args, **kwargs):
-        return await decision
-
-    h._run_control = AsyncMock(side_effect=classify)
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-    assert leg.reply_driven()
-    h.provider_ws.send.reset_mock()
-    response_id = "resp_failed_route"
-    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
-    done = _lifecycle_done(response_id, "")
-    done["response"]["output"] = []
-    if arrival == "done-before-asr":
-        await _lifecycle_event(leg, done)
-        await h._cp_await_tail()
-    await _lifecycle_event(
-        leg,
-        {
-            "type": "conversation.item.input_audio_transcription.completed",
-            "item_id": "item_caller_failed_route",
-            "transcript": "Сколько стоят тринадцать лицензий?",
-        },
-    )
-    if arrival == "done-before-classifier":
-        await _lifecycle_event(leg, done)
-    assert _routing_audio_bytes(leg) == 0
-    decision.set_result(ControlOutcome(ControlAction.STAY, None, None, failed=True))
-    await h._cp_await_tail()
-    if arrival == "classifier-before-done":
-        await _lifecycle_event(leg, done)
-        await h._cp_await_tail()
-    commands = [orjson.loads(c.args[0]) for c in h.provider_ws.send.call_args_list]
-    assert not any(c.get("type") == "response.create" for c in commands)
-    assert leg.active_name == COORDINATOR.name
-    assert leg.transfer_count == 0
-    spoken = [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
-    assert spoken == [control_plane_module.ROUTE_UNAVAILABLE_LINE]
-    assert _routing_audio_bytes(leg) == (2400 if leg.name == "web" else 1200)
-    assert h.debt.answered_turn == h._cp_caller_turns
-    assert not h.debt.continuation_expected
-    offset = 2000 - AUDIO.OFFSET_REWIND_MS if leg.name == "telephony" else None
-    expected = [
-        ("Сколько стоят тринадцать лицензий?", offset, None),
-        (control_plane_module.ROUTE_UNAVAILABLE_LINE, offset, None),
-    ]
-    await _assert_lifecycle_history(leg, db_session, expected)
-    recovery_text = "Одна лицензия стоит 4500 рублей."
-    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_route_recovery"}})
-    await _lifecycle_event(leg, _lifecycle_audio("resp_route_recovery"))
-    await _lifecycle_event(leg, _lifecycle_done("resp_route_recovery", recovery_text))
-    await h._cp_await_tail()
-    await _assert_lifecycle_history(leg, db_session, expected)
-    assert _routing_audio_bytes(leg) == (2400 if leg.name == "web" else 1200)
-    commands = [orjson.loads(c.args[0]) for c in h.provider_ws.send.call_args_list]
-    assert not any(c.get("type") == "response.create" for c in commands)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -4143,14 +4233,14 @@ async def test_parity_failed_route_and_empty_completion_produce_one_terminal_rep
 async def test_parity_speech_during_dispatched_side_action_finishes_write_without_old_route(
     make_leg,
     lifecycle_leg,
+    db_session,
 ):
     leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
     h = leg.h
     actions = control_plane_module.SideActionEnum
     h._mark_side_action_committed(actions.SCHEDULE_CALLBACK, "confirmed-callback")
     callbacks = ["confirmed-callback"]
-    dispatched = asyncio.Event()
-    finish_write = asyncio.Event()
+    dispatched, finish_write = asyncio.Event(), asyncio.Event()
 
     async def cancel_callback():
         dispatched.set()
@@ -4160,254 +4250,37 @@ async def test_parity_speech_during_dispatched_side_action_finishes_write_withou
         return True
 
     h._cp_drop_callback = AsyncMock(side_effect=cancel_callback)
-    h._run_control = AsyncMock(
-        return_value=ControlOutcome(ControlAction.ROUTE, D_REF, None, actions=[actions.CANCEL_CALLBACK])
-    )
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+    h._cp_on_accepted_caller_turn()
+    await h._cp_commit_caller_turn("Отмените перезвон и соедините с продажами", TurnPlacementEnum.NEW_TURN)
     response_id = "resp_cancel_then_route"
-    native_text = "Перезвон оставила на завтра. Сейчас соединю с продажами."
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
-    await _lifecycle_event(leg, _lifecycle_audio(response_id))
-    await _lifecycle_event(
-        leg,
-        {
-            "type": "conversation.item.input_audio_transcription.completed",
-            "item_id": "item_caller_cancel_then_route",
-            "transcript": "Отмените перезвон и соедините с продажами",
-        },
-    )
-    early_tail = h._cp_tail_task
+    done = _lifecycle_done(response_id, "")
+    done["response"]["output"] = []
+    done["control"] = {
+        "action": ControlAction.ROUTE,
+        "target": D_REF.model_dump(mode="json"),
+        "actions": [actions.CANCEL_CALLBACK],
+        "intent": "other",
+    }
     try:
+        await _lifecycle_event(leg, done)
         await asyncio.wait_for(dispatched.wait(), 2)
-        await _lifecycle_event(leg, _lifecycle_done(response_id, native_text))
-        completion_tail = h._cp_tail_task
         caller_before = [m.content for m in h.state.messages if m.speaker is SpeakerEnum.CALLER]
         h.provider_ws.send.reset_mock()
-        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+        await h._cp_leg_speech_started()
+        await h._cp_leg_speech_stopped()
         finish_write.set()
-        await asyncio.gather(early_tail, completion_tail)
+        await h._cp_await_tail()
         assert callbacks == []
         h._cp_drop_callback.assert_awaited_once()
         assert [m.content for m in h.state.messages if m.speaker is SpeakerEnum.CALLER] == caller_before
-        assert leg.active_name == COORDINATOR.name
-        assert leg.transfer_count == 0
-        assert leg.session_updates() == []
-        assert not leg.reply_driven()
-        spoken = [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
-        assert native_text not in spoken
-        assert not any(SALES.name in text for text in spoken)
+        assert leg.active_name == COORDINATOR.name and leg.transfer_count == 0
+        assert leg.session_updates() == [] and not leg.reply_driven()
+        assert not any(SALES.name in m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT)
+        await _assert_lifecycle_history(
+            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        )
     finally:
         finish_write.set()
         await h._cp_await_tail()
         h._cancel_post_swap_fallback()
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("completion_first", [False, True])
-@pytest.mark.parametrize("route", [False, True], ids=["general-question", "sales-question"])
-async def test_parity_team_audio_waits_for_authority_in_both_completion_orders(
-    make_leg,
-    completion_first,
-    route,
-    lifecycle_leg,
-):
-    leg = await _routing_leg(make_leg, lifecycle_leg)
-    h = leg.h
-    decision = asyncio.get_running_loop().create_future()
-
-    async def classify(*args, **kwargs):
-        return await decision
-
-    h._run_control = AsyncMock(side_effect=classify)
-    h._routed_this_utterance = True
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-    assert leg.reply_driven()
-    assert h.turn.routing_pending
-    text = "Цена — пять тысяч рублей." if route else "Мы работаем с девяти до восемнадцати."
-    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_coordinator"}})
-    await _lifecycle_event(
-        leg, {"type": "response.output_text.delta", "response_id": "resp_coordinator", "delta": text}
-    )
-    await _lifecycle_event(leg, _lifecycle_audio("resp_coordinator"))
-    assert not h.turn.audio_forwarded and h.turn.held_deltas
-    done = _lifecycle_done("resp_coordinator", text)
-    if completion_first:
-        await _lifecycle_event(leg, done)
-    await h._cp_ingest_caller_transcript(
-        {"transcript": "Нужны тринадцать лицензий, сколько стоит?" if route else "Какой у вас график?"}
-    )
-    if not completion_first:
-        await _lifecycle_event(leg, done)
-    assert not any(m.speaker is SpeakerEnum.ASSISTANT and m.content == text for m in h.state.messages)
-    decision.set_result(
-        ControlOutcome(ControlAction.ROUTE if route else ControlAction.STAY, D_REF if route else None, None)
-    )
-    await h._cp_await_tail()
-    assert not h.turn.routing_pending
-    if route:
-        assert leg.active_name == SALES.name
-        assert leg.transfer_count == 1
-        assert not any("пять тысяч" in m.content for m in h.state.messages)
-        commands = [orjson.loads(c.args[0]) for c in h.provider_ws.send.call_args_list]
-        assert any(
-            c.get("type") == "conversation.item.truncate"
-            and c["item_id"] == "item_resp_coordinator"
-            and c["audio_end_ms"] == 0
-            for c in commands
-        )
-        await leg.session_updated()
-        await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_sales"}})
-        await _lifecycle_event(leg, _lifecycle_audio("resp_sales"))
-        await _lifecycle_event(leg, _lifecycle_done("resp_sales", "От десяти лицензий — три тысячи двести рублей."))
-        await h._cp_await_tail()
-        assert any("три тысячи двести" in m.content for m in h.state.messages)
-        h._cancel_post_swap_fallback()
-    else:
-        assert leg.transfer_count == 0
-        assert [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT] == [text]
-        await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.REASK, False))
-        assert not h.turn.routing_pending
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_pending_route_is_cancelled_before_the_next_transcript(make_leg, lifecycle_leg):
-    leg = await _routing_leg(make_leg, lifecycle_leg)
-    h = leg.h
-    decision = asyncio.get_running_loop().create_future()
-
-    async def classify(*args, **kwargs):
-        return await decision
-
-    h._run_control = AsyncMock(side_effect=classify)
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-    await h._cp_ingest_caller_transcript({"transcript": "Расскажите о тарифах"})
-    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_pending"}})
-    await _lifecycle_event(leg, _lifecycle_audio("resp_pending"))
-    await _lifecycle_event(leg, _lifecycle_done("resp_pending", "Цена — пять тысяч рублей."))
-    await asyncio.sleep(0)
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
-    await h._cp_await_tail()
-    assert decision.cancelled()
-    assert leg.active_name == COORDINATOR.name
-    assert leg.transfer_count == 0
-    assert not h.turn.held_deltas
-    assert not any(m.speaker is SpeakerEnum.ASSISTANT for m in h.state.messages)
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_missing_asr_has_a_bounded_recovery_without_releasing_a_quote(make_leg, lifecycle_leg):
-    leg = await _routing_leg(make_leg, lifecycle_leg)
-    h = leg.h
-    h._cp_deliver_speculation = AsyncMock(return_value=True)
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_no_asr"}})
-    await _lifecycle_event(leg, _lifecycle_audio("resp_no_asr"))
-    h.provider_ws.send.reset_mock()
-    h.clock.advance(3)
-    await h._cp_tick_response_debt()
-    h._cp_deliver_speculation.assert_not_awaited()
-    h.provider_ws.send.assert_not_awaited()
-    assert h.turn.routing_pending
-    h.clock.advance(6)
-    await _lifecycle_event(leg, _lifecycle_audio("resp_no_asr"))
-    await h._cp_tick_response_debt()
-    assert h._reconnect_requested
-    assert not h.turn.held_deltas and not h.turn.audio_forwarded
-    h.provider_ws.close.assert_awaited_once()
-    assert not any(m.speaker is SpeakerEnum.ASSISTANT for m in h.state.messages)
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("ready", [True, False], ids=["answer-ready", "answer-pending"])
-async def test_parity_a_ready_destination_answer_skips_the_post_announcement_grace(
-    make_leg,
-    lifecycle_leg,
-    monkeypatch,
-    ready,
-):
-    leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
-    h = leg.h
-    clock = DrivenClock()
-    h.clock = clock
-    question = "Мы юридическое лицо. Сколько за восемь лицензий?"
-    reply = "За восемь лицензий — 29600 рублей в месяц."
-    prepared = asyncio.Event()
-    release = asyncio.Event()
-
-    async def answer(*args):
-        if not ready:
-            await release.wait()
-        return control_plane_module.KbAnswer(reply)
-
-    backend = SimpleNamespace(search=AsyncMock(return_value=reply), answer=AsyncMock(side_effect=answer))
-    monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: backend)
-    monkeypatch.setattr(
-        control_plane_module,
-        "CallService",
-        lambda db: SimpleNamespace(load_assistant_config=AsyncMock(return_value=SALES)),
-    )
-    monkeypatch.setattr(
-        "src.services.knowledge.KnowledgeService.get_assistant_vector_store_id",
-        AsyncMock(return_value="vs-sales"),
-    )
-
-    async def knowledge(dispatcher):
-        dispatcher.vector_store_id = "vs-sales" if dispatcher.ctx.assistant_id == D_ID else None
-        return dispatcher.vector_store_id is not None
-
-    monkeypatch.setattr(type(leg.dispatcher), "check_knowledge", knowledge)
-
-    async def synthesize(*args):
-        prepared.set()
-        return SynthesizedSpeech(b"\x10\x27" * (h._cp_audio_rate // 10), ())
-
-    async def speak(text, source, purpose):
-        if ready:
-            async with asyncio.timeout(1):
-                await prepared.wait()
-        clock.advance(2)
-        return True
-
-    swap = h._cp_swap
-    swapped_at: list[float] = []
-
-    async def record_swap(*args):
-        swapped_at.append(clock.now())
-        await swap(*args)
-
-    h._cp_swap = record_swap
-    h._cp_synthesize_line = AsyncMock(side_effect=synthesize)
-    h._cp_play_reengagement = AsyncMock(side_effect=speak)
-    h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
-    try:
-        await leg.route(D_REF)
-        assert leg.active_name == SALES.name
-        assert leg.transfer_count == 1
-        if ready:
-            assert not leg.reply_driven()
-            assert leg.reply_pending
-            assert swapped_at == [2]
-        else:
-            assert len(swapped_at) == 1
-            assert (
-                2 + TIMEOUTS.ACTION_GRACE <= swapped_at[0] < 2 + TIMEOUTS.ACTION_GRACE + TIMEOUTS.SILENCE_CHECK_INTERVAL
-            )
-        release.set()
-        await leg.session_updated()
-        await asyncio.sleep(0)
-        if h._cp_kb_answer_task is not None:
-            await h._cp_kb_answer_task
-        await h._cp_drain_history()
-        assert any(message.content == reply for message in h.state.messages) is ready
-        assert leg.reply_driven() is not ready
-        if ready:
-            assert h.debt.answered_turn == h._cp_caller_turns
-            assert [entry["stage"] for entry in h.tape.stages()][-2:] == ["destination_requested", "rescue_playback"]
-    finally:
-        release.set()
-        h._cancel_control_tail()
-        await h._cp_drain_history()
-        await h._cp_drain_costs()

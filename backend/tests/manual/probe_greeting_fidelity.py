@@ -7,17 +7,13 @@ import time
 
 import websockets
 
-from src.ai.prompt_assembler import (
-    PromptModeEnum,
-    assemble_system_prompt,
-    build_opening_prompt,
-    build_session_instructions,
-)
+from src.ai.prompt_assembler import assemble_system_prompt, build_opening_prompt, build_session_instructions
 from src.config import CONFIG
 from src.utils.time_utils import utcnow
 
-REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
-REALTIME_HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
+from ._provider_socket import BASELINE_REALTIME_MODEL, yandex_connection_params
+
+REALTIME_URL, REALTIME_HEADERS = yandex_connection_params(BASELINE_REALTIME_MODEL)
 GREETING_DEADLINE = 20.0
 PROBE_VOICE = "sofia"
 BUSINESS_PROMPT = (
@@ -46,9 +42,7 @@ def assembled_prompt(with_team: bool) -> str:
         has_knowledge_base=True,
         can_transfer_to_human=True,
         can_schedule_callback=True,
-        mode=PromptModeEnum.VOICE,
         voice=PROBE_VOICE,
-        team_members=TEAM if with_team else [],
         now=utcnow(),
     )
 

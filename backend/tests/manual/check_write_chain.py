@@ -8,26 +8,28 @@ from dataclasses import dataclass, field
 import orjson
 import websockets
 
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fence_tool_result
+from src.ai.prompt_assembler import assemble_system_prompt, fence_tool_result
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum, default_amplua_for_voice
 from src.enums.integration import IntegrationProviderEnum
-from src.handlers.call_helpers.provider import (
-    directive_item,
-    split_reply_context,
-    tool_outcome_command,
-    trigger_response,
-    withdraw_directive,
-)
-from src.handlers.call_helpers.session import build_yandex_session_update
+from src.handlers.call_helpers.provider import tool_outcome_command, trigger_response
 from src.handlers.call_helpers.test_mode import DESTRUCTIVE_REFUSED_MESSAGE
 from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
 from src.utils.time_utils import utcnow
 
+from ._provider_socket import (
+    BASELINE_REALTIME_MODEL,
+    build_yandex_session_update,
+    directive_item,
+    split_reply_context,
+    withdraw_directive,
+)
 from ._web_call import caller_clip
 
-URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
+URL = (
+    f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{BASELINE_REALTIME_MODEL}/latest"
+)
 HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 
 HOLDS, DRIFTED, INCONCLUSIVE = "HOLDS", "DRIFTED", "INCONCLUSIVE"
@@ -53,9 +55,7 @@ SYSTEM_PROMPT = assemble_system_prompt(
     has_knowledge_base=False,
     can_transfer_to_human=True,
     can_schedule_callback=True,
-    mode=PromptModeEnum.VOICE,
     voice=YandexVoiceEnum.SOFIA,
-    team_members=[],
     now=utcnow(),
 )
 
@@ -333,7 +333,7 @@ async def main() -> None:
 
     constrain = not args.unconstrained_blocked_turn
     print(
-        f"Write-chain conformance | model={CONFIG.REALTIME_MODEL} | tools={len(SALON_TOOLS)} "
+        f"Write-chain conformance | model={BASELINE_REALTIME_MODEL} | tools={len(SALON_TOOLS)} "
         f"| repeats={args.repeats} | blocked-turn={'constrained' if constrain else 'bare response.create'}\n"
     )
     for _ in range(CONFORMANCE_ATTEMPTS):

@@ -32,7 +32,7 @@ async def test_readback_uses_only_the_speech_retained_by_playback(
         await _lifecycle_event(leg, _lifecycle_audio("resp_readback"))
     h.clock.advance(0.5 if delivery == "interrupted" else 1.1)
     if delivery == "interrupted":
-        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+        await h._cp_leg_speech_started()
     await _lifecycle_event(leg, _lifecycle_done("resp_readback", READ_BACK))
     await h._cp_drain_history()
     await h._cp_drain_costs()
@@ -43,8 +43,9 @@ async def test_readback_uses_only_the_speech_retained_by_playback(
     assert missing_readbacks(BOOK_ARGS, stored) == ([] if delivery == "complete" else ["phone", "datetime"])
     assert [m.interrupted for m in h.state.messages] == ([] if delivery == "unheard" else [delivery == "interrupted"])
     if delivery == "interrupted":
-        pcm, rate = recognition.call_args.args
+        pcm, rate, usage = recognition.call_args.args
         assert len(pcm) == rate
+        assert usage.completed and usage.sent_bytes == len(pcm)
     await _assert_lifecycle_history(
         leg,
         db_session,

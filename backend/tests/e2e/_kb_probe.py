@@ -1,4 +1,4 @@
-from src.infrastructure.transcription import transcribe_clip
+from src.infrastructure.transcription import ClipTranscriptionUsage, transcribe_clip
 from tests.e2e.audio import SAMPLE_RATE
 from tests.e2e.turn_tape import line_settled
 from tests.manual._spoken import spoken_amounts
@@ -20,5 +20,5 @@ def hits(texts: list[str], needles: tuple[str, ...]) -> int:
 async def heard_answer(line, since: float) -> str:
     await line_settled(line, since)
     pcm = b"".join(frame for at, frame in line.heard_pcm if at >= since)
-    words = [word.text async for chunk in transcribe_clip(pcm, SAMPLE_RATE) for word in chunk]
+    words = [word.text async for chunk in transcribe_clip(pcm, SAMPLE_RATE, ClipTranscriptionUsage()) for word in chunk]
     return " ".join(words)

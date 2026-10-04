@@ -29,11 +29,6 @@ RECONCILED = {
         "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_extract_callback_time",
         "a missing, out-of-range or non-caller source cannot authorize a callback or its cancellation",
     ),
-    ("ControlDecision", "target_index"): Reconciled(
-        "src.ai.control:roster_target",
-        "src.ai.control:decide_action",
-        "an out-of-range seat number stays put instead of routing",
-    ),
     ("TeamSelection", "target_index"): Reconciled(
         "src.ai.control:roster_target",
         "src.ai.control:decide_route",
@@ -134,16 +129,6 @@ RECONCILED = {
         "src.ai.agents.reflection_agent:validate_evidence",
         "an out-of-range excerpt is retried, not stored",
     ),
-    ("ToolIntent", "tool_name"): Reconciled(
-        "src.handlers.call_helpers.readback:offered_tool",
-        "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_select_and_run_read_tool",
-        "a tool this assistant was never offered is never dispatched",
-    ),
-    ("ToolIntent", "arguments"): Reconciled(
-        "src.handlers.call_helpers.readback:missing_readbacks",
-        "src.handlers.call_helpers.tool_dispatch:ToolDispatcher._guard_write",
-        "a write whose values were never read back aloud is held",
-    ),
 }
 
 UNRECONCILED = {
@@ -161,14 +146,6 @@ JUDGEMENTS = {
     ("ConversationTurn", "intent"),
     ("ConversationTurn", "speech"),
     ("CallEnding", "finished"),
-    ("ControlDecision", "action"),
-    ("ControlDecision", "confidence"),
-    ("ControlDecision", "reason"),
-    ("ControlDecision", "intent"),
-    ("IntentDecision", "intent"),
-    ("IntentDecision", "confidence"),
-    ("ControlDecision", "actions"),
-    ("ControlDecision", "pending_actions"),
     ("DedupVerdict", "reasoning"),
     ("DerivedSpecialty", "specialty"),
     ("ExtractedCallback", "asap"),
@@ -180,7 +157,6 @@ JUDGEMENTS = {
     ("FraudResult", "rationale"),
     ("Guideline", "guideline"),
     ("Guideline", "reason"),
-    ("KbAnswerVerdict", "kind"),
     ("MoodPoint", "score"),
     ("CallConclusion", "kind"),
     ("PostCallAnalysis", "sentiment"),

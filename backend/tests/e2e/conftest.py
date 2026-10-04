@@ -13,11 +13,14 @@ from livekit import api
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.config import CONFIG
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, LiveKitSipTrunkManager
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.infrastructure.db import engine
 from src.infrastructure.livekit import livekit_api
+from src.infrastructure.speechkit import close_tts_channels, get_ai_studio
+from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.knowledge_document import KnowledgeDocument
@@ -25,8 +28,12 @@ from src.models.message import Message
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from src.services.assistant import AssistantService
 from src.services.knowledge import KnowledgeService
+from tests._servers import ThreadedServer, free_port
 from tests._transcript import echo_pairs
+from tests.e2e import fake_speechkit, fake_yandex
+from tests.e2e._native_harness import NativeHarness
 from tests.e2e.caller import BETWEEN_TURNS_SECONDS, speaking_caller
+from tests.e2e.fake_classifier import build_app as build_classifier_app
 from tests.e2e.fake_vendor import INTROSPECTION_PORT, RECEIVED_PATH
 from tests.e2e.fake_yandex import ORDER_TURNS
 from tests.e2e.seed import (
@@ -49,6 +56,44 @@ CALLER = "+70000000002"
 LOOPBACK_SIP_ADDRESS = "livekit-sip:5060"
 CALLER_ROOM_PREFIX = f"{SIP_ROOM_PREFIX}_{CALLER}_"
 APP_BASE_URL = "http://app:8000"
+
+
+@pytest.fixture
+async def native_seams(monkeypatch, tmp_path):
+    fake = fake_yandex.FakeYandex()
+    http_port = free_port()
+    classifier_port = free_port()
+    url = f"http://127.0.0.1:{http_port}"
+    monkeypatch.setattr(fake_yandex, "CLASSIFIER_URL", f"http://127.0.0.1:{classifier_port}")
+    monkeypatch.setattr(fake_speechkit, "NATIVE_URL", url)
+    ledger = str(tmp_path / "spoken.jsonl")
+    monkeypatch.setattr(fake_speechkit, "SPOKEN_LEDGER", ledger)
+    monkeypatch.setattr(fake_yandex, "SPOKEN_LEDGER", ledger)
+    grpc_server, grpc_port, synthesizer = fake_speechkit.build_server(0, "127.0.0.1")
+    monkeypatch.setattr(CONFIG, "YANDEX_BASE_URL", f"{url}/v1")
+    monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", "native-e2e-fake")
+    monkeypatch.setattr(CONFIG, "YANDEX_FOLDER_ID", "native-e2e-fake")
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_TLS", False)
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_STT_ENDPOINT", f"127.0.0.1:{grpc_port}")
+    monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_ENDPOINT", f"127.0.0.1:{grpc_port}")
+    get_ai_studio.cache_clear()
+    get_yandex_vector_store_client.cache_clear()
+    harness = NativeHarness(fake)
+    with (
+        ThreadedServer(fake_yandex.build_app(fake), http_port),
+        ThreadedServer(build_classifier_app(), classifier_port),
+    ):
+        await grpc_server.start()
+        try:
+            yield harness, synthesizer
+        finally:
+            await harness.close()
+            if get_yandex_vector_store_client.cache_info().currsize:
+                await get_yandex_vector_store_client().close()
+            await close_tts_channels()
+            get_ai_studio.cache_clear()
+            get_yandex_vector_store_client.cache_clear()
+            await grpc_server.stop(0)
 
 
 @pytest.fixture

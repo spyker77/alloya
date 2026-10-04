@@ -4,15 +4,21 @@ from concurrent.futures import ThreadPoolExecutor
 import orjson
 import pytest
 
-from src.enums.assistant import VoiceEngineEnum
-from tests.handlers._simulation import OPEN_FINDINGS
 from tests.manual import simulate_calls
 
 
-@pytest.mark.parametrize("kind", [None, next(iter(OPEN_FINDINGS)), "caller_words_lost"])
-@pytest.mark.parametrize("cancel_on_audio", [False, True])
-@pytest.mark.parametrize("engine", list(VoiceEngineEnum))
-def test_simulation_exit_status_and_retained_evidence(monkeypatch, tmp_path, capsys, kind, cancel_on_audio, engine):
+@pytest.mark.parametrize(
+    "kind",
+    [
+        None,
+        "double_answer",
+        "narration_unanswered_after_reconnect",
+        "caller_words_lost",
+        "pre_admission_speech_loss",
+        "native_history_lost",
+    ],
+)
+def test_simulation_exit_status_and_retained_evidence(monkeypatch, tmp_path, capsys, kind):
     result = {
         "seed": 42,
         "leg": "web",
@@ -22,6 +28,7 @@ def test_simulation_exit_status_and_retained_evidence(monkeypatch, tmp_path, cap
         "knowledge": {},
         "violations": [{"kind": kind}] if kind else [],
         "turn_tape": [{"kind": "commit", "at": 1.0}],
+        "native": [{"kind": "intake", "admitted_frames": [1], "recognized_words": {"вопрос": 1}}],
     }
     jobs = []
 
@@ -29,9 +36,7 @@ def test_simulation_exit_status_and_retained_evidence(monkeypatch, tmp_path, cap
         jobs.append(job)
         return result
 
-    args = ["simulate_calls", "--seeds", "1", "--legs", "web", "--workers", "1", "--engine", engine.value]
-    if cancel_on_audio:
-        args.append("--cancel-on-uncommitted-audio")
+    args = ["simulate_calls", "--seeds", "1", "--legs", "web", "--workers", "1"]
     monkeypatch.setattr(sys, "argv", args)
     monkeypatch.setattr(simulate_calls, "ProcessPoolExecutor", ThreadPoolExecutor)
     monkeypatch.setattr(simulate_calls, "run", run)
@@ -39,11 +44,15 @@ def test_simulation_exit_status_and_retained_evidence(monkeypatch, tmp_path, cap
 
     status = simulate_calls.main()
 
-    assert status == int(kind is not None and (engine is VoiceEngineEnum.CASCADE or kind not in OPEN_FINDINGS))
-    assert jobs == [(0, "web", engine, cancel_on_audio)]
+    assert status == int(kind is not None)
+    assert jobs == [(0, "web")]
     runs = list(tmp_path.iterdir())
     assert len(runs) == 1
-    assert f"engine: {engine.value}; run output: {runs[0]}" in capsys.readouterr().out
+    summary = capsys.readouterr().out
+    assert f"engine: cascade; run output: {runs[0]}" in summary
+    assert "OPEN FINDING" not in summary
+    if kind:
+        assert f"VIOLATION {kind}: 1 calls" in summary
     files = list(tmp_path.rglob("*.json"))
     assert len(files) == int(kind is not None)
     if files:
@@ -67,7 +76,7 @@ def test_the_report_counts_what_the_knowledge_path_did(monkeypatch, tmp_path, ca
         "virtual_seconds": 20.0,
         "reply_gaps": [0.5],
         "compensations": {},
-        "knowledge": {"narration_heard": 1, "first_pass_narrated": 2},
+        "knowledge": {"search": 2},
         "violations": [],
         "turn_tape": [],
     }
@@ -78,7 +87,7 @@ def test_the_report_counts_what_the_knowledge_path_did(monkeypatch, tmp_path, ca
 
     simulate_calls.main()
 
-    assert "knowledge: first_pass_narrated=4, narration_heard=2" in capsys.readouterr().out
+    assert "knowledge: search=4" in capsys.readouterr().out
 
 
 def test_retained_simulation_tapes_are_never_overwritten(tmp_path):
@@ -96,6 +105,6 @@ def test_retained_simulation_tapes_are_never_overwritten(tmp_path):
     path.write_bytes(b"original tape")
 
     with pytest.raises(FileExistsError):
-        simulate_calls.report([result], 1.0, tmp_path, VoiceEngineEnum.CASCADE)
+        simulate_calls.report([result], 1.0, tmp_path)
 
     assert path.read_bytes() == b"original tape"

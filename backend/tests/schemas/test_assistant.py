@@ -1,9 +1,9 @@
 import pytest
 from pydantic import ValidationError
 
-from src.config import CONFIG
 from src.enums.assistant import (
     VOICE_AMPLUA_COMPATIBILITY,
+    OpenAIVoiceEnum,
     YandexAmpluaEnum,
     YandexVoiceEnum,
     default_amplua_for_voice,
@@ -54,14 +54,10 @@ def test_sofia_lacks_neutral():
     AssistantCreate(**_payload(voice="sofia", amplua="support"))
 
 
-def test_an_openai_voice_is_rejected_unless_an_openai_model_is_deployed(monkeypatch):
+@pytest.mark.parametrize("voice", list(OpenAIVoiceEnum))
+def test_an_openai_voice_is_rejected_for_active_assistants(voice):
     with pytest.raises(ValidationError):
-        AssistantCreate(**_payload(voice="alloy", amplua="casual"))
-
-    monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "gpt-realtime-2.1")
-    a = AssistantCreate(**_payload(voice="alloy", amplua="casual"))
-
-    assert a.voice.value == "alloy"
+        AssistantCreate(**_payload(voice=voice, amplua="casual"))
 
 
 @pytest.mark.parametrize("voice", list(YandexVoiceEnum))

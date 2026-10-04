@@ -8,6 +8,7 @@ from src.enums.assistant import EndpointReasonEnum
 from src.handlers.call_helpers.caller_replay import CallerReplay
 from src.handlers.call_helpers.caller_turn_engine import (
     EOU_WINDOW_SECONDS,
+    QUIET_LISTENING_PREFIX_MS,
     CallerResumedAfterCommit,
     CallerTurnEngine,
     CallerTurnState,
@@ -98,11 +99,13 @@ def test_idle_input_never_reaches_the_provider_but_the_next_onset_keeps_its_pref
     frames = [index.to_bytes(2, "little") * 160 for index in range(MANUAL_MIC_BUFFER_FRAMES + 10)]
     for frame in frames:
         assert take(e.caller_audio(frame, RATE), ForwardCallerAudio) == []
-    e.voice_started()
+    started = e.voice_started()
     forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
-    kept = MANUAL_SPEECH_LOOKBACK_MS // 20
-    assert forwarded.frames == (*frames[-kept:], FRAME)
-    assert forwarded.speech_frames == kept + 1
+    onset = MANUAL_SPEECH_LOOKBACK_MS // 20
+    kept = QUIET_LISTENING_PREFIX_MS // 20
+    audio = [*take(started, ForwardCallerAudio), forwarded]
+    assert tuple(frame for intent in audio for frame in intent.frames) == (*frames[-kept:], FRAME)
+    assert sum(intent.speech_frames for intent in audio) == onset + 1
     assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
 
 
@@ -113,25 +116,119 @@ def test_only_speech_and_onset_lookback_fund_transcription(awaiting_reply):
         e.reply_started()
     for _ in range(100):
         assert all(intent.speech_frames == 0 for intent in take(e.caller_audio(FRAME, RATE), ForwardCallerAudio))
-    e.voice_started()
+    started = e.voice_started()
     forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
 
-    assert forwarded.speech_frames == 17
-    assert len(forwarded.frames) == 17
+    audio = [*take(started, ForwardCallerAudio), forwarded]
+    assert sum(intent.speech_frames for intent in audio) == 17
+    assert sum(len(intent.frames) for intent in audio) == (17 if awaiting_reply else 101)
+    replay = CallerReplay(30)
+    for intent in audio:
+        replay.forwarded(intent.frames, intent.rate, intent.speech_frames)
+    replay.committed()
+    assert replay.settled(None).consumed_speech_seconds == pytest.approx(0.34)
     e.voice_ended()
     assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].speech_frames == 0
 
 
 def test_onset_lookback_bounds_large_transport_chunks_without_losing_their_tail():
     e = engine()
-    audio = bytes(range(256)) * 100
+    audio = bytes(range(256)) * 200
     assert take(e.caller_audio(audio, RATE), ForwardCallerAudio) == []
-    e.voice_started()
+    started = e.voice_started()
 
     forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
 
-    assert forwarded.frames == (audio[-RATE * MANUAL_SPEECH_LOOKBACK_MS // 1000 * 2 :], FRAME)
-    assert forwarded.speech_frames == 2
+    admitted = [*take(started, ForwardCallerAudio), forwarded]
+    assert b"".join(frame for intent in admitted for frame in intent.frames) == (
+        audio[-RATE * QUIET_LISTENING_PREFIX_MS // 1000 * 2 :] + FRAME
+    )
+    replay = CallerReplay(30)
+    for intent in admitted:
+        replay.forwarded(intent.frames, intent.rate, intent.speech_frames)
+    replay.committed()
+    assert replay.settled(None).consumed_speech_seconds == pytest.approx(0.34)
+
+
+def test_quiet_listening_prefix_survives_a_pause_without_funding_idle_speech():
+    for echo_free, chunk_ms in product((False, True), (20, 400)):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=echo_free)
+        prefix = [b"\x01\x00" * 160, b"\x02\x00" * 160]
+        silence = [bytes(RATE * chunk_ms // 1000 * 2)] * (1200 // chunk_ms)
+        onset = [b"\x03\x00" * 160] * 3
+        frames = [*prefix, *silence, *onset]
+        for frame in frames:
+            assert take(e.caller_audio(frame, RATE), ForwardCallerAudio) == []
+            clock.advance_ms(len(frame) / (RATE * 2) * 1000)
+
+        started = e.voice_started()
+        audio = [*take(started, ForwardCallerAudio), *take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)]
+
+        assert take(started, NotifyCallerSpeaking) == [NotifyCallerSpeaking(True)]
+        assert b"".join(frame for intent in audio for frame in intent.frames) == b"".join([*frames, FRAME])
+        sent_seconds = sum(len(frame) for intent in audio for frame in intent.frames) / (RATE * 2)
+        replay = CallerReplay(30)
+        for intent in audio:
+            replay.forwarded(intent.frames, intent.rate, intent.speech_frames)
+        replay.committed()
+        credited_seconds = replay.settled(None).consumed_speech_seconds
+        assert sent_seconds == pytest.approx(1.32)
+        assert credited_seconds == pytest.approx((MANUAL_SPEECH_LOOKBACK_MS + 20) / 1000)
+        assert sent_seconds - credited_seconds == pytest.approx(0.98)
+        assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
+
+
+def test_quiet_listening_prefix_expires_and_cannot_cross_playback_or_session_boundaries():
+    for echo_free, boundary in product(
+        (False, True), ("expired", "self_speech_started", "playout_started", "session_replaced")
+    ):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=echo_free)
+        prefix = b"\x01\x00" * 160
+        e.caller_audio(prefix, RATE)
+        for _ in range(60):
+            clock.advance_ms(20)
+            assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio) == []
+        if boundary == "expired":
+            clock.advance_ms(QUIET_LISTENING_PREFIX_MS + 1)
+            expected = (*([FRAME] * (MANUAL_SPEECH_LOOKBACK_MS // 20)), FRAME)
+        else:
+            getattr(e, boundary)()
+            if boundary == "self_speech_started":
+                e.self_speech_finished()
+            if boundary == "playout_started":
+                e.playout_finished()
+            expected = (FRAME,)
+
+        assert not take(e.voice_started(), ForwardCallerAudio)
+        forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
+        assert forwarded.frames == expected
+        assert prefix not in forwarded.frames
+        assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
+
+
+def test_playback_end_keeps_only_the_onset_tail_without_admitting_carrier_echo():
+    for finished in ("self_speech_finished", "playout_finished"):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=False)
+        getattr(e, finished.replace("finished", "started"))()
+        frames = [index.to_bytes(2, "little") * 160 for index in range(1, 41)]
+        for frame in frames:
+            assert e.caller_audio(frame, RATE) == []
+            clock.advance_ms(20)
+
+        released = getattr(e, finished)()
+        assert released == [ResetCallerVoiceSource()]
+        assert e.state is CallerTurnState.LISTENING
+        assert not take(released, ForwardCallerAudio)
+        started = e.voice_started()
+        assert not take(started, StopSelfSpeech)
+        assert not take(started, ForwardCallerAudio)
+        forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
+        assert forwarded.frames == (*frames[-MANUAL_SPEECH_LOOKBACK_MS // 20 :], FRAME)
+        assert forwarded.speech_frames == MANUAL_SPEECH_LOOKBACK_MS // 20 + 1
+        assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
 
 
 def test_pending_commit_continuation_preserves_unsubmitted_audio_without_minting_speech_credit():
@@ -156,7 +253,7 @@ def test_pending_commit_continuation_preserves_unsubmitted_audio_without_minting
             replay.forwarded(forwarded.frames, RATE, forwarded.speech_frames)
             replay.committed()
             credit = min(len(b"".join(frames)) / (RATE * 2), MANUAL_SPEECH_LOOKBACK_MS / 1000)
-            assert replay.settled().consumed_speech_seconds == pytest.approx(credit)
+            assert replay.settled(None).consumed_speech_seconds == pytest.approx(credit)
             assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
 
 
@@ -278,7 +375,16 @@ def test_a_short_onset_during_our_clip_is_an_echo_blip_and_cannot_abort_it():
     after = e.caller_audio(FRAME, RATE)
     resumed = e.self_speech_finished()
 
-    assert started == during == ended == after == resumed == []
+    assert started == during == resumed == []
+    assert take(ended, ForwardCallerAudio)[0].frames == (FRAME, FRAME)
+    assert take([*ended, *after], StopSelfSpeech) == []
+    assert take([*ended, *after], NotifyCallerSpeaking) == [NotifyCallerSpeaking(False)]
+    assert e.state is CallerTurnState.ENDPOINTING
+    score = take(ended, ScoreEndpoint)[0]
+    committed = e.endpoint_scored(score.score_id, True, 0.99)
+    assert take(committed, CommitCallerTurn)[0].provisional
+    assert take(committed, StopSelfSpeech) == []
+    e.void_provisional_turn()
     assert e.state is CallerTurnState.LISTENING
 
 
@@ -293,8 +399,13 @@ def test_a_blip_while_our_own_reply_plays_never_guillotines_it():
     during = e.caller_audio(FRAME, RATE)
     ended = e.voice_ended()
 
-    assert started == during == ended == []
-    assert e.state is CallerTurnState.SELF_SPEAKING
+    assert started == during == []
+    assert take(ended, ForwardCallerAudio)[0].frames == (FRAME, FRAME)
+    assert take(ended, StopSelfSpeech) == []
+    assert e.state is CallerTurnState.ENDPOINTING
+    score = take(ended, ScoreEndpoint)[0]
+    e.endpoint_scored(score.score_id, True, 0.99)
+    assert kinds(e.confirm_provisional_turn()) == [YieldOwnSpeech, MarkSpeechStopped, ConfirmCallerTurn]
 
 
 def test_a_caller_who_talks_over_our_own_reply_still_barges_in():
@@ -701,7 +812,8 @@ def test_a_backchannel_over_our_clip_lets_it_finish_even_on_an_echo_free_leg():
     clock.advance_ms(MANUAL_BARGE_IN_MIN_VOICE_MS)
 
     assert take(e.caller_audio(FRAME, RATE), StopSelfSpeech) == []
-    assert e.state is CallerTurnState.SELF_SPEAKING
+    assert e.state is CallerTurnState.ENDPOINTING
+    assert e.own_speech_open
 
 
 def test_a_barge_over_our_clip_discards_a_verdict_measured_before_the_clip():
@@ -735,7 +847,7 @@ def test_audio_during_our_clip_is_discarded_but_continuing_speech_starts_cleanly
     assert take(resumed, ForwardCallerAudio)[0].frames == (FRAME,)
 
 
-def test_a_caller_who_stays_silent_through_our_clip_never_replays_the_echo():
+def test_a_caller_who_stays_silent_through_our_clip_keeps_audio_withheld_until_onset():
     e = engine(echo_free_input=False)
     e.self_speech_started()
     e.caller_audio(FRAME, RATE)
@@ -745,7 +857,7 @@ def test_a_caller_who_stays_silent_through_our_clip_never_replays_the_echo():
     assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio) == []
     assert e.state is CallerTurnState.LISTENING
     e.voice_started()
-    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME, FRAME)
+    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME, FRAME, FRAME)
 
 
 def test_audio_stays_withheld_after_a_reply_until_the_caller_speaks():
@@ -1123,12 +1235,13 @@ def test_no_event_sequence_commits_the_same_turn_twice(echo_free):
     assert violations(check, echo_free) == []
 
 
-def assert_one_reply_per_commit_and_none_at_confirmation(emitted, echo_free):
+def assert_one_reply_per_commit_and_none_at_confirmation(emitted):
     commits = take(emitted, CommitCallerTurn)
     replies = [r for r in take(emitted, RequestReply) if r.kind is ReplyKindEnum.TURN]
     if commits:
         assert len(replies) == 1
-        assert not (commits[0].provisional and echo_free)
+        if commits[0].provisional:
+            assert take(emitted, StopSelfSpeech) == []
     if take(emitted, ConfirmCallerTurn):
         assert replies == []
     if not commits:
@@ -1142,9 +1255,7 @@ def test_a_reply_is_requested_exactly_once_per_commit_and_never_again_at_its_con
 
         for name in sequence:
             emitted = EVENTS[name](e) or []
-            assert_one_reply_per_commit_and_none_at_confirmation(emitted, echo_free)
-            if echo_free:
-                assert e.provisional_pending is False
+            assert_one_reply_per_commit_and_none_at_confirmation(emitted)
 
     assert violations(check, echo_free) == []
 
@@ -1158,7 +1269,7 @@ def test_on_a_carrier_leg_a_turn_begun_through_our_playout_asks_once_whatever_fo
         e.caller_audio(FRAME, RATE)
 
         for name in sequence:
-            assert_one_reply_per_commit_and_none_at_confirmation(EVENTS[name](e) or [], False)
+            assert_one_reply_per_commit_and_none_at_confirmation(EVENTS[name](e) or [])
             clock.advance_ms(120)
 
     assert violations(check) == []
@@ -1176,7 +1287,7 @@ def test_forwarded_audio_was_received_and_is_never_replayed_twice(echo_free):
             audio = take(emitted, ForwardCallerAudio)
             forwarded += sum(len(intent.frames) for intent in audio)
             assert forwarded <= received
-            if name not in {"audio", "self_speech_finished", "playout_finished"}:
+            if name not in {"audio", "self_speech_finished", "playout_finished", "voice_ended"}:
                 assert take(emitted, ForwardCallerAudio) == []
 
     assert violations(check, echo_free) == []

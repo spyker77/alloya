@@ -76,7 +76,6 @@ class TurnEngine:
         self.last_provider_event_monotonic = 0.0
         self.last_provider_event_kind = ""
         self.last_response_request_monotonic = 0.0
-        self.reply_requests_outstanding = 0
         self.response_in_flight = False
         self.heard_ms: int | None = None
         self.patience_deadline: float | None = None
@@ -88,9 +87,7 @@ class TurnEngine:
         self.releasing_audio: list[Intent] | None = None
         self.release_failed = False
         self.condemn_response = False
-        self.denial_suppressed = False
         self.awaiting_words = False
-        self.awaiting_verdict = False
         self.recent_provider_events: deque[tuple[str, float]] = deque(maxlen=RECENT_PROVIDER_EVENTS)
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
@@ -103,7 +100,6 @@ class TurnEngine:
         self.leak_guard.reset()
         self.audio_forwarded = False
         self.heard_ms = None
-        self.denial_suppressed = False
         self.condemn_response = False
         self.held_item = None
         self.held_deltas = []
@@ -120,10 +116,6 @@ class TurnEngine:
         self.leak_guard.suppress_audio = True
         self.held_deltas = []
         self.held_commit = None
-
-    def suppress_as_denial(self) -> None:
-        self.suppress_audio()
-        self.denial_suppressed = True
 
     def is_audio_dropped(self, item_id: str | None) -> bool:
         return self.leak_guard.suppress_audio or (item_id is not None and item_id == self.discarded_item_id)
@@ -172,12 +164,7 @@ class TurnEngine:
         if self.releasing_audio is not None:
             self.releasing_audio.append(ForwardAudio(delta))
             return []
-        if (
-            not self.patience_active()
-            and not self.routing_pending
-            and not self.awaiting_words
-            and not self.awaiting_verdict
-        ):
+        if not self.patience_active() and not self.routing_pending and not self.awaiting_words:
             return None
         return self.hold_audio(item_id, delta)
 
@@ -203,13 +190,7 @@ class TurnEngine:
         return True
 
     def release_due(self) -> list[Intent]:
-        if (
-            self.releasing_audio is not None
-            or self.routing_pending
-            or self.patience_active()
-            or self.awaiting_words
-            or self.awaiting_verdict
-        ):
+        if self.releasing_audio is not None or self.routing_pending or self.patience_active() or self.awaiting_words:
             return []
         if self.patience_deadline is None and not self.held_deltas:
             return []
@@ -265,13 +246,6 @@ class TurnEngine:
 
     def mark_response_requested(self) -> None:
         self.last_response_request_monotonic = self._now()
-        self.reply_requests_outstanding += 1
-
-    def take_reply_request(self) -> bool:
-        if not self.reply_requests_outstanding:
-            return False
-        self.reply_requests_outstanding -= 1
-        return True
 
     def mark_audio_out(self) -> None:
         self.audio_forwarded = True
@@ -288,16 +262,9 @@ class TurnEngine:
 
     def discard_reply(self) -> list[TruncateResponse]:
         routing_pending, self.routing_pending = self.routing_pending, False
-        if (
-            self.patience_deadline is not None
-            or routing_pending
-            or self.held_deltas
-            or self.awaiting_words
-            or self.awaiting_verdict
-        ):
+        if self.patience_deadline is not None or routing_pending or self.held_deltas or self.awaiting_words:
             self.patience_deadline = None
             self.awaiting_words = False
-            self.awaiting_verdict = False
             self.held_commit = None
             held = self.held_item
             self.held_item = None
@@ -337,7 +304,6 @@ class TurnEngine:
         self.leak_guard.reset()
         self.audio_forwarded = False
         self.heard_ms = None
-        self.denial_suppressed = False
         if not self.still_reaching_the_caller():
             self.last_assistant_item = None
         self.response_in_flight = False

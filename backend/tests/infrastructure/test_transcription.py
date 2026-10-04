@@ -11,6 +11,7 @@ from src.infrastructure import transcription
 from src.infrastructure.speechkit import STT_SERVICE_NAME, SpeechWord, get_ai_studio, speech_text_through
 from src.infrastructure.transcription import (
     STT_LANGUAGE,
+    ClipTranscriptionUsage,
     YandexTranscriptionStream,
     get_speech_transcriber,
     transcribe_clip,
@@ -74,14 +75,14 @@ async def test_a_clip_exposes_finalized_words_before_its_stream_times_out(start_
     recognizer = await start_recognizer(FinalThenStalledRecognizer())
     words = []
     with pytest.raises((TimeoutError, ExceptionGroup)):
-        async for finalized in transcribe_clip(FRAME, SAMPLE_RATE):
+        async for finalized in transcribe_clip(FRAME, SAMPLE_RATE, ClipTranscriptionUsage()):
             words.extend(finalized)
     assert words == [SpeechWord("готовая", 0, 150), SpeechWord("фраза", 200, 350)]
     await asyncio.wait_for(recognizer.closed.wait(), 1)
 
 
 async def _recognize_clip(pcm, rate):
-    return tuple([word async for segment in transcribe_clip(pcm, rate) for word in segment])
+    return tuple([word async for segment in transcribe_clip(pcm, rate, ClipTranscriptionUsage()) for word in segment])
 
 
 @pytest.mark.parametrize("rate", [8000, 24000])
@@ -122,6 +123,71 @@ async def test_clip_deadline_and_cancellation_release_the_remote_stream(start_re
             with pytest.raises(asyncio.CancelledError if cancelled else (TimeoutError, ExceptionGroup)):
                 await task
             await asyncio.wait_for(recognizer.closed.wait(), 1)
+
+
+async def test_clip_progress_retains_submission_after_cancellation(monkeypatch):
+    entered, closed = asyncio.Event(), asyncio.Event()
+
+    class PendingStream:
+        async def send(self, pcm):
+            assert pcm == FRAME
+            entered.set()
+            await asyncio.Event().wait()
+
+        async def finish(self):
+            pytest.fail("Cancelled send cannot finish")
+
+        async def __aiter__(self):
+            try:
+                await asyncio.Event().wait()
+                yield
+            finally:
+                closed.set()
+
+    class Transcriber:
+        def open(self, rate, timeout):
+            assert rate == SAMPLE_RATE
+            return PendingStream()
+
+    monkeypatch.setattr(transcription, "get_speech_transcriber", Transcriber)
+    usage = ClipTranscriptionUsage()
+
+    async def recognize():
+        return [segment async for segment in transcribe_clip(FRAME, SAMPLE_RATE, usage)]
+
+    task = asyncio.create_task(recognize())
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert closed.is_set()
+        assert usage == ClipTranscriptionUsage(submitted_bytes=len(FRAME), sent_bytes=0, completed=False)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_completed_clip_progress_counts_only_the_audio_sent(start_recognizer):
+    recognizer = await start_recognizer(ClipRecognizer(False))
+    pcm = FRAME * 5
+    usage = ClipTranscriptionUsage()
+    words = [word async for segment in transcribe_clip(pcm, SAMPLE_RATE, usage) for word in segment]
+    assert [word.text for word in words] == ["первые", "слова", "вторая", "фраза"]
+    assert b"".join(request.chunk.data for request in recognizer.requests) == pcm
+    assert usage == ClipTranscriptionUsage(submitted_bytes=len(pcm), sent_bytes=len(pcm), completed=True)
+
+
+async def test_empty_or_unopened_clip_has_no_submitted_usage(monkeypatch):
+    def unavailable():
+        raise RuntimeError("No recognizer")
+
+    monkeypatch.setattr(transcription, "get_speech_transcriber", unavailable)
+    usage = ClipTranscriptionUsage()
+    assert [segment async for segment in transcribe_clip(b"", SAMPLE_RATE, usage)] == []
+    with pytest.raises(RuntimeError, match="No recognizer"):
+        _ = [segment async for segment in transcribe_clip(FRAME, SAMPLE_RATE, usage)]
+    assert usage == ClipTranscriptionUsage()
 
 
 class StubBistream:

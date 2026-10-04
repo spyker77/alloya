@@ -7,7 +7,14 @@ import pytest
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.lines import CALLER_REPEAT_LINE, IDLE_REENGAGE_LINE
 from src.handlers.call_helpers.turn_tape import TapeEventEnum, tape_anomalies
-from tests.handlers._turn_replay import FRAME_SECONDS, decisions, load_tape, provider_events, replay_tape
+from tests.handlers._turn_replay import (
+    FRAME_SECONDS,
+    decisions,
+    load_tape,
+    native_baseline_tape,
+    provider_events,
+    replay_tape,
+)
 
 QUESTION = "сколько стоит женская стрижка"
 GREETING = "Здравствуйте! Чем могу помочь?"
@@ -121,6 +128,28 @@ def test_coalesced_audio_is_replayed_as_paced_chunks_of_the_recorded_size():
     assert all("bytes" not in event for _, event in events)
 
 
+def test_baseline_starts_retain_captured_authority_without_mutating_the_saved_tape():
+    baseline = {
+        **provider(1000, {"type": "response.created", "response": {"id": "resp_captured"}}),
+        "generation": 4,
+        "caller_turn": 2,
+    }
+    explicit = {
+        **baseline,
+        "event": {
+            "type": "response.created",
+            "response": {"id": "resp_stale", "origin": {"generation": 1, "caller_turn": 0}},
+        },
+    }
+
+    _, normalized = provider_events(baseline)[0]
+    _, stale = provider_events(explicit)[0]
+
+    assert normalized["response"]["origin"] == {"generation": 4, "caller_turn": 2}
+    assert stale["response"]["origin"] == {"generation": 1, "caller_turn": 0}
+    assert "origin" not in baseline["event"]["response"]
+
+
 @LEGS
 async def test_a_replayed_question_is_committed_heard_and_answered(leg):
     replay = await replay_tape(one_question_call(), leg)
@@ -166,7 +195,7 @@ ANY_TIME = "мне будет удобно принять звонок в люб
 
 
 async def test_the_live_breath_that_outran_its_words_is_never_asked_to_repeat():
-    replay = await replay_tape(load_tape(LIVE_TAPES / "a0e44889.json"), "web")
+    replay = await replay_tape(native_baseline_tape(load_tape(LIVE_TAPES / "a0e44889.json")), "web")
 
     commits = [
         (entry["caller_turn"], entry["provisional"]) for entry in replay.decisions() if entry["kind"] == "commit"
@@ -180,7 +209,7 @@ async def test_the_live_breath_that_outran_its_words_is_never_asked_to_repeat():
 
 
 async def test_a_live_call_replays_to_the_decisions_it_made():
-    tape = load_tape(LIVE_TAPES / "live-9369efdf.json")
+    tape = native_baseline_tape(load_tape(LIVE_TAPES / "live-9369efdf.json"))
 
     replay = await replay_tape(tape, "web")
 

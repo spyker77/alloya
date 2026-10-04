@@ -13,18 +13,26 @@ from pathlib import Path
 from yandex.cloud.ai.tts.v3 import tts_pb2
 from yandex.cloud.ai.tts.v3.tts_service_pb2_grpc import SynthesizerStub
 
-from src.ai.models import DEFAULT_AGENT_MODEL, REALTIME_TO_CHAT_MODEL
+from src.ai.models import DEFAULT_AGENT_MODEL, VOICE_ANSWER_MODEL
 from src.ai.prompt_assembler import with_tool_capabilities
 from src.config import CONFIG
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
 from src.handlers.call_helpers.response_output import extract_response_text
-from src.handlers.call_helpers.session import build_yandex_session_update
 from src.infrastructure.speechkit import tts_channel
 from src.infrastructure.transcription import get_speech_transcriber
 from src.infrastructure.yandex import get_yandex_provider
 
-from ._provider_socket import RATE, open_session, recv_loop, send, stream, trim_trailing_silence
+from ._provider_socket import (
+    BASELINE_REALTIME_MODEL,
+    RATE,
+    build_yandex_session_update,
+    open_session,
+    recv_loop,
+    send,
+    stream,
+    trim_trailing_silence,
+)
 from ._speechkit_probe import to_wav
 from ._spoken import spoken_amounts
 from ._team_scenarios import MEMBERS, SALES, SCENARIOS, TECH
@@ -265,7 +273,7 @@ async def native_answer(
 async def run_chain_lane(repeats: int, voice: str, role: str, output: Path) -> list[dict]:
     output.mkdir(parents=True, exist_ok=False)
     scenarios = [scenario for scenario in SCENARIOS if scenario.key in CHAIN_CASES]
-    arms = (str(CONFIG.REALTIME_MODEL), DEFAULT_AGENT_MODEL, REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL])
+    arms = (str(BASELINE_REALTIME_MODEL), DEFAULT_AGENT_MODEL, VOICE_ANSWER_MODEL)
     manifest = {
         "started_at": datetime.now(UTC).isoformat(),
         "cases": CHAIN_CASES,
@@ -301,7 +309,7 @@ async def run_chain_lane(repeats: int, voice: str, role: str, output: Path) -> l
                 stop = asyncio.Event()
                 epoch = time.monotonic()
                 try:
-                    if arm == str(CONFIG.REALTIME_MODEL):
+                    if arm == str(BASELINE_REALTIME_MODEL):
                         ws = await open_session(None)
                         reader = asyncio.create_task(recv_loop(ws, epoch, socket_events, stop))
                         async with asyncio.timeout(CHAIN_TIMEOUT_SECONDS):

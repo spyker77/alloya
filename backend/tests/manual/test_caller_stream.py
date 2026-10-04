@@ -30,6 +30,18 @@ from tests.manual._turn_scores import grade
 LIVE = bridge.OpenAICaller(CallerModel.LIVE, "medium", (), CallerCoach.OFF)
 
 
+@pytest.mark.parametrize(
+    "counts,verdict", [([], 1), ([(0, 0)], 1), ([(4, 5)], 1), ([(5, 5)], 0), ([(5, 5), (0, 1)], 1)]
+)
+def test_caller_rate_report_fails_every_missing_or_failed_attempt(counts, verdict):
+    assert (
+        probe._print_suite_rates(
+            "test", [(str(index), passed, total, None) for index, (passed, total) in enumerate(counts)]
+        )
+        == verdict
+    )
+
+
 def connect_pair(monkeypatch, assistant, caller_socket):
     monkeypatch.setattr(
         web_call.websockets,

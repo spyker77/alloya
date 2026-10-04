@@ -12,9 +12,9 @@ import websockets
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.infrastructure.speechkit import TTS_PREVIEW_TIMEOUT_SECONDS, get_ai_studio
 
+from ._provider_socket import BASELINE_REALTIME_MODEL, yandex_connection_params
 from ._web_call import TTS_RATE, synth
 
 SYNTH_V1 = "v1"
@@ -23,9 +23,9 @@ SYNTH_BACKEND = os.environ.get("VOICE_EVAL_SYNTH", SYNTH_V1)
 
 STT_URL = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
 RATE = AUDIO.SAMPLE_RATE
-RT_RATE = YandexRealtimeProvider.audio_rate
+RT_RATE = 24000
 FRAME_BYTES = int(RT_RATE * 2 * 0.04)
-URL, HEADERS = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
+URL, HEADERS = yandex_connection_params(BASELINE_REALTIME_MODEL)
 LISTEN = "Ты — ассистент. Внимательно слушай собеседника."
 
 UTTERANCES = [

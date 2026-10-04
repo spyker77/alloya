@@ -38,17 +38,17 @@ alloya is a Russian voice-AI SaaS for SMBs. Founder-led and bootstrapped: favor 
 
 ## Architectural boundaries
 
-- Two realtime handlers, one contract: `ControlPlaneMixin` owns shared caller-visible behavior; legs supply transport mechanics. Providers implement `RealtimeProvider`; do not scatter vendor/leg checks.
+- Two media handlers, one native conversation contract: `ControlPlaneMixin` owns shared caller-visible behavior; legs supply transport mechanics. `CascadeSession` owns STT, validated generation and LiveTTS; no serving STS adapter or engine toggle.
 - A team handoff changes authority. Bind responses to their originating assistant generation and caller turn. Stale work cannot speak, execute tools or steer a replacement session. Dispatched writes finish under captured permissions. Delivery authority is separate from received usage and already-heard transcript history.
 - Team configuration/cloning uses existing assistant/team services. Preserve NULL versus empty connection allowlists, commit staged copies once, then enqueue indexing. Team/assistant mutations need consistent lock ordering.
-- Manual endpointing is shipped policy. Missing EOU model fails boot; provider capability negotiation is the deliberate server-VAD degradation. Both pure, clock-injected turn engines return intents.
+- Manual endpointing is shipped policy. Missing EOU model fails boot; missing media-leg caller-voice capability fails closed. Both pure, clock-injected turn engines return intents.
 - Carrier echo and echo-free browser input are different capabilities. Never cut injected carrier speech on raw onset. Preserve provisional caller audio through transcript-based echo reconciliation. Every audio path feeds the audible clock.
-- Built-in routing/end/escalation actions run off-band. Realtime may expose retrieval and scoped integration/MCP tools; the shared dispatcher owns execution authority. Do not infer safe execution from model compliance or add an orchestration layer.
+- Native generation selects speech/control/wait; teams additionally use the roster-bound selector. Existing action owners execute built-ins; the shared dispatcher owns scoped integration/MCP tools. Retrieval is prepared as evidence, never execution authority.
 - Exactly two action-tool sources: integrations and customer MCP. Classify every tool read/write and destructive/non-destructive; unknown MCP annotations mean write. Narrated writes never execute.
 - Dispatch reserves the per-call write ledger before vendor I/O, replays identical attempts and caps writes. Tool work never blocks the receive loop; teardown drains dispatched writes.
 - Retain P1–P5: latest settled values, irreversible-write read-back, filler then firm confirmation, one plane-owned confirmation, classifier-driven settlement.
-- Normalize KB content at ingest; retain original bytes. Retrieval has a provenance boundary: never inline a KB into the persistent prompt. Reuse prefetch/rescue and measure compensation alongside answer correctness.
-- Rescue models are selected by forced-search/full-handler measurements. Buffered SpeechKit retries own complete utterances; failed partial bytes never reach playback.
+- Normalize KB content at ingest; retain original bytes. Retrieval has a provenance boundary: never inline a KB into the persistent prompt. Reuse bounded current-origin prefetch; no parallel answer/rescue pipeline.
+- Buffered injected speech retries own complete utterances; failed partial bytes never reach playback. Native LiveTTS starts only after the conversational decision validates.
 - Learning stores server-selected structured evidence and reconciles input claims. Recheck ownership, enablement, duplicates and automatic cap under the assistant lock; rebuild the prompt in the same transaction. No customer approval queue. Redis leases avoid redundant inference, not concurrent writes.
 - Workspace API keys are not people: identity routes take `JwtUser`. Roles use the rank ladder. Verification gates new spending, not existing service.
 - Live calls have owned active `CallSession` rows; only the media-serving backend drains them. In-cluster media URLs must not be rebuilt from public `DOMAIN`.
@@ -106,6 +106,6 @@ Financial locks follow Workspace → Subscription/Payment, then PhoneNumber; arc
 - No slow E2E or paid/model evaluation in CI, per-PR or scheduled. Run locally by regression risk; no Make target for every manual probe.
 - No custom HTTP functions, KB website scraping, persistent KB prompt injection, learning approval queue or speculative orchestration framework.
 - No persisted PSTN `test_mode`. Only browser playground has ephemeral tool-safety test behavior; PSTN calls are live.
-- Do not replace realtime with a cascade, change rescue models or tune EOU thresholds without matched live measurements and provider evidence.
+- Native cascade is the selected runtime; STS remains a Git evaluation baseline. Model/policy changes require matched full-handler measurements and provider evidence; runtime retirement is not release clearance.
 - No provider number deletes; the pool is terminal and provider cleanup is manual.
 - A narrow fix is not permission to reverse product decisions.

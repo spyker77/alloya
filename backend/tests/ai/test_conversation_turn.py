@@ -4,8 +4,8 @@ import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, SideActionEnum
 from src.ai.conversation_turn import ConversationTurn, conversation_turn_schema
+from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum
 
 
 def _turn(**changes):
@@ -114,3 +114,13 @@ def test_silence_requires_an_authoritative_platform_obligation():
     assert not ConversationTurn.model_validate(silent, context={"allow_silence": True}).speech
     with pytest.raises(ValidationError):
         ConversationTurn.model_validate(_turn(speech=""), context={"allow_silence": True})
+    for speech in ("Поняла вас, спасибо.", "Стрижка стоит 1500 рублей."):
+        value = _turn(intent="other", speech=speech)
+        assert ConversationTurn.model_validate(value).speech == speech
+        assert Draft202012Validator(conversation_turn_schema(False)).is_valid(value)
+        with pytest.raises(ValidationError):
+            ConversationTurn.model_validate(value, context={"allow_silence": True})
+        assert not Draft202012Validator(conversation_turn_schema(True)).is_valid(value)
+        value["intent"] = "question"
+        assert ConversationTurn.model_validate(value, context={"allow_silence": True}).speech == speech
+        assert Draft202012Validator(conversation_turn_schema(True)).is_valid(value)

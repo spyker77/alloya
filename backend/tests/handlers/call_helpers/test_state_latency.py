@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.handlers.call_helpers.caller_turn_engine import MarkSpeechStopped
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
 from src.handlers.call_helpers.state import HeardSourceEnum, TurnLatencyTracker
 from src.infrastructure.speechkit import SynthesizedSpeech
@@ -14,7 +15,7 @@ from tests.handlers._replay import _lifecycle_audio, _lifecycle_event
 async def test_latency_tracks_delivery_once_after_a_routing_hold(make_leg, held, lifecycle_leg):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+    await h._cp_run_caller_intent(MarkSpeechStopped(h.clock.now(), CALL_VAD_SILENCE_MS))
     response_id = "resp_01K5NS5R1Z9YXT54QW8Q9K95R3"
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
     h.turn.routing_pending = held
@@ -171,7 +172,7 @@ async def test_unheard_audio_cannot_answer_a_latency_turn(make_leg, delivery, li
     team_leg = await lifecycle_leg(make_leg)
     h = team_leg.h
     leg = ParityLeg(team_leg.name, h)
-    await _lifecycle_event(team_leg, {"type": "input_audio_buffer.speech_stopped"})
+    await h._cp_run_caller_intent(MarkSpeechStopped(h.clock.now(), CALL_VAD_SILENCE_MS))
     if delivery == "injected-rejected":
         h._cp_send_audio_chunk = AsyncMock(return_value=False)
         assert not await h._cp_play_pcm(
@@ -180,7 +181,6 @@ async def test_unheard_audio_cannot_answer_a_latency_turn(make_leg, delivery, li
             "Стоимость 3200 рублей",
             None,
             HeardSourceEnum.OFF_BAND_ANSWER,
-            None,
         )
     else:
         response_id = "resp_01K5NS5R1Z9YXT54QW8Q9K95R2"

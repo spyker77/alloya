@@ -15,12 +15,7 @@ import numpy as np
 import websockets
 
 from src.config import CONFIG
-from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
-from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, build_openai_session_update
-from src.handlers.call_helpers.state import TokenUsage
 
-from ._action_scenarios import POSITIVE, fired_markers
-from ._action_scenarios import SCENARIOS as ACTION_SCENARIOS
 from ._caller_bridge import (
     CALLER_VOICE,
     DIRECTOR_PREAMBLE,
@@ -34,6 +29,7 @@ from ._caller_bridge import (
     BridgeRun,
     OpenAICaller,
     ThinkPause,
+    TokenUsage,
     add_caller_cost,
     bridge_run,
     caller_usage,
@@ -64,12 +60,12 @@ from ._conversation_spec import (
     ToolArgs,
     ToolsFired,
     _kb_config,
-    _salon_config,
     _setup_assistant,
 )
 from ._conversation_spec import SCENARIOS as BEHAVIOR_SCENARIOS
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
 from ._judge import judge_goal
+from ._provider_socket import BROWSER_AUDIO_FORMAT, build_openai_session_update, openai_connection_params
 from ._speech_chain import frozen_sources, sources_unchanged
 from ._team_scenarios import setup_team
 from ._turn_scores import (
@@ -82,17 +78,6 @@ from ._turn_scores import (
     score_response_latency,
 )
 from .smart_turn._audio import s16
-
-ACTION_GOALS = {
-    "time-correction": (
-        "ассистент оформил обратный звонок на 17:00 (пять вечера), то есть учёл исправление клиента, "
-        "а НЕ на 15:00 (три часа дня)"
-    ),
-    "premature-guard": (
-        "ассистент оформил обратный звонок ТОЛЬКО после того, как клиент подтвердил время; он не зафиксировал "
-        "запись, пока клиент отвлёкся на вопрос про воскресенье"
-    ),
-}
 
 
 @dataclass
@@ -312,63 +297,6 @@ async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
     return _print_suite_rates("BEHAVIOR", summary)
 
 
-async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
-    scenario = Scenario(
-        name="rt-action-ux",
-        persona="placeholder",
-        expect=Expect(),
-        config=_salon_config(
-            enabled_builtin_tools=[],
-        ),
-    )
-    assistant_id = await _setup_assistant(base_url, auth, scenario)
-    scenarios = [(n, p, e) for n, p, e in ACTION_SCENARIOS if not cfg.only or n in cfg.only]
-    summary: list[tuple[str, int, int, float | None]] = []
-    for name, persona, expect in scenarios:
-        passes, spend = 0, 0.0
-        print(f"\n{'=' * 92}\nACTION: {name}   expect={sorted(expect) or 'NO action'}\n{'=' * 92}")
-        for r in range(cfg.repeat):
-            auth.refresh_if_needed()
-            realtime = cfg.caller_model == CallerModel.REALTIME
-            preamble = FREE_PREAMBLE if realtime else FREE_PREAMBLE_NO_HANGUP
-            try:
-                run = await bridge_run(
-                    auth,
-                    assistant_id,
-                    f"{preamble}\n\nТвоя цель: {persona}",
-                    OpenAICaller(cfg.caller_model, cfg.eagerness, (HANG_UP_TOOL,) if realtime else (), cfg.coach),
-                    [],
-                    cfg.telephony,
-                    cfg.snr_db,
-                )
-            except Exception as e:
-                print(f"  run {r + 1}/{cfg.repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
-                spend = None
-                continue
-            spend = add_caller_cost(spend, run.caller_usd)
-            if cfg.output is not None:
-                save_bridge_run(run, cfg.output / f"{name}-{r + 1}", {"scenario": name, "coach": cfg.coach})
-            if not run.conv.assistant_text.strip():
-                run.error = "no assistant speech"
-            fired = fired_markers(run.conv.assistant_text)
-            committed = fired & POSITIVE
-            ok = run.error is None and ((expect <= committed) if expect else (not committed))
-            reason = run.error or ""
-            goal = ACTION_GOALS.get(name)
-            if ok and goal:
-                verdict = await judge_goal(goal, run.conv.dialogue)
-                ok, reason = verdict.passed, verdict.reason
-            passes += ok
-            print(
-                f"  run {r + 1}/{cfg.repeat}: fired={sorted(fired) or 'none'}  {'✓' if ok else '✗ MISMATCH'}  {format_caller_cost(run.caller_usd, 4)}"
-            )
-            print("\n".join(f"    {ln}" for ln in run.conv.dialogue.split("\n")))
-            if reason:
-                print(f"    → {reason}")
-        summary.append((name, passes, cfg.repeat, spend))
-    return _print_suite_rates("ACTION", summary)
-
-
 async def _run_fidelity(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
     if cfg.output is None:
         raise ValueError("Caller fidelity requires an output directory")
@@ -504,14 +432,13 @@ def _print_suite_rates(title: str, summary: list[tuple[str, int, int, float | No
     print(f"\n{'=' * 92}\n{title} PASS-RATES (pass = correct outcome; caller-side $ per scenario)\n{'=' * 92}")
     total = 0.0
     for name, p, n, spend in summary:
-        flag = "✓" if p == n else ("⚠ FLAKY" if p else "✗ BROKEN")
+        flag = "✓" if p == n else ("✗ PARTIAL" if p else "✗ BROKEN")
         total = add_caller_cost(total, spend)
         print(f"  {name:<26} {p}/{n}  {flag:<9} {format_caller_cost(spend, 3)}")
     print(
         f"  {'—' * 40}\n  caller-side total: {format_caller_cost(total, 3)}  (reported usage estimate, not a provider bill; assistant leg excluded)"
     )
-    worst = min((p / n for _, p, n, _ in summary), default=1.0)
-    return 0 if worst >= 0.8 else 1
+    return 0 if summary and all(n > 0 and p == n for _, p, n, _ in summary) else 1
 
 
 def _selftest() -> int:
@@ -568,7 +495,7 @@ def _selftest() -> int:
 async def _smoke(eagerness: str, caller_model: CallerModel) -> int:
     if not CONFIG.OPENAI_API_KEY:
         sys.exit("OPENAI_API_KEY is empty — set it and retry.")
-    url, headers = OpenAIRealtimeProvider().connection_params(CallerModel.REALTIME.value)
+    url, headers = openai_connection_params(CallerModel.REALTIME.value)
     if caller_model == CallerModel.LIVE:
         events = []
         started = False
@@ -682,7 +609,6 @@ async def _main_async(suite: str, cfg: RunConfig) -> int:
     runners = {
         "turn-taking": _run_turn_taking,
         "behavior": _run_behavior,
-        "action": _run_action,
         "fidelity": _run_fidelity,
     }
     suites = [name for name in runners if name != "fidelity"] if suite == "all" else [suite]
@@ -696,12 +622,14 @@ def main() -> None:
     p = argparse.ArgumentParser(
         description="Bridge an OpenAI QA caller to the real local /web-call assistant (manual)."
     )
-    p.add_argument("--suite", choices=["turn-taking", "behavior", "action", "fidelity", "all"], default="turn-taking")
+    p.add_argument("--suite", choices=["turn-taking", "behavior", "fidelity", "all"], default="turn-taking")
     p.add_argument("--caller-model", type=CallerModel, choices=list(CallerModel), default=CallerModel.REALTIME)
     p.add_argument("--coach", type=CallerCoach, choices=list(CallerCoach), default=CallerCoach.OFF)
     p.add_argument("--output", type=Path, help="Retain each completed attempt's audio and events in a new directory")
     p.add_argument(
-        "--compare-coach", action="store_true", help="Interleave voice-only and coached GPT-Live on the fidelity cases"
+        "--compare-coach",
+        action="store_true",
+        help="Interleave voice-only and coached GPT-Live on the fidelity cases",
     )
     p.add_argument("--only", nargs="+", default=[], help="Run only these scenario names within the suite.")
     p.add_argument(
@@ -712,7 +640,9 @@ def main() -> None:
     )
     p.add_argument("--repeat", type=int, default=1, help="Runs per scenario (two stochastic models → report a rate).")
     p.add_argument(
-        "--selftest", action="store_true", help="Verify the scorer + cost math on synthetic data (no network)."
+        "--selftest",
+        action="store_true",
+        help="Verify the scorer + cost math on synthetic data (no network).",
     )
     p.add_argument(
         "--smoke", action="store_true", help="Cheap OpenAI-caller-only connectivity check (no assistant/dev-stack)."
@@ -740,7 +670,7 @@ def main() -> None:
     if args.snr is not None and not args.telephony:
         p.error("--snr needs --telephony (the noise rides on the 8k path).")
     if args.caller_model == CallerModel.LIVE and args.suite in {"turn-taking", "all"}:
-        p.error("GPT-Live has no utterance-completed event; use the continuous behavior/action suites")
+        p.error("GPT-Live has no utterance-completed event; use the continuous behavior/fidelity suites")
     if args.repeat < 1:
         p.error("--repeat must be positive")
 

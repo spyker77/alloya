@@ -8,16 +8,22 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
-from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.control import ControlOutcome
-from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, CallStatusEnum, SpeakerEnum
+from src.enums.telephony import (
+    CallbackDestinationEnum,
+    CallbackRequestEnum,
+    CallStatusEnum,
+    ControlAction,
+    SideActionEnum,
+    SpeakerEnum,
+)
 from src.handlers.call_helpers import control_plane as cp
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.lines import CALLBACK_CANCEL_FAILED_LINE, SpokenLineEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.infrastructure.db import db_context
 from src.models.call import Call
-from tests.handlers._factories import DrivenClock
+from tests.handlers._factories import DrivenClock, native_response_created
 from tests.handlers._parity import TEAM_LEGS
 
 pytestmark = pytest.mark.usefixtures("parity_boundaries")
@@ -100,7 +106,7 @@ async def test_booking_persists_the_read_back_date_when_confirmation_extraction_
     extract = extractor(monkeypatch)
     extract.return_value.output = CONFIRMED.model_copy(update={"datetime_iso": "2099-01-01T15:15:00"})
 
-    assert await h._cp_schedule_callback(cp.CallbackConsentEnum.EXTRACTED) is True
+    assert await h._cp_schedule_callback(False) is True
 
     async with db_context() as db:
         child = (await db.scalars(select(Call).where(Call.parent_call_id == h.call.id))).one()
@@ -126,7 +132,7 @@ async def test_a_withdrawal_spoken_while_the_booking_commits_is_honoured_at_hang
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
     writing, release = gate_the_commit(monkeypatch, h.call, CallStatusEnum.SCHEDULED)
-    booking = asyncio.create_task(h._cp_schedule_callback(cp.CallbackConsentEnum.CLASSIFIED))
+    booking = asyncio.create_task(h._cp_schedule_callback(False))
     h._cp_tail_task = booking
     await asyncio.wait_for(writing.wait(), 3)
 
@@ -152,7 +158,7 @@ async def test_a_withdrawal_spoken_while_the_booking_commits_is_honoured_on_the_
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
     writing, release = gate_the_commit(monkeypatch, h.call, CallStatusEnum.SCHEDULED)
-    booking = asyncio.create_task(h._cp_schedule_callback(cp.CallbackConsentEnum.CLASSIFIED))
+    booking = asyncio.create_task(h._cp_schedule_callback(False))
     await asyncio.wait_for(writing.wait(), 3)
 
     await withdraw(h, extract)
@@ -175,7 +181,7 @@ async def test_a_booking_that_completes_before_the_withdrawal_is_cancelled_the_s
 ):
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
-    assert await h._cp_schedule_callback(cp.CallbackConsentEnum.CLASSIFIED) is True
+    assert await h._cp_schedule_callback(False) is True
     assert await callback_states(h.call) == [CallStatusEnum.SCHEDULED.value]
 
     await withdraw(h, extract)
@@ -190,23 +196,17 @@ async def test_a_cancellation_dispatched_by_the_tail_and_the_reconnect_drain_is_
 ):
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
-    assert await h._cp_schedule_callback(cp.CallbackConsentEnum.CLASSIFIED) is True
+    assert await h._cp_schedule_callback(False) is True
     await withdraw(h, extract)
-    decided = asyncio.Event()
-
-    async def decision() -> ControlOutcome:
-        await decided.wait()
-        return ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.CANCEL_CALLBACK])
-
-    h._control_task = asyncio.create_task(decision())
+    response_id = "resp_callback_withdrawal"
+    await h._cp_on_response_created(native_response_created(h, response_id))
+    origin = h._cp_response_origins[response_id]
+    origin.control = ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.CANCEL_CALLBACK])
     writing, release = gate_the_commit(monkeypatch, h.call, CallStatusEnum.CANCELLED)
-    tail = asyncio.create_task(h._cp_apply_control_tail(False, True, None, None, "", None))
+    tail = asyncio.create_task(h._cp_apply_control_tail(False, True, None, "", origin))
     drain = asyncio.create_task(h._cp_drain_side_actions())
     await asyncio.sleep(0)
-    decided.set()
     await asyncio.wait_for(writing.wait(), 3)
-    while extract.await_count < 3:
-        await asyncio.sleep(0)
     await asyncio.sleep(0)
     release.set()
     await asyncio.wait_for(asyncio.gather(tail, drain), 3)
@@ -224,7 +224,7 @@ async def test_a_withdrawal_older_than_the_booking_does_not_cancel_it_at_hang_up
 ):
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
-    assert await h._cp_schedule_callback(cp.CallbackConsentEnum.CLASSIFIED) is True
+    assert await h._cp_schedule_callback(False) is True
     extract.return_value = SimpleNamespace(
         output=ExtractedCallback(
             request_turn=0,
@@ -267,7 +267,7 @@ async def test_speech_that_lands_during_the_hang_up_extraction_cannot_move_an_ol
     )
     extract = extractor(monkeypatch)
     extract.return_value = SimpleNamespace(output=CONFIRMED.model_copy(update={"request_turn": 18}), usage=None)
-    assert await h._cp_schedule_callback(cp.CallbackConsentEnum.CLASSIFIED) is True
+    assert await h._cp_schedule_callback(False) is True
     older_withdrawal = WITHDRAWN.model_copy(update={"request_turn": 16})
     late = ["Спасибо", "Всего доброго", "До свидания"]
 

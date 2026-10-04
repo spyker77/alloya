@@ -142,8 +142,13 @@ class TurnTape:
     def note_playout(self, at: float, caller_turn: int, active: bool) -> None:
         self._note(TapeEventEnum.PLAYOUT, at, caller_turn, {"active": active})
 
-    def note_played(self, at: float, caller_turn: int, item_id: str | None, played_ms: int) -> None:
-        self._note(TapeEventEnum.PLAYED, at, caller_turn, {"item_id": item_id, "played_ms": played_ms})
+    def note_played(self, at: float, caller_turn: int, item_id: str | None, played_ms: int, stopped: bool) -> None:
+        self._note(
+            TapeEventEnum.PLAYED,
+            at,
+            caller_turn,
+            {"item_id": item_id, "played_ms": played_ms, "stopped": stopped},
+        )
 
     def note_delivered(self, at: float, caller_turn: int, item_id: str | None, audio_ms: int) -> None:
         if item_id is None:

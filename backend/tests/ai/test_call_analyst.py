@@ -9,7 +9,6 @@ from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedMode
 from pydantic_ai.usage import RunUsage
 
 from src.ai import call_analyst
-from src.ai.agents.control_agent import SideActionEnum
 from src.ai.agents.post_call_agent import (
     CallConclusion,
     ConclusionKindEnum,
@@ -30,7 +29,14 @@ from src.ai.call_analyst import (
     reconcile_mood_curve,
 )
 from src.enums.integration import IntegrationOutcomeStatusEnum
-from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import (
+    CallOutcomeEnum,
+    EndCallReasonEnum,
+    MessageKindEnum,
+    SentimentEnum,
+    SideActionEnum,
+    SpeakerEnum,
+)
 from src.handlers.call_helpers.messages import ACTION_SUMMARIES, MessageBuilder, MessageInput
 from src.models.message import Message
 from src.schemas.call import ActionOutcome

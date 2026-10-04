@@ -39,6 +39,23 @@ def test_defaults_are_ru_shaped():
     assert cfg.EMAIL_HELLO == "hello@alloya.ru"
 
 
+def test_retired_voice_settings_cannot_override_the_application_mode():
+    cfg = _config(
+        VOICE_ENGINE="realtime",
+        REALTIME_MODEL="gpt-realtime-2.1",
+        VOICE_ANSWER_MODEL="gpt-6-sol",
+        MANUAL_REPLY_DELAY_MS=900,
+        YANDEX_REALTIME_BASE_URL="ws://127.0.0.1:9101",
+    )
+    assert {
+        "VOICE_ENGINE",
+        "REALTIME_MODEL",
+        "VOICE_ANSWER_MODEL",
+        "MANUAL_REPLY_DELAY_MS",
+        "YANDEX_REALTIME_BASE_URL",
+    }.isdisjoint(cfg.model_dump())
+
+
 def test_eou_rung_thresholds_must_be_probabilities():
     with pytest.raises(ValidationError):
         _config(EOU_RUNG_THRESHOLDS=())

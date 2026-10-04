@@ -7,23 +7,29 @@ from uuid import uuid4
 import orjson
 from sqlalchemy import select
 
-from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
-from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SpeakerEnum
+from src.enums.telephony import CallDirectionEnum, ControlAction, MessageKindEnum, SpeakerEnum
 from src.handlers import call as call_module
-from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.events import EventDispatcher
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
-from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
-from src.handlers.call_helpers.response_output import KB_DEAD_TURN_RECOVERY_INSTRUCTIONS, TurnVerdictEnum
-from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
+from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
+from src.handlers.call_helpers.response_output import TurnVerdictEnum
+from src.handlers.call_helpers.state import CallState, HangupState
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.web_call import WebCallState
 from src.models.call import Call
 from src.models.message import Message
 from src.schemas.call import AssistantConfig, TeammateRef
-from tests.handlers._factories import make_call_handler, make_telephony_provider, make_web_handler
+from tests.handlers._factories import (
+    make_assistant_config,
+    make_call_handler,
+    make_telephony_provider,
+    make_web_handler,
+    native_response_created,
+)
 from tests.handlers._wire import directed_requests, wire_frames
 
 
@@ -156,13 +162,7 @@ class ParityLeg:
 
     def recovery_fired(self) -> bool:
         return any(
-            orjson.loads(c.args[0]).get("type") == "response.create" for c in self.h.provider_ws.send.await_args_list
-        )
-
-    def kb_recovery_fired(self) -> bool:
-        return any(
-            directive is not None and KB_DEAD_TURN_RECOVERY_INSTRUCTIONS in directive
-            for directive in directed_requests(wire_frames(self.h.provider_ws))
+            provider_event(c.args[0]).get("type") == "response.create" for c in self.h.provider_ws.send.await_args_list
         )
 
     def ended(self) -> bool:
@@ -182,7 +182,7 @@ class ParityLeg:
         if self.name == "web":
             delta = base64.b64encode(b"\x00" * (24000 * 2 * 20 // 1000)).decode()
             for _ in range(frames):
-                await self.h._handle_openai_message(
+                await self.h._handle_provider_message(
                     {"type": "response.output_audio.delta", "item_id": "A", "delta": delta}
                 )
             return
@@ -192,12 +192,6 @@ class ParityLeg:
 
     def queued_playback(self) -> int:
         return self.h.state.marks_pending if self.name == "telephony" else 0
-
-    def vad_armed(self) -> bool:
-        return self.h._cp_enable_caller_vad.await_count > 0
-
-    def arm_vad_watcher(self) -> None:
-        self.h._cp_enable_caller_vad = AsyncMock()
 
     def fail_mid_response(self) -> None:
         self.h._cp_record_response_usage = AsyncMock(side_effect=RuntimeError("pricing sink down"))
@@ -235,7 +229,7 @@ class ParityLeg:
 
     def truncate_sent(self) -> bool:
         return any(
-            orjson.loads(c.args[0]).get("type") == "conversation.item.truncate"
+            provider_event(c.args[0]).get("type") == "conversation.item.truncate"
             for c in self.h.provider_ws.send.await_args_list
             if c.args
         )
@@ -248,35 +242,29 @@ class ParityLeg:
             "content_index": 0,
         }
         if self.name == "web":
-            await self.h._handle_openai_message(event)
+            await self.h._handle_provider_message(event)
         else:
             await self.h._handle_transcription(event)
 
     async def caller_starts_speaking(self) -> None:
-        if self.name == "web":
-            await self.h._handle_openai_message({"type": "input_audio_buffer.speech_started"})
-        else:
-            await self.h._handle_speech_started_event({})
+        await self.h._cp_leg_speech_started()
 
     async def caller_stops_speaking(self) -> None:
-        if self.name == "web":
-            await self.h._handle_openai_message({"type": "input_audio_buffer.speech_stopped"})
-        else:
-            await self.h._handle_speech_stopped_event({})
+        await self.h._cp_leg_speech_stopped()
 
     async def echo_barrage(self, text: str) -> None:
         if self.name == "web":
-            await self.h._handle_openai_message({"type": "input_audio_buffer.speech_started"})
-            await self.h._handle_openai_message({"type": "input_audio_buffer.speech_stopped"})
-            await self.h._handle_openai_message(
+            await self.caller_starts_speaking()
+            await self.caller_stops_speaking()
+            await self.h._handle_provider_message(
                 {
                     "type": "conversation.item.input_audio_transcription.completed",
                     "transcript": text,
                 }
             )
         else:
-            await self.h._handle_speech_started_event({})
-            await self.h._handle_speech_stopped_event({})
+            await self.caller_starts_speaking()
+            await self.caller_stops_speaking()
             await self.h._handle_transcription({"transcript": text})
 
     def speaking_toggles(self) -> list:
@@ -303,17 +291,6 @@ class ParityLeg:
             await self.h.handle_response_done({"response": {"output": output_items}})
         await self.h._cp_await_tail()
 
-    async def recoverable_error(self, *, file_search_attempted: bool) -> bool:
-        self.h.turn.leak_guard.file_search_narrated = file_search_attempted
-        return await self.h._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
-
-    async def provider_error(self) -> None:
-        payload = {"type": "error", "error": {"code": "INTERNAL", "message": "boom"}}
-        if self.name == "web":
-            await self.h._handle_openai_message(payload)
-        else:
-            await self.h._handle_provider_error_event(payload)
-
     async def apply_end(self) -> None:
         await self.h._apply_end_decision(ControlOutcome(ControlAction.END, None, None))
 
@@ -324,12 +301,11 @@ class ParityLeg:
             self.h.hangup_state.requested = True
 
     def reconnect_sent(self) -> list[dict]:
-        return [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.await_args_list]
+        return wire_frames(self.h.provider_ws)
 
 
 def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     h = leg.h
-    h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h._cp_play_reengagement = AsyncMock()
     if leg.name == "web":
         h.dispatcher.build_tools = AsyncMock(return_value=[])
@@ -344,22 +320,23 @@ def _web_leg(**overrides) -> ParityLeg:
     h.state = WebCallState(session_id="parity-web")
     h.state.waiting_for_initial_greeting = False
     h.tools = ToolClassification(frozenset({"end_call"}), frozenset(), frozenset())
-    h.realtime = OpenAIRealtimeProvider()
+    h.realtime = CascadeProvider()
     h._control_task = None
     h._routed_this_utterance = False
     h.debt.remedy_attempted = False
-    h.assistant_config = SimpleNamespace(
+    h.assistant_config = make_assistant_config(
         forward_phone_number=None,
         teammates=[],
         specialty=None,
-        workspace_id=None,
         name="Parity",
+        system_prompt="",
         raw_system_prompt="",
         description=None,
         voice=YandexVoiceEnum.SOFIA,
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
     h.provider_ws = AsyncMock()
+    h.provider_ws.recognized = None
     h.provider_ws.state.name = "OPEN"
     h._handle_tool_call = AsyncMock()
     h._force_end = AsyncMock()
@@ -373,8 +350,7 @@ def _telephony_leg(**overrides) -> ParityLeg:
     h.state = CallState()
     h.state.latest_media_timestamp = 1000
     h.hangup_state = HangupState()
-    h.tokens = TokenUsage()
-    h.realtime = YandexRealtimeProvider()
+    h.realtime = CascadeProvider()
     h.recorder = None
     h.live_manager = None
     h.pcm_mirror_warned = set()
@@ -386,13 +362,13 @@ def _telephony_leg(**overrides) -> ParityLeg:
         outgoing_number="+79990001122",
         called_number="+70000000001",
     )
-    h.assistant_config = SimpleNamespace(
+    h.assistant_config = make_assistant_config(
         forward_phone_number=None,
         teammates=[],
         specialty=None,
         name="Parity",
         raw_system_prompt="",
-        workspace_id=h.call.workspace_id,
+        system_prompt="",
         description=None,
         voice=YandexVoiceEnum.SOFIA,
         amplua=YandexAmpluaEnum.NEUTRAL,
@@ -402,6 +378,7 @@ def _telephony_leg(**overrides) -> ParityLeg:
     h.debt.remedy_attempted = False
     h.websocket = AsyncMock()
     h.provider_ws = AsyncMock()
+    h.provider_ws.recognized = None
     h.provider_ws.state.name = "OPEN"
     h.telephony = make_telephony_provider()
 
@@ -429,8 +406,7 @@ def _telephony_leg(**overrides) -> ParityLeg:
         generation=0,
         dispatcher=SimpleNamespace(vector_store_id=None, read_tool_defs=[]),
     )
-    h.update_token_usage = AsyncMock()
-    h.openai_dispatcher = OpenAIEventDispatcher()
+    h.event_dispatcher = EventDispatcher("Conversation")
     h._setup_event_handlers()
     return ParityLeg("telephony", h)
 
@@ -573,17 +549,10 @@ class TeamLeg:
         ]
 
     async def dead_turn(self) -> None:
-        await self.h._cp_apply_control_tail(False, False, None, TurnVerdictEnum.EMPTY, "", None)
+        await self.h._cp_apply_control_tail(False, False, TurnVerdictEnum.EMPTY, "", None)
 
     async def provider_audio_reaches_caller(self) -> None:
-        await self.h._cp_dispatch_provider_event(
-            orjson.dumps(
-                {
-                    "type": "response.created",
-                    "response": {"id": "resp_debt_1"},
-                }
-            ).decode()
-        )
+        await self.h._cp_dispatch_provider_event(orjson.dumps(native_response_created(self.h, "resp_debt_1")).decode())
         delta = base64.b64encode(b"\x00" * 640).decode()
         await self.h._cp_dispatch_provider_event(
             orjson.dumps(
@@ -595,11 +564,6 @@ class TeamLeg:
                 }
             ).decode()
         )
-
-    def spy_on_vad(self) -> AsyncMock:
-        spy = AsyncMock()
-        self.h._cp_enable_caller_vad = spy
-        return spy
 
     def spy_on_real_drain(self, calls: list) -> None:
         drain = AsyncMock(side_effect=lambda: calls.append("drain"))
@@ -627,7 +591,7 @@ class TeamLeg:
         if self.name == "telephony":
             await self.h._handle_session_debug_event({"type": "session.updated"})
         else:
-            await self.h._handle_openai_message({"type": "session.updated"})
+            await self.h._handle_provider_message({"type": "session.updated"})
 
     def seed_history(self) -> None:
         self.h.state.messages.append(MessageBuilder.caller_message("хочу узнать про скидку на годовой тариф"))
@@ -662,7 +626,7 @@ def _team_telephony_leg(**overrides) -> TeamLeg:
 
 def _team_web_leg(**overrides) -> TeamLeg:
     h = make_web_handler(session_id="team-web", assistant_config=COORDINATOR, assistant_id=A_ID, **overrides)
-    h.realtime = OpenAIRealtimeProvider()
+    h.realtime = CascadeProvider()
     h.transfer_count = 0
     h._cp_play_reengagement = AsyncMock()
     return TeamLeg("web", h)

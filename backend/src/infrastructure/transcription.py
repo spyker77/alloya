@@ -23,6 +23,13 @@ class TranscriptUpdate:
     words: tuple[SpeechWord, ...] = ()
 
 
+@dataclass
+class ClipTranscriptionUsage:
+    submitted_bytes: int = 0
+    sent_bytes: int = 0
+    completed: bool = False
+
+
 class TranscriptionStream(Protocol):
     async def send(self, pcm16: bytes) -> None: ...
 
@@ -88,13 +95,22 @@ def get_speech_transcriber() -> SpeechTranscriber:
     return YandexTranscriber()
 
 
-async def transcribe_clip(pcm16: bytes, sample_rate: int) -> AsyncIterator[tuple[SpeechWord, ...]]:
+async def transcribe_clip(
+    pcm16: bytes,
+    sample_rate: int,
+    usage: ClipTranscriptionUsage,
+) -> AsyncIterator[tuple[SpeechWord, ...]]:
+    if not pcm16:
+        return
     stream = get_speech_transcriber().open(sample_rate, CLIP_TRANSCRIPTION_TIMEOUT_SECONDS)
 
     async def write() -> None:
         chunk_bytes = sample_rate * 2 // 10
         for start in range(0, len(pcm16), chunk_bytes):
-            await stream.send(pcm16[start : start + chunk_bytes])
+            chunk = pcm16[start : start + chunk_bytes]
+            usage.submitted_bytes += len(chunk)
+            await stream.send(chunk)
+            usage.sent_bytes += len(chunk)
         await stream.finish()
 
     async with asyncio.timeout(CLIP_TRANSCRIPTION_TIMEOUT_SECONDS), asyncio.TaskGroup() as tasks:
@@ -102,3 +118,4 @@ async def transcribe_clip(pcm16: bytes, sample_rate: int) -> AsyncIterator[tuple
         async for update in stream:
             if update.is_final:
                 yield update.words
+    usage.completed = True

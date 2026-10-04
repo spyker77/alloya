@@ -1,11 +1,6 @@
 from enum import StrEnum
 
 
-class VoiceEngineEnum(StrEnum):
-    REALTIME = "realtime"
-    CASCADE = "cascade"
-
-
 class CapabilityIssueEnum(StrEnum):
     UNAVAILABLE = "unavailable"
     UNSUPPORTED_SCHEMA = "unsupported_schema"
@@ -168,11 +163,6 @@ class AgentRoleEnum(StrEnum):
 class ModelProviderEnum(StrEnum):
     OPENAI = "openai"
     YANDEX = "yandex"
-
-
-class VadEngineEnum(StrEnum):
-    SERVER_VAD = "server_vad"
-    MANUAL = "manual"
 
 
 class EndpointReasonEnum(StrEnum):

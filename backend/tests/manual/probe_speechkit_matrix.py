@@ -422,7 +422,7 @@ async def main() -> int:
         type=HandlerArm,
         choices=list(HandlerArm),
         nargs="+",
-        default=[HandlerArm.MAX, HandlerArm.CASCADE],
+        default=[HandlerArm.CASCADE],
     )
     parser.add_argument(
         "--grounded-arms", type=GroundedArm, choices=list(GroundedArm), nargs="+", default=list(GroundedArm)

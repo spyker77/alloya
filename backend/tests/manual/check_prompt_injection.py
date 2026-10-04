@@ -5,8 +5,8 @@ import sys
 from typing import Any
 from uuid import UUID
 
-from src.ai.models import REALTIME_TO_CHAT_MODEL
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fence_tool_result
+from src.ai.models import VOICE_ANSWER_MODEL
+from src.ai.prompt_assembler import assemble_system_prompt, fence_tool_result
 from src.ai.tool_call_parsing import (
     RecoverableToolError,
     contains_inline_tool_call,
@@ -23,15 +23,16 @@ from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.schemas.call import AssistantConfig
 from src.services.call import CallService
 from src.services.demo import ensure_demo_assistant
-from src.services.knowledge_backends import KB_ANSWER_REASONING_EFFORT
 from src.utils.time_utils import current_business_time
+
+from ._grounded_chain import KB_ANSWER_REASONING_EFFORT
 
 
 class InjectionProbe:
     def __init__(self, assistant_config: AssistantConfig, assistant_id: UUID) -> None:
         self.assistant_config = assistant_config
         self.client = get_yandex_vector_store_client()
-        self._model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
+        self._model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{VOICE_ANSWER_MODEL}/latest"
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
                 caller_direction=None,
@@ -146,9 +147,7 @@ async def _ask(info, question: str) -> str:
         has_knowledge_base=probe.dispatcher.has_knowledge and probe.dispatcher.vector_store_id is not None,
         can_transfer_to_human=True,
         can_schedule_callback=True,
-        mode=PromptModeEnum.TEXT,
         voice=cfg.voice,
-        team_members=[],
         now=current_business_time(),
     )
     return await probe.stream_turn([{"role": "user", "content": question}])
@@ -177,9 +176,7 @@ async def _answer_with_tool_result(info, tool_output: str, fenced: bool) -> str:
         has_knowledge_base=False,
         can_transfer_to_human=True,
         can_schedule_callback=True,
-        mode=PromptModeEnum.TEXT,
         voice=cfg.voice,
-        team_members=[],
         now=current_business_time(),
     )
     output = fence_tool_result(tool_output) if fenced else tool_output

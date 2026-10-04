@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from src.ai.control import ControlOutcome
-from src.ai.prompt_assembler import KB_DENIAL_PATTERN
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
     contains_spoken_json_object,
@@ -121,26 +120,9 @@ class ResponseOutput:
             and not self.fabricated_result
         )
 
-    def denied_the_knowledge_base(self) -> bool:
-        return bool(KB_DENIAL_PATTERN.search(self.text))
 
-
-DEAD_TURN_RECOVERY_INSTRUCTIONS = (
-    "Продолжи разговор вслух — коротко и живой речью. Учитывай уже сказанное: короткая реплика может быть "
-    "понятным ответом или просьбой повторить. Если непонятен один фрагмент, уточни только его; "
-    "незаконченную мысль дай договорить, не повторяя весь вопрос. Если вопрос ясен — сразу ответь тем, "
-    "что уже знаешь, без общего предложения помощи в конце. НЕ ищи в базе знаний, НЕ вызывай "
-    "инструменты, НЕ пиши теги, JSON или названия инструментов. Не обещай передать вопрос менеджеру или перезвонить."
-)
-
-
-def dead_turn_recovery_command(native_turns: bool) -> dict:
-    if native_turns:
-        return {"type": "response.create"}
-    return {
-        "type": "response.create",
-        "response": {"tool_choice": "none", "instructions": DEAD_TURN_RECOVERY_INSTRUCTIONS},
-    }
+def dead_turn_recovery_command() -> dict:
+    return {"type": "response.create"}
 
 
 ROUTE_RECOVERY_INSTRUCTIONS = (
@@ -173,41 +155,6 @@ def endpoint_uncertain_command() -> dict:
         "type": "response.create",
         "response": {"tool_choice": "auto", "instructions": ENDPOINT_UNCERTAIN_INSTRUCTIONS},
     }
-
-
-KB_DEAD_TURN_RECOVERY_INSTRUCTIONS = (
-    "Ответь собеседнику на его последний вопрос вслух. Сначала МОЛЧА выполни поиск по базе знаний и отвечай "
-    "ТОЛЬКО найденными фактами, одним-тремя предложениями. Не проговаривай вызов инструмента, не пиши теги, "
-    "JSON или названия инструментов. Никогда не начинай ответ с «Я узнал», «Я узнала», «Я нашёл», «Я нашла», «Согласно базе» — "
-    "сразу называй сам факт, как будто знаешь его всегда. Если в базе знаний ничего подходящего нет — честно "
-    "скажи, чего именно не знаешь. "
-)
-KB_DEAD_TURN_NO_MATCH_WITH_OPERATOR = (
-    "Если вопрос без человека не решить и собеседник ещё не отказался от перевода, предложи соединить с оператором."
-)
-KB_DEAD_TURN_NO_MATCH_WITHOUT_OPERATOR = (
-    "Не обещай уточнять у коллег. Предлагай другой вариант только по задаче собеседника, если он от него не отказался."
-)
-
-
-def kb_dead_turn_recovery_command(can_transfer_to_human: bool) -> dict:
-    tail = KB_DEAD_TURN_NO_MATCH_WITH_OPERATOR if can_transfer_to_human else KB_DEAD_TURN_NO_MATCH_WITHOUT_OPERATOR
-    return {
-        "type": "response.create",
-        "response": {"tool_choice": "auto", "instructions": KB_DEAD_TURN_RECOVERY_INSTRUCTIONS + tail},
-    }
-
-
-KB_GROUNDED_FACTS_HEADING = "ФАКТЫ ИЗ БАЗЫ ЗНАНИЙ:"
-KB_GROUNDED_RECOVERY_INSTRUCTIONS = (
-    "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на факты из базы знаний выше — они уже "
-    "найдены, искать больше не нужно. Одно-три предложения, живой речью, с конкретными цифрами и "
-    "названиями из этих фактов. Если фактов больше, чем помещается в три предложения, — назови главное, "
-    "сохрани существенные условия и не добавляй вопрос ради продолжения разговора. "
-    "Не говори, что у тебя нет информации. Не проговаривай поиск, не пиши "
-    "теги, JSON или названия инструментов. Никогда не начинай ответ с «Я узнал», «Я узнала», «Я нашёл», «Я нашла», «Согласно базе» "
-    "— сразу называй сам факт, как будто знаешь его всегда."
-)
 
 
 KB_ALREADY_HEARD_HEADING = "СОБЕСЕДНИК УЖЕ УСЛЫШАЛ ОТ ТЕБЯ:"
@@ -261,14 +208,6 @@ def midstream_continue_command(already_heard: str) -> dict:
         "type": "response.create",
         "response": {"tool_choice": "none", "instructions": "\n\n".join(parts)},
     }
-
-
-def kb_grounded_recovery_command(facts: str, already_heard: str) -> dict:
-    return _grounded_recovery_command(
-        KB_GROUNDED_RECOVERY_INSTRUCTIONS,
-        f"{KB_GROUNDED_FACTS_HEADING}\n{facts}",
-        already_heard,
-    )
 
 
 def extract_file_citations(output_items: Sequence[dict]) -> list[dict]:

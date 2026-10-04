@@ -11,9 +11,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
-from src.config import CONFIG
-from src.enums.assistant import VoiceEngineEnum
+from src.ai.prompt_assembler import assemble_system_prompt
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
@@ -714,9 +712,7 @@ class CallService:
             has_knowledge_base=has_knowledge_base,
             can_transfer_to_human=bool(snapshot.forward_phone_number),
             can_schedule_callback=can_schedule_callback,
-            mode=PromptModeEnum.CASCADE if CONFIG.VOICE_ENGINE is VoiceEngineEnum.CASCADE else PromptModeEnum.VOICE,
             voice=snapshot.voice,
-            team_members=[{"name": member.name, "description": member.covers} for member in snapshot.teammates],
             now=current_business_time(),
         )
         return AssistantConfig(**snapshot.model_dump(), system_prompt=prompt)

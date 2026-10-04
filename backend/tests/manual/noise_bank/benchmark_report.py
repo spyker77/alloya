@@ -17,7 +17,7 @@ ARM_TITLES = {
     "alloya": "alloya (our engine)",
     "provider_turns": "Yandex's own turn detection, our audio pipeline",
     "provider_raw": "Yandex's own turn detection, unprocessed caller audio",
-    "alice_answers": "alloya with Alice AI LLM Flash writing the off-band knowledge answers",
+    "alice_answers": "native alloya with Alice AI LLM Flash generating conversational decisions",
 }
 
 

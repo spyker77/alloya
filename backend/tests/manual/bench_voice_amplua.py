@@ -17,12 +17,12 @@ import websockets
 
 from src.config import CONFIG
 from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexVoiceEnum
-from src.handlers.call_helpers.session import build_yandex_session_update
-from src.infrastructure.speechkit import close_tts_channels, synthesize_timed_line
+from src.infrastructure.speechkit import BufferedSynthesisUsage, close_tts_channels, synthesize_timed_line
 from src.utils.time_utils import utcnow
 
 from ._caller_stream import FRAME_BYTES, FRAME_MS, LIVE_WS_URL, CallerCoach, live_caller_cost, live_session_start
 from ._judge import AUDIO_JUDGE_MODEL, AUDIO_JUDGE_VERSION, AUDIO_RATING_FIELDS, AudioJudgeError, judge_audio
+from ._provider_socket import BASELINE_REALTIME_MODEL, BASELINE_REPLY_DELAY_MS, build_yandex_session_update
 from ._voice_sound import (
     CASES,
     PROSODY_VERSION,
@@ -56,7 +56,7 @@ SOURCE_FILES = (
     "tests/manual/_judge.py",
     "tests/manual/_caller_stream.py",
     "tests/manual/_speechkit_probe.py",
-    "src/handlers/call_helpers/session.py",
+    "tests/manual/_provider_socket.py",
     "src/infrastructure/speechkit.py",
     "src/handlers/call_helpers/pcm_audio.py",
     "src/enums/assistant.py",
@@ -108,7 +108,14 @@ async def capture(case: VoiceCase, lane: VoiceLane, voice: str, role: str, trigg
         async with asyncio.timeout(TIMEOUT):
             if lane is VoiceLane.SPEECHKIT:
                 row["request_s"] = time.monotonic() - started
-                speech = await synthesize_timed_line(case.reply, voice, role, RATE, TIMEOUT - 1)
+                speech = await synthesize_timed_line(
+                    case.reply,
+                    voice,
+                    role,
+                    RATE,
+                    TIMEOUT - 1,
+                    BufferedSynthesisUsage(),
+                )
                 pcm.extend(speech.data)
                 row["buffer_ready_s"] = time.monotonic() - started
                 row["words"] = [asdict(word) for word in speech.words]
@@ -116,7 +123,7 @@ async def capture(case: VoiceCase, lane: VoiceLane, voice: str, role: str, trigg
             elif lane is VoiceLane.REALTIME:
                 url = (
                     "wss://ai.api.cloud.yandex.net/v1/realtime?model="
-                    f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
+                    f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{BASELINE_REALTIME_MODEL}/latest"
                 )
                 async with websockets.connect(
                     url,
@@ -145,7 +152,7 @@ async def capture(case: VoiceCase, lane: VoiceLane, voice: str, role: str, trigg
                     if trigger:
                         await send_trigger(ws, trigger, row, started, False)
                         await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
-                        await asyncio.sleep(CONFIG.MANUAL_REPLY_DELAY_MS / 1000)
+                        await asyncio.sleep(BASELINE_REPLY_DELAY_MS / 1000)
                     else:
                         await ws.send(
                             json.dumps(
@@ -305,12 +312,12 @@ async def collect(args: argparse.Namespace) -> int:
         "head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "cases": [asdict(case) for case in cases],
         "attempts": planned_attempts(cases, arms, args.repeats),
-        "realtime_model": CONFIG.REALTIME_MODEL,
+        "realtime_model": BASELINE_REALTIME_MODEL,
         "live_model": "gpt-live-1",
         "speechkit": "UtteranceSynthesis v3",
         "transport": "contextual readings with a frozen spoken trigger; no microphone, handler or PSTN",
         "trigger": "Начинайте, пожалуйста.; SpeechKit LiveTTS denis/neutral; PCM24",
-        "manual_reply_delay_ms": CONFIG.MANUAL_REPLY_DELAY_MS,
+        "manual_reply_delay_ms": BASELINE_REPLY_DELAY_MS,
         "live_window_s": LIVE_CAPTURE_SECONDS,
         "audio_judge": AUDIO_JUDGE_MODEL,
         "judge_version": AUDIO_JUDGE_VERSION,
@@ -326,7 +333,16 @@ async def collect(args: argparse.Namespace) -> int:
     try:
         trigger = b""
         if args.suite == "prosody":
-            trigger = (await synthesize_timed_line("Начинайте, пожалуйста.", "denis", "neutral", RATE, TIMEOUT)).data
+            trigger = (
+                await synthesize_timed_line(
+                    "Начинайте, пожалуйста.",
+                    "denis",
+                    "neutral",
+                    RATE,
+                    TIMEOUT,
+                    BufferedSynthesisUsage(),
+                )
+            ).data
             (args.output / "trigger.wav").write_bytes(wav_bytes(trigger, RATE))
         write_json(args.output / "trigger.json", {"pcm_sha256": fingerprint(trigger)})
         for index, attempt in enumerate(manifest["attempts"]):

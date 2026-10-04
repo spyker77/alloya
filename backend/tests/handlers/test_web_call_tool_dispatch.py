@@ -3,6 +3,7 @@ from unittest.mock import ANY, AsyncMock
 import orjson
 
 from src.enums.integration import IntegrationOutcomeStatusEnum
+from src.handlers.call_helpers.provider import provider_event
 from src.integrations.base import IntegrationOutcome
 from tests.handlers._factories import make_web_handler
 
@@ -26,7 +27,7 @@ def _fenced(output: str) -> str:
 
 def _tool_response(h) -> dict | None:
     for call in h.provider_ws.send.call_args_list:
-        payload = orjson.loads(call.args[0])
+        payload = provider_event(call.args[0])
         if payload.get("type") == "conversation.item.create":
             return payload["item"]
     return None

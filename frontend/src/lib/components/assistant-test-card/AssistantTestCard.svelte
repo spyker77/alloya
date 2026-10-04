@@ -208,9 +208,11 @@
 		restartSession();
 	}
 
-	function reportPlaybackPosition(position: { itemId: string | null; playedMs: number } | undefined) {
+	function reportPlaybackPosition(position: { itemId: string | null; playedMs: number } | undefined, stopped: boolean) {
 		if (!position?.itemId || ws?.readyState !== WebSocket.OPEN) return;
-		ws.send(JSON.stringify({ type: 'playback_position', item_id: position.itemId, played_ms: position.playedMs }));
+		ws.send(
+			JSON.stringify({ type: 'playback_position', item_id: position.itemId, played_ms: position.playedMs, stopped })
+		);
 	}
 
 	function reportPlayback(active: boolean) {
@@ -219,7 +221,7 @@
 	}
 
 	function stopPlayback() {
-		reportPlaybackPosition(player?.stop());
+		reportPlaybackPosition(player?.stop(), true);
 		reportPlayback(false);
 	}
 
@@ -334,7 +336,7 @@
 			player = new PCMPlayer({ sampleRate: AUDIO_OUTPUT_SAMPLE_RATE });
 			player.onUtteranceStart = () => reportPlayback(true);
 			player.onUtteranceEnd = (position) => {
-				reportPlaybackPosition(position);
+				reportPlaybackPosition(position, false);
 				reportPlayback(false);
 			};
 		} catch (err) {

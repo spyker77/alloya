@@ -18,11 +18,6 @@ from src.enums.billing import (
 )
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.realtime_provider import (
-    OpenAIRealtimeProvider,
-    RealtimeProvider,
-    YandexRealtimeProvider,
-)
 from src.handlers.call_helpers.state import CallState, ConversationState
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.infrastructure.payments.base import CARD_PROVIDERS, WIRE_PROVIDERS, CardProvider, WireProvider
@@ -128,12 +123,23 @@ def _mixin_requirements() -> set[str]:
     cls = _mixin_class()
     defined = {n.name for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
     defined |= {n.target.id for n in cls.body if isinstance(n, ast.AnnAssign) and n.value is not None}
-    reads = {
-        n.attr
-        for n in ast.walk(cls)
-        if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "self"
-    }
-    return reads - defined
+    visitor = _SelfReads()
+    for node in cls.body:
+        visitor.visit(node)
+    return visitor.reads - defined
+
+
+class _SelfReads(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self.reads: set[str] = set()
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        pass
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if isinstance(node.value, ast.Name) and node.value.id == "self":
+            self.reads.add(node.attr)
+        self.generic_visit(node)
 
 
 def _leg_provides(path: str, class_name: str) -> set[str]:
@@ -236,7 +242,6 @@ def test_the_call_config_loader_drops_no_stored_assistant_field():
 SEAMS = [
     ("card-provider", CardProvider, (CloudPaymentsProvider, BePaidProvider)),
     ("wire-provider", WireProvider, (TBankBusinessProvider, TochkaBusinessProvider)),
-    ("realtime-provider", RealtimeProvider, (OpenAIRealtimeProvider, YandexRealtimeProvider)),
     ("knowledge-backend", KnowledgeBackend, (FakeKnowledgeBackend, VectorStoreBackend)),
 ]
 
@@ -459,7 +464,6 @@ def test_every_locking_recheck_refreshes_from_the_database():
 
 WALL_CLOCK_WAITS = {
     ("clock.py", "wait"),
-    ("provider.py", "connect_realtime_ws"),
     ("handover_transcript.py", "_pump"),
     ("livekit_bridge.py", "playout_watch"),
     ("livekit_dispatcher.py", "keep_dispatch_rule_reconciled"),

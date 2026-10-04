@@ -116,7 +116,7 @@ def run_block(arm: Arm, block: int, scenario_set: str, scenarios: str, runs: int
             [
                 sys.executable,
                 "-m",
-                "tests.manual.check_team_collaboration",
+                "tests.manual.check_conversations",
                 "--set",
                 scenario_set,
                 "--only",
@@ -157,7 +157,7 @@ def main() -> int:
     parser.add_argument("--label", default="core-bank")
     parser.add_argument("--blocks", type=int, default=DEFAULT_BLOCKS)
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
-    parser.add_argument("--set", default="team", help="scenario set of check_team_collaboration")
+    parser.add_argument("--set", default="team", help="scenario set of check_conversations")
     parser.add_argument("--only", default=",".join(CORE_SCENARIOS))
     parser.add_argument("--arm", action="append", default=[], help="name or name:KEY=VALUE,KEY=VALUE; repeatable")
     parser.add_argument(

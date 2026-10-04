@@ -6,11 +6,10 @@ from src.ai.models import (
     DEFAULT_AGENT_MODEL,
     MODEL_REGISTRY,
     POST_CALL_MODEL,
-    REALTIME_TO_CHAT_MODEL,
     STREAMING_STT_MODEL,
     SYNTHESIS_MODEL,
+    VOICE_ANSWER_MODEL,
 )
-from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from tests.manual.sim_unit_economics import (
     CALL_SHAPES,
@@ -40,7 +39,7 @@ def test_unknown_inbound_never_produces_a_margin():
 
 @pytest.mark.parametrize(
     "model",
-    [STREAMING_STT_MODEL, SYNTHESIS_MODEL, REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]],
+    [STREAMING_STT_MODEL, SYNTHESIS_MODEL, VOICE_ANSWER_MODEL],
 )
 def test_a_priced_model_currency_is_not_silently_relabelled_rub(monkeypatch, model):
     monkeypatch.setitem(MODEL_REGISTRY, model, replace(MODEL_REGISTRY[model], currency=CurrencyEnum.KZT))
@@ -50,7 +49,7 @@ def test_a_priced_model_currency_is_not_silently_relabelled_rub(monkeypatch, mod
 
 def test_knowledge_answers_are_priced_at_the_shipped_answer_model_not_the_agent_model(monkeypatch):
     shape, assume = CALL_SHAPES[1], central_assumptions()
-    answer_model = REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]
+    answer_model = VOICE_ANSWER_MODEL
     before = compute_call_cost(shape, assume).knowledge
     for model in (DEFAULT_AGENT_MODEL, answer_model):
         spec = MODEL_REGISTRY[model]

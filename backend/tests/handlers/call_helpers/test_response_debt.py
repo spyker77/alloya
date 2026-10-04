@@ -1,5 +1,3 @@
-import pytest
-
 from src.ai.control import CONTROL_TIMEOUT
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.response_debt import (
@@ -27,11 +25,7 @@ def test_owing_the_caller_arms_the_debt_and_forgets_the_previous_answers_remedie
     debt = ResponseDebt(
         remedy_attempted=True,
         cancelled_redrives=MAX_CANCELLED_REDRIVES,
-        denial_checked=True,
         truncation_remedied=True,
-        truncation_redelivered=True,
-        truncated_answer="half an answer",
-        correction_pending=True,
         continuation_expected=True,
     )
 
@@ -42,25 +36,19 @@ def test_owing_the_caller_arms_the_debt_and_forgets_the_previous_answers_remedie
     assert not debt.remedy_attempted
     assert debt.cancelled_redrives == 0
     assert debt.can_redrive_cancelled
-    assert not debt.denial_checked
     assert not debt.truncation_remedied
-    assert not debt.truncation_redelivered
-    assert debt.truncated_answer == ""
-    assert debt.correction_pending
     assert debt.continuation_expected
 
 
-def test_owing_the_remedy_arms_the_debt_and_expects_a_correction_without_forgetting_the_truncation():
-    debt = ResponseDebt(remedy_attempted=True, cancelled_redrives=1, truncated_answer="half", denial_checked=True)
+def test_owing_the_remedy_arms_the_debt_without_forgetting_the_truncation():
+    debt = ResponseDebt(remedy_attempted=True, cancelled_redrives=1, truncation_remedied=True)
 
     debt.owe_remedy(3.0)
 
     assert debt.owed_since == 3.0
-    assert debt.correction_pending
     assert not debt.remedy_attempted
     assert debt.cancelled_redrives == 0
-    assert debt.truncated_answer == "half"
-    assert debt.denial_checked
+    assert debt.truncation_remedied
 
 
 def test_settling_clears_only_the_debt():
@@ -111,37 +99,25 @@ def test_cancelled_redrives_are_budgeted_per_arming():
     assert debt.can_redrive_cancelled
 
 
-def test_the_longest_truncated_answer_is_kept():
+def test_a_reconnect_counts_against_its_budget():
     debt = ResponseDebt()
 
-    debt.note_truncated("short")
-    debt.note_truncated("a much longer fragment")
-    debt.note_truncated("tiny")
-
-    assert debt.truncated_answer == "a much longer fragment"
-
-
-def test_a_reconnect_counts_and_clears_the_empty_streak():
-    debt = ResponseDebt(empty_text_streak=2)
-
     assert debt.note_reconnect() == 1
-    assert debt.empty_text_streak == 0
     assert debt.note_reconnect() == 2
 
 
-def test_a_produced_response_clears_the_reconnect_and_empty_streaks():
-    debt = ResponseDebt(empty_text_streak=2, reconnects=3)
+def test_a_produced_response_earns_back_the_reconnect_budget():
+    debt = ResponseDebt(reconnects=3)
 
     debt.note_produced()
 
-    assert debt.empty_text_streak == 0
     assert debt.reconnects == 0
 
 
 def test_the_snapshot_names_the_ladder_position():
-    debt = ResponseDebt(remedy_attempted=True, answered_turn=4, empty_text_streak=1, reconnects=2)
+    debt = ResponseDebt(remedy_attempted=True, answered_turn=4, reconnects=2)
 
-    assert debt.snapshot() == {"remedy_attempted": True, "answered_turn": 4, "empty_streak": 1, "reconnects": 2}
+    assert debt.snapshot() == {"remedy_attempted": True, "answered_turn": 4, "reconnects": 2}
 
 
 def test_each_handler_owns_its_own_debt():
@@ -164,7 +140,6 @@ def _tick(**overrides) -> TickContext:
     fields = {
         "now": 100.0,
         "quiet_deadline": TIMEOUTS.PROVIDER_QUIET_DEADLINE,
-        "dead_air_budget": TIMEOUTS.DEAD_AIR_BUDGET,
         "routing_deadline": ROUTING_DEBT_DEADLINE,
         "last_audio_out": 0.0,
         "last_provider_event": 0.0,
@@ -173,10 +148,6 @@ def _tick(**overrides) -> TickContext:
         "session_live": True,
         "busy": False,
         "routing_pending": False,
-        "reply_held": False,
-        "speculation_ready": False,
-        "kb_recovery_in_flight": False,
-        "greeting": False,
         "tool_in_flight": False,
     }
     fields.update(overrides)
@@ -192,15 +163,9 @@ def _completion(**overrides) -> CompletionContext:
         "suppressed": False,
         "route_repaired": False,
         "caller_engaged": False,
-        "kb_query": None,
-        "off_band_this_turn": False,
-        "kb_recovery_taken": False,
         "side_acted": False,
         "response_in_flight": False,
         "tool_in_flight": False,
-        "kb_recovery_in_flight": False,
-        "tool_prefetched": False,
-        "speculation_ready": False,
     }
     fields.update(overrides)
     return CompletionContext(**fields)
@@ -247,30 +212,12 @@ def test_pending_routing_waits_until_its_own_deadline_then_escalates_without_set
     assert debt.owed
 
 
-def test_a_ready_speculation_bridges_dead_air_after_the_dead_air_budget():
-    early = _owed(since=100.0 - TIMEOUTS.DEAD_AIR_BUDGET + 0.1)
-    late = _owed(since=100.0 - TIMEOUTS.DEAD_AIR_BUDGET)
-
-    assert early.decide_on_tick(_tick(speculation_ready=True)) is TickActionEnum.WAIT
-    assert late.decide_on_tick(_tick(speculation_ready=True)) is TickActionEnum.BRIDGE_DEAD_AIR
-    assert late.owed
-    assert not late.remedy_attempted
-
-
 def test_the_quiet_deadline_counts_from_the_last_provider_event_or_request():
     debt = _owed()
 
     assert debt.decide_on_tick(_tick(last_provider_event=99.0)) is TickActionEnum.WAIT
     assert debt.decide_on_tick(_tick(last_response_request=99.0)) is TickActionEnum.WAIT
-    assert debt.decide_on_tick(_tick(kb_recovery_in_flight=True)) is TickActionEnum.WAIT
     assert debt.decide_on_tick(_tick()) is TickActionEnum.REMEDY
-
-
-def test_a_quiet_greeting_is_rescued_before_any_remedy():
-    debt = _owed()
-
-    assert debt.decide_on_tick(_tick(greeting=True)) is TickActionEnum.RESCUE_GREETING
-    assert not debt.remedy_attempted
 
 
 def test_a_quiet_tool_turn_gets_a_filler_and_the_debt_is_settled():
@@ -358,29 +305,6 @@ def test_a_cancelled_continuation_of_an_answered_turn_is_still_re_driven():
     assert action is CompletionActionEnum.REDRIVE_CANCELLED
 
 
-def test_a_narrated_search_is_recovered_once_per_turn():
-    debt = _owed()
-
-    assert debt.decide_on_completion(_completion(kb_query="часы")) is CompletionActionEnum.RECOVER_NARRATED_SEARCH
-    assert debt.remedy_attempted
-    assert debt.decide_on_completion(_completion(kb_query="часы", kb_recovery_taken=True)) is CompletionActionEnum.NONE
-    assert (
-        _owed().decide_on_completion(_completion(kb_query="часы", off_band_this_turn=True)) is CompletionActionEnum.NONE
-    )
-
-
-def test_a_narrated_search_on_an_answered_turn_reopens_the_debt_as_a_correction():
-    debt = ResponseDebt(answered_turn=3)
-
-    action = debt.decide_on_completion(_completion(kb_query="часы", now=42.0))
-
-    assert action is CompletionActionEnum.RECOVER_NARRATED_SEARCH
-    assert debt.answered_turn == -1
-    assert debt.owed_since == 42.0
-    assert debt.correction_pending
-    assert debt.remedy_attempted
-
-
 def test_an_answered_turn_is_left_alone():
     debt = ResponseDebt(answered_turn=3)
 
@@ -392,21 +316,12 @@ def test_a_spent_remedy_escalates_only_when_nothing_else_is_in_flight():
     debt = _owed()
     debt.take_remedy()
 
-    for busy in ("side_acted", "response_in_flight", "tool_in_flight", "kb_recovery_in_flight"):
+    for busy in ("side_acted", "response_in_flight", "tool_in_flight"):
         assert debt.decide_on_completion(_completion(**{busy: True})) is CompletionActionEnum.NONE
         assert debt.owed
 
     assert debt.decide_on_completion(_completion()) is CompletionActionEnum.ESCALATE
     assert not debt.owed
-
-
-def test_a_prefetched_tool_result_beats_a_fabricated_verdict():
-    debt = _owed()
-
-    action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.FABRICATED, tool_prefetched=True))
-
-    assert action is CompletionActionEnum.REDRIVE_TOOL_GROUNDED
-    assert debt.remedy_attempted
 
 
 def test_a_fabricated_tool_result_escalates_and_spends_the_remedy():
@@ -441,50 +356,30 @@ def test_an_empty_turn_is_reprompted_once_then_escalated():
     assert debt.decide_on_completion(_completion()) is CompletionActionEnum.ESCALATE
 
 
-@pytest.mark.parametrize("remedy_attempted", [False, True], ids=["before-the-reprompt", "before-the-escalation"])
-def test_a_dead_turn_with_a_prepared_answer_takes_it_before_any_remedy_and_spends_nothing(remedy_attempted):
-    debt = _owed()
-    debt.remedy_attempted = remedy_attempted
-    before = (debt.owed_since, debt.remedy_attempted, debt.cancelled_redrives)
-
-    action = debt.decide_on_completion(_completion(speculation_ready=True))
-
-    assert action is CompletionActionEnum.DELIVER_SPECULATION
-    assert (debt.owed_since, debt.remedy_attempted, debt.cancelled_redrives) == before
-
-
-def test_a_truncated_answer_is_continued_first_and_redelivered_second():
+def test_a_truncated_answer_gets_one_continuation_then_bounded_escalation():
     debt = _owed()
 
-    assert debt.decide_on_truncation("Мы работаем с") is TruncationActionEnum.CONTINUE
+    assert debt.decide_on_truncation() is TruncationActionEnum.CONTINUE
     assert debt.truncation_remedied
     assert debt.continuation_expected
 
     debt.continuation_expected = False
 
-    assert debt.decide_on_truncation("Мы работаем с девяти") is TruncationActionEnum.REDELIVER
-    assert debt.truncated_answer == "Мы работаем с девяти"
-
-    debt.truncation_redelivered = True
-
-    assert debt.decide_on_truncation("Мы") is TruncationActionEnum.NONE
+    assert debt.decide_on_truncation() is TruncationActionEnum.ESCALATE
+    assert debt.decide_on_truncation() is TruncationActionEnum.ESCALATE
 
 
 def test_a_truncation_while_a_continuation_is_expected_only_marks_the_remedy():
     debt = ResponseDebt(continuation_expected=True)
 
-    assert debt.decide_on_truncation("Мы работаем") is TruncationActionEnum.NONE
+    assert debt.decide_on_truncation() is TruncationActionEnum.NONE
     assert debt.truncation_remedied
 
 
-def test_the_reconnect_and_empty_text_budgets_read_the_limits():
+def test_the_reconnect_budget_reads_the_limit():
     debt = ResponseDebt()
 
     assert debt.can_reconnect
     for _ in range(LIMITS.MAX_CONSECUTIVE_RECONNECTS):
         debt.note_reconnect()
     assert not debt.can_reconnect
-
-    assert not debt.empty_text_exhausted
-    debt.empty_text_streak = LIMITS.EMPTY_TEXT_RECONNECT_THRESHOLD
-    assert debt.empty_text_exhausted

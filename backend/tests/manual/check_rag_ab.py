@@ -9,14 +9,8 @@ from pathlib import Path
 
 import websockets
 
-from src.ai.models import REALTIME_TO_CHAT_MODEL
-from src.ai.prompt_assembler import (
-    TOOL_RESULT_CLOSE,
-    TOOL_RESULT_OPEN,
-    PromptModeEnum,
-    assemble_system_prompt,
-    fence_tool_result,
-)
+from src.ai.models import VOICE_ANSWER_MODEL
+from src.ai.prompt_assembler import TOOL_RESULT_CLOSE, TOOL_RESULT_OPEN, assemble_system_prompt, fence_tool_result
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
     contains_inline_tool_call,
@@ -25,15 +19,14 @@ from src.ai.tool_call_parsing import (
     strip_code_fences,
 )
 from src.config import CONFIG
-from src.handlers.call_helpers.realtime_provider import get_realtime_provider
-from src.handlers.call_helpers.tool_dispatch import file_search_realtime
 from src.infrastructure.yandex import get_yandex_vector_store_client
-from src.services.knowledge_backends import FILE_SEARCH_MAX_RESULTS, KB_ANSWER_REASONING_EFFORT
 from src.utils.time_utils import current_business_time
 
 from ._conversation_spec import KB_SALON_PROMPT, Expect, Scenario, _kb_config, _setup_assistant
+from ._grounded_chain import FILE_SEARCH_MAX_RESULTS, KB_ANSWER_REASONING_EFFORT
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
 from ._judge import JUDGE_MODEL, JUDGE_VERSION, judge_rag
+from ._provider_socket import BASELINE_REALTIME_MODEL, file_search_realtime, yandex_connection_params
 from ._rag_questions import QUESTIONS, KBQuestion, KBQuestionCategory
 from ._web_call import caller_clip, web_call
 
@@ -47,14 +40,12 @@ def realtime_system_prompt() -> str:
         has_knowledge_base=True,
         can_transfer_to_human=True,
         can_schedule_callback=True,
-        mode=PromptModeEnum.VOICE,
         voice="marina",
-        team_members=[],
         now=current_business_time(),
     )
 
 
-REALTIME_URL, REALTIME_HEADERS = get_realtime_provider(CONFIG.REALTIME_MODEL).connection_params(CONFIG.REALTIME_MODEL)
+REALTIME_URL, REALTIME_HEADERS = yandex_connection_params(BASELINE_REALTIME_MODEL)
 REALTIME_DEADLINE = 30.0
 SPOKEN_BUDGET_CHARS = 250
 KB_RETRIEVAL_DEADLINE = 6.0
@@ -168,7 +159,7 @@ def aggregate(records: list[dict]) -> dict:
 
 
 def _realtime_url(model: str) -> str:
-    return f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest"
+    return yandex_connection_params(model)[0]
 
 
 async def run_realtime(store_id: str, q: KBQuestion, realtime_url: str = REALTIME_URL) -> dict:
@@ -571,12 +562,12 @@ def main() -> None:
     p.add_argument("--only", action="append", default=[], help="only these question labels")
     p.add_argument(
         "--synth-model",
-        default=REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL],
-        help=f"D's synthesizer (default {REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}, the shipped answer model)",
+        default=VOICE_ANSWER_MODEL,
+        help=f"D's synthesizer (default {VOICE_ANSWER_MODEL}, the shipped answer model)",
     )
     p.add_argument(
         "--realtime-model",
-        default=CONFIG.REALTIME_MODEL,
+        default=BASELINE_REALTIME_MODEL,
         help="A's realtime model (future-proof: swap + re-run)",
     )
     p.add_argument("--kb-file", default=None, help="path to a real KB export (default: built-in RICH_KB)")

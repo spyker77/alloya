@@ -6,8 +6,8 @@ import orjson
 import websockets
 from pydantic import BaseModel
 
+from src.ai.models import VOICE_ANSWER_MODEL
 from src.ai.prompt_assembler import CONVERSATIONAL_RULES
-from src.config import CONFIG
 
 from ._judge import JUDGE_MODEL, verdict
 from ._voice_eval import (
@@ -81,7 +81,7 @@ async def _drive(instructions: str, opener8k, babble8k) -> str:
 async def main_async(n: int, debug: bool) -> None:
     opener = _mulaw_channel(await synth8k(OPENER, "filipp"))
     babble_src = [await synth8k(UTTERANCES[i], BABBLE_VOICES[i % len(BABBLE_VOICES)]) for i in range(4)]
-    print(f"Bystander (mid-call) eval | {n} trials/arm | judge={JUDGE_MODEL} | model={CONFIG.REALTIME_MODEL}")
+    print(f"Bystander (mid-call) eval | {n} trials/arm | judge={JUDGE_MODEL} | model={VOICE_ANSWER_MODEL}")
     print("assistant asked a question; the 'answer' is babble. graceful/other = ok; hallucinated = the UX bug.\n")
     print("  arm            hallucinated   graceful   other   silent")
     for arm, instr in ARMS.items():

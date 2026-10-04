@@ -145,11 +145,11 @@ async def test_a_caller_who_repeats_themselves_after_our_reply_is_answered_again
     handler = quiet_handler(factory())
     handler._cp_commit_caller_turn = AsyncMock()
 
-    await handler._cp_ingest_caller_transcript({"transcript": "алло"})
+    await handler._cp_ingest_caller_transcript({"transcript": "алло", "item_id": "caller_a"})
     turns_after_first = handler._cp_caller_turns
     handler._cp_mark_turn_answered(handler._cp_caller_turns)
 
-    await handler._cp_ingest_caller_transcript({"transcript": "алло алло"})
+    await handler._cp_ingest_caller_transcript({"transcript": "алло", "item_id": "caller_b"})
 
     assert turns_after_first == 1
     assert handler._cp_caller_turns == 2
@@ -161,10 +161,10 @@ async def test_the_words_of_an_answered_turn_never_reappear_inside_the_next_one(
     handler = quiet_handler(factory())
     handler._cp_commit_caller_turn = AsyncMock()
 
-    await handler._cp_ingest_caller_transcript({"transcript": "у меня сеть автомастерских"})
+    await handler._cp_ingest_caller_transcript({"transcript": "у меня сеть автомастерских", "item_id": "caller_a"})
     handler._cp_mark_turn_answered(handler._cp_caller_turns)
 
-    await handler._cp_ingest_caller_transcript({"transcript": "у меня сеть автомастерских да давай расскажи"})
+    await handler._cp_ingest_caller_transcript({"transcript": "да давай расскажи", "item_id": "caller_b"})
 
     assert [call.args[0] for call in handler._cp_commit_caller_turn.await_args_list] == [
         "у меня сеть автомастерских",

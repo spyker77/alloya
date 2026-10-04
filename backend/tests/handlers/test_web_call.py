@@ -1,8 +1,6 @@
 import asyncio
 import base64
 import itertools
-import logging
-from collections import Counter
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
@@ -12,18 +10,22 @@ import orjson
 import pytest
 from sqlalchemy import select
 
-from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
-from src.ai.models import DEFAULT_AGENT_MODEL, REALTIME_TO_CHAT_MODEL, price_usage
-from src.config import CONFIG, Config
+from src.ai.models import (
+    STREAMING_STT_MODEL,
+    SYNTHESIS_MODEL,
+    VOICE_ANSWER_MODEL,
+    Unit,
+    price_usage,
+)
 from src.enums.assistant import FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import ControlAction, SpeakerEnum
 from src.handlers.call_helpers import clock as clock_module
-from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, ReplyKindEnum, RequestReply
+from src.handlers.call_helpers.caller_turn_engine import CallerTurnState
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import NO_REGREET_WHISPER, AnswerContinuation
+from src.handlers.call_helpers.control_plane import NO_REGREET_WHISPER
 from src.handlers.call_helpers.lines import (
     ESCALATE_UNAVAILABLE_LINE,
     IDLE_FAREWELL_LINE,
@@ -33,26 +35,29 @@ from src.handlers.call_helpers.lines import (
     TOOL_FILLER_LINES,
 )
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
-from src.handlers.call_helpers.provider import CONTEXT_PREFIX, DIRECTIVE_ITEM_PREFIX, WHISPER_PREFIX
-from src.handlers.call_helpers.response_debt import MAX_CANCELLED_REDRIVES
+from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.response_output import (
-    DEAD_TURN_RECOVERY_INSTRUCTIONS,
     ResponseOrigin,
     ResponsePurposeEnum,
-    TurnVerdictEnum,
 )
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
-from src.handlers.web_call import WebCallState
-from src.infrastructure.speechkit import ANSWER_PART_GAP_MS, SpeechWord, SynthesizedSpeech
+from src.infrastructure.speechkit import StreamingSynthesisUsage, SynthesizedSpeech
 from src.models.cost_event import CostEvent
-from src.services.cost_tracking import CostService
-from src.services.knowledge_backends import FakeKnowledgeBackend
-from tests.handlers._factories import DrivenClock, make_openai_web_handler, make_web_handler
-from tests.handlers._wire import context_before_directives, conversation_turns, directed_requests, wire_frames
+from src.schemas.call import TeammateRef
+from tests._transcript import line_synthesizer
+from tests.handlers._factories import (
+    DrivenClock,
+    make_assistant_config,
+    make_openai_web_handler,
+    make_web_handler,
+    native_response_created,
+    run_native_turn,
+)
+from tests.handlers._wire import conversation_turns, directed_requests, wire_frames
 
 KB_SEEDED_FACT = "Бесплатно 60 минут на пробу."
 
@@ -78,17 +83,12 @@ async def test_hangup_drains_retired_session_audio_after_the_turn_engine_was_rep
     assert clock.now() >= playback.queued_until
 
 
-_YANDEX_MODEL = "speech-realtime-max-tts-live"
-_YANDEX_FIRST_TURN = {
-    "input_token_details": {"cached_tokens_details": {"text_tokens": 0}, "text_tokens": 1185},
-    "output_token_details": {"audio_tokens": 3, "text_tokens": 7},
-}
-
 _AUDIO_CHUNK = base64.b64encode(b"\x00\x01" * 240).decode()
 
 
 def _open_ws():
     ws = AsyncMock()
+    ws.recognized = None
     ws.state.name = "OPEN"
     return ws
 
@@ -118,8 +118,8 @@ async def test_dead_turn_reprompts_for_direct_answer():
     handler = make_openai_web_handler()
     await _run_response_done(handler, [])
     frames = wire_frames(handler.provider_ws)
-    assert directed_requests(frames) == [DEAD_TURN_RECOVERY_INSTRUCTIONS]
-    assert frames[-1] == {"type": "response.create", "response": {"tool_choice": "none"}}
+    assert directed_requests(frames) == [None]
+    assert frames[-1] == {"type": "response.create"}
     assert handler.debt.remedy_attempted is True
 
 
@@ -132,99 +132,42 @@ CANCELLED_BY_PROVIDER = {
 }
 
 
-async def _cancelled_by_provider(handler) -> None:
-    await handler._handle_response_done(CANCELLED_BY_PROVIDER)
-    await handler._cp_await_tail()
-
-
-async def test_a_response_the_provider_cancelled_on_its_own_vad_is_re_driven_not_re_prompted():
-    handler = make_openai_web_handler()
-    handler._cp_owe_the_caller()
-
-    await _cancelled_by_provider(handler)
-
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    assert sent == [{"type": "response.create"}]
-    compensations = handler._cp_drain_compensations()
-    assert compensations["provider_cancelled_response"] == 1
-    assert "dead_turn_reprompt" not in compensations
-    assert handler.debt.remedy_attempted is False
-
-
-async def test_provider_cancellations_are_re_driven_only_a_bounded_number_of_times():
-    handler = make_openai_web_handler()
-    handler._cp_owe_the_caller()
-
-    for _ in range(MAX_CANCELLED_REDRIVES):
-        await _cancelled_by_provider(handler)
-    await _cancelled_by_provider(handler)
-
-    directives = directed_requests(wire_frames(handler.provider_ws))
-    assert directives == [None] * MAX_CANCELLED_REDRIVES + [DEAD_TURN_RECOVERY_INSTRUCTIONS]
-    compensations = handler._cp_drain_compensations()
-    assert compensations["provider_cancelled_response"] == MAX_CANCELLED_REDRIVES
-    assert compensations["dead_turn_reprompt"] == 1
-
-
-async def test_the_manual_reply_request_is_spaced_from_the_commit_by_the_measured_default(monkeypatch):
-    assert Config.model_fields["MANUAL_REPLY_DELAY_MS"].default == 150
-    monkeypatch.setattr(CONFIG, "MANUAL_REPLY_DELAY_MS", 150)
-    clock = DrivenClock()
-    handler = make_openai_web_handler(clock=clock)
-
-    await handler._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-    handler.provider_ws.send.assert_not_awaited()
-    await asyncio.gather(*handler._caller_side_tasks)
-
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    assert sent == [{"type": "response.create"}]
-    assert clock.time == pytest.approx(0.15)
-
-
-async def test_a_spaced_reply_request_is_dropped_when_the_caller_turn_moves_on(monkeypatch):
-    monkeypatch.setattr(CONFIG, "MANUAL_REPLY_DELAY_MS", 250)
-    clock = DrivenClock()
-    handler = make_openai_web_handler(clock=clock)
-
-    async def caller_speaks_again(seconds: float) -> None:
-        handler._cp_caller_turns += 1
-
-    clock.on_wait = caller_speaks_again
-    await handler._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-    await asyncio.gather(*handler._caller_side_tasks)
-
-    handler.provider_ws.send.assert_not_awaited()
-    assert handler._cp_drain_compensations()["reply_request_superseded"] == 1
-
-
-async def test_a_cancelled_completion_releases_input_without_discarding_new_speech():
+async def test_a_cancelled_completion_releases_input_without_discarding_new_speech(
+    monkeypatch,
+    native_vendor_seams,
+):
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_cost", AsyncMock())
     for resumed in (False, True):
         handler = make_openai_web_handler()
-        handler._cp_owe_the_caller()
-        response_id = "resp_01K5ZQ7TKY16KYGXX44CAH61Z7"
-        await handler._cp_on_response_created({"type": "response.created", "response": {"id": response_id}})
-        assert handler.caller_turn.state is CallerTurnState.AWAITING_REPLY
-        if resumed:
+        session = await handler.realtime.open_session(handler)
+        handler.provider_ws = session
+        monkeypatch.setattr(session, "send", AsyncMock(wraps=session.send))
+        monkeypatch.setattr(session, "append", AsyncMock(wraps=session.append))
+        try:
+            handler._cp_owe_the_caller()
+            response_id = "resp_01K5ZQ7TKY16KYGXX44CAH61Z7"
+            await handler._cp_on_response_created(native_response_created(handler, response_id))
+            assert handler.caller_turn.state is CallerTurnState.AWAITING_REPLY
+            if resumed:
+                await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
+            await handler._handle_response_done({"response": {**CANCELLED_BY_PROVIDER["response"], "id": response_id}})
+            await handler._cp_await_tail()
+            sent = [provider_event(c.args[0]) for c in session.send.await_args_list]
+            assert sent == ([] if resumed else [{"type": "response.create"}])
+            assert handler.caller_turn.state is (CallerTurnState.SPEAKING if resumed else CallerTurnState.LISTENING)
+            session.send.reset_mock()
+            pcm = b"\\x01\\x00" * 480
+            await handler._cp_caller_turns_frame(pcm, 24000)
+            assert session.append.await_count == int(resumed)
             await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
-
-        await handler._handle_response_done({"response": {**CANCELLED_BY_PROVIDER["response"], "id": response_id}})
-        await handler._cp_await_tail()
-
-        sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-        assert sent == ([] if resumed else [{"type": "response.create"}])
-        assert handler.caller_turn.state is (CallerTurnState.SPEAKING if resumed else CallerTurnState.LISTENING)
-        handler.provider_ws.send.reset_mock()
-        pcm = b"\x01\x00" * 480
-        await handler._cp_caller_turns_frame(pcm, 24000)
-        assert handler.provider_ws.send.await_count == int(resumed)
-        await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
-        await handler._cp_caller_turns_frame(pcm, 24000)
-        forwarded = b"".join(
-            base64.b64decode(row["audio"])
-            for row in (orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list)
-            if row["type"] == "input_audio_buffer.append"
-        )
-        assert forwarded == pcm * 2
+            await handler._cp_caller_turns_frame(pcm, 24000)
+            assert b"".join(c.args[0] for c in session.append.await_args_list) == pcm * 2
+            assert not any(
+                provider_event(c.args[0])["type"] == "input_audio_buffer.append" for c in session.send.await_args_list
+            )
+        finally:
+            await session.close()
+            await handler._cp_drain_costs()
 
 
 async def test_a_cancellation_while_the_caller_really_speaks_is_left_to_their_new_turn():
@@ -232,7 +175,8 @@ async def test_a_cancellation_while_the_caller_really_speaks_is_left_to_their_ne
     handler._cp_owe_the_caller()
     handler.turn.caller_speaking = True
 
-    await _cancelled_by_provider(handler)
+    await handler._handle_response_done(CANCELLED_BY_PROVIDER)
+    await handler._cp_await_tail()
 
     handler.provider_ws.send.assert_not_awaited()
     assert "provider_cancelled_response" not in handler._cp_drain_compensations()
@@ -246,7 +190,7 @@ async def test_a_second_empty_completion_escalates_instead_of_re_prompting():
 
     await _run_response_done(handler, [])
 
-    sent = [orjson.loads(c.args[0])["type"] for c in handler.provider_ws.send.await_args_list]
+    sent = [provider_event(c.args[0])["type"] for c in handler.provider_ws.send.await_args_list]
     assert "response.create" not in sent
     handler._cp_escalate_unresponsive_session.assert_awaited_once()
     assert handler._cp_drain_compensations()["dead_turn_escalated"] == 1
@@ -267,46 +211,6 @@ async def test_a_second_empty_completion_waits_while_a_newer_response_streams():
     handler.provider_ws.send.assert_not_awaited()
 
 
-async def test_a_second_empty_completion_defers_to_our_own_kb_recovery():
-    handler = make_openai_web_handler()
-    handler._cp_owe_the_caller()
-    handler.debt.remedy_attempted = True
-    handler._cp_escalate_unresponsive_session = AsyncMock()
-    handler._cp_kb_recoveries = Counter({(handler._cp_tool_generation(), handler._cp_caller_turns): 1})
-
-    await _run_response_done(handler, [])
-
-    handler._cp_escalate_unresponsive_session.assert_not_awaited()
-    assert "dead_turn_escalated" not in handler._cp_drain_compensations()
-
-
-async def test_structural_kb_recovery_supersedes_a_generic_quiet_remedy_once():
-    handler = make_openai_web_handler()
-    handler.debt.remedy_attempted = True
-    handler._cp_caller_turns = 3
-    handler._cp_recover_narrated_search = AsyncMock()
-
-    await handler._maybe_recover_dead_turn(
-        False,
-        False,
-        False,
-        "сколько стоит",
-        TurnVerdictEnum.NARRATED_SEARCH,
-        "",
-    )
-    await handler._maybe_recover_dead_turn(
-        False,
-        False,
-        False,
-        "сколько стоит",
-        TurnVerdictEnum.NARRATED_SEARCH,
-        "",
-    )
-
-    handler._cp_recover_narrated_search.assert_awaited_once_with(handler.provider_ws, "сколько стоит")
-    assert handler._cp_kb_recovery_key == (handler._cp_tool_generation(), 3)
-
-
 TRUNCATED_OUTPUT = [{"content": [{"type": "output_audio", "transcript": "У нас три тарифа. Первый — «Росток» за"}]}]
 
 
@@ -322,49 +226,18 @@ async def test_a_truncated_answer_continues_even_after_an_earlier_remedy():
     assert handler.debt.truncation_remedied is True
 
 
-async def test_a_twice_truncated_answer_is_redelivered_off_band():
+async def test_a_second_truncation_escalates_without_redelivering_the_answer():
     handler = make_openai_web_handler()
     handler.turn.audio_forwarded = True
     handler.debt.truncation_remedied = True
-    handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="сколько это стоит"))
-    handler._cp_answer_off_band = AsyncMock(return_value=True)
-
-    await _run_response_done(handler, TRUNCATED_OUTPUT)
-
-    handler._cp_answer_off_band.assert_awaited_once()
-    assert handler._cp_answer_off_band.await_args.args[1] == "сколько это стоит"
-    assert handler.debt.answered_turn == handler._cp_caller_turns
-
-
-async def test_redelivery_falls_back_to_restating_complete_sentences():
-    handler = make_openai_web_handler()
-    handler.turn.audio_forwarded = True
-    handler.debt.truncation_remedied = True
-    handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="сколько это стоит"))
-    handler._cp_answer_off_band = AsyncMock(return_value=False)
     handler._cp_play_reengagement = AsyncMock(return_value=True)
+    handler._cp_escalate_unresponsive_session = AsyncMock()
 
     await _run_response_done(handler, TRUNCATED_OUTPUT)
 
-    spoken = handler._cp_play_reengagement.await_args.args[0]
-    assert spoken.startswith("Извините, меня прервало")
-    assert spoken.endswith("У нас три тарифа.")
-    assert "Росток" not in spoken
-    assert handler.debt.answered_turn == handler._cp_caller_turns
-
-
-async def test_a_late_closing_retry_never_answers_a_turn_twice():
-    handler = make_openai_web_handler()
-    handler.turn.audio_forwarded = True
-    handler.debt.truncation_remedied = True
-    handler.debt.truncation_redelivered = True
-    handler._cp_answer_off_band = AsyncMock(return_value=True)
-    handler._cp_play_reengagement = AsyncMock(return_value=True)
-
-    await _run_response_done(handler, TRUNCATED_OUTPUT)
-
-    handler._cp_answer_off_band.assert_not_awaited()
     handler._cp_play_reengagement.assert_not_awaited()
+    handler._cp_escalate_unresponsive_session.assert_awaited_once()
+    handler.provider_ws.send.assert_not_awaited()
 
 
 async def test_an_empty_done_never_reprompts_while_a_newer_response_streams():
@@ -478,24 +351,14 @@ async def test_web_injected_filler_is_heard_first_and_the_off_band_answer_closes
     handler.state.turn_latency.mark_speech_stopped(handler.clock.now())
 
     await handler._cp_play_pcm(
-        SynthesizedSpeech(b"\x00\x00" * 240, ()),
-        24000,
-        TOOL_FILLER_LINES[0],
-        None,
-        HeardSourceEnum.FILLER,
-        None,
+        SynthesizedSpeech(b"\x00\x00" * 240, ()), 24000, TOOL_FILLER_LINES[0], None, HeardSourceEnum.FILLER
     )
     (turn,) = handler.state.turn_latency.turns
     assert turn.first_audio_source is HeardSourceEnum.FILLER
     assert turn.answer_source is None
 
     await handler._cp_play_pcm(
-        SynthesizedSpeech(b"\x00\x00" * 240, ()),
-        24000,
-        "Стоимость 4500 рублей.",
-        None,
-        HeardSourceEnum.OFF_BAND_ANSWER,
-        None,
+        SynthesizedSpeech(b"\x00\x00" * 240, ()), 24000, "Стоимость 4500 рублей.", None, HeardSourceEnum.OFF_BAND_ANSWER
     )
     assert turn.answer_source is HeardSourceEnum.OFF_BAND_ANSWER
     assert turn.inference_ms >= turn.first_audio_ms
@@ -506,12 +369,7 @@ async def test_web_injected_audio_is_marked(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
     await handler._cp_play_pcm(
-        SynthesizedSpeech(b"\x00\x00" * 240, ()),
-        24000,
-        IDLE_REENGAGE_LINE,
-        None,
-        HeardSourceEnum.CHECK_IN,
-        None,
+        SynthesizedSpeech(b"\x00\x00" * 240, ()), 24000, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN
     )
 
     audio = [
@@ -528,7 +386,7 @@ async def test_web_keeps_a_genuine_caller_turn_spoken_over_the_nudge():
     handler._cp_self_speech = IDLE_REENGAGE_LINE
     handler._launch_control_decision = MagicMock()
 
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "conversation.item.input_audio_transcription.completed",
             "transcript": "да, запишите меня на завтра",
@@ -546,8 +404,7 @@ async def test_web_drops_own_nudge_echo_during_playback():
     handler._cp_self_speech = IDLE_REENGAGE_LINE
     handler.send_to_browser = AsyncMock(return_value=True)
 
-    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "conversation.item.input_audio_transcription.completed",
             "transcript": IDLE_REENGAGE_LINE.rstrip(".").lower(),
@@ -577,18 +434,11 @@ async def test_two_clips_never_share_the_wire_or_the_echo_guard():
     async def preempt():
         await asyncio.sleep(0.05)
         await handler._cp_play_pcm(
-            SynthesizedSpeech(goodbye, ()),
-            rate,
-            IDLE_FAREWELL_LINE,
-            None,
-            HeardSourceEnum.NOTICE,
-            None,
+            SynthesizedSpeech(goodbye, ()), rate, IDLE_FAREWELL_LINE, None, HeardSourceEnum.NOTICE
         )
 
     await asyncio.gather(
-        handler._cp_play_pcm(
-            SynthesizedSpeech(nudge, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
-        ),
+        handler._cp_play_pcm(SynthesizedSpeech(nudge, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN),
         preempt(),
     )
 
@@ -613,9 +463,7 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
     rate, seconds = 24000, 2.0
     pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
 
-    await handler._cp_play_pcm(
-        SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
-    )
+    await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN)
 
     sent = [base64.b64decode(c.args[0]["audio"]) for c in handler.send_to_browser.await_args_list]
     assert len(sent) > 1
@@ -640,12 +488,7 @@ async def test_web_injected_clip_stops_when_the_caller_talks_over_it(monkeypatch
     monkeypatch.setattr("asyncio.sleep", abort_after_two_chunks)
 
     await handler._cp_play_pcm(
-        SynthesizedSpeech(pcm, ()),
-        rate,
-        "длинный ответ из базы знаний",
-        None,
-        HeardSourceEnum.OFF_BAND_ANSWER,
-        None,
+        SynthesizedSpeech(pcm, ()), rate, "длинный ответ из базы знаний", None, HeardSourceEnum.OFF_BAND_ANSWER
     )
 
     full_clip_chunks = seconds / TIMEOUTS.INJECTED_CHUNK_SECONDS
@@ -666,12 +509,7 @@ async def test_web_injected_clip_stops_when_the_call_finalizes(monkeypatch):
 
     monkeypatch.setattr("asyncio.sleep", finalize_after_two_chunks)
     await handler._cp_play_pcm(
-        SynthesizedSpeech(pcm, ()),
-        rate,
-        "длинный ответ из базы знаний",
-        None,
-        HeardSourceEnum.OFF_BAND_ANSWER,
-        None,
+        SynthesizedSpeech(pcm, ()), rate, "длинный ответ из базы знаний", None, HeardSourceEnum.OFF_BAND_ANSWER
     )
 
     assert handler.send_to_browser.await_count < 10
@@ -689,12 +527,7 @@ async def test_web_injected_clip_stops_once_the_leg_is_hanging_up(monkeypatch):
 
     monkeypatch.setattr("asyncio.sleep", end_after_two_chunks)
     await handler._cp_play_pcm(
-        SynthesizedSpeech(pcm, ()),
-        rate,
-        "длинный ответ из базы знаний",
-        None,
-        HeardSourceEnum.OFF_BAND_ANSWER,
-        None,
+        SynthesizedSpeech(pcm, ()), rate, "длинный ответ из базы знаний", None, HeardSourceEnum.OFF_BAND_ANSWER
     )
 
     assert handler._cp_ending is True
@@ -711,7 +544,7 @@ async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
 
     async def caller_speaks_after_two_chunks(seconds_):
         if handler.send_to_browser.await_count == 2:
-            await handler._handle_openai_message(
+            await handler._handle_provider_message(
                 {
                     "type": "conversation.item.input_audio_transcription.completed",
                     "transcript": "стоп, а сколько стоит маникюр",
@@ -719,9 +552,7 @@ async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
             )
 
     monkeypatch.setattr("asyncio.sleep", caller_speaks_after_two_chunks)
-    await handler._cp_play_pcm(
-        SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
-    )
+    await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN)
 
     assert handler._cp_self_speech_aborted is True
     assert handler.send_to_browser.await_count < 10
@@ -737,7 +568,7 @@ async def test_web_our_own_echo_does_not_abort_the_clip(monkeypatch):
 
     async def echo_after_two_chunks(seconds_):
         if handler.send_to_browser.await_count == 2:
-            await handler._handle_openai_message(
+            await handler._handle_provider_message(
                 {
                     "type": "conversation.item.input_audio_transcription.completed",
                     "transcript": IDLE_REENGAGE_LINE.split("?")[0],
@@ -745,25 +576,24 @@ async def test_web_our_own_echo_does_not_abort_the_clip(monkeypatch):
             )
 
     monkeypatch.setattr("asyncio.sleep", echo_after_two_chunks)
-    await handler._cp_play_pcm(
-        SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
-    )
+    await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN)
 
     assert handler._cp_self_speech_aborted is False
     assert handler.state.messages == []
 
 
-async def test_a_caller_who_speaks_during_synthesis_is_not_talked_over(monkeypatch):
+async def test_a_caller_who_speaks_during_synthesis_is_not_talked_over(monkeypatch, platform_speech_costs):
     handler = make_openai_web_handler()
     handler.send_to_browser = AsyncMock(return_value=True)
     handler._cp_commit_assistant_turn = AsyncMock()
 
-    async def slow_synth(text, voice, amplua, sample_rate=None):
+    async def slow_synth(text, voice, amplua, sample_rate, timeout, usage):
+        usage.attempts.append(StreamingSynthesisUsage(len(text), 24000 * 2, True))
         handler._cp_on_caller_turn()
         return SynthesizedSpeech(b"\x00\x00" * 24000, ())
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_timed_line", slow_synth)
-    handler.assistant_config = SimpleNamespace(
+    handler.assistant_config = make_assistant_config(
         teammates=[],
         voice=YandexVoiceEnum.SOFIA,
         amplua=YandexAmpluaEnum.NEUTRAL,
@@ -776,6 +606,7 @@ async def test_a_caller_who_speaks_during_synthesis_is_not_talked_over(monkeypat
     )
 
     assert spoke is False
+    await handler._cp_drain_costs()
     handler.send_to_browser.assert_not_awaited()
     handler._cp_commit_assistant_turn.assert_not_awaited()
 
@@ -805,7 +636,7 @@ async def test_web_silence_countdown_starts_when_the_assistant_stops_speaking(mo
 
 async def test_web_silence_monitor_nudges_then_ends_if_unanswered(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler._cp_play_reengagement = AsyncMock()
     handler._force_end = AsyncMock()
     clock = [0.0]
@@ -883,7 +714,7 @@ async def test_narrated_file_search_reprompts_for_real_answer():
     )
     frames = wire_frames(handler.provider_ws)
     assert len(directed_requests(frames)) == 1
-    assert frames[-1]["response"]["tool_choice"] == "none"
+    assert frames[-1] == {"type": "response.create"}
 
     assert not any(
         c.args[0].get("type") == "transcript" and c.args[0].get("speaker") == "assistant"
@@ -895,7 +726,7 @@ async def test_narrated_file_search_reprompts_for_real_answer():
 async def test_narrated_filler_committed_when_actually_spoken():
     handler = make_openai_web_handler()
     handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
@@ -941,47 +772,6 @@ async def test_narrated_query_tag_under_invented_name_is_dead_turn():
     )
 
 
-async def test_greeting_dead_turn_is_exempt():
-    handler = make_openai_web_handler()
-    handler.state.waiting_for_initial_greeting = True
-    handler._cp_enable_caller_vad = AsyncMock()
-    await _run_response_done(handler, [])
-
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    assert not any(message["type"] == "response.create" for message in sent)
-    assert [message["item"] for message in sent if message["type"] == "conversation.item.create"] == [
-        {
-            "type": "message",
-            "role": "user",
-            "content": [{"type": "input_text", "text": f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"}],
-        }
-    ]
-
-
-async def test_empty_text_error_reprompts_for_direct_answer():
-    handler = make_openai_web_handler()
-    await handler._handle_openai_message(
-        {
-            "type": "error",
-            "error": {"message": "INVALID_ARGUMENT: Empty text, internal_id=x&client_request_id=undefined"},
-        }
-    )
-    frames = wire_frames(handler.provider_ws)
-    assert len(directed_requests(frames)) == 1
-    assert frames[-1]["response"]["tool_choice"] == "none"
-
-
-async def test_other_recoverable_error_does_not_reprompt():
-    handler = make_openai_web_handler()
-    await handler._handle_openai_message(
-        {
-            "type": "error",
-            "error": {"message": "Model called unexpected tool file_search"},
-        }
-    )
-    handler.provider_ws.send.assert_not_awaited()
-
-
 async def test_dead_turn_yields_to_control_route():
     handler = make_openai_web_handler()
     handler._resolve_pending_control = AsyncMock(
@@ -1001,19 +791,19 @@ async def test_dead_turn_yields_to_control_route():
 async def test_text_leak_gates_audio():
     handler = make_openai_web_handler()
     for delta in ["Соединяю вас", " со специалистом.", "\n\n", '{"name":', ' "end_call"}']:
-        await handler._handle_openai_message({"type": "response.output_text.delta", "delta": delta})
+        await handler._handle_provider_message({"type": "response.output_text.delta", "delta": delta})
     assert handler.turn.leak_guard.suppress_audio is True
 
-    await handler._handle_openai_message({"type": "response.audio.delta", "delta": "AAAAAA=="})
+    await handler._handle_provider_message({"type": "response.audio.delta", "delta": "AAAAAA=="})
     handler.send_to_browser.assert_not_called()
 
 
 async def test_clean_text_does_not_gate_audio():
     handler = make_openai_web_handler()
-    await handler._handle_openai_message({"type": "response.output_text.delta", "delta": "Здравствуйте! Чем помочь?"})
+    await handler._handle_provider_message({"type": "response.output_text.delta", "delta": "Здравствуйте! Чем помочь?"})
     assert handler.turn.leak_guard.suppress_audio is False
 
-    await handler._handle_openai_message({"type": "response.audio.delta", "delta": "AAAAAA=="})
+    await handler._handle_provider_message({"type": "response.audio.delta", "delta": "AAAAAA=="})
     handler.send_to_browser.assert_called_once_with({"type": "audio", "audio": "AAAAAA==", "item_id": None})
 
 
@@ -1021,7 +811,7 @@ async def test_barge_in_truncates_response_and_stops_audio():
     handler = make_openai_web_handler()
     handler.provider_ws = AsyncMock()
 
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
@@ -1030,14 +820,14 @@ async def test_barge_in_truncates_response_and_stops_audio():
     )
     handler.send_to_browser.assert_awaited_with({"type": "audio", "audio": _AUDIO_CHUNK, "item_id": "resp_1"})
 
-    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.call_args_list]
+    await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
+    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.call_args_list]
     truncate = next((m for m in sent if m.get("type") == "conversation.item.truncate"), None)
     assert truncate is not None
     assert truncate["item_id"] == "resp_1"
 
     handler.send_to_browser.reset_mock()
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
@@ -1052,8 +842,8 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
     handler = make_openai_web_handler()
     handler.provider_ws = AsyncMock()
 
-    await handler._handle_openai_message({"type": "response.created", "response": {"id": "resp_1"}})
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(native_response_created(handler, "resp_1"))
+    await handler._handle_provider_message(
         {
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
@@ -1061,11 +851,11 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
             "response_id": "resp_1",
         }
     )
-    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
-    await handler._handle_openai_message({"type": "input_audio_buffer.speech_stopped"})
+    await handler._cp_leg_speech_started()
+    await handler._cp_leg_speech_stopped()
 
     handler.send_to_browser.reset_mock()
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
@@ -1074,8 +864,15 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
         }
     )
     assert not any(c.args[0].get("type") == "audio" for c in handler.send_to_browser.call_args_list)
-    await handler._handle_openai_message({"type": "response.created", "response": {"id": "resp_2"}})
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": "caller_new_question",
+            "transcript": "А адрес какой?",
+        }
+    )
+    await handler._handle_provider_message(native_response_created(handler, "resp_2"))
+    await handler._handle_provider_message(
         {
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
@@ -1083,37 +880,6 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
             "response_id": "resp_2",
         }
     )
-    assert any(c.args[0].get("audio") == _AUDIO_CHUNK for c in handler.send_to_browser.call_args_list if c.args)
-
-
-async def test_new_response_recovers_stuck_caller_speaking():
-    handler = make_openai_web_handler(_cp_provider_vad_forced=True)
-    handler.provider_ws = AsyncMock()
-    assert not handler._cp_owns_caller_turns
-
-    await handler._handle_openai_message({"type": "response.created", "response": {"id": "resp_A"}})
-    await handler._handle_openai_message(
-        {
-            "type": "response.output_audio.delta",
-            "delta": _AUDIO_CHUNK,
-            "item_id": "A",
-            "response_id": "resp_A",
-        }
-    )
-    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
-    assert handler.turn.caller_speaking is True
-
-    handler.send_to_browser.reset_mock()
-    await handler._handle_openai_message({"type": "response.created", "response": {"id": "resp_B"}})
-    await handler._handle_openai_message(
-        {
-            "type": "response.output_audio.delta",
-            "delta": _AUDIO_CHUNK,
-            "item_id": "B",
-            "response_id": "resp_B",
-        }
-    )
-    assert handler.turn.caller_speaking is False
     assert any(c.args[0].get("audio") == _AUDIO_CHUNK for c in handler.send_to_browser.call_args_list if c.args)
 
 
@@ -1126,7 +892,7 @@ async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch)
 
     big_chunk = base64.b64encode(b"\x00\x01" * 24000).decode()
     for _ in range(5):
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {
                 "type": "response.output_audio.delta",
                 "delta": big_chunk,
@@ -1135,16 +901,16 @@ async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch)
         )
 
     now[0] = 100.5
-    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+    await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.call_args_list]
+    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.call_args_list]
     truncate = next(m for m in sent if m.get("type") == "conversation.item.truncate")
     assert truncate["audio_end_ms"] == 500
 
 
-async def test_idle_silence_timeout_ends_session(monkeypatch):
+async def test_idle_silence_timeout_ends_session(monkeypatch, silent_line_synthesis, platform_speech_costs):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
 
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -1164,13 +930,13 @@ async def test_idle_silence_timeout_ends_session(monkeypatch):
 
 async def test_silence_monitor_spares_a_caller_still_HEARING_the_answer(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler._cp_play_reengagement = AsyncMock()
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
 
     for _ in range(3600):
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {
                 "type": "response.output_audio.delta",
                 "item_id": "A",
@@ -1199,13 +965,13 @@ async def test_barge_in_releases_the_claimed_playback_so_the_ladder_restarts(mon
     handler.clock = ConversationClock()
 
     for _ in range(3600):
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {"type": "response.output_audio.delta", "item_id": "A", "delta": _AUDIO_CHUNK}
         )
     clock[0] = 2.0
     assert handler.clock.elapsed_silence() == pytest.approx(-34.0)
 
-    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+    await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
 
     clock[0] = 25.0
     assert handler.clock.elapsed_silence() == pytest.approx(23.0)
@@ -1219,7 +985,7 @@ async def test_model_audio_during_a_nudge_still_holds_the_clock(monkeypatch):
     handler.clock = ConversationClock()
 
     for _ in range(500):
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {"type": "response.output_audio.delta", "item_id": "A", "delta": _AUDIO_CHUNK}
         )
 
@@ -1230,7 +996,7 @@ async def test_model_audio_during_a_nudge_still_holds_the_clock(monkeypatch):
 
 async def test_silence_monitor_spares_speaking_caller(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.turn.on_speech_started()
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -1253,10 +1019,10 @@ async def test_junk_transcript_not_committed():
     handler = make_openai_web_handler()
     handler._launch_control_decision = MagicMock()
 
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "conversation.item.input_audio_transcription.completed",
-            "transcript": "м",
+            "transcript": "…",
         }
     )
 
@@ -1267,33 +1033,11 @@ async def test_junk_transcript_not_committed():
     handler._launch_control_decision.assert_not_called()
 
 
-async def test_recoverable_provider_error_does_not_finalize():
-    handler = make_openai_web_handler()
-
-    await handler._handle_openai_message(
-        {
-            "type": "error",
-            "error": {"message": "Model called unexpected tool file_search"},
-        }
-    )
-
-    assert handler.state.finalized is False
-    handler.send_to_browser.assert_not_called()
-
-
-async def test_unknown_provider_error_still_finalizes():
-    handler = make_openai_web_handler()
-
-    await handler._handle_openai_message({"type": "error", "error": {"message": "internal server error"}})
-
-    assert handler.state.finalized is True
-
-
 async def test_assistant_audio_refreshes_silence_activity():
     handler = make_openai_web_handler()
     handler.clock.idle_for(600.0)
 
-    await handler._handle_openai_message({"type": "response.audio.delta", "delta": _AUDIO_CHUNK})
+    await handler._handle_provider_message({"type": "response.audio.delta", "delta": _AUDIO_CHUNK})
 
     assert handler.clock.elapsed_silence() < 1.0
 
@@ -1303,7 +1047,7 @@ async def test_suppressed_audio_does_not_refresh_silence_activity():
     handler.clock.idle_for(600.0)
     handler.turn.discarded_item_id = "item_1"
 
-    await handler._handle_openai_message({"type": "response.audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_1"})
+    await handler._handle_provider_message({"type": "response.audio.delta", "delta": _AUDIO_CHUNK, "item_id": "item_1"})
 
     assert handler.clock.elapsed_silence() >= 600.0
 
@@ -1324,9 +1068,7 @@ async def test_max_duration_ends_session(monkeypatch):
 async def test_response_done_handles_function_call_with_null_content():
     handler = make_openai_web_handler()
     response_id = str(uuid4())
-    await handler._cp_dispatch_provider_event(
-        orjson.dumps({"type": "response.created", "response": {"id": response_id}}).decode()
-    )
+    await handler._cp_dispatch_provider_event(orjson.dumps(native_response_created(handler, response_id)).decode())
     response = {
         "response": {
             "id": response_id,
@@ -1350,18 +1092,20 @@ async def test_response_done_handles_function_call_with_null_content():
 async def test_supervisor_debounce_cancels_in_flight_decision(monkeypatch):
     handler = make_openai_web_handler()
 
-    async def _slow(_messages, announced_handoff):
+    handler.assistant_config.teammates = [TeammateRef(assistant_id=uuid4(), name="Tech", description="Support")]
+
+    async def _slow(_messages):
         await asyncio.sleep(5)
         return None
 
     monkeypatch.setattr(handler, "_cp_classify", _slow)
     transcription = "conversation.item.input_audio_transcription.completed"
 
-    await handler._handle_openai_message({"type": transcription, "transcript": "первый запрос"})
+    await handler._handle_provider_message({"type": transcription, "transcript": "первый запрос"})
     first = handler._control_task
     assert first is not None and not first.done()
 
-    await handler._handle_openai_message({"type": transcription, "transcript": "второй запрос"})
+    await handler._handle_provider_message({"type": transcription, "transcript": "второй запрос"})
     assert handler._control_task is not first
     await asyncio.sleep(0)
     assert first.cancelled()
@@ -1370,34 +1114,52 @@ async def test_supervisor_debounce_cancels_in_flight_decision(monkeypatch):
     await asyncio.gather(handler._control_task, return_exceptions=True)
 
 
-async def test_web_call_records_session_cost(test_user, db_session):
-    handler = make_web_handler()
-    handler.assistant_config = SimpleNamespace(workspace_id=test_user.workspace_id)
-    handler.state = WebCallState(session_id="sess-test")
-    handler.state.tokens.update_from_openai(_YANDEX_FIRST_TURN, cached_inclusive=False)
-    handler.state.tokens.add_output_audio(44100 * 2 * 5, 44100)
+async def test_web_call_records_native_stage_costs_without_a_telephone_call(
+    test_user,
+    native_stage_database,
+    native_vendor_seams,
+    quiet_handler,
+):
+    db_session = native_stage_database
+    handler = quiet_handler(make_web_handler())
+    handler.assistant_config.workspace_id = test_user.workspace_id
+    handler._cp_caller_turns = 1
+    handler.state.waiting_for_initial_greeting = False
+    handler.state.messages.append(MessageBuilder.caller_message("Сколько стоит?"))
+    native_vendor_seams.prime_prepared_lines(handler)
 
-    expected_rub = price_usage(_YANDEX_MODEL, handler.state.tokens.to_units())
-    await handler._record_session_cost()
+    session, events = await run_native_turn(handler, b"\x01\x00" * 24000, [])
 
-    result = await db_session.execute(
-        select(CostEvent).where(
-            CostEvent.workspace_id == test_user.workspace_id,
-            CostEvent.category == CostCategoryEnum.PLAYGROUND,
+    rows = (
+        await db_session.scalars(
+            select(CostEvent).where(
+                CostEvent.workspace_id == test_user.workspace_id,
+            )
         )
-    )
-    event = result.scalar_one()
-    assert event.call_id is None
-    assert event.detail["session_type"] == "web_call_playground"
-    assert event.amount_minor == round(expected_rub * 100)
-    assert event.detail["usage"]["input_text_token"] == 1185
+    ).all()
+    assert len(rows) == 3
+    stages = {row.source: row for row in rows}
+    assert set(stages) == {STREAMING_STT_MODEL, VOICE_ANSWER_MODEL, SYNTHESIS_MODEL}
+    generation = stages[VOICE_ANSWER_MODEL]
+    assert generation.call_id is None
+    assert generation.category == CostCategoryEnum.PLAYGROUND
+    assert generation.detail["response_id"] == session.reply.identity
+    units = {Unit.INPUT_TEXT_TOKEN: 17, Unit.CACHED_INPUT_TEXT_TOKEN: 1168, Unit.OUTPUT_TEXT_TOKEN: 7}
+    assert generation.detail["usage"] == {unit.value: value for unit, value in units.items()}
+    assert generation.amount_minor == round(price_usage(VOICE_ANSWER_MODEL, units) * 100)
+    assert stages[STREAMING_STT_MODEL].category == CostCategoryEnum.SPEECH_RECOGNITION
+    assert stages[STREAMING_STT_MODEL].detail["usage"] == {"input_audio_second": 15}
+    assert stages[SYNTHESIS_MODEL].category == CostCategoryEnum.SPEECH_SYNTHESIS
+    assert stages[SYNTHESIS_MODEL].detail["usage"] == {"synthesis_request": 1}
+    assert all(row.call_id is None and row.amount_minor > 0 for row in rows)
+    assert events[-1]["response"]["output"][0]["content"][0]["transcript"] == "Цена 1500 рублей."
 
 
 async def test_web_transcription_collapses_growing_prefix():
     handler = make_openai_web_handler()
     handler._launch_control_decision = MagicMock()
     for t in ["привет", "привет я не знаю", "привет я не знаю о чём ты можешь помочь"]:
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {"type": "conversation.item.input_audio_transcription.completed", "transcript": t, "item_id": "item_prefix"}
         )
     caller = [m for m in handler.state.messages if m.speaker == SpeakerEnum.CALLER]
@@ -1409,7 +1171,7 @@ async def test_web_transcript_event_carries_the_placement_decision():
     handler = make_openai_web_handler()
     handler._launch_control_decision = MagicMock()
     for t in ["привет", "привет я не знаю", "спасибо, всё"]:
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {
                 "type": "conversation.item.input_audio_transcription.completed",
                 "transcript": t,
@@ -1429,7 +1191,7 @@ async def test_web_transcription_keeps_distinct_utterances():
     handler = make_openai_web_handler()
     handler._launch_control_decision = MagicMock()
     for t in ["привет", "привет я не знаю", "спасибо, всё"]:
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {
                 "type": "conversation.item.input_audio_transcription.completed",
                 "transcript": t,
@@ -1444,7 +1206,7 @@ async def test_web_transcription_dedups_exact_duplicate():
     handler = make_openai_web_handler()
     handler._launch_control_decision = MagicMock()
     for _ in range(2):
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {
                 "type": "conversation.item.input_audio_transcription.completed",
                 "transcript": "хочу записаться",
@@ -1463,7 +1225,7 @@ async def test_response_audio_bytes_tracks_current_response():
     chunk_bytes = len(base64.b64decode(_AUDIO_CHUNK))
 
     for _ in range(2):
-        await handler._handle_openai_message(
+        await handler._handle_provider_message(
             {
                 "type": "response.output_audio.delta",
                 "delta": _AUDIO_CHUNK,
@@ -1472,7 +1234,9 @@ async def test_response_audio_bytes_tracks_current_response():
         )
     assert handler.turn.response_audio_bytes == 2 * chunk_bytes
 
-    await handler._handle_openai_message({"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "B"})
+    await handler._handle_provider_message(
+        {"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "B"}
+    )
     assert handler.turn.response_audio_bytes == chunk_bytes
 
 
@@ -1499,9 +1263,8 @@ async def test_a_forced_end_delivers_its_last_transcript_and_call_ended_while_th
     provider = AsyncMock()
     provider.state.name = "OPEN"
     provider.close = AsyncMock(side_effect=closed.set)
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=provider))
+    monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=provider))
     monkeypatch.setattr(handler, "initialize_session", AsyncMock())
-    monkeypatch.setattr(handler, "_record_session_cost", AsyncMock())
 
     async def provider_until_closed():
         await closed.wait()
@@ -1510,7 +1273,7 @@ async def test_a_forced_end_delivers_its_last_transcript_and_call_ended_while_th
         await asyncio.sleep(0)
         return orjson.dumps({"type": "microphone_level"}).decode()
 
-    monkeypatch.setattr(handler, "send_to_browser_from_openai", provider_until_closed)
+    monkeypatch.setattr(handler, "send_to_browser_from_provider", provider_until_closed)
     handler.websocket.receive_text = microphone_frame
     released = asyncio.Event()
     earlier_write = asyncio.create_task(released.wait())
@@ -1601,27 +1364,11 @@ async def test_end_does_not_wait_when_goodbye_already_played(monkeypatch):
     assert handler.state.finalized is True
 
 
-def _empty_text_error() -> dict:
-    return {"message": "INVALID_ARGUMENT: Empty text", "type": "server_error", "code": None}
-
-
-async def test_first_empty_text_reprompts_not_reconnect():
-    handler = make_openai_web_handler()
-    handler._maybe_recover_dead_turn = AsyncMock()
-
-    handled = await handler._recover_if_recoverable_error(_empty_text_error())
-
-    assert handled is True
-    assert handler.debt.empty_text_streak == 1
-    assert handler._reconnect_requested is False
-    handler._maybe_recover_dead_turn.assert_awaited_once()
-
-
 async def test_a_session_that_answers_again_earns_back_its_reconnect_budget():
     handler = make_openai_web_handler()
     handler.debt.reconnects = LIMITS.MAX_CONSECUTIVE_RECONNECTS
     delta = base64.b64encode(b"\x00" * 960).decode()
-    await handler._handle_openai_message({"type": "response.output_audio.delta", "item_id": "A", "delta": delta})
+    await handler._handle_provider_message({"type": "response.output_audio.delta", "item_id": "A", "delta": delta})
 
     await _run_response_done(handler, [{"type": "message", "content": [{"type": "audio", "transcript": "Готово."}]}])
 
@@ -1636,61 +1383,6 @@ async def test_a_narrated_search_turn_does_not_earn_back_the_reconnect_budget():
     await _run_response_done(handler, [])
 
     assert handler.debt.reconnects == LIMITS.MAX_CONSECUTIVE_RECONNECTS
-
-
-async def test_stuck_empty_text_ends_once_the_reconnect_budget_is_spent():
-    handler = make_openai_web_handler()
-    handler.debt.reconnects = LIMITS.MAX_CONSECUTIVE_RECONNECTS
-    handler._maybe_recover_dead_turn = AsyncMock()
-
-    await handler._recover_if_recoverable_error(_empty_text_error())
-    handled = await handler._recover_if_recoverable_error(_empty_text_error())
-
-    assert handler.debt.empty_text_streak == 2
-    assert handler._reconnect_requested is False
-    assert handled is False
-
-
-async def test_stuck_empty_text_requests_reconnect_when_leg_can(monkeypatch):
-    handler = make_openai_web_handler()
-    handler._maybe_recover_dead_turn = AsyncMock()
-
-    await handler._recover_if_recoverable_error(_empty_text_error())
-    handled = await handler._recover_if_recoverable_error(_empty_text_error())
-
-    assert handled is True
-    assert handler._reconnect_requested is True
-
-
-async def test_reconnect_capped_then_ends(monkeypatch):
-    handler = make_openai_web_handler()
-    handler._maybe_recover_dead_turn = AsyncMock()
-    handler.debt.reconnects = LIMITS.MAX_CONSECUTIVE_RECONNECTS
-
-    await handler._recover_if_recoverable_error(_empty_text_error())
-    handled = await handler._recover_if_recoverable_error(_empty_text_error())
-
-    assert handler._reconnect_requested is False
-    assert handled is False
-
-
-async def test_produced_turn_resets_empty_text_streak():
-    handler = make_openai_web_handler()
-    handler._maybe_recover_dead_turn = AsyncMock()
-    handler._resolve_pending_control = AsyncMock(return_value=None)
-
-    await handler._recover_if_recoverable_error(_empty_text_error())
-    assert handler.debt.empty_text_streak == 1
-
-    await handler._cp_apply_control_tail(
-        is_greeting=False,
-        produced=True,
-        kb_query=None,
-        verdict=TurnVerdictEnum.COMPLETE,
-        response_text="",
-        origin=None,
-    )
-    assert handler.debt.empty_text_streak == 0
 
 
 def test_the_conversation_transcript_keeps_the_context_and_the_pending_turn():
@@ -1721,7 +1413,7 @@ def test_pending_caller_none_when_assistant_answered_last():
 
 async def test_a_reconnect_bridge_is_not_stacked_on_a_line_already_in_flight(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -1731,7 +1423,7 @@ async def test_a_reconnect_bridge_is_not_stacked_on_a_line_already_in_flight(mon
     handler._cp_push_session_update = AsyncMock()
     new_ws = AsyncMock()
     new_ws.state.name = "OPEN"
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+    monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
     handler._cp_speech_in_flight = 1
 
     await handler._cp_reconnect_session()
@@ -1740,50 +1432,57 @@ async def test_a_reconnect_bridge_is_not_stacked_on_a_line_already_in_flight(mon
     assert handler.provider_ws is new_ws
 
 
-async def test_a_denial_replacement_that_loses_the_turn_still_records_the_interrupted_history(caplog):
+async def test_a_retired_native_completion_preserves_only_its_already_heard_history():
     handler = make_openai_web_handler()
-    history = MessageBuilder.assistant_message("К сожалению, у меня нет такой информации")
+    history = MessageBuilder.assistant_message("У нас три тарифа.")
+    handler.state.messages = [history]
     origin = ResponseOrigin(
         handler._cp_tool_generation(),
         handler._cp_caller_turns,
         handler._cp_tools,
         ResponsePurposeEnum.ANSWER,
         history=history,
+        history_sequence=0,
+        retired=True,
     )
-    handler._cp_response_origins = {"resp_denial": origin}
-    handler._cp_active_response_id = "resp_denial"
-    handler.turn.denial_suppressed = True
-    handler._cp_record_response_history = AsyncMock()
+    origin.recovery_started = True
+    origin.playback = SpeechPlayback(24000, stopped_ms=500)
+    handler._cp_response_origins = {"resp_retired": origin}
+    handler._cp_active_response_id = "resp_retired"
+    handler._cp_caller_turns += 1
 
-    async def replaced(text: str) -> bool:
-        handler._cp_caller_turns += 1
-        return True
+    await handler._handle_response_done(
+        {
+            "type": "response.done",
+            "response": {
+                "id": "resp_retired",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_audio",
+                                "transcript": "У нас три тарифа. Вы записаны на завтра.",
+                            }
+                        ],
+                    }
+                ],
+            },
+        }
+    )
+    await handler._cp_await_tail()
+    await handler._cp_drain_history()
 
-    handler._cp_replace_suppressed_denial = AsyncMock(side_effect=replaced)
-    with caplog.at_level(logging.ERROR, logger="src.handlers.call_helpers.control_plane"):
-        await handler._handle_response_done(
-            {
-                "type": "response.done",
-                "response": {
-                    "id": "resp_denial",
-                    "status": "completed",
-                    "output": [
-                        {"type": "message", "content": [{"type": "output_audio", "transcript": history.content}]}
-                    ],
-                },
-            }
-        )
-        await handler._cp_await_tail()
-
-    assert "error handling response.done" not in caplog.text
-    recorded = handler._cp_record_response_history.await_args
-    assert recorded.args[0].content == history.content
-    assert recorded.args[1] is origin
+    assert len(handler.state.messages) == 1
+    assert handler.state.messages[0].interrupted is True
+    assert history.content == "У нас три тарифа."
+    assert not any(call.args[0].get("type") == "audio" for call in handler.send_to_browser.call_args_list)
 
 
 async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.system_message = "BASE PROMPT"
     handler._cp_on_accepted_caller_turn()
     handler.state.messages = [
@@ -1796,7 +1495,7 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     old_ws = handler.provider_ws
     new_ws = AsyncMock()
     new_ws.state.name = "OPEN"
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+    monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
 
     await handler._cp_reconnect_session()
 
@@ -1805,28 +1504,28 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
         HeardSourceEnum.FILLER,
         ResponsePurposeEnum.CONTROL,
     )
-    assert (
-        handler.debt.reconnects == 1 and handler._reconnect_requested is False and handler.debt.empty_text_streak == 0
-    )
+    assert handler.debt.reconnects == 1 and handler._reconnect_requested is False
     old_ws.close.assert_awaited_once()
     assert handler.provider_ws is new_ws
     assert handler.state.waiting_for_initial_greeting is False
 
-    assert handler._cp_push_session_update.await_args.args[2] == "BASE PROMPT"
+    assert handler._cp_push_session_update.await_args.args[1] == "BASE PROMPT"
 
     assert handler._cp_push_session_update.await_args.args[0] is new_ws
     sent = wire_frames(new_ws)
-    assert conversation_turns(sent) == [
-        ("assistant", "Здравствуйте!"),
-        ("user", "расскажи о сервисе"),
-        ("user", f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"),
+    assert conversation_turns(sent) == []
+    context = handler._cp_composed_context(handler._cp_tool_generation(), ())
+    assert context[:2] == [
+        {"role": "assistant", "content": "Здравствуйте!"},
+        {"role": "user", "content": "расскажи о сервисе"},
     ]
+    assert context[-1] == {"role": "developer", "content": NO_REGREET_WHISPER}
     assert [c for c in sent if c["type"] == "response.create"] == [{"type": "response.create"}]
 
 
 async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!")]
     handler._cp_mark_turn_answered(handler._cp_caller_turns)
@@ -1834,19 +1533,22 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
     handler._cp_push_session_update = AsyncMock()
     new_ws = AsyncMock()
     new_ws.state.name = "OPEN"
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+    monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
 
     await handler._cp_reconnect_session()
 
     assert handler._cp_push_session_update.await_args.args[0] is new_ws
-    types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
-    assert "conversation.item.create" in types
+    types = [provider_event(c.args[0])["type"] for c in new_ws.send.await_args_list]
+    assert "conversation.item.create" not in types
+    assert handler._cp_composed_context(handler._cp_tool_generation(), ()) == [
+        {"role": "assistant", "content": "Здравствуйте!"},
+    ]
     assert "response.create" not in types
 
 
 async def test_web_reconnect_asks_again_when_the_session_never_answered_and_nobody_spoke(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_owe_the_caller()
@@ -1854,11 +1556,11 @@ async def test_web_reconnect_asks_again_when_the_session_never_answered_and_nobo
     handler._cp_push_session_update = AsyncMock()
     new_ws = AsyncMock()
     new_ws.state.name = "OPEN"
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+    monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
 
     await handler._cp_reconnect_session()
 
-    types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
+    types = [provider_event(c.args[0])["type"] for c in new_ws.send.await_args_list]
     assert "response.create" in types
     assert handler.debt.owed_since > 0
 
@@ -1877,12 +1579,12 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     handler._cp_send_audio_chunk = AsyncMock(return_value=True)
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.synthesize_timed_line",
-        AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00", ())),
+        line_synthesizer(SynthesizedSpeech(b"\x00\x00", ())),
     )
     new_ws = AsyncMock()
     new_ws.state.name = "OPEN"
     handler._cp_push_session_update = AsyncMock()
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+    monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
     costs = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_cost", costs)
 
@@ -1893,22 +1595,28 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     handler._cp_send_audio_chunk.assert_awaited_once_with(b"\x00\x00", handler._cp_audio_rate)
 
     assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)
-    driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
-    restored = [m["item"]["content"][0]["text"] for m in driven if m["type"] == "conversation.item.create"]
-    assert restored == ["Здравствуйте!", "расскажи о сервисе", f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"]
+    driven = [provider_event(c.args[0]) for c in new_ws.send.await_args_list]
+    assert not any(m["type"] == "conversation.item.create" for m in driven)
+    context = handler._cp_composed_context(handler._cp_tool_generation(), ())
+    assert context[:2] == [
+        {"role": "assistant", "content": "Здравствуйте!"},
+        {"role": "user", "content": "расскажи о сервисе"},
+    ]
+    assert any(item == {"role": "developer", "content": NO_REGREET_WHISPER} for item in context)
     assert any(m["type"] == "response.create" for m in driven)
 
 
 async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
-    handler._cp_send_session_config = AsyncMock(side_effect=RuntimeError("socket died on config"))
+    handler._cp_push_session = AsyncMock(side_effect=RuntimeError("socket died on config"))
     handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr(
-        "src.handlers.call_helpers.control_plane.connect_realtime_ws",
+        handler.realtime,
+        "open_session",
         AsyncMock(return_value=_open_ws()),
     )
 
@@ -1920,7 +1628,7 @@ async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
 
 async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
+    handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
@@ -1940,7 +1648,8 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     await asyncio.sleep(0)
     handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr(
-        "src.handlers.call_helpers.control_plane.connect_realtime_ws",
+        handler.realtime,
+        "open_session",
         AsyncMock(return_value=_open_ws()),
     )
 
@@ -1953,160 +1662,11 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     assert handler._routed_this_utterance is False
 
 
-async def test_cp_kb_recovery_query_returns_caller_question_when_file_search_attempted():
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько минут бесплатно")]
-    assert handler._cp_kb_recovery_query(attempted_file_search=True) == "сколько минут бесплатно"
-
-
-async def test_cp_kb_recovery_query_none_without_file_search_attempt():
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="спасибо, до свидания")]
-    assert handler._cp_kb_recovery_query(attempted_file_search=False) is None
-
-
-async def test_cp_kb_recovery_query_none_without_knowledge_base():
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id=None, generation=0)
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько минут бесплатно")]
-    assert handler._cp_kb_recovery_query(attempted_file_search=True) is None
-
-
-async def _seed_kb(vector_store_id: str, text: str = KB_SEEDED_FACT) -> None:
-    backend = FakeKnowledgeBackend()
-    file_id = await backend.upload_file("kb.md", text.encode(), "text/markdown")
-    await backend.attach(vector_store_id, file_id)
-
-
-def _driven_instructions(handler) -> list[str]:
-    return [directive or "" for directive in directed_requests(wire_frames(handler.provider_ws))]
-
-
-def _driven_evidence(handler) -> list[str]:
-    return [context or "" for context in context_before_directives(wire_frames(handler.provider_ws))]
-
-
-async def test_empty_text_after_file_search_redrives_grounded_facts_when_synthesis_fails(monkeypatch):
-    record_cost = AsyncMock()
-    monkeypatch.setattr(CostService, "record_chat_completion", record_cost)
-    synthesize = AsyncMock(side_effect=RuntimeError("synthetic synthesis failure"))
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_timed_line", synthesize)
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.turn.leak_guard.file_search_narrated = True
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="сколько минут бесплатно")]
-    await _seed_kb("vs-1")
-
-    handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
-    await asyncio.gather(*handler._caller_side_tasks, return_exceptions=True)
-    await handler._cp_drain_costs()
-
-    assert handled is True
-    assert record_cost.await_count == 3
-    assert all(item.args[2] == CostCategoryEnum.KB_RETRIEVAL for item in record_cost.await_args_list)
-    assert Counter((item.args[3], tuple(item.kwargs.items())) for item in record_cost.await_args_list) == Counter(
-        {
-            (REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL], (("file_search_requests", 1),)): 2,
-            (DEFAULT_AGENT_MODEL, (("cached_tokens", 0),)): 1,
-        }
-    )
-    synthesize.assert_awaited()
-    assert handler.debt.empty_text_streak == 0
-    assert any(KB_SEEDED_FACT in text for text in _driven_evidence(handler))
-    assert all(KB_SEEDED_FACT not in i for i in _driven_instructions(handler))
-    sent = [orjson.loads(c.args[0]).get("type") for c in handler.provider_ws.send.await_args_list]
-    assert "session.update" not in sent
-
-
-async def test_cp_kb_recovery_query_is_empty_not_none_when_the_pending_question_is_unknown():
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Секунду, уточню.")]
-    assert handler._cp_kb_recovery_query(attempted_file_search=True) == ""
-
-
-async def test_cp_kb_recovery_query_uses_this_turns_prefetch_after_provider_text_was_committed():
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Секунду, уточню.")]
-    handler._cp_response_turn = 4
-    handler._cp_kb_prefetch_turn = 4
-    handler._cp_kb_prefetch_query = "можно использовать свой номер"
-
-    assert handler._cp_kb_recovery_query(attempted_file_search=True) == "можно использовать свой номер"
-
-
-async def test_cp_kb_recovery_query_never_uses_another_turns_prefetch():
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Секунду, уточню.")]
-    handler._cp_response_turn = 5
-    handler._cp_kb_prefetch_turn = 4
-    handler._cp_kb_prefetch_query = "старый вопрос"
-
-    assert handler._cp_kb_recovery_query(attempted_file_search=True) == ""
-
-
-async def test_a_leaked_file_search_recovers_as_kb_even_without_a_pending_question():
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.turn.leak_guard.file_search_narrated = True
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Секунду, уточню.")]
-
-    handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
-
-    instructions = _driven_instructions(handler)
-    assert handled is True
-    assert handler.debt.empty_text_streak == 0
-    assert len(instructions) == 1
-    assert all(KB_SEEDED_FACT not in text for text in [*instructions, *_driven_evidence(handler)])
-
-
-async def test_empty_text_flake_without_file_search_reprompts_and_climbs_streak(monkeypatch):
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.turn.leak_guard.file_search_narrated = False
-    question = "спасибо, до свидания"
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content=question)]
-    handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
-
-    assert handled is True
-    assert all(KB_SEEDED_FACT not in text for text in [*_driven_instructions(handler), *_driven_evidence(handler)])
-    assert handler.debt.empty_text_streak == 1
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    assert [message for message in sent if message["type"] == "response.create"] == [
-        {"type": "response.create", "response": {"tool_choice": "none"}}
-    ]
-    assert directed_requests(sent) == [DEAD_TURN_RECOVERY_INSTRUCTIONS]
-    items = [message["item"] for message in sent if message["type"] == "conversation.item.create"]
-    assert items[1]["id"].startswith(DIRECTIVE_ITEM_PREFIX)
-    assert items == [
-        {
-            "type": "message",
-            "role": "user",
-            "content": [
-                {
-                    "type": "input_text",
-                    "text": f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{question}»",
-                }
-            ],
-        },
-        {
-            "id": items[1]["id"],
-            "type": "message",
-            "role": "user",
-            "content": [{"type": "input_text", "text": f"{WHISPER_PREFIX} {DEAD_TURN_RECOVERY_INSTRUCTIONS}"}],
-        },
-    ]
-
-
-async def test_web_initialize_session_folds_opening_line_into_first_push_only(monkeypatch):
+async def test_web_initialize_session_keeps_the_opening_reply_scoped(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
     handler = make_openai_web_handler()
     handler.system_message = "BASE PROMPT"
-    handler.assistant_config = SimpleNamespace(
+    handler.assistant_config = make_assistant_config(
         voice="sofia",
         first_message="Здравствуйте!",
         first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
@@ -2116,11 +1676,12 @@ async def test_web_initialize_session_folds_opening_line_into_first_push_only(mo
 
     await handler.initialize_session(ws)
 
-    opening_prompt = handler._cp_push_session_update.await_args.args[2]
+    opening_prompt = handler._cp_push_session_update.await_args.args[1]
     assert "BASE PROMPT" in opening_prompt
-    assert "## Первая реплика" in opening_prompt and "Здравствуйте!" in opening_prompt
-    sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
-    assert {"type": "response.create"} in sent
+    assert "## Первая реплика" not in opening_prompt
+    sent = [provider_event(c.args[0]) for c in ws.send.await_args_list]
+    assert len(directed_requests(sent)) == 1
+    assert "Здравствуйте!" in directed_requests(sent)[0]
     assert handler.system_message == "BASE PROMPT"
 
 
@@ -2140,7 +1701,6 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech(mo
         "длинный ответ из базы знаний",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
-        None,
     )
 
     nudge_at = LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD
@@ -2159,7 +1719,7 @@ async def test_web_genuine_barge_in_over_an_injected_line_flushes_the_browser():
     handler._launch_control_decision = MagicMock()
     handler.send_to_browser = AsyncMock(return_value=True)
 
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "conversation.item.input_audio_transcription.completed",
             "transcript": "подождите, у меня другой вопрос",
@@ -2176,7 +1736,7 @@ async def test_web_own_echo_over_an_injected_line_does_not_flush_the_browser():
     handler._cp_self_speech = IDLE_REENGAGE_LINE
     handler.send_to_browser = AsyncMock(return_value=True)
 
-    await handler._handle_openai_message(
+    await handler._handle_provider_message(
         {
             "type": "conversation.item.input_audio_transcription.completed",
             "transcript": IDLE_REENGAGE_LINE,
@@ -2187,59 +1747,28 @@ async def test_web_own_echo_over_an_injected_line_does_not_flush_the_browser():
     assert "stop_playback" not in sent
 
 
-async def test_web_speech_started_stops_injected_playback_without_crediting_a_turn():
+async def test_web_admitted_barge_in_stops_injected_playback_without_booking_a_turn():
     handler = make_openai_web_handler()
+    handler.clock = DrivenClock()
+    handler._cp_init_caller_turns()
     handler.clock.idle_for(100.0)
     handler.state.messages = []
     handler._idle_reengaged = True
     handler._cp_self_speech = IDLE_REENGAGE_LINE
     handler.send_to_browser = AsyncMock(return_value=True)
-
-    await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
+    handler.caller_turn.self_speech_started()
+    accepted_turn = handler._cp_last_accepted_turn
+    await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
+    assert not any(c.args[0]["type"] == "stop_playback" for c in handler.send_to_browser.call_args_list)
+    handler.clock.advance(0.31)
+    await handler._cp_run_caller_intents(handler.caller_turn.caller_audio(b"\x01\x00" * 480, 24000))
 
     sent = [c.args[0]["type"] for c in handler.send_to_browser.call_args_list]
     assert "stop_playback" in sent
     assert handler._cp_self_speech_aborted is True
     assert handler.state.messages == []
-    assert handler._idle_reengaged is True
-    assert handler.clock.elapsed_silence() >= 100.0
-
-
-async def test_web_kb_dead_turn_redrives_grounded_facts_when_synthesis_fails(monkeypatch):
-    record_cost = AsyncMock()
-    monkeypatch.setattr(CostService, "record_chat_completion", record_cost)
-    synthesize = AsyncMock(side_effect=RuntimeError("synthetic synthesis failure"))
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_timed_line", synthesize)
-    handler = make_openai_web_handler()
-    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
-    handler.debt.remedy_attempted = False
-    handler.state.messages = []
-    await _seed_kb("vs-1")
-
-    await handler._maybe_recover_dead_turn(
-        is_greeting=False,
-        produced=False,
-        control_acted=False,
-        kb_query="сколько минут бесплатно",
-        verdict=TurnVerdictEnum.EMPTY,
-        response_text="",
-        side_acted=False,
-    )
-    await asyncio.gather(*handler._caller_side_tasks, return_exceptions=True)
-    await handler._cp_drain_costs()
-
-    assert record_cost.await_count == 3
-    assert all(item.args[2] == CostCategoryEnum.KB_RETRIEVAL for item in record_cost.await_args_list)
-    assert Counter((item.args[3], tuple(item.kwargs.items())) for item in record_cost.await_args_list) == Counter(
-        {
-            (REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL], (("file_search_requests", 1),)): 2,
-            (DEFAULT_AGENT_MODEL, (("cached_tokens", 0),)): 1,
-        }
-    )
-    synthesize.assert_awaited()
-    assert any(KB_SEEDED_FACT in text for text in _driven_evidence(handler))
-    assert all(KB_SEEDED_FACT not in i for i in _driven_instructions(handler))
-    assert handler.send_to_browser.call_count == 0
+    assert handler._idle_reengaged is False
+    assert handler._cp_last_accepted_turn == accepted_turn
 
 
 def _owe_for(handler, seconds: float) -> None:
@@ -2254,19 +1783,19 @@ async def test_a_caller_turn_that_gets_no_audio_at_all_is_rescued():
     _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
     await handler._cp_tick_response_debt()
 
-    assert DEAD_TURN_RECOVERY_INSTRUCTIONS in directed_requests(wire_frames(handler.provider_ws))
+    assert directed_requests(wire_frames(handler.provider_ws)) == [None]
 
 
 async def test_the_greeting_owes_the_caller_exactly_like_a_turn_does():
     handler = make_openai_web_handler()
     handler.turn.audio_forwarded = False
     handler.state.waiting_for_initial_greeting = True
-    handler._cp_enable_caller_vad = AsyncMock()
 
     handler._cp_owe_the_caller()
     _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
     await handler._cp_tick_response_debt()
-    handler._cp_enable_caller_vad.assert_awaited_once()
+    assert directed_requests(wire_frames(handler.provider_ws)) == [None]
+    assert handler.state.waiting_for_initial_greeting
 
 
 async def test_the_debt_stands_down_once_audio_reaches_the_caller():
@@ -2277,7 +1806,7 @@ async def test_the_debt_stands_down_once_audio_reaches_the_caller():
     handler.turn.last_audio_out_monotonic = monotonic()
     await handler._cp_tick_response_debt()
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert not [m for m in sent if m.get("type") == "response.create"]
     assert handler.debt.owed_since == 0.0
 
@@ -2291,7 +1820,7 @@ async def test_the_debt_never_drives_over_a_speaking_caller():
     handler.turn.caller_speaking = True
     await handler._cp_tick_response_debt()
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert not [m for m in sent if m.get("type") == "response.create"]
 
 
@@ -2335,7 +1864,7 @@ async def test_a_running_tool_gets_a_filler_instead_of_a_competing_response():
         still_running.set()
         await handler.tool_runner.drain()
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert not [m for m in sent if m.get("type") == "response.create"]
     handler._cp_play_reengagement.assert_awaited_once_with(
         TOOL_FILLER_LINES[0],
@@ -2388,36 +1917,9 @@ async def test_the_debt_stands_down_while_a_control_line_is_still_synthesizing()
     handler._cp_speech_in_flight = 1
     await handler._cp_tick_response_debt()
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert not [m for m in sent if m.get("type") == "response.create"]
     assert handler._reconnect_requested is False
-
-
-async def test_a_greeting_that_never_lands_unmutes_the_caller():
-    handler = make_openai_web_handler()
-    handler.turn.audio_forwarded = False
-    handler.state.waiting_for_initial_greeting = True
-    handler._cp_enable_caller_vad = AsyncMock()
-
-    handler._cp_owe_the_caller()
-    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
-    await handler._cp_tick_response_debt()
-    handler._cp_enable_caller_vad.assert_awaited_once()
-    assert handler.state.waiting_for_initial_greeting is False
-
-
-async def test_a_slow_greeting_is_never_pre_empted_by_an_improvised_opener():
-    handler = make_openai_web_handler()
-    handler.turn.audio_forwarded = False
-    handler.state.waiting_for_initial_greeting = True
-    handler._cp_enable_caller_vad = AsyncMock()
-
-    handler._cp_owe_the_caller()
-    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
-    await handler._cp_tick_response_debt()
-
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
-    assert not [m for m in sent if m.get("type") == "response.create"]
 
 
 async def test_a_debt_survives_a_caller_who_briefly_speaks():
@@ -2441,7 +1943,7 @@ async def test_a_slow_but_working_provider_is_never_interrupted():
     handler.turn.mark_provider_event("response.output_text.delta")
     await handler._cp_tick_response_debt()
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert not [m for m in sent if m.get("type") == "response.create"]
     assert handler.debt.owed_since != 0.0
 
@@ -2454,7 +1956,7 @@ async def test_a_provider_that_goes_quiet_after_accepting_still_fires():
     _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
     await handler._cp_tick_response_debt()
 
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert [m for m in sent if m.get("type") == "response.create"]
 
 
@@ -2515,12 +2017,7 @@ async def test_web_a_filler_skips_its_echo_tail_only_when_the_answer_it_bridges_
     pending = asyncio.get_running_loop().create_future()
     if answer == "none":
         played = await handler._cp_play_pcm(
-            SynthesizedSpeech(pcm, ()),
-            rate,
-            TOOL_FILLER_LINES[0],
-            None,
-            HeardSourceEnum.FILLER,
-            None,
+            SynthesizedSpeech(pcm, ()), rate, TOOL_FILLER_LINES[0], None, HeardSourceEnum.FILLER
         )
     else:
         played = await handler._cp_bridge_the_wait(pending, TOOL_FILLER_LINES[0])
@@ -2543,12 +2040,11 @@ async def test_web_finalize_settles_a_consented_callback_before_draining(monkeyp
     monkeypatch.setattr(handler, "_cp_settle_consented_callback", settle)
     monkeypatch.setattr(handler, "_cp_drain_history", drain)
     monkeypatch.setattr(handler, "receive_from_browser", AsyncMock())
-    monkeypatch.setattr(handler, "send_to_browser_from_openai", AsyncMock())
+    monkeypatch.setattr(handler, "send_to_browser_from_provider", AsyncMock())
     monkeypatch.setattr(handler, "initialize_session", AsyncMock())
-    monkeypatch.setattr(handler, "_record_session_cost", AsyncMock())
     provider = AsyncMock()
     provider.state.name = "OPEN"
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=provider))
+    monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=provider))
 
     await handler.handle_session()
 
@@ -2567,134 +2063,3 @@ async def test_a_narrated_call_cut_by_the_provider_recovers_instead_of_condemnin
     assert handler._cp_contaminated_ws is None
     assert len(directed_requests(wire_frames(handler.provider_ws))) == 1
     handler._handle_tool_call.assert_not_awaited()
-
-
-def _clip(seconds: float, rate: int, word: str) -> SynthesizedSpeech:
-    pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
-    return SynthesizedSpeech(pcm, (SpeechWord(word, 0, int(seconds * 1000)),))
-
-
-def _streaming_player(release_on_wait):
-    clock = DrivenClock()
-    handler = make_openai_web_handler(clock=clock)
-    handler.send_to_browser = AsyncMock(return_value=True)
-    handler._cp_queue_audio_history = MagicMock()
-    clock.on_wait = release_on_wait
-    origin = ResponseOrigin(
-        handler._cp_tool_generation(),
-        handler._cp_caller_turns,
-        handler._cp_tools,
-        ResponsePurposeEnum.ANSWER,
-    )
-    return handler, origin
-
-
-def _sent_audio(handler) -> bytes:
-    return b"".join(base64.b64decode(c.args[0]["audio"]) for c in handler.send_to_browser.await_args_list)
-
-
-async def test_web_a_streamed_answer_appends_the_remainder_behind_the_first_clip():
-    rate = 24000
-    first, rest = _clip(1.0, rate, "Первая."), _clip(0.5, rate, "вторая.")
-    release = asyncio.Event()
-
-    async def continue_answer():
-        await release.wait()
-        return AnswerContinuation("Первая. вторая.", rest)
-
-    async def release_mid_clip(_seconds):
-        if handler.send_to_browser.await_count >= 1:
-            release.set()
-
-    handler, origin = _streaming_player(release_mid_clip)
-    continuation = asyncio.create_task(continue_answer())
-
-    played = await handler._cp_play_pcm(first, rate, "Первая.", origin, HeardSourceEnum.OFF_BAND_ANSWER, continuation)
-
-    gap = bytes(rate * 2 * ANSWER_PART_GAP_MS // 1000)
-    assert played is True
-    assert _sent_audio(handler) == first.data + gap + rest.data
-    stages = [entry["stage"] for entry in handler.tape.stages()]
-    assert "answer_continued" in stages
-    assert "first_clip_drained" not in stages
-    message = handler._cp_queue_audio_history.call_args.args[0]
-    assert message.content == "Первая. вторая."
-    assert message.interrupted is False
-    assert handler._cp_echo_reference[0] == "Первая. вторая."
-
-
-async def test_web_a_late_remainder_still_follows_after_the_first_clip_drains():
-    rate = 24000
-    first, rest = _clip(1.0, rate, "Первая."), _clip(0.5, rate, "вторая.")
-    release = asyncio.Event()
-    polls: list[float] = []
-
-    async def continue_answer():
-        await release.wait()
-        return AnswerContinuation("Первая. вторая.", rest)
-
-    async def release_after_polls(seconds):
-        if seconds == TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL:
-            polls.append(seconds)
-            if len(polls) == 8:
-                release.set()
-
-    handler, origin = _streaming_player(release_after_polls)
-    continuation = asyncio.create_task(continue_answer())
-
-    played = await handler._cp_play_pcm(first, rate, "Первая.", origin, HeardSourceEnum.OFF_BAND_ANSWER, continuation)
-
-    gap = bytes(rate * 2 * ANSWER_PART_GAP_MS // 1000)
-    assert played is True
-    assert _sent_audio(handler) == first.data + gap + rest.data
-    stages = [entry["stage"] for entry in handler.tape.stages()]
-    assert stages.index("first_clip_drained") < stages.index("answer_continued")
-    assert handler._cp_queue_audio_history.call_args.args[0].content == "Первая. вторая."
-
-
-async def test_web_a_dropped_remainder_ends_the_answer_after_the_first_clip():
-    rate = 24000
-    first = _clip(1.0, rate, "Первая.")
-
-    async def continue_answer():
-        return None
-
-    async def no_release(_seconds):
-        return None
-
-    handler, origin = _streaming_player(no_release)
-    continuation = asyncio.create_task(continue_answer())
-
-    played = await handler._cp_play_pcm(first, rate, "Первая.", origin, HeardSourceEnum.OFF_BAND_ANSWER, continuation)
-
-    assert played is True
-    assert _sent_audio(handler) == first.data
-    assert "answer_continued" not in [entry["stage"] for entry in handler.tape.stages()]
-    message = handler._cp_queue_audio_history.call_args.args[0]
-    assert message.content == "Первая."
-    assert message.interrupted is False
-
-
-async def test_web_the_caller_talking_over_the_pause_stops_the_streamed_answer():
-    rate = 24000
-    first, rest = _clip(1.0, rate, "Первая."), _clip(0.5, rate, "вторая.")
-    release = asyncio.Event()
-
-    async def continue_answer():
-        await release.wait()
-        return AnswerContinuation("Первая. вторая.", rest)
-
-    async def caller_speaks_during_the_pause(seconds):
-        if seconds == TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL:
-            handler._cp_on_caller_turn()
-
-    handler, origin = _streaming_player(caller_speaks_during_the_pause)
-    continuation = asyncio.create_task(continue_answer())
-
-    played = await handler._cp_play_pcm(first, rate, "Первая.", origin, HeardSourceEnum.OFF_BAND_ANSWER, continuation)
-    release.set()
-    await continuation
-
-    assert played is False
-    assert _sent_audio(handler) == first.data
-    assert "answer_continued" not in [entry["stage"] for entry in handler.tape.stages()]

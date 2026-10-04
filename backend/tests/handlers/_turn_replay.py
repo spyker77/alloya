@@ -4,12 +4,11 @@ import heapq
 import json
 from collections import defaultdict, deque
 from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
-
-import orjson
 
 from src.ai.eou.detector import EndOfUtterance
 from src.enums.assistant import FirstMessageModeEnum
@@ -18,12 +17,14 @@ from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.caller_vad import VadEvent
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.messages import caller_transcript_delta
+from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.state import CallState
 from src.handlers.call_helpers.tool_dispatch import ToolDispatcher
 from src.handlers.call_helpers.turn_tape import AUDIO_DELTA_EVENTS, TapeEventEnum
 from src.handlers.web_call import WebCallHandler, WebCallState
-from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
+from src.infrastructure.speechkit import BufferedSynthesisUsage, SpeechWord, StreamingSynthesisUsage, SynthesizedSpeech
 from tests.handlers._factories import drain_handlers, make_call_handler, make_web_handler
 
 FRAME_SECONDS = 0.02
@@ -85,17 +86,19 @@ class ReplayClock(ConversationClock):
 
 
 class ReplaySocket:
+    recognized = None
+
     def __init__(self) -> None:
         self.sent: list[dict] = []
+        self.reply = None
         self.appended = 0
         self.state = SimpleNamespace(name="OPEN")
 
-    async def send(self, message: str) -> None:
-        payload = orjson.loads(message)
-        if payload.get("type") == "input_audio_buffer.append":
-            self.appended += 1
-            return
-        self.sent.append(payload)
+    async def send(self, message: dict) -> None:
+        self.sent.append(provider_event(message))
+
+    async def append(self, pcm: bytes) -> None:
+        self.appended += 1
 
     async def close(self) -> None:
         self.state.name = "CLOSED"
@@ -132,7 +135,9 @@ class RecordedLines:
     lines: dict[str, deque[dict]]
     unrecorded: list[str] = field(default_factory=list)
 
-    async def synthesize(self, text: str, voice: str, amplua: str, sample_rate: int, timeout: float):
+    async def synthesize(
+        self, text: str, voice: str, amplua: str, sample_rate: int, timeout: float, usage: BufferedSynthesisUsage
+    ):
         recorded = self.lines.get(text)
         if recorded:
             entry = recorded[0] if len(recorded) == 1 else recorded.popleft()
@@ -142,7 +147,9 @@ class RecordedLines:
             self.unrecorded.append(text)
             duration_ms = len(text) * UNRECORDED_LINE_MS_PER_CHAR
             words = ()
-        return SynthesizedSpeech(b"\x00\x00" * (sample_rate * duration_ms // 1000), words)
+        speech = SynthesizedSpeech(b"\x00\x00" * (sample_rate * duration_ms // 1000), words)
+        usage.attempts.append(StreamingSynthesisUsage(len(text), len(speech.data), bool(speech.data)))
+        return speech
 
 
 @dataclass
@@ -172,9 +179,47 @@ def load_tape(path: Path) -> list[dict]:
     return json.loads(path.read_text())["turn_tape"]
 
 
+def native_baseline_tape(tape: list[dict]) -> list[dict]:
+    normalized = deepcopy(tape)
+    previous = ""
+    sources = {}
+    snapshots = {}
+    for entry in normalized:
+        event = entry.get("event")
+        if not isinstance(event, dict) or event.get("type") != "conversation.item.input_audio_transcription.completed":
+            continue
+        source = (event["item_id"], event.get("content_index", 0))
+        consumed = sources.setdefault(source, previous)
+        delta = caller_transcript_delta(consumed, event["transcript"])
+        if delta.ambiguous:
+            raise ValueError(f"Ambiguous baseline transcript: {source}")
+        entry["baseline_event"] = deepcopy(event)
+        snapshots[(entry["at_ms"], source)] = delta.text
+        if delta.text:
+            previous = event["transcript"]
+            event["transcript"] = delta.text
+        else:
+            entry["kind"] = "baseline_snapshot"
+    for entry in normalized:
+        if entry["kind"] != TapeEventEnum.TRANSCRIPT.value:
+            continue
+        source = tuple(entry["source"])
+        native = snapshots[(entry["at_ms"], source)]
+        if native != entry["delta"]:
+            raise ValueError(f"Baseline delta differs from captured decision: {source}")
+        entry["baseline_raw"] = entry["raw"]
+        entry["raw"] = native
+    return normalized
+
+
 def provider_events(entry: dict) -> list[tuple[float, dict]]:
     event = dict(entry["event"])
     at = entry["at_ms"] / 1000
+    if event.get("type") == "response.created":
+        response = dict(event["response"])
+        if "origin" not in response:
+            response["origin"] = {"generation": entry.get("generation", 0), "caller_turn": entry["caller_turn"]}
+        event["response"] = response
     if event.get("type") not in AUDIO_DELTA_EVENTS:
         return [(at, event)]
     size = event.pop("bytes")
@@ -222,7 +267,6 @@ def _handler(
             session_id="replay-web",
             state=WebCallState(session_id="replay-web"),
             clock=clock,
-            _cp_provider_vad_forced=False,
         )
     else:
         handler = make_call_handler(call_id="replay-telephony", state=CallState(), clock=clock)
@@ -233,14 +277,13 @@ def _handler(
         handler.assistant_config = handler.assistant_config.model_copy(
             update={"first_message_mode": FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST, "first_message": opening}
         )
-    handler.realtime = YandexRealtimeProvider()
+    handler.realtime = CascadeProvider()
     handler.provider_ws = socket
     handler._control_task = None
     handler._routed_this_utterance = False
     handler.update_call_messages = AsyncMock(return_value=True)
     handler._launch_control_decision = Mock()
     handler._cp_launch_kb_prefetch = Mock()
-    handler._cp_launch_kb_speculation = Mock()
     handler._cp_commit_assistant_turn = AsyncMock()
     handler._cp_persist_audio_history = AsyncMock()
     handler._cp_record_response_usage = AsyncMock()
@@ -286,8 +329,9 @@ async def replay_tape(tape: list[dict], leg: str) -> TapeReplay:
     with ExitStack() as stack:
         stack.enter_context(patch.object(control_plane, "score_caller_window", recorded_score))
         stack.enter_context(patch.object(control_plane, "synthesize_timed_line", lines.synthesize))
-        stack.enter_context(patch.object(control_plane, "connect_realtime_ws", AsyncMock(return_value=socket)))
+        stack.enter_context(patch.object(handler.realtime, "open_session", AsyncMock(return_value=socket)))
         stack.enter_context(patch.object(control_plane.CostService, "record_cost", AsyncMock()))
+        stack.enter_context(patch.object(control_plane.CostService, "record_estimate", AsyncMock()))
         stack.enter_context(patch.object(ToolDispatcher, "build_tools", AsyncMock(return_value=[])))
         stack.enter_context(patch.object(asyncio, "to_thread", to_thread))
         opening = asyncio.create_task(handler._cp_open_session(socket))
@@ -305,13 +349,15 @@ async def replay_tape(tape: list[dict], leg: str) -> TapeReplay:
             await clock.advance_to(at)
             match kind:
                 case TapeEventEnum.PROVIDER:
-                    await handler._cp_dispatch_provider_event(orjson.dumps(payload).decode())
+                    await handler._cp_dispatch_provider_event(payload)
                 case TapeEventEnum.VAD:
                     await handler._cp_caller_vad_event(VadEvent(payload["event"]))
                 case TapeEventEnum.PLAYOUT:
                     await handler._cp_own_playout(payload["active"])
                 case TapeEventEnum.PLAYED:
-                    handler._cp_on_playback_position(payload["item_id"], payload["played_ms"])
+                    handler._cp_on_playback_position(
+                        payload["item_id"], payload["played_ms"], payload.get("stopped") is True
+                    )
             await settle()
         for task in (opening, monitor):
             task.cancel()

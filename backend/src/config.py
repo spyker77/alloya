@@ -4,7 +4,6 @@ from pydantic import Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.ai.eou.constants import EOU_PROBABILITY_CEILING
-from src.enums.assistant import VoiceEngineEnum
 from src.enums.billing import PaymentProviderEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, EnvironmentEnum
 from src.enums.knowledge import KnowledgeBackendEnum
@@ -18,7 +17,6 @@ class Config(BaseSettings):
     OPENAI_API_KEY: str = Field(default="")
     YANDEX_API_KEY: str = Field(default="")
     YANDEX_FOLDER_ID: str = Field(default="")
-    YANDEX_REALTIME_BASE_URL: str = Field(default="wss://ai.api.cloud.yandex.net")
     YANDEX_BASE_URL: str = Field(default="https://ai.api.cloud.yandex.net/v1")
     SPEECHKIT_TTS_ENDPOINT: str = Field(default="tts.api.cloud.yandex.net:443")
     YCLIENTS_BASE_URL: str = Field(default="https://api.yclients.com")
@@ -112,13 +110,9 @@ class Config(BaseSettings):
     PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TOCHKA_BUSINESS)
     PRIMARY_CARD_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.CLOUDPAYMENTS)
 
-    REALTIME_MODEL: str = Field(default="speech-realtime-max-tts-live")
-    VOICE_ENGINE: VoiceEngineEnum = Field(default=VoiceEngineEnum.CASCADE)
-    VOICE_ANSWER_MODEL: str = Field(default="deepseek-v4.1-flash")
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
     SPEECH_GATE_MODEL_PATH: str = Field(default="/usr/local/share/alloya/silero-vad.onnx")
     EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.97, 0.96, 0.77))
-    MANUAL_REPLY_DELAY_MS: int = Field(default=150)
     SILENCE_TIMEOUT_SECONDS: int = Field(default=30, ge=18)
 
     SENTRY_DSN: str = Field(default="")

@@ -3,12 +3,11 @@ import inspect
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import orjson
 from sqlalchemy import select
 
 from src.enums.live import WhisperDeliveryStatusEnum
 from src.enums.telephony import CallStatusEnum
-from src.handlers.call_helpers.provider import WHISPER_PREFIX
+from src.handlers.call_helpers.provider import provider_event
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import REDIS_POOL_MAX_CONNECTIONS, redis_context
 from src.models.message import Message
@@ -58,7 +57,7 @@ def whisper_handler(call):
 async def injected_texts(handler) -> list[str]:
     texts = []
     for sent in handler.provider_ws.send.call_args_list:
-        item = orjson.loads(sent[0][0])
+        item = provider_event(sent[0][0])
         if item.get("type") == "conversation.item.create":
             texts.append(item["item"]["content"][0]["text"])
     return texts
@@ -101,7 +100,8 @@ async def test_whisper_reaches_only_the_addressed_call(live_manager, create_call
     assert await until(lambda: _stored_count(call_a.id))
 
     assert await stored_messages(call_a.id) == ["Предложи скидку"]
-    assert await injected_texts(handler_a) == [f"{WHISPER_PREFIX} Предложи скидку"]
+    context = handler_a._cp_composed_context(handler_a._cp_tool_generation(), ())
+    assert any("Предложи скидку" in item["content"] for item in context)
 
     assert await stored_messages(call_b.id) == []
     assert await injected_texts(handler_b) == []

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from src.config import CONFIG
+from src.ai.models import VOICE_ANSWER_MODEL
 from src.infrastructure.db import db_context
 from src.models.assistant import Assistant
 from src.services.call import CallService
@@ -192,7 +192,7 @@ async def main(only: tuple[str, ...], runs: int, output: Path) -> int:
         "assistant_id": str(demo.assistant_id),
         "vector_store_id": store_id,
         "system_prompt_sha256": hashlib.sha256(cfg.system_prompt.encode()).hexdigest(),
-        "declared_realtime_model": CONFIG.REALTIME_MODEL,
+        "declared_voice_answer_model": VOICE_ANSWER_MODEL,
         "judge": {"model": JUDGE_MODEL, "version": JUDGE_VERSION},
         "source_sha256": source_hashes(),
         "planned_cases": [asdict(probe) for probe in probes],

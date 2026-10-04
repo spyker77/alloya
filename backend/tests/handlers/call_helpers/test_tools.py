@@ -1,11 +1,11 @@
 from datetime import timedelta
 from unittest.mock import ANY, AsyncMock, MagicMock
 
-import orjson
 from sqlalchemy import select
 
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
+from src.handlers.call_helpers.provider import provider_event
 from src.integrations.base import IntegrationOutcome
 from src.models.call import Call as CallModel
 from src.utils.time_utils import utcnow
@@ -41,7 +41,7 @@ async def test_tool_result_fenced_for_model_but_clean_in_transcript(call_tools_e
 
     await executor.handle_tool_call({"name": "lookup_order", "arguments": {}, "call_id": "c1"}, lambda: True)
 
-    sent = orjson.loads(handler.provider_ws.send.call_args_list[0][0][0])
+    sent = provider_event(handler.provider_ws.send.call_args_list[0][0][0])
     model_output = sent["item"]["output"]
     assert model_output.startswith("<tool_result>") and model_output.endswith("</tool_result>")
     assert model_output.count("</tool_result>") == 1

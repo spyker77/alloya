@@ -8,7 +8,7 @@ import pytest
 
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.lines import CALLER_REPEAT_LINE
-from tests.e2e.fake_yandex import ANSWER, FOLLOWUP_ANSWER_CHUNKS, WordlessEnum
+from tests.e2e.fake_yandex import ANSWER, DEFAULT_CALLER_SCRIPT, FOLLOWUP_ANSWER_CHUNKS, GREETING
 from tests.e2e.speaking_participant import decode_to_pcm
 
 pytestmark = [pytest.mark.e2e, pytest.mark.webturns]
@@ -47,24 +47,32 @@ async def hold_the_line(ws, seconds: float, until: asyncio.Event | None = None) 
             return
 
 
-@pytest.mark.parametrize("wordless", list(WordlessEnum))
-async def test_a_wordless_commit_during_our_answer_earns_no_second_answer(web_call, provider_shape, wordless):
-    await provider_shape(script="wordless", audible=True, wordless=wordless)
+async def test_a_wordless_commit_during_our_answer_earns_no_second_answer(web_call, provider_shape):
+    await provider_shape(script="wordless", audible=True, audio_ms=3000, stream_ms=20)
     said: list[tuple[float, str, str]] = []
     answer_audio = asyncio.Event()
+    greeted = asyncio.Event()
+    caller_transcribed = asyncio.Event()
     async with web_call() as (_workspace_id, ws):
 
         async def pump() -> None:
             async for raw in ws:
                 message = orjson.loads(raw)
                 kind = message.get("type")
-                if kind == "audio" and not message.get("injected"):
+                if kind == "audio" and not message.get("injected") and caller_transcribed.is_set():
                     answer_audio.set()
                 elif kind == "transcript":
                     said.append((time.monotonic(), message.get("speaker", ""), message.get("text", "")))
+                    if message.get("speaker") == "user" and message.get("text") == DEFAULT_CALLER_SCRIPT:
+                        caller_transcribed.set()
+                    if message.get("speaker") == "assistant" and message.get("text") == GREETING:
+                        greeted.set()
 
         reader = asyncio.create_task(pump())
         try:
+            await hold_the_line(ws, ANSWER_TIMEOUT_S, greeted)
+            assert greeted.is_set()
+            await hold_the_line(ws, 3.5)
             await send_frames(ws, real_caller_audio(QUESTION_MS))
             await hold_the_line(ws, min(ANSWER_TIMEOUT_S, BEFORE_THE_IDLE_CHECK_IN), answer_audio)
             await send_frames(ws, real_caller_audio(WORDLESS_BURST_MS))
@@ -76,7 +84,7 @@ async def test_a_wordless_commit_during_our_answer_earns_no_second_answer(web_ca
     answers = [text for _, who, text in said if who == "assistant" and text.strip()]
 
     assert answer_audio.is_set()
-    assert asked
+    assert asked == [DEFAULT_CALLER_SCRIPT]
     assert answers.count(ANSWER) <= 1
     assert not any(text in FOLLOWUP_ANSWERS for text in answers)
     assert CALLER_REPEAT_LINE not in answers

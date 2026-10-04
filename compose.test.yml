@@ -27,7 +27,6 @@ services:
     command: ["./scripts/start_tests.sh"]
     environment:
       PYTEST_ARGS: "${PYTEST_ARGS:-}"
-      MANUAL_REPLY_DELAY_MS: "0"
 
   db-test:
     image: postgres:18-alpine
@@ -105,8 +104,9 @@ services:
     <<: *backend
     profiles: ["e2e"]
     environment:
-      OPENAI_API_KEY: fake-not-used # the fake imports the app's caller-facing lines; nothing here ever calls OpenAI
-      FAKE_SPOKEN_LEDGER: /app/output/e2e/${E2E_STACK:-local}/fake-spoken.jsonl # what fake-speechkit synthesized (shared through the ./backend bind mount), so a clip's echo transcribes as our words
+      OPENAI_API_KEY: fake-not-used
+      FAKE_CLASSIFIER_URL: http://fake-classifier:9102
+      FAKE_SPOKEN_LEDGER: /app/output/e2e/${E2E_STACK:-local}/fake-spoken.jsonl
     volumes:
       - ./backend:/app
       - ./observability:/observability:ro
@@ -114,7 +114,7 @@ services:
       - ./about-alloya.md:/about-alloya.md:ro
     expose:
       - "9102"
-    command: ["python", "-m", "tests.e2e.fake_yandex", "9101", "0.0.0.0"]
+    command: ["python", "-m", "tests.e2e.fake_yandex", "9102", "0.0.0.0"]
 
   fake-classifier:
     <<: *backend
@@ -125,6 +125,7 @@ services:
     <<: *backend
     profiles: ["e2e"]
     environment:
+      FAKE_NATIVE_URL: http://fake-yandex:9102
       FAKE_SPOKEN_LEDGER: /app/output/e2e/${E2E_STACK:-local}/fake-spoken.jsonl
     volumes:
       - ./backend:/app
@@ -195,8 +196,7 @@ services:
       FAKE_KNOWLEDGE_DIR: /app/output/e2e/${E2E_STACK:-local}/fake-knowledge
       DOMAIN: app:8000
       SSL_CERT_FILE: /app/output/e2e/${E2E_STACK:-local}/tls/trust.pem
-      YANDEX_REALTIME_BASE_URL: ws://fake-yandex:9101
-      YANDEX_BASE_URL: http://fake-classifier:9102/v1 # control-plane classifier → deterministic fake
+      YANDEX_BASE_URL: http://fake-yandex:9102/v1
       SPEECHKIT_TTS_ENDPOINT: fake-speechkit:9103 # injected-audio synth → fake
       SPEECHKIT_STT_ENDPOINT: fake-speechkit:9103 # post-transfer transcription → same fake server
       SPEECHKIT_TLS: "false"

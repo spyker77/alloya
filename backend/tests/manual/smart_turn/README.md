@@ -228,7 +228,7 @@ no integration/MCP/built-in writes.
 The prepared bank runs through the existing complete-conversation owner, not a second live driver:
 
 ```sh
-make manual M=check_team_collaboration ARGS="--set caller-holdout \
+make manual M=check_conversations ARGS="--set caller-holdout \
   --caller-bank output/<prepared-bank>/bank.json --runs 1 --output output/<new-live-result>.json"
 ```
 
@@ -447,6 +447,10 @@ tradeoff** (more missed endpoints for the same safety). The final RU operating p
 call audio — the RU rows here are TTS.
 
 ## Wiring into prod — HISTORY (shipped 2026-08-30; kept for the measurements, not the plan)
+
+The STS endpointing scripts and commands below are historical, preserved at Git `5db8e3bd`,
+not active native QA. Reconstruct that isolated baseline only when reconsidering STS;
+current endpointing uses the turn engine, cached caller holdout and native E2E journeys above.
 
 **The app-controlled `SMART_TURN` engine cannot work on Yandex.** It needed one thing: a way to commit an in-flight
 caller turn early. There isn't one. Measured against the real API by `tests/manual/probe_yandex_endpointing.py`:

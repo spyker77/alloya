@@ -2,18 +2,15 @@ import pytest
 
 from src.ai.models import (
     MODEL_REGISTRY,
-    REALTIME_TO_CHAT_MODEL,
     SYNTHESIS_MODEL,
+    VOICE_ANSWER_MODEL,
     ModelKind,
     Unit,
     price_usage,
     synthesis_requests,
 )
-from src.config import CONFIG
-from src.enums.assistant import ModelProviderEnum, VoiceEngineEnum, YandexVoiceEnum
+from src.enums.assistant import ModelProviderEnum, YandexVoiceEnum
 from src.enums.common import CurrencyEnum
-from src.handlers.call_helpers.realtime_provider import get_realtime_provider
-from src.main import verify_realtime_model
 
 _PER_M = 1_000_000
 
@@ -120,40 +117,22 @@ def test_registry_yandex_rates_are_denominated_in_rubles():
         assert spec.currency is expected
 
 
-def test_an_unknown_realtime_model_refuses_a_provider_instead_of_defaulting_to_a_foreign_one():
-    with pytest.raises(KeyError):
-        get_realtime_provider("speech-realtime-does-not-exist")
-
-
-def test_the_boot_check_rejects_a_realtime_model_the_registry_does_not_know(monkeypatch):
-    monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "speech-realtime-does-not-exist")
-
-    with pytest.raises(RuntimeError):
-        verify_realtime_model()
-
-
-def test_the_shipped_realtime_model_maps_to_a_chat_model():
-    rescue_model = REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]
-
-    assert rescue_model == "deepseek-v4.1-flash"
-    assert rescue_model != CONFIG.REALTIME_MODEL
-    assert MODEL_REGISTRY[rescue_model].kind is ModelKind.CHAT
+def test_the_shipped_voice_answer_model_is_the_registered_yandex_chat_model():
+    assert VOICE_ANSWER_MODEL == "deepseek-v4.1-flash"
+    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].kind is ModelKind.CHAT
+    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].provider is ModelProviderEnum.YANDEX
 
 
 def test_the_default_call_stack_has_only_livetts_voices():
-    assert CONFIG.REALTIME_MODEL == "speech-realtime-max-tts-live"
     assert {voice.value for voice in YandexVoiceEnum} == {"sofia", "vera", "vasily", "sergey", "denis", "irina"}
 
 
-def test_retired_yandex_tariffs_remain_priceable_but_cannot_be_deployed(monkeypatch):
+def test_historical_yandex_models_retain_their_voice_catalogs():
     assert MODEL_REGISTRY["speech-realtime-260528"].voices == ()
     assert MODEL_REGISTRY["speech-realtime-max-tts-live"].voices == tuple(YandexVoiceEnum)
-    monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "speech-realtime-260528")
-    with pytest.raises(RuntimeError):
-        verify_realtime_model()
 
 
-def test_livetts_costs_use_the_new_tariff_for_native_and_injected_speech():
+def test_historical_realtime_and_current_livetts_costs_retain_their_tariffs():
     assert price_usage(
         "speech-realtime-max-tts-live",
         {
@@ -168,9 +147,9 @@ def test_livetts_costs_use_the_new_tariff_for_native_and_injected_speech():
     assert price_usage(SYNTHESIS_MODEL, {Unit.SYNTHESIS_REQUEST: synthesis_requests("а" * 251)}) == 0.5
 
 
-def test_the_rescue_answer_model_costs_the_deepseek_v4_1_flash_tariff():
+def test_the_voice_answer_model_costs_the_deepseek_v4_1_flash_tariff():
     assert price_usage(
-        "deepseek-v4.1-flash",
+        VOICE_ANSWER_MODEL,
         {
             Unit.INPUT_TEXT_TOKEN: 1000,
             Unit.CACHED_INPUT_TEXT_TOKEN: 1000,
@@ -179,22 +158,6 @@ def test_the_rescue_answer_model_costs_the_deepseek_v4_1_flash_tariff():
             Unit.FILE_SEARCH_REQUEST: 1,
         },
     ) == pytest.approx(0.3 + 0.075 + 0.075 + 0.5 + 0.3)
-
-
-def test_livetts_model_passes_boot_validation(monkeypatch):
-    monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "speech-realtime-max-tts-live")
-    verify_realtime_model()
-
-
-@pytest.mark.parametrize("model", ["unknown", "gpt-6-sol", "speech-realtime-max-tts-live", "deepseek-v4.1-flash"])
-def test_composed_voice_boot_requires_a_registered_ru_chat_model(monkeypatch, model):
-    monkeypatch.setattr(CONFIG, "VOICE_ENGINE", VoiceEngineEnum.CASCADE)
-    monkeypatch.setattr(CONFIG, "VOICE_ANSWER_MODEL", model)
-    if model == "deepseek-v4.1-flash":
-        verify_realtime_model()
-    else:
-        with pytest.raises(RuntimeError, match="Yandex chat"):
-            verify_realtime_model()
 
 
 def test_every_billed_unit_a_model_can_emit_has_a_rate():

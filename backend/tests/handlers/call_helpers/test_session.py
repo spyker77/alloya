@@ -1,24 +1,17 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import orjson
 import pytest
 
 from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.enums.assistant import FirstMessageModeEnum
 from src.handlers.call_helpers.provider import provider_event
-from src.handlers.call_helpers.realtime_provider import CascadeProvider, YandexRealtimeProvider
-from src.handlers.call_helpers.session import (
-    BROWSER_AUDIO_FORMAT,
-    TELEPHONY_AUDIO_FORMAT,
-    build_openai_session_update,
-    build_opening_line,
-    build_yandex_session_update,
-)
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
+from src.handlers.call_helpers.session import build_opening_line
 from src.handlers.call_helpers.state import CallState
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import file_search_realtime
-from tests.handlers._factories import make_call_handler, make_call_row, make_web_handler
+from tests.handlers._factories import make_assistant_config, make_call_handler, make_call_row, make_web_handler
 
 
 def _real_handler(
@@ -31,7 +24,7 @@ def _real_handler(
     handler.call_id = "bringup"
     handler.state = CallState()
     handler.system_message = "BASE PROMPT"
-    handler.assistant_config = SimpleNamespace(
+    handler.assistant_config = make_assistant_config(
         recording_enabled=recording_enabled,
         recording_consent_message=recording_consent_message,
         first_message=first_message,
@@ -166,42 +159,21 @@ def test_initial_message_assistant_speaks_first_but_no_message(first_message):
     assert build_opening_line(config, variables, False) is None
 
 
-def test_yandex_session_includes_role():
-    update = build_yandex_session_update(
-        voice="sofia",
-        amplua="neutral",
+def test_native_session_keeps_voice_and_persona():
+    config = make_assistant_config(voice="sofia", amplua="neutral", name="Приёмная", specialty="Запись")
+    update = CascadeProvider().build_session_update(
+        config=config,
         system_message="x",
         tools=[],
-        turn_detection=None,
-        arm_turn_detection=True,
     )
-    output = update["session"]["audio"]["output"]
-    assert output["voice"] == "sofia"
-    assert output["role"] == "neutral"
+    session = update["session"]
+    assert session["voice"] == "sofia"
+    assert session["amplua"] == "neutral"
+    assert session["assistant"] == {"name": "Приёмная", "scope": "Запись"}
+    assert set(session) == {"voice", "amplua", "instructions", "tools", "assistant"}
 
 
-@pytest.mark.parametrize(
-    "audio_format",
-    [TELEPHONY_AUDIO_FORMAT, BROWSER_AUDIO_FORMAT],
-    ids=["telephony", "browser"],
-)
-def test_openai_session_applies_audio_format(audio_format):
-    update = build_openai_session_update(
-        model="gpt-realtime",
-        voice="alloy",
-        system_message="x",
-        tools=[],
-        turn_detection=None,
-        arm_turn_detection=True,
-        audio_format=audio_format,
-    )
-    audio = update["session"]["audio"]
-    assert audio["input"]["format"] == audio_format
-    assert audio["output"]["format"] == audio_format
-    assert audio["output"]["voice"] == "alloy"
-
-
-def test_every_provider_session_carries_the_effective_catalog_policy():
+def test_native_session_carries_the_effective_catalog_policy():
     policy = "Помогай по доступным фактам"
     for tools, can_write in (
         ([], False),
@@ -214,44 +186,38 @@ def test_every_provider_session_carries_the_effective_catalog_policy():
         common = {
             "system_message": policy,
             "tools": tools,
-            "turn_detection": None,
-            "arm_turn_detection": False,
         }
         expected = policy if can_write else f"{policy}\n\n{NO_EXTERNAL_WRITES_RULE}"
-        updates = (
-            build_yandex_session_update(voice="sofia", amplua="neutral", **common),
-            build_openai_session_update(
-                model="gpt-realtime", voice="alloy", audio_format=BROWSER_AUDIO_FORMAT, **common
-            ),
-        )
-        for update in updates:
-            assert update["session"]["instructions"] == expected
-            assert update["session"]["tools"] == [
-                {k: v for k, v in tool.items() if k != "writes_external"} for tool in tools
-            ]
+        update = CascadeProvider().build_session_update(config=make_assistant_config(), **common)
+        assert update["session"]["instructions"] == expected
+        assert update["session"]["tools"] == tools
 
 
 @pytest.mark.parametrize("factory", [make_web_handler, make_call_handler], ids=["web", "telephony"])
-@pytest.mark.parametrize("provider", [YandexRealtimeProvider, CascadeProvider], ids=["realtime", "cascade"])
-async def test_knowledge_only_handlers_keep_the_no_external_action_policy(monkeypatch, factory, provider):
+async def test_knowledge_only_handlers_keep_the_no_external_action_policy(monkeypatch, factory):
     handler = factory()
-    handler.realtime = provider()
     dispatcher = handler._cp_tool_dispatcher
     dispatcher.has_knowledge = dispatcher.knowledge_checked = True
     dispatcher.vector_store_id = "vs-read-only"
     monkeypatch.setattr(dispatcher, "_integration_tool_definitions", AsyncMock(return_value=[]))
     monkeypatch.setattr(dispatcher, "_mcp_tool_definitions", AsyncMock(return_value=[]))
     connection = AsyncMock()
-    await handler._cp_push_session_update(connection, None, "Помоги по базе", True)
+    await handler._cp_push_session_update(connection, "Помоги по базе")
     session = provider_event(connection.send.await_args.args[0])["session"]
     assert NO_EXTERNAL_WRITES_RULE in session["instructions"]
     assert session["tools"] == [
-        {"type": "function", "name": "file_search", "description": "vs-read-only", "parameters": {}}
+        {
+            "type": "function",
+            "name": "file_search",
+            "description": "vs-read-only",
+            "parameters": {},
+            "writes_external": False,
+        }
     ]
     assert handler._cp_tools.writes == frozenset()
 
 
-async def test_initialize_session_folds_opening_line_into_first_push_only():
+async def test_initialize_session_scopes_the_opening_line_to_its_reply():
     handler = _real_handler(
         recording_enabled=True,
         recording_consent_message="Звонок записывается.",
@@ -261,14 +227,13 @@ async def test_initialize_session_folds_opening_line_into_first_push_only():
 
     await handler._cp_open_session(ws)
 
-    pushes = [{"instructions": c.args[2]} for c in handler._cp_push_session_update.await_args_list]
-    sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
-    assert handler._cp_push_session_update.await_args_list[0].args[1] is None
-    assert "BASE PROMPT" in pushes[0]["instructions"]
-    assert "## Первая реплика" in pushes[0]["instructions"]
-    assert "Звонок записывается. Здравствуйте!" in pushes[0]["instructions"]
+    pushes = [{"instructions": c.args[1]} for c in handler._cp_push_session_update.await_args_list]
+    sent = [provider_event(c.args[0]) for c in ws.send.await_args_list]
+    assert pushes == [{"instructions": "BASE PROMPT"}]
     triggers = [m for m in sent if m.get("type") == "response.create"]
-    assert triggers == [{"type": "response.create"}]
+    assert len(triggers) == 1
+    assert "Звонок записывается. Здравствуйте!" in triggers[0]["response"]["instructions"]
+    assert handler._cp_sent_reply[1].caller_turn == 0
     assert handler.system_message == "BASE PROMPT"
 
 
@@ -278,9 +243,8 @@ async def test_initialize_session_user_speaks_first_no_greeting_no_trigger():
 
     await handler._cp_open_session(ws)
 
-    pushed = [c.args[2] for c in handler._cp_push_session_update.await_args_list]
-    sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
-    assert handler._cp_push_session_update.await_args_list[0].args[1] == handler._cp_turn_detection()
+    pushed = [c.args[1] for c in handler._cp_push_session_update.await_args_list]
+    sent = [provider_event(c.args[0]) for c in ws.send.await_args_list]
     assert not any("Первая реплика" in p for p in pushed)
     assert not any(m.get("type") == "response.create" for m in sent)
 
@@ -310,8 +274,7 @@ def test_a_callback_call_keeps_the_recording_consent_prefix():
     assert "вы просили перезвонить" in result
 
 
-@pytest.mark.parametrize("build", [build_yandex_session_update, build_openai_session_update], ids=["yandex", "openai"])
-def test_session_tools_carry_no_internal_annotation(build):
+def test_native_session_retains_authority_annotations_until_the_vendor_boundary():
     tools = [
         {
             "type": "function",
@@ -322,22 +285,11 @@ def test_session_tools_carry_no_internal_annotation(build):
         },
         {"type": "file_search", "vector_store_ids": ["vs_1"]},
     ]
-    common = {"system_message": "policy", "tools": tools, "turn_detection": None, "arm_turn_detection": False}
-    update = (
-        build(voice="sofia", amplua="neutral", **common)
-        if build is build_yandex_session_update
-        else build(model="gpt-realtime-2.1", voice="alloy", audio_format=BROWSER_AUDIO_FORMAT, **common)
-    )
+    common = {"system_message": "policy", "tools": tools}
+    update = CascadeProvider().build_session_update(config=make_assistant_config(), **common)
 
-    wire = update["session"]["tools"]
+    captured = update["session"]["tools"]
 
-    assert all("writes_external" not in tool for tool in wire)
-    assert wire[0] == {
-        "type": "function",
-        "name": "crm_book",
-        "description": "Записать",
-        "parameters": {"type": "object"},
-    }
-    assert wire[1] == tools[1]
-    assert classify_tools(tools).writes == frozenset({"crm_book"})
+    assert captured == tools
+    assert classify_tools(captured).writes == frozenset({"crm_book"})
     assert NO_EXTERNAL_WRITES_RULE not in update["session"]["instructions"]

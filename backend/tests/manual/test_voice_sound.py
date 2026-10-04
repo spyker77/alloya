@@ -82,10 +82,14 @@ def test_delivery_excerpt_keeps_padding_and_internal_pauses_without_rewriting_ca
 
 
 async def test_failed_speechkit_capture_is_retained_without_a_latency_or_zero_cost(monkeypatch):
+    async def unavailable(text, voice, role, sample_rate, timeout, usage):
+        assert usage.attempts == []
+        raise RuntimeError("synthetic provider failure")
+
     monkeypatch.setattr(
         probe,
         "synthesize_timed_line",
-        AsyncMock(side_effect=RuntimeError("synthetic provider failure")),
+        AsyncMock(side_effect=unavailable),
     )
     row, pcm = await probe.capture(CASES[0], VoiceLane.SPEECHKIT, "lera", "friendly", b"")
     assert pcm == b""

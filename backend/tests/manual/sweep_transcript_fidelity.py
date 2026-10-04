@@ -6,18 +6,17 @@ from collections import Counter
 import orjson
 import websockets
 
-from src.config import CONFIG
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_lifecycle import parse_completion
 from src.handlers.call_helpers.response_output import process_response_output
-from src.handlers.call_helpers.session import build_yandex_session_update
 from src.handlers.call_helpers.tool_classification import ToolClassification, classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.infrastructure.db import db_context
 from src.services.call import CallService
 from src.services.demo import ensure_demo_assistant
+
+from ._provider_socket import BASELINE_REALTIME_MODEL, build_yandex_session_update, yandex_connection_params
 
 REPS = int(os.getenv("REPS", "6"))
 SCENARIOS = {
@@ -105,7 +104,7 @@ async def main() -> None:
     )
     tools = await dispatcher.build_tools()
     classified = classify_tools(tools)
-    url, headers = get_realtime_provider(CONFIG.REALTIME_MODEL).connection_params(CONFIG.REALTIME_MODEL)
+    url, headers = yandex_connection_params(BASELINE_REALTIME_MODEL)
 
     total_turns = 0
     all_violations: list[str] = []

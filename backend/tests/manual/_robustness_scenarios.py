@@ -1,7 +1,3 @@
-import argparse
-import asyncio
-import sys
-
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.lines import ESCALATE_UNAVAILABLE_LINE
 
@@ -9,19 +5,14 @@ from ._conversation_runner import (
     Scenario,
     all_of,
     configured_assistant,
-    conversation_parser,
     has_handoffs,
     last_contains,
     max_handoffs,
     no_handoff,
-    report_runs,
     routed_to,
-    run_batch,
-    select_scenarios,
     text_excludes,
 )
-from ._helper import API_BASE_URL, check_server, get_auth_headers
-from ._team_scenarios import MEMBERS, SALES, TECH, assistant_config, member_config, setup_team, upsert_team
+from ._team_scenarios import SALES, TECH, member_config, upsert_team
 
 SALES_P = "QA Продажи (peer)"
 TECH_P = "QA Техподдержка (peer)"
@@ -42,10 +33,10 @@ PEER_MEMBERS = {
 PEER_TEAM_NAME = "QA Peer"
 
 
-def setup_peer_team(auth: dict) -> str:
+def setup_peer_team(auth: dict) -> tuple[str, dict]:
     ids = {n: configured_assistant(auth, n, member_config(n, *v)) for n, v in PEER_MEMBERS.items()}
     upsert_team(auth, PEER_TEAM_NAME, "Плоская команда без координатора", list(ids.values()), ids[SALES_P])
-    return ids[SALES_P]
+    return ids[SALES_P], {name: member_config(name, *values) for name, values in PEER_MEMBERS.items()}
 
 
 DEPTH = [
@@ -183,35 +174,3 @@ PEER = [
         no_handoff(),
     ),
 ]
-
-
-async def main(args: argparse.Namespace) -> int:
-    selected = select_scenarios(DEPTH + NOISE + ADVERSARIAL + PEER, args.only, args.holdout)
-    rows = []
-    report_runs(rows, args.output, selected, args.runs)
-    check_server(API_BASE_URL)
-    auth = get_auth_headers(API_BASE_URL, args.email, args.password)
-    peer_keys = {scenario.key for scenario in PEER}
-    for peer in (False, True):
-        scenarios = [scenario for scenario in selected if (scenario.key in peer_keys) == peer]
-        if scenarios:
-            entry_id = setup_peer_team(auth) if peer else setup_team(auth)
-            fixture = (
-                {name: member_config(name, *values) for name, values in PEER_MEMBERS.items()}
-                if peer
-                else {name: assistant_config(name) for name in MEMBERS}
-            )
-            await run_batch(scenarios, entry_id, args, rows, fixture, selected)
-    print(f"Evidence: {args.output}")
-    return 0 if report_runs(rows, args.output, selected, args.runs) else 1
-
-
-def parse_args() -> argparse.Namespace:
-    return conversation_parser(
-        "Team topologies, depth, transcript noise and injection over the real /web-call, scored per turn.",
-        "team-robustness",
-    ).parse_args()
-
-
-if __name__ == "__main__":
-    sys.exit(asyncio.run(main(parse_args())))

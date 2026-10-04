@@ -1,12 +1,9 @@
 import asyncio
-from unittest.mock import AsyncMock
 
-import orjson
 import pytest
 
-from src.ai.agents.control_agent import CallerIntentEnum, ControlAction
-from src.ai.control import ControlOutcome, IntentOutcome
-from src.enums.telephony import SpeakerEnum
+from src.ai.conversation_turn import ConversationTurn
+from src.enums.telephony import CallerIntentEnum, ControlAction
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.control_plane import (
@@ -16,13 +13,13 @@ from src.handlers.call_helpers.control_plane import (
     WordlessReasonEnum,
 )
 from src.handlers.call_helpers.lines import ASIDE_CHECK_LINE
-from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
-from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
+from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum, TurnVerdictEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
-from tests.handlers._factories import DrivenClock
-from tests.handlers._parity import LEG_IDS, LEGS, TEAM_LEG_IDS, TEAM_LEGS
+from tests.handlers._factories import DrivenClock, native_response_created
+from tests.handlers._parity import LEG_IDS, LEGS
 
 pytestmark = pytest.mark.usefixtures("silent_line_synthesis", "no_idle_echo_tail", "parity_boundaries")
 
@@ -63,10 +60,12 @@ async def test_livetts_noise_retraction_finishes_the_same_heard_reply(make_leg, 
     release = asyncio.Event()
     started = asyncio.Event()
 
-    async def recognize(pcm, rate):
+    async def recognize(pcm, rate, usage):
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
         started.set()
         await release.wait()
         yield WORDS[:1]
+        usage.completed = True
 
     monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
     began = h.clock.now()
@@ -118,9 +117,9 @@ async def test_parity_a_wordless_barge_resumes_audio_without_duplicating_the_tra
     played: list[tuple[str, int]] = []
     original = h._cp_play_pcm
 
-    async def recording(pcm, rate, text, origin, source, continuation):
+    async def recording(pcm, rate, text, origin, source):
         played.append((text, len(pcm.data)))
-        return await original(pcm, rate, text, origin, source, continuation)
+        return await original(pcm, rate, text, origin, source)
 
     h._cp_play_pcm = recording
     h.clock.on_wait = _stop_after(h, 3)
@@ -179,33 +178,35 @@ async def test_parity_a_cut_clip_is_forgotten_by_a_real_turn_a_new_clip_or_the_w
     assert h._cp_compensations[CompensationEnum.CLIP_RESUME_SKIPPED.value] == 1
 
 
-def _aside(monkeypatch):
-    outcome = ControlOutcome(ControlAction.STAY, None, None, intent=CallerIntentEnum.ASIDE)
-    monkeypatch.setattr(control_plane, "decide_action", AsyncMock(return_value=outcome))
-    monkeypatch.setattr(
-        control_plane, "decide_intent", AsyncMock(return_value=IntentOutcome(CallerIntentEnum.ASIDE, 0.95, None, False))
-    )
+async def _aside(h):
+    outcome = ConversationTurn(
+        action=ControlAction.STAY,
+        actions=[],
+        intent=CallerIntentEnum.ASIDE,
+        speech="",
+    ).outcome()
+    origin = h._cp_response_origins[h._cp_active_response_id]
+    origin.control = outcome
+    await h._cp_apply_control_tail(False, False, TurnVerdictEnum.EMPTY, "", origin)
     return outcome
 
 
 def _sent_types(leg) -> list[str]:
-    return [orjson.loads(c.args[0]).get("type") for c in leg.h.provider_ws.send.await_args_list]
+    return [provider_event(c.args[0]).get("type") for c in leg.h.provider_ws.send.await_args_list]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_an_aside_verdict_cuts_the_reply_owes_nothing_and_checks_in_once(make_leg, monkeypatch):
-    _aside(monkeypatch)
+async def test_parity_a_native_aside_cuts_the_reply_owes_nothing_and_checks_in_once(make_leg):
     leg = make_leg()
     h = leg.h
     h.clock = DrivenClock()
     h._cp_on_caller_turn()
+    await h._cp_on_response_created(native_response_created(h, "resp_aside_1"))
     turn = h._cp_caller_turns
     h.turn.response_in_flight = True
     h.turn.last_assistant_item = "item_aside"
     h.turn.audio_forwarded = True
-    messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Маш, подожди, я на телефоне")]
-
-    outcome = await h._start_control(messages, False)
+    outcome = await _aside(h)
 
     assert outcome.intent is CallerIntentEnum.ASIDE
     assert h.debt.answered_turn == turn
@@ -217,19 +218,20 @@ async def test_parity_an_aside_verdict_cuts_the_reply_owes_nothing_and_checks_in
     assert h._cp_compensations[CompensationEnum.ASIDE_CHECK_IN.value] == 1
 
     h._cp_on_caller_turn()
-    await h._start_control(messages, False)
+    await h._cp_on_response_created(native_response_created(h, "resp_aside_2"))
+    await _aside(h)
     await asyncio.gather(*h._caller_side_tasks)
     assert h._cp_compensations[CompensationEnum.ASIDE_CHECK_IN.value] == 1
     assert h._cp_compensations[CompensationEnum.ASIDE_HELD.value] == 2
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_the_aside_check_in_yields_to_a_caller_who_speaks_first(make_leg, monkeypatch):
-    _aside(monkeypatch)
+async def test_parity_the_native_aside_check_in_yields_to_a_caller_who_speaks_first(make_leg):
     leg = make_leg()
     h = leg.h
     h.clock = DrivenClock()
     h._cp_on_caller_turn()
+    await h._cp_on_response_created(native_response_created(h, "resp_aside"))
     waits: list[float] = []
 
     async def speak_before_the_check(seconds):
@@ -238,31 +240,9 @@ async def test_parity_the_aside_check_in_yields_to_a_caller_who_speaks_first(mak
             h._cp_on_caller_turn()
 
     h.clock.on_wait = speak_before_the_check
-    await h._start_control([MessageInput(speaker=SpeakerEnum.CALLER, content="Не трогай, положи на место")], False)
+    await _aside(h)
     await asyncio.gather(*h._caller_side_tasks)
 
     assert waits == [ASIDE_CHECK_DELAY_S]
     assert await leg.assistant_lines() == []
     assert CompensationEnum.ASIDE_CHECK_IN.value not in h._cp_compensations
-
-
-@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
-async def test_parity_an_aside_on_a_team_drops_the_held_reply_without_releasing_it(make_leg, monkeypatch):
-    _aside(monkeypatch)
-    leg = make_leg()
-    h = leg.h
-    h.clock = DrivenClock()
-    h._cp_on_caller_turn()
-    h.turn.routing_pending = True
-    h.turn.held_item = "item_held"
-    h.turn.held_deltas = ["QUJD"]
-    h.turn.last_assistant_item = "item_held"
-
-    await h._start_control([MessageInput(speaker=SpeakerEnum.CALLER, content="Маш, подожди, я на телефоне")], False)
-    await asyncio.gather(*h._caller_side_tasks)
-
-    assert h.turn.routing_pending is False
-    assert h.turn.held_deltas == []
-    assert "conversation.item.truncate" in _sent_types(leg)
-    assert leg.reply_driven() is False
-    assert h.debt.answered_turn == h._cp_caller_turns

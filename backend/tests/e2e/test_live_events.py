@@ -31,6 +31,8 @@ CAPTURE_SOURCES = (
     "src/services/live.py",
     "src/handlers/call.py",
     "src/handlers/call_helpers/control_plane.py",
+    "src/handlers/call_helpers/cascade.py",
+    "src/handlers/call_helpers/realtime_provider.py",
     "src/handlers/call_helpers/messages.py",
     "src/schemas/live_events.py",
     "src/schemas/call.py",
@@ -38,6 +40,7 @@ CAPTURE_SOURCES = (
     "tests/e2e/conftest.py",
     "tests/e2e/seed.py",
     "tests/e2e/fake_yandex.py",
+    "tests/e2e/fake_speechkit.py",
     "tests/e2e/test_live_events.py",
 )
 CONSUMED_PATHS = {

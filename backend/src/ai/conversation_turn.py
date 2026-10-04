@@ -2,9 +2,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
-from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, SideActionEnum
 from src.ai.control import ControlOutcome
 from src.ai.tool_call_parsing import has_speakable_content
+from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum
 
 REASONING_MARKERS = ("<think>", "</think>", "<｜", "<ds_safety>")
 CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
@@ -20,7 +20,7 @@ CONVERSATION_TURN_POLICY = """\
 - cancel_callback — собеседник явно отозвал просьбу о перезвоне или отменяет назначенный телефонный звонок, не заказ или запись на приём. Платформа различит открытую просьбу и назначенный звонок. Если собеседник одновременно прощается, action=end. opt_out — явный запрет будущих звонков, не обычное прощание. Перечисли обе операции только если собеседник просил обе; не сочетай запрет звонков с новым перезвоном.
 - Только серверные результаты подтверждают действия. Обещание или отказ ассистента не создают результат. Выполненное не повторяй; исправление условий — новый запрос, а благодарность или согласие после подтверждённого результата — нет. Не теряй неподтверждённую просьбу при прощании и не открывай отозванную заново.
 - callback_request_open и callback_read_back в состоянии платформы — открытая просьба и действительно произнесённый вопрос об условиях. Это ещё не назначенный звонок. При согласии с ним выбирай schedule_callback, даже если собеседник добавил самостоятельный вопрос; тогда intent=question и speech="". Сначала платформа подтвердит результат, затем ты ответишь на оставшийся вопрос. Благодарность после completed.schedule_callback не требует нового действия или повторного подтверждения.
-- callback_confirmation хранит точный результат и факт доставки его подтверждения. Если delivered=false, платформа ещё должна произнести line; не заменяй её обещанием передать номер, уведомить сотрудников или сообщить о результате. После доставки не повторяй подтверждение без просьбы; ответь на самостоятельный вопрос или попрощайся.
+- callback_confirmation хранит точный результат и факт доставки его подтверждения. Если delivered=false, платформа ещё должна произнести line; не заменяй её обещанием передать номер, уведомить сотрудников или сообщить о результате. Пока подтверждение не доставлено, обычный ответ допустим только на самостоятельный вопрос: intent=question. Если вопроса нет, верни action=stay, actions=[], intent=other, speech="" — подтверждение произнесёт платформа. После доставки не повторяй подтверждение без просьбы; ответь на самостоятельный вопрос или попрощайся.
 - intent=question: после действия остаётся самостоятельный вопрос, на который ещё нужно ответить. Вопрос о самом действии не является второй задачей.
 Если callback_awaiting_caller=true, платформа уже спросила подтверждение и собеседник ещё не ответил. Не повторяй действие или вопрос. Ответь только на отдельный оставшийся вопрос; если его нет, верни action=stay, actions=[], intent=other, speech="" и слушай.
 При end/escalate или непустом actions поле speech всегда пустое. Платформа выполнит запрос и сообщит результат. Не дублируй её подтверждение: после результата ответь только на оставшийся вопрос.
@@ -50,6 +50,8 @@ class ConversationTurn(BaseModel):
         elif self.action is not ControlAction.STAY or self.actions:
             if self.speech.strip():
                 raise ValueError("Control and speech are separate outcomes")
+        elif self.speech and (info.context or {}).get("allow_silence") and self.intent is not CallerIntentEnum.QUESTION:
+            raise ValueError("Platform-owned confirmation permits only an independent spoken answer")
         elif not has_speakable_content(self.speech) and (
             self.speech or self.intent is not CallerIntentEnum.OTHER or not (info.context or {}).get("allow_silence")
         ):
@@ -84,7 +86,7 @@ def conversation_turn_schema(allow_silence: bool) -> dict:
             "properties": {
                 "action": {"const": ControlAction.STAY.value},
                 "actions": {"maxItems": 0},
-                "intent": {"enum": responding},
+                "intent": {"enum": [CallerIntentEnum.QUESTION.value] if allow_silence else responding},
                 "speech": {"minLength": 1},
             }
         },

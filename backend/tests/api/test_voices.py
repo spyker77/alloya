@@ -1,19 +1,13 @@
 from unittest.mock import AsyncMock
 
-from src.config import CONFIG
-from src.enums.assistant import OpenAIVoiceEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.services.voice_preview import MAX_PREVIEW_CHARS, SAMPLE_PHRASE
 
 
-async def test_voice_catalog_only_offers_the_deployed_family(test_client, auth_headers, monkeypatch):
-    for model, expected in (
-        ("gpt-realtime-2.1", tuple(OpenAIVoiceEnum)),
-        ("speech-realtime-max-tts-live", tuple(YandexVoiceEnum)),
-    ):
-        monkeypatch.setattr(CONFIG, "REALTIME_MODEL", model)
-        response = await test_client.get("/voices", headers=auth_headers)
-        assert response.status_code == 200
-        assert response.json() == list(expected)
+async def test_voice_catalog_only_offers_livetts_voices(test_client, auth_headers):
+    response = await test_client.get("/voices", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == list(YandexVoiceEnum)
 
 
 async def test_voice_sample_returns_audio(test_client, auth_headers, monkeypatch):

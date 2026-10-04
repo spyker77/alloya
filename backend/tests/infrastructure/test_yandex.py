@@ -4,13 +4,19 @@ import pytest
 from openai import AsyncOpenAI
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from src.ai.agents.control_agent import ControlAction, SideActionEnum, control_agent
 from src.ai.agents.post_call_agent import post_call_agent
 from src.ai.call_analyst import analyze_post_call
-from src.ai.control import decide_action
-from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import (
+    CallOutcomeEnum,
+    ControlAction,
+    EndCallReasonEnum,
+    SentimentEnum,
+    SideActionEnum,
+    SpeakerEnum,
+)
 from src.handlers.call_helpers.messages import MessageInput
 from src.infrastructure import yandex
+from tests.manual._control_baseline import control_agent, decide_action
 
 ANALYSIS = {
     "conclusions": [

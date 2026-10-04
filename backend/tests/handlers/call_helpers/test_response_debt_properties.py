@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 
 from src.ai.control import CONTROL_TIMEOUT
 from src.handlers.call_helpers.constants import TIMEOUTS
+from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.response_debt import (
     MAX_CANCELLED_REDRIVES,
     REMEDY_ACTIONS,
@@ -16,6 +17,7 @@ from src.handlers.call_helpers.response_debt import (
     ResponseDebt,
     TickActionEnum,
     TickContext,
+    TruncationActionEnum,
     quiet_since,
 )
 from src.handlers.call_helpers.response_output import TurnVerdictEnum
@@ -27,11 +29,10 @@ settings.register_profile("debt", max_examples=200, suppress_health_check=[Healt
 settings.load_profile("debt")
 
 
-def _handler(*, acked: bool, audio_out: bool, suppressed: tuple[str, ...], aged: float):
+def _handler(acked: bool, audio_out: bool, suppressed: tuple[str, ...], aged: float):
     handler = make_openai_web_handler()
     handler.turn.audio_forwarded = False
     handler._cp_play_reengagement = AsyncMock(return_value=True)
-    handler._cp_enable_caller_vad = AsyncMock()
     handler._cp_apply_end = AsyncMock()
     handler._cp_on_caller_turn()
     now = monotonic()
@@ -53,7 +54,7 @@ def _handler(*, acked: bool, audio_out: bool, suppressed: tuple[str, ...], aged:
 
 def _drove(handler) -> bool:
     return any(
-        b'"response.create"' in (c.args[0].encode() if isinstance(c.args[0], str) else c.args[0])
+        provider_event(c.args[0]).get("type") == "response.create"
         for c in handler.provider_ws.send.await_args_list
         if c.args
     )
@@ -141,9 +142,6 @@ TICK_FLAGS = (
     "session_live",
     "busy",
     "routing_pending",
-    "speculation_ready",
-    "kb_recovery_in_flight",
-    "greeting",
     "tool_in_flight",
 )
 COMPLETION_FLAGS = (
@@ -151,19 +149,13 @@ COMPLETION_FLAGS = (
     "suppressed",
     "route_repaired",
     "caller_engaged",
-    "off_band_this_turn",
-    "kb_recovery_taken",
     "side_acted",
     "response_in_flight",
     "tool_in_flight",
-    "kb_recovery_in_flight",
-    "tool_prefetched",
-    "speculation_ready",
 )
 NOW = 100.0
 
 QUIET_DEADLINE = TIMEOUTS.PROVIDER_QUIET_DEADLINE
-DEAD_AIR_BUDGET = TIMEOUTS.DEAD_AIR_BUDGET
 ROUTING_DEADLINE = CONTROL_TIMEOUT + TIMEOUTS.PROVIDER_QUIET_DEADLINE
 
 
@@ -171,7 +163,6 @@ def tick_contexts(**fixed):
     fields = {
         "now": st.just(NOW),
         "quiet_deadline": st.just(QUIET_DEADLINE),
-        "dead_air_budget": st.just(DEAD_AIR_BUDGET),
         "routing_deadline": st.just(ROUTING_DEADLINE),
         "last_audio_out": st.floats(min_value=0.0, max_value=NOW, allow_nan=False),
         "last_provider_event": st.floats(min_value=0.0, max_value=NOW, allow_nan=False),
@@ -187,7 +178,6 @@ completion_contexts = st.builds(
     now=st.just(NOW),
     verdict=st.sampled_from(list(TurnVerdictEnum)),
     caller_turn=st.just(3),
-    kb_query=st.none() | st.just("часы"),
     **{flag: st.booleans() for flag in COMPLETION_FLAGS},
 )
 debts = st.builds(
@@ -196,8 +186,6 @@ debts = st.builds(
     remedy_attempted=st.booleans(),
     cancelled_redrives=st.integers(min_value=0, max_value=MAX_CANCELLED_REDRIVES),
     answered_turn=st.sampled_from([-1, 2, 3]),
-    correction_pending=st.booleans(),
-    empty_text_streak=st.integers(min_value=0, max_value=3),
     reconnects=st.integers(min_value=0, max_value=2),
 )
 
@@ -243,15 +231,13 @@ def test_a_busy_session_only_waits(debt, ctx):
         last_provider_event=st.floats(min_value=NOW - QUIET_DEADLINE + 0.01, max_value=NOW, allow_nan=False),
     ),
 )
-def test_before_the_quiet_deadline_the_tick_waits_settles_or_bridges(debt, ctx):
+def test_before_the_quiet_deadline_the_tick_waits_or_settles(debt, ctx):
     assume(debt.owed)
     assert NOW - quiet_since(debt.owed_since, ctx) < ctx.quiet_deadline
 
     action = debt.decide_on_tick(ctx)
 
-    assert action in {TickActionEnum.WAIT, TickActionEnum.SETTLE, TickActionEnum.BRIDGE_DEAD_AIR}
-    if action is TickActionEnum.BRIDGE_DEAD_AIR:
-        assert ctx.speculation_ready
+    assert action in {TickActionEnum.WAIT, TickActionEnum.SETTLE}
 
 
 @given(debt=debts, ctx=tick_contexts())
@@ -266,7 +252,7 @@ def test_the_tick_escalates_only_after_the_remedy_was_spent(debt, ctx):
 @given(debt=debts, contexts=st.lists(completion_contexts, min_size=1, max_size=8))
 def test_one_debt_gets_at_most_one_remedy_across_any_completion_sequence(debt, contexts):
     assume(not debt.remedy_attempted)
-    actions = [debt.decide_on_completion(replace(ctx, kb_query=None)) for ctx in contexts]
+    actions = [debt.decide_on_completion(ctx) for ctx in contexts]
 
     assert sum(action in REMEDY_ACTIONS for action in actions) <= 1
 
@@ -294,3 +280,13 @@ def test_a_suppressed_completion_never_touches_the_debt(debt, ctx):
 
     assert debt.decide_on_completion(replace(ctx, suppressed=True)) is CompletionActionEnum.NONE
     assert debt == before
+
+
+@given(repeats=st.integers(min_value=2, max_value=30))
+def test_truncation_never_starts_more_than_one_continuation(repeats):
+    debt = ResponseDebt()
+    actions = []
+    for _ in range(repeats):
+        actions.append(debt.decide_on_truncation())
+        debt.continuation_expected = False
+    assert actions == [TruncationActionEnum.CONTINUE, *[TruncationActionEnum.ESCALATE] * (repeats - 1)]

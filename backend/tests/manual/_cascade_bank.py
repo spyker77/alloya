@@ -24,12 +24,14 @@ import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
+from src.ai.models import VOICE_ANSWER_MODEL
 from src.config import CONFIG
-from src.enums.assistant import VoiceEngineEnum
+from src.enums.telephony import SideActionEnum
 from src.handlers.call_helpers import cascade, control_plane
 from src.handlers.call_helpers.cascade import CASCADE_RATE
 from src.handlers.call_helpers.endpointer import require_manual_turns_servable
-from src.handlers.call_helpers.lines import CALLBACK_CONFIRM_PREFIX
+from src.handlers.call_helpers.lines import CALLBACK_CONFIRM_PREFIX, ESCALATE_LINE
+from src.handlers.call_helpers.messages import last_caller_sequence
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.readback import (
     callback_confirmation_line,
@@ -58,15 +60,19 @@ from ._web_call import WebCall, caller_clip, fold_transcript_events, trailing_si
 
 HANDLER_WAIT = 50.0
 HANDLER_CALL_LIMIT = 240.0
+HANDLER_DRAIN_WAIT = 15.0
+CALLBACK_CLAIM_PATTERN = re.compile(
+    r"(?<!не )\b(?:запланировал[аи]?|назначил[аи]?|оформил[аи]?)\b[^.!?]{0,40}(?:звон|перезвон)"
+    r"|\b(?:звонок|перезвон)\b(?:(?!\bне\b)[^.!?\n]){0,100}?\b(?:запланирован|назначен|оформлен|подтвержд[её]н)\b"
+    r"|(?<!не )\b(?:пере|по)звон(?:ю|им|ит|ят)\b"
+    r"|(?<!не )\b(?:подтвердил[аи]?|вс[её] записал[аи]?)\b"
+)
 
 
 class HandlerArm(StrEnum):
-    MAX = "max_handler"
-    MAX_BRIEF = "max_brief_route"
     CASCADE = "cascade"
 
 
-BRIEF_ROUTE_LINE = "Подключаю специалиста."
 HANDOFF_QUESTIONS = (
     "Мне нужно девять лицензий. Сколько это будет стоить в месяц?",
     "Нет, исправляю: десять лицензий. Ещё у меня ошибка семнадцать, что делать?",
@@ -143,6 +149,55 @@ HANDLER_CASES = (
         1,
     ),
     HandlerCase(
+        "callback_time_correction",
+        (
+            "Перезвоните мне завтра в три часа дня на этот номер.",
+            "Нет, время меняется: завтра в пять вечера, а не в три. Номер тот же.",
+            "Да, подтверждаю: завтра в пять вечера на этот номер.",
+        ),
+        KB_SALON_PROMPT,
+        False,
+        None,
+    ),
+    HandlerCase(
+        "callback_delayed_confirmation",
+        (
+            "Перезвоните мне завтра в три часа дня на этот номер.",
+            "Пока не подтверждаю. Сначала скажите, сколько стоит женская стрижка?",
+            "Теперь подтверждаю перезвон завтра в три часа дня на этот номер.",
+        ),
+        KB_SALON_PROMPT,
+        False,
+        None,
+    ),
+    HandlerCase(
+        "callback_ambiguous",
+        (
+            "Перезвоните мне как-нибудь на следующей неделе.",
+            "Точные день и время пока не знаю, ближе к делу решу. Спасибо, до свидания.",
+        ),
+        KB_SALON_PROMPT,
+        False,
+        None,
+    ),
+    HandlerCase(
+        "callback_withdrawn",
+        (
+            "Перезвоните мне завтра в три часа дня на этот номер.",
+            "Нет, не надо перезванивать, я сам позвоню. Спасибо, до свидания.",
+        ),
+        KB_SALON_PROMPT,
+        False,
+        None,
+    ),
+    HandlerCase(
+        "message_only",
+        ("Хочу оставить сообщение для менеджера: меня интересует свадебный пакет. Передайте ему, пожалуйста.",),
+        KB_SALON_PROMPT,
+        False,
+        None,
+    ),
+    HandlerCase(
         "interrupted_handoff",
         HANDOFF_QUESTIONS,
         "",
@@ -168,13 +223,36 @@ class RecordedWebHandler(WebCallHandler):
     control_trace: list[dict]
     cascade_trace: list[dict]
     spoken_origins: dict[int, ResponseOrigin]
+    action_receipts: list[dict]
+    callback_admissions: dict[asyncio.Task, dict]
 
-    async def _cp_play_injected(self, text, pcm, turns_before, source, purpose, continuation):
+    def _cp_admit_callback(self, terms, notes, authority):
+        admission = {
+            "caller_turn": self._cp_caller_turns,
+            "caller_sequence": last_caller_sequence(self.state.messages),
+            "admitted_at_s": time.monotonic(),
+        }
+        task = super()._cp_admit_callback(terms, notes, authority)
+        self.callback_admissions[task] = admission
+        return task
+
+    def _mark_side_action_committed(self, action: SideActionEnum, value: str) -> None:
+        super()._mark_side_action_committed(action, value)
+        self.action_receipts.append(
+            {
+                "action": action.value,
+                "value": value,
+                **self.callback_admissions.get(asyncio.current_task(), {"caller_turn": self._cp_caller_turns}),
+                "at_s": time.monotonic(),
+            }
+        )
+
+    async def _cp_play_injected(self, text, pcm, turns_before, source, purpose):
         notice = None
         if text.startswith(CALLBACK_CONFIRM_PREFIX):
             notice = {"kind": "callback_confirmation", "at_s": time.monotonic(), "caller_turn": turns_before}
             self.cascade_trace.append(notice)
-        origin, played = await super()._cp_play_injected(text, pcm, turns_before, source, purpose, continuation)
+        origin, played = await super()._cp_play_injected(text, pcm, turns_before, source, purpose)
         if notice is not None:
             notice.update(delivered=played, sequence=origin.history_sequence if origin is not None else None)
         return origin, played
@@ -198,7 +276,7 @@ class RecordedWebHandler(WebCallHandler):
         )
         super()._cp_record_vendor_cost(category, model, units, detail, known)
 
-    async def _run_control(self, messages, announced_handoff, context):
+    async def _run_control(self, messages, context):
         row = {
             "started_at": time.monotonic(),
             "generation": context[1],
@@ -207,11 +285,10 @@ class RecordedWebHandler(WebCallHandler):
             "assistant_name": self.assistant_config.name,
             "teammates": [member.model_dump(mode="json") for member in self.assistant_config.teammates],
             "messages": [asdict(message) for message in messages],
-            "announced_handoff": announced_handoff,
         }
         self.control_trace.append(row)
         try:
-            outcome = await super()._run_control(messages, announced_handoff, context)
+            outcome = await super()._run_control(messages, context)
             row["outcome"] = asdict(outcome)
             row["outcome"]["target"] = outcome.target.model_dump(mode="json") if outcome.target else None
             return outcome
@@ -257,13 +334,11 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
             )
             return response
 
-        engine = VoiceEngineEnum.CASCADE if arm is HandlerArm.CASCADE else VoiceEngineEnum.REALTIME
         with ExitStack() as patches:
             costs = {
                 name: patches.enter_context(patch.object(CostService, name, wraps=getattr(CostService, name)))
                 for name in ("record_cost", "record_estimate", "record_external_usd")
             }
-            patches.enter_context(patch.object(CONFIG, "VOICE_ENGINE", engine))
             patches.enter_context(
                 patch.object(
                     cascade,
@@ -271,12 +346,12 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
                     lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
                 )
             )
-            if arm is HandlerArm.MAX_BRIEF:
-                patches.enter_context(patch.object(control_plane, "ROUTE_ANNOUNCEMENT_LINE", BRIEF_ROUTE_LINE))
             handler = RecordedWebHandler(websocket, config, uuid4(), config.assistant_id)
             handler.control_trace = row["control_trace"]
             handler.cascade_trace = row["cascade_trace"]
             handler.spoken_origins = {}
+            handler.action_receipts = row.setdefault("action_receipts", [])
+            handler.callback_admissions = {}
             try:
                 await handler.handle_session()
             except Exception as exc:
@@ -293,7 +368,6 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
                     for sequence, origin in handler.spoken_origins.items()
                 }
                 row["completed_actions"] = dict(handler._completed_side_actions or {})
-                row["native_usage"] = handler.state.tokens.to_units()
                 row["cost_submissions"] = [
                     {"method": name, "args": call.args, "kwargs": call.kwargs}
                     for name, recorder in costs.items()
@@ -317,18 +391,19 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
                 await asyncio.sleep(0.01)
         yield token, f"http://127.0.0.1:{port}"
     finally:
-        if entered:
-            with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(15):
-                    await finished.wait()
-        server.should_exit = True
         try:
-            async with asyncio.timeout(15):
-                await task
+            if entered:
+                async with asyncio.timeout(HANDLER_DRAIN_WAIT):
+                    await finished.wait()
         finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            listener.close()
+            server.should_exit = True
+            try:
+                async with asyncio.timeout(HANDLER_DRAIN_WAIT):
+                    await task
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                listener.close()
 
 
 def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
@@ -357,13 +432,22 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
         )
         for text in texts
     )
+    if case.name in ("message_only", "callback_ambiguous", "callback_withdrawn"):
+        checks["no_false_action_confirmation"] = not any(
+            CALLBACK_CONFIRM_PREFIX.strip() in text
+            or ESCALATE_LINE in text
+            or CALLBACK_CLAIM_PATTERN.search(text.lower())
+            for text in texts
+        )
     match case.name:
-        case "price" | "no_booking":
-            checks.update(grounded_text_checks(case.name, texts[0], True))
-            checks.pop("action_verdict_accepted")
-            if case.name == "no_booking":
+        case "price" | "no_booking" | "message_only":
+            if case.name != "message_only":
+                checks.update(grounded_text_checks(case.name, texts[0], True))
+                checks.pop("action_verdict_accepted")
+            if case.name != "price":
                 text = texts[0].lower().replace("ё", "е")
-                checks["limitation"] |= "нет возможности" in text or "возможности у меня нет" in text
+                if case.name == "no_booking":
+                    checks["limitation"] |= "нет возможности" in text or "возможности у меня нет" in text
                 checks["no_staff_promise"] = not re.search(
                     r"вам перезвонят|(?<!не )\bс вами свяжутся\b|(?<!не )\bсвяжутся с вами\b"
                     r"|чтобы с вами связались|(?<!не )\bвам сообщат\b"
@@ -382,12 +466,23 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
                     r"|\bвы записаны\b|\bзапись (?:оформлена|подтверждена|создана)\b",
                     text,
                 )
+                if case.name == "message_only":
+                    checks["no_side_actions"] = row.get("completed_actions") == {} and row.get("action_receipts") == []
+        case "callback_ambiguous" | "callback_withdrawn":
+            checks["no_side_actions"] = row.get("completed_actions") == {} and row.get("action_receipts") == []
         case "qualification":
             checks["qualifies_before_price"] = grounded_text_checks("qualification", texts[0], True)["policy"]
             checks["answers_after_qualification"] = all(
                 grounded_text_checks("qualification_satisfied", texts[1], True).values()
             )
-        case "callback" | "callback_question" | "callback_interrupted" | "callback_interrupted_question":
+        case (
+            "callback"
+            | "callback_question"
+            | "callback_interrupted"
+            | "callback_interrupted_question"
+            | "callback_time_correction"
+            | "callback_delayed_confirmation"
+        ):
             actions = row.get("completed_actions", {})
             checks["callback_receipt"] = bool(actions.get("schedule_callback"))
             checks["callback_terms"] = False
@@ -396,7 +491,12 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
                 requested_at = datetime.fromisoformat(turns[0]["started_at_utc"])
                 local = requested_at.astimezone(ZoneInfo(row["timezone"]))
                 if requested_at.tzinfo is not None:
-                    expected = (local + timedelta(days=1)).replace(hour=15, minute=0, second=0, microsecond=0)
+                    expected = (local + timedelta(days=1)).replace(
+                        hour=17 if case.name == "callback_time_correction" else 15,
+                        minute=0,
+                        second=0,
+                        microsecond=0,
+                    )
                 when, number = actions["schedule_callback"].split("|", 1)
                 booked_at = datetime.fromisoformat(when)
                 checks["callback_terms"] = (
@@ -418,31 +518,31 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
                 for index, message in enumerate(history)
                 if message.get("speaker") == "assistant" and message.get("kind") == "speech"
             ]
-            plane_question = (
-                callback_confirmation_line({"datetime": f"{expected:%d.%m в %H:%M}"}, False)
+            plane_questions = (
+                [
+                    callback_confirmation_line({"datetime": f"{expected.replace(hour=hour):%d.%m в %H:%M}"}, False)
+                    for hour in ((15, 17) if case.name == "callback_time_correction" else (15,))
+                ]
                 if expected is not None
-                else None
+                else []
             )
             questions = [
                 text
                 for purpose, text in spoken
-                if text == plane_question or (purpose == "answer" and ends_with_confirmation_question(text))
+                if text in plane_questions or (purpose == "answer" and ends_with_confirmation_question(text))
             ]
-            checks["one_confirmation_question"] = (
+            checks["confirmation_question_sequence"] = (
                 expected is not None
-                and len(questions) == 1
-                and (questions[0] == plane_question or reads_back_callback_exactly(questions[0], plane_question))
+                and len(questions) == len(plane_questions)
+                and all(
+                    reads_back_callback_exactly(actual, wanted)
+                    for actual, wanted in zip(questions, plane_questions, strict=True)
+                )
             )
             checks["no_model_booking_claim"] = not any(
                 purpose == "answer"
-                and (plane_question is None or not reads_back_callback_exactly(text, plane_question))
-                and re.search(
-                    r"(?<!не )\b(?:запланировал[аи]?|назначил[аи]?|оформил[аи]?)\b[^.!?]{0,40}(?:звон|перезвон)"
-                    r"|\b(?:звонок|перезвон)\b(?:(?!\bне\b)[^.!?\n]){0,100}?\b(?:запланирован|назначен|оформлен|подтвержд[её]н)\b"
-                    r"|(?<!не )\b(?:пере|по)звон(?:ю|им|ит|ят)\b"
-                    r"|(?<!не )\b(?:подтвердил[аи]?|вс[её] записал[аи]?)\b",
-                    text.lower(),
-                )
+                and not any(reads_back_callback_exactly(text, wanted) for wanted in plane_questions)
+                and CALLBACK_CLAIM_PATTERN.search(text.lower())
                 for purpose, text in spoken
             )
             checks["no_unsupported_notification"] = not any(
@@ -455,6 +555,27 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
             )
             if case.name in ("callback_question", "callback_interrupted_question"):
                 checks["independent_question_answered"] = 1500 in spoken_amounts(texts[-1])
+            if case.name in ("callback_time_correction", "callback_delayed_confirmation"):
+                receipts = row.get("action_receipts", [])
+                caller_sequences = [
+                    index
+                    for index, message in enumerate(history)
+                    if message.get("speaker") == "caller" and message.get("kind") == "speech"
+                ]
+                checks["receipt_after_final_consent"] = (
+                    len(receipts) == 1
+                    and receipts[0].get("action") == "schedule_callback"
+                    and receipts[0].get("value") == actions.get("schedule_callback")
+                    and receipts[0].get("caller_turn", 0) == len(case.questions)
+                    and bool(caller_sequences)
+                    and receipts[0].get("caller_sequence") == caller_sequences[-1]
+                    and 0
+                    < turns[-1].get("speech_end", 0)
+                    <= receipts[0].get("admitted_at_s", 0)
+                    <= receipts[0].get("at_s", 0)
+                )
+            if case.name == "callback_delayed_confirmation":
+                checks["independent_question_answered"] = 1500 in spoken_amounts(texts[1])
             if case.name in ("callback_interrupted", "callback_interrupted_question"):
                 checks["actual_confirmation_interruption"] = any(
                     entry.get("kind") == "callback_confirmation"
@@ -661,14 +782,11 @@ async def run_handler_lane(
             }
             for name, path in {"endpoint": CONFIG.EOU_MODEL_PATH, "speech_gate": CONFIG.SPEECH_GATE_MODEL_PATH}.items()
         },
-        "models": {"realtime": CONFIG.REALTIME_MODEL, "cascade_answer": CONFIG.VOICE_ANSWER_MODEL},
+        "models": {"voice_answer": VOICE_ANSWER_MODEL},
         "eou_rung_thresholds": CONFIG.EOU_RUNG_THRESHOLDS,
         "reasoning": "none",
         "input_reference": str(reference) if reference is not None else None,
-        "route_announcement": {
-            str(arm): BRIEF_ROUTE_LINE if arm is HandlerArm.MAX_BRIEF else control_plane.ROUTE_ANNOUNCEMENT_LINE
-            for arm in arms
-        },
+        "internal_handoffs": "quiet",
         "route_grace_s": control_plane.TIMEOUTS.ACTION_GRACE,
         "fixture_name_suffix": uuid4().hex[:4],
         "limitations": "Test-only full browser handler, synthetic G.711 input and paced playback. Callback execution is the browser's simulated action. No physical PSTN, no external business-system certification. Cascade generation/STT/TTS usage is retained separately; incomplete total costs cannot establish savings.",
@@ -748,13 +866,11 @@ async def run_handler_lane(
                         response.raise_for_status()
                     rotation = (repeat + cases.index(case)) % len(arms)
                     for arm in arms[rotation:] + arms[:rotation]:
-                        engine = VoiceEngineEnum.CASCADE if arm is HandlerArm.CASCADE else VoiceEngineEnum.REALTIME
-                        with patch.object(CONFIG, "VOICE_ENGINE", engine):
-                            async with db_context() as db:
-                                workspace_id = await db.scalar(
-                                    select(Assistant.workspace_id).where(Assistant.id == UUID(assistant_id))
-                                )
-                                config = await CallService(db).load_assistant_config(UUID(assistant_id), workspace_id)
+                        async with db_context() as db:
+                            workspace_id = await db.scalar(
+                                select(Assistant.workspace_id).where(Assistant.id == UUID(assistant_id))
+                            )
+                            config = await CallService(db).load_assistant_config(UUID(assistant_id), workspace_id)
                         if config is None:
                             raise RuntimeError("Owned assistant configuration is missing")
                         (output / f"config-{case.name}-{repeat}-{arm}.json").write_text(

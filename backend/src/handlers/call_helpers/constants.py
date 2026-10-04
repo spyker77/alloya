@@ -7,9 +7,9 @@ from src.config import CONFIG
 class CallTimeouts:
     PROVIDER_QUIET_DEADLINE: float = 2.5
     DEAD_AIR_BUDGET: float = 1.2
-    KB_SPECULATION_WAIT: float = 1.5
     MIDSTREAM_STALL_DEADLINE: float = 6.0
     SESSION_UPDATED_ACK: float = 1.5
+    PROVIDER_DRAIN_TIMEOUT: float = 5.0
 
     TELEPHONY_HANGUP_GRACE: float = 5.0
     HANGUP_RETRY_DELAY: float = 2.0
@@ -29,16 +29,6 @@ class CallTimeouts:
     AUDIO_PLAYBACK_POLL_INTERVAL: float = 0.05
 
     RUNNING_COST_BROADCAST_INTERVAL: float = 15.0
-
-
-@dataclass(frozen=True)
-class RealtimeWsConstants:
-    OPEN_TIMEOUT: float = 10.0
-    PING_INTERVAL: float = 20.0
-    PING_TIMEOUT: float = 20.0
-    CLOSE_TIMEOUT: float = 5.0
-    CONNECT_ATTEMPTS: int = 3
-    CONNECT_RETRY_BACKOFF: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -70,7 +60,6 @@ class CallLimits:
     MAX_HANGUP_ATTEMPTS: int = 3
     MAX_TRANSFERS_PER_CALL: int = 3
     MAX_CONSECUTIVE_RECONNECTS: int = 1
-    EMPTY_TEXT_RECONNECT_THRESHOLD: int = 2
     TOOL_SELECTION_TURNS: int = 6
     CALLBACK_EXTRACT_BYTES: int = 65536
     OUTCOME_TIMEOUT: float = 30.0
@@ -83,7 +72,6 @@ class ShutdownConstants:
 
 
 TIMEOUTS = CallTimeouts()
-REALTIME_WS = RealtimeWsConstants()
 AUDIO = AudioConstants()
 NOISE_SUPPRESSION = NoiseSuppressionConstants()
 LIMITS = CallLimits(SILENCE_TIMEOUT=CONFIG.SILENCE_TIMEOUT_SECONDS)
@@ -107,15 +95,6 @@ MANUAL_BARGE_IN_MIN_VOICE_MS = 300
 MANUAL_PROVISIONAL_WAIT_MS = 3000
 CONTROL_OUTAGE_THRESHOLD = 3
 MAX_LENGTH_WARNING_LEAD = 60
-
-
-def build_vad_config() -> dict:
-    return {
-        "type": "server_vad",
-        "threshold": 0.5,
-        "prefix_padding_ms": 300,
-        "silence_duration_ms": CALL_VAD_SILENCE_MS,
-    }
 
 
 def eou_rung_thresholds() -> tuple[float, ...]:

@@ -16,8 +16,10 @@ from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.dtmf import DTMF_INPUT_PREFIX
 from src.handlers.call_helpers.response_output import ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
-from src.infrastructure.speechkit import SynthesizedSpeech
+from src.infrastructure.speechkit import StreamingSynthesisUsage, SynthesizedSpeech
+from tests._transcript import line_synthesizer
 from tests.handlers import _replay
+from tests.handlers._factories import native_response_created
 from tests.handlers._replay import (
     _EMPTY_RESPONSE,
     _audio,
@@ -67,8 +69,8 @@ EVENTS = st.lists(
         st.just(("empty_done",)),
         st.just(("tick_small",)),
         st.just(("tick_stalled",)),
-        st.just(("error_transient",)),
-        st.just(("error_recoverable",)),
+        st.just(("failed_done",)),
+        st.just(("cancelled_done",)),
         st.just(("patience_release",)),
         st.sampled_from(("1", "8", "#")).map(lambda d: ("dtmf", d)),
     ),
@@ -93,16 +95,9 @@ def _raw(event: tuple, chunk: str) -> dict | None:
             return _spoken(event[1]) if event[1] else _EMPTY_RESPONSE
         case "empty_done":
             return _EMPTY_RESPONSE
-        case "error_transient":
-            return {
-                "type": "error",
-                "error": {"message": "Runtime error: 503: null", "type": "server_error", "code": None},
-            }
-        case "error_recoverable":
-            return {
-                "type": "error",
-                "error": {"message": "Runtime error: WAITING_FOR_TOOL_RESULT", "type": "server_error"},
-            }
+        case "failed_done" | "cancelled_done":
+            status = "failed" if event[0] == "failed_done" else "cancelled"
+            return {"type": "response.done", "response": {"status": status, "output": []}}
     return None
 
 
@@ -142,9 +137,8 @@ async def _drain_background_tasks(handler: object) -> None:
 async def _drive(leg: str, events: list[tuple]) -> None:
     h, chunk, spoken_texts = _delivery_leg(leg)
     h._cp_play_reengagement = AsyncMock(return_value=True)
-    h._cp_arm_greeting_vad = AsyncMock()
     clock = _drive_clock(h)
-    tape = _Tape([raw for e in events if (raw := _raw(e, chunk)) is not None])
+    tape = _Tape([])
     h.provider_ws = tape
 
     run = object()
@@ -152,9 +146,15 @@ async def _drive(leg: str, events: list[tuple]) -> None:
     catcher = _SwallowedErrors(run)
     logging.getLogger().addHandler(catcher)
     try:
-        iterator = tape.__aiter__()
-        for event in events:
+        response_id = "resp_orphan"
+        for index, event in enumerate(events):
             match event[0]:
+                case "speech_started":
+                    await h._cp_leg_speech_started()
+                    clock.advance(0.3)
+                case "speech_stopped":
+                    await h._cp_leg_speech_stopped()
+                    clock.advance(0.3)
                 case "tick_small":
                     clock.advance(1.0)
                     await h._cp_tick_response_debt()
@@ -169,7 +169,17 @@ async def _drive(leg: str, events: list[tuple]) -> None:
                         await h.dtmf_handler.handle_digit(event[1], h.provider_ws)
                         clock.advance(0.3)
                 case _:
-                    raw = await anext(iterator)
+                    raw = _raw(event, chunk)
+                    if event[0] == "created":
+                        response_id = f"resp_soup_{index}"
+                        raw = native_response_created(h, response_id)
+                    elif event[0] == "audio":
+                        raw["response_id"] = response_id
+                    elif event[0] in {"done", "empty_done", "failed_done", "cancelled_done"}:
+                        raw = dict(raw, response=dict(raw["response"], id=response_id))
+                        raw["response"].setdefault("status", "completed")
+                    elif event[0] == "caller":
+                        raw["item_id"] = f"caller_soup_{index}"
                     await h._cp_dispatch_provider_event(raw)
                     clock.advance(0.3)
         await h._cp_await_tail()
@@ -199,7 +209,7 @@ async def _drive(leg: str, events: list[tuple]) -> None:
     assert [k for k in compensations if k.startswith("invariant_")] == []
     continuations = compensations.get("provider_truncated_done", 0)
     stalls = compensations.get("provider_midstream_stall", 0)
-    reprompts = compensations.get("dead_turn_reprompt", 0) + compensations.get("empty_text_reprompt", 0)
+    reprompts = compensations.get("dead_turn_reprompt", 0)
     remedies = compensations.get("response_owed", 0)
     redrives = sum(1 for m in tape.sent if m.get("type") == "response.create")
     assert redrives <= caller_inputs + keypad_commits + continuations + stalls + reprompts + remedies + 1
@@ -252,7 +262,7 @@ async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch
     monkeypatch.setattr(
         control_plane_module,
         "synthesize_timed_line",
-        AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00", ())),
+        line_synthesizer(SynthesizedSpeech(b"\x00\x00", ())),
     )
 
     recorded = AsyncMock()
@@ -282,7 +292,8 @@ async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypa
     played = AsyncMock()
     handler._cp_play_pcm = played
 
-    async def synth_then_caller_speaks(*args, **kwargs):
+    async def synth_then_caller_speaks(text, voice, role, sample_rate, timeout, usage):
+        usage.attempts.append(StreamingSynthesisUsage(len(text), 2, True))
         handler._cp_caller_turns += 1
         return SynthesizedSpeech(b"\x00\x00", ())
 
@@ -305,10 +316,11 @@ async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypa
         CostCategoryEnum.SPEECH_SYNTHESIS,
         SYNTHESIS_MODEL,
         {Unit.SYNTHESIS_REQUEST: 1},
+        {"attempt": 1, "submitted_characters": len("короткая строка"), "received_bytes": 2},
     )
 
 
-async def test_a_failed_synthesis_is_never_metered(monkeypatch):
+async def test_synthesis_failure_before_submission_creates_no_cost(monkeypatch):
     handler = _replay.make_call_handler()
     handler.assistant_config.workspace_id = uuid4()
     handler.assistant_config.amplua = SimpleNamespace(value="neutral")
@@ -323,12 +335,15 @@ async def test_a_failed_synthesis_is_never_metered(monkeypatch):
     )
     recorded = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
+    unknown = AsyncMock()
+    monkeypatch.setattr(control_plane_module.CostService, "record_estimate", unknown)
 
     spoken = await handler._cp_play_reengagement("текст", HeardSourceEnum.NOTICE, ResponsePurposeEnum.CONTROL)
 
     assert spoken is False
     await handler._cp_drain_costs()
     recorded.assert_not_awaited()
+    unknown.assert_not_awaited()
 
 
 async def test_a_leaked_task_from_another_test_cannot_fail_this_ones_swallowed_error_check():

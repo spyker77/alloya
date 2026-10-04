@@ -1,6 +1,9 @@
 import json
+import sys
 from collections import Counter
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -8,16 +11,46 @@ from tests.manual import _dev_backend as backend
 from tests.manual import check_core_bank as bank
 
 
+def test_core_bank_uses_the_shared_command_and_preserves_failed_attempts(monkeypatch, tmp_path):
+    execute = Mock(return_value=SimpleNamespace(returncode=1))
+    monkeypatch.setattr(bank.subprocess, "run", execute)
+    evidence, status = bank.run_block(
+        backend.Arm("candidate", {}, None),
+        2,
+        "robustness",
+        "deep_multi_shift",
+        3,
+        tmp_path,
+    )
+    assert status == 1
+    assert evidence == tmp_path / "candidate-2.json"
+    assert execute.call_args.args[0] == [
+        sys.executable,
+        "-m",
+        "tests.manual.check_conversations",
+        "--set",
+        "robustness",
+        "--only",
+        "deep_multi_shift",
+        "--runs",
+        "3",
+        "--output",
+        str(evidence),
+    ]
+    assert execute.call_args.kwargs["check"] is False
+    assert execute.call_args.kwargs["cwd"] == bank.BACKEND_DIR
+
+
 def test_arms_parse_names_and_overrides():
     assert backend.parse_arm("baseline") == backend.Arm("baseline", {}, None)
-    assert backend.parse_arm("spaced:MANUAL_REPLY_DELAY_MS=400,X=y") == backend.Arm(
+    assert backend.parse_arm("spaced:SILENCE_TIMEOUT_SECONDS=400,X=y") == backend.Arm(
         "spaced",
-        {"MANUAL_REPLY_DELAY_MS": "400", "X": "y"},
+        {"SILENCE_TIMEOUT_SECONDS": "400", "X": "y"},
         None,
     )
-    assert backend.parse_arm("rung3:EOU_RUNG_THRESHOLDS=[0.99,0.96,0.90],MANUAL_REPLY_DELAY_MS=250") == backend.Arm(
+    assert backend.parse_arm("rung3:EOU_RUNG_THRESHOLDS=[0.99,0.96,0.90],SILENCE_TIMEOUT_SECONDS=250") == backend.Arm(
         "rung3",
-        {"EOU_RUNG_THRESHOLDS": "[0.99,0.96,0.90]", "MANUAL_REPLY_DELAY_MS": "250"},
+        {"EOU_RUNG_THRESHOLDS": "[0.99,0.96,0.90]", "SILENCE_TIMEOUT_SECONDS": "250"},
         None,
     )
     with pytest.raises(ValueError):
@@ -44,8 +77,8 @@ def test_blocks_alternate_the_arm_order():
 
 
 def test_the_override_compose_passes_the_arm_environment_and_source(tmp_path):
-    assert backend.override_compose(backend.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "400"}, None)) == (
-        'services:\n  backend:\n    environment:\n      MANUAL_REPLY_DELAY_MS: "400"\n'
+    assert backend.override_compose(backend.Arm("spaced", {"SILENCE_TIMEOUT_SECONDS": "400"}, None)) == (
+        'services:\n  backend:\n    environment:\n      SILENCE_TIMEOUT_SECONDS: "400"\n'
     )
     assert backend.override_compose(backend.Arm("committed", {}, tmp_path)) == (
         f'services:\n  backend:\n    volumes:\n      - "{tmp_path}:/app"\n'
@@ -125,7 +158,7 @@ def test_the_arm_report_joins_harness_scores_with_log_counts(tmp_path):
 
 
 def test_the_compose_command_uses_absolute_override_paths(tmp_path):
-    arm = backend.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "150"}, None)
+    arm = backend.Arm("spaced", {"SILENCE_TIMEOUT_SECONDS": "150"}, None)
     command = backend.compose_command(arm, tmp_path)
 
     override = tmp_path / "compose.spaced.yml"
@@ -163,10 +196,10 @@ def test_a_block_is_skipped_when_the_arm_did_not_reach_the_backend(monkeypatch, 
         lambda *args, **kwargs: type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})(),
     )
     monkeypatch.setattr(backend, "wait_for_backend", lambda: True)
-    monkeypatch.setattr(backend, "backend_environment", lambda: {"MANUAL_REPLY_DELAY_MS": "250"})
+    monkeypatch.setattr(backend, "backend_environment", lambda: {"SILENCE_TIMEOUT_SECONDS": "250"})
     monkeypatch.setattr(backend, "backend_app_mount", lambda: str(backend.BACKEND_DIR))
 
-    assert backend.restart_backend(backend.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "150"}, None), tmp_path) is False
+    assert backend.restart_backend(backend.Arm("spaced", {"SILENCE_TIMEOUT_SECONDS": "150"}, None), tmp_path) is False
     assert backend.restart_backend(backend.Arm("baseline", {}, None), tmp_path) is True
     assert backend.restart_backend(backend.Arm("committed", {}, tmp_path), tmp_path) is False
     monkeypatch.setattr(backend, "backend_app_mount", lambda: str(tmp_path))

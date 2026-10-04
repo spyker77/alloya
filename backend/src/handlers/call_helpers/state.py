@@ -5,7 +5,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
-from src.ai.models import Unit
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS, LIMITS
 from src.handlers.call_helpers.messages import MessageInput
@@ -202,58 +201,6 @@ class TaskState:
         ]:
             if task and task is not current and not task.done():
                 task.cancel()
-
-
-@dataclass
-class TokenUsage:
-    input_text: int = 0
-    input_audio: int = 0
-    cached_input_text: int = 0
-    cached_input_audio: int = 0
-    output_text: int = 0
-    output_audio: int = 0
-    input_audio_seconds: float = 0.0
-    output_audio_seconds: float = 0.0
-
-    def add_input_audio(self, num_bytes: int, sample_rate: int) -> None:
-        self.input_audio_seconds += num_bytes / (sample_rate * 2)
-
-    def add_output_audio(self, num_bytes: int, sample_rate: int) -> None:
-        self.output_audio_seconds += num_bytes / (sample_rate * 2)
-
-    def update_from_openai(self, usage: dict, cached_inclusive: bool = True) -> None:
-        if not usage:
-            return
-        input_details = usage.get("input_token_details") or {}
-        output_details = usage.get("output_token_details") or {}
-        cached_details = input_details.get("cached_tokens_details") or {}
-
-        text = int(input_details.get("text_tokens") or 0)
-        audio = int(input_details.get("audio_tokens") or 0)
-        cached_text = int(cached_details.get("text_tokens") or 0)
-        cached_audio = int(cached_details.get("audio_tokens") or 0)
-        if not cached_inclusive:
-            text += cached_text
-            audio += cached_audio
-
-        self.input_text += text
-        self.input_audio += audio
-        self.cached_input_text += cached_text
-        self.cached_input_audio += cached_audio
-        self.output_text += int(output_details.get("text_tokens") or 0)
-        self.output_audio += int(output_details.get("audio_tokens") or 0)
-
-    def to_units(self) -> dict[Unit, float]:
-        return {
-            Unit.INPUT_TEXT_TOKEN: max(0, self.input_text - self.cached_input_text),
-            Unit.CACHED_INPUT_TEXT_TOKEN: self.cached_input_text,
-            Unit.OUTPUT_TEXT_TOKEN: self.output_text,
-            Unit.INPUT_AUDIO_TOKEN: max(0, self.input_audio - self.cached_input_audio),
-            Unit.CACHED_INPUT_AUDIO_TOKEN: self.cached_input_audio,
-            Unit.OUTPUT_AUDIO_TOKEN: self.output_audio,
-            Unit.INPUT_AUDIO_SECOND: round(self.input_audio_seconds, 2),
-            Unit.OUTPUT_AUDIO_SECOND: round(self.output_audio_seconds, 2),
-        }
 
 
 def settled_result[T](task: asyncio.Future[T] | None) -> T | None:

@@ -11,11 +11,17 @@ import orjson
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, PromptedOutput
 
-from src.ai.agents.control_agent import INSTRUCTIONS, INTENT_INSTRUCTIONS, CallerIntentEnum, ControlDecision
-from src.ai.control import TRANSCRIPT_INSTRUCTIONS, TRANSCRIPT_TURNS, decide_action
-from src.enums.telephony import SpeakerEnum
+from src.ai.control import TRANSCRIPT_TURNS
+from src.enums.telephony import CallerIntentEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.infrastructure.yandex import build_default_agent_model
+from tests.manual._control_baseline import (
+    INSTRUCTIONS,
+    INTENT_INSTRUCTIONS,
+    TRANSCRIPT_INSTRUCTIONS,
+    ControlDecision,
+    decide_action,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ASSISTANT_NAME = "Аллоя"
@@ -175,7 +181,7 @@ async def main() -> int:
         else BACKEND_DIR / "output" / f"control-latency-{datetime.now(UTC):%Y%m%d}.{secrets.token_urlsafe(4)}"
     )
     out.mkdir(parents=True, exist_ok=True)
-    cells: dict[str, dict | None] = {"prod/decide_action": None, **build_cells()}
+    cells: dict[str, dict | None] = {"baseline/decide_action": None, **build_cells()}
     names = list(cells)
     rows: list[dict] = []
     with (out / "samples.jsonl").open("w") as sink:
@@ -192,7 +198,7 @@ async def main() -> int:
     table = summarize(rows)
     (out / "RESULTS.md").write_text(
         f"# Control call latency ladder — {datetime.now(UTC):%Y-%m-%d} (aliceai-llm-flash, real Yandex)\n\n"
-        f"{args.trials} interleaved trials × {len(SCENARIOS)} scenarios per cell; production path = `decide_action` unchanged.\n\n{table}\n"
+        f"{args.trials} interleaved trials × {len(SCENARIOS)} scenarios per cell; historical baseline = `decide_action`.\n\n{table}\n"
     )
     print(table)
     print(f"results: {out}")

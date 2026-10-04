@@ -3,7 +3,6 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from src.ai.control import _roster_line
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
     CallDirectionEnum,
@@ -37,9 +36,9 @@ async def test_a_teammate_without_a_description_is_still_described_to_the_model(
     config = await CallService(db_session).load_assistant_config(coordinator.id, test_user.workspace_id)
 
     assert config is not None
-    assert "цены и тарифы" in config.system_prompt
+    assert config.teammates[0].covers == "цены и тарифы"
     assert "- **Ирина**\n" not in config.system_prompt
-    assert _roster_line(1, "Ирина", config.teammates[0].covers) == "1. Ирина: цены и тарифы"
+    assert config.teammates[0].name == "Ирина"
 
 
 async def test_get_call_for_workspace(test_call, test_user, db_session):

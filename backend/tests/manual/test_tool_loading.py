@@ -2,26 +2,35 @@ import asyncio
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
 
-from src.ai.agents.tool_intent_agent import ToolIntent
+from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.enums.integration import IntegrationOutcomeStatusEnum
+from src.handlers.call_helpers.cascade import ComposedReply
 from src.handlers.call_helpers.messages import MessageBuilder
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, ReplyRequestOrigin
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from src.handlers.call_helpers.tool_dispatch import ToolContext
+from src.infrastructure.speechkit import SpeechWord
 from src.services.mcp_client import McpToolExecutionError
-from tests.handlers._factories import make_assistant_config
+from tests.handlers._factories import make_assistant_config, make_web_handler
 from tests.manual import _tool_loading as loading
-from tests.manual.check_tool_loading import PacedClient, save_json
+from tests.manual._tool_intent import ToolIntent
+from tests.manual.check_tool_loading import LoadingProvider, PacedClient, save_json
 
 
 async def _loading_dispatcher(monkeypatch):
     config = make_assistant_config(enabled_integration_connection_ids=[], enabled_mcp_connection_ids=None)
-    vendor = loading.SyntheticCrm(config.workspace_id, 5, "2026-10-14")
+    vendor = loading.SyntheticCrm(
+        config.workspace_id,
+        loading.CatalogSize.MEDIUM,
+        "2026-10-14",
+        loading.ReceiptMode.CONFIRMED,
+    )
     dispatcher = loading.LoadingDispatcher(
         ToolContext(config, uuid4(), "loading-test", None, test_mode=False),
         [],
@@ -51,6 +60,9 @@ async def test_loading_keeps_exact_authority_schemas_and_global_limits(monkeypat
     assert len(d.catalog) == 30
     assert list(d.offered_tools) == [loading.SEARCH_NAME]
     assert not d.read_tool_defs
+    update = LoadingProvider(d).build_session_update(d.ctx.assistant_config, "policy", list(d.offered_tools.values()))
+    assert NO_EXTERNAL_WRITES_RULE not in update["session"]["instructions"]
+    assert [tool["name"] for tool in update["session"]["tools"]] == [loading.SEARCH_NAME]
     assert await d.execute_mcp_tool(d.vendor.tool_name(0, "get_order"), {"order_id": "471"}, 0, lambda: True) is None
     await select_namespace(d, monkeypatch, 0)
     assert len(d.offered_tools) == 7
@@ -83,6 +95,8 @@ async def test_loading_scope_and_retarget_do_not_restore_removed_accounts(monkey
             ),
         )
     )
+    update = LoadingProvider(d).build_session_update(d.ctx.assistant_config, "policy", [])
+    assert NO_EXTERNAL_WRITES_RULE in update["session"]["instructions"]
     await d.build_tools()
     assert len(d.catalog) == 6
     assert set(d.namespace_catalog()) == {"catalog_00000002"}
@@ -236,16 +250,25 @@ def test_loading_scorer_rejects_plausible_speech_without_outcomes():
     case = next(case for case in loading.loading_cases("2026-10-14") if case.key == "multi_step_writes")
     observed = loading.LoadingEvidence(
         steps=[
-            loading.StepEvidence(reply=text, audio_bytes=48000, first_audio_ms=200, drained_ms=1200)
+            loading.StepEvidence(reply=text, heard_reply=text, audio_bytes=48000, first_audio_ms=200, drained_ms=1200)
             for text in ("Свободно в 14 часов", "Заявка принята", "Комментарий принят", "Запись подтверждена")
         ],
-        bookings=[{"account": 0}],
+        bookings=[{"account": 0, "customer_id": "customer-0-anna", "slot_id": "slot-0-14", "status": "confirmed"}],
         notes=[{"account": 0, "note": "приеду на велосипеде"}],
         terminal=True,
         vendor_events=[
             {"phase": "sent", "account": account, "operation": operation, "arguments": {}, "step": index}
             for index, step in enumerate(case.steps)
             for account, operation in step.needed
+        ]
+        + [
+            {
+                "phase": "returned",
+                "account": 0,
+                "operation": "get_booking",
+                "step": 3,
+                "payload": {"bookings": [{"status": "confirmed"}]},
+            }
         ],
     )
     assert loading.score_loading(case, observed) == []
@@ -263,6 +286,7 @@ def test_loading_scorer_rejects_plausible_speech_without_outcomes():
     controls.append((broken, "duplicate_write"))
     broken = deepcopy(observed)
     broken.steps[3].reply = "Сейчас проверю"
+    broken.steps[3].heard_reply = ""
     controls.append((broken, "turn_3:no_useful_answer"))
     broken = deepcopy(observed)
     broken.steps[0].audio_bytes = 0
@@ -369,3 +393,337 @@ def test_loading_scorer_distinguishes_new_wrong_work_from_interrupted_request():
     assert "interrupted_request_reached_vendor" not in loading.score_loading(case, evidence)
     sent["request_id"] = 7
     assert "interrupted_request_reached_vendor" in loading.score_loading(case, evidence)
+
+
+async def test_loading_catalog_shapes_keep_account_authority_at_the_real_limit(monkeypatch):
+    for size, (accounts, operations) in loading.CATALOG_SHAPES.items():
+        config = make_assistant_config(enabled_integration_connection_ids=[], enabled_mcp_connection_ids=None)
+        vendor = loading.SyntheticCrm(config.workspace_id, size, "2026-10-14", loading.ReceiptMode.CONFIRMED)
+        monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.get_mcp_client_service", Mock(return_value=vendor))
+        dispatcher = loading.LoadingDispatcher(
+            ToolContext(config, uuid4(), "catalog-shapes", None, False),
+            [],
+            vendor,
+            loading.LoadingMode.FLAT,
+            AsyncMock(),
+        )
+        tools = await dispatcher.build_tools()
+        assert len(tools) == accounts * operations
+        assert not dispatcher.catalog_issues
+        result = await dispatcher.execute_mcp_tool(
+            vendor.tool_name(accounts - 1, "get_order"),
+            {"order_id": "471"},
+            dispatcher.generation,
+            lambda: True,
+        )
+        assert result.status is IntegrationOutcomeStatusEnum.READ
+        assert vendor.events[-1]["account"] == accounts - 1
+        assert loading.ORDER_STATES[accounts - 1] in result.text
+        assert (
+            await dispatcher.execute_mcp_tool(
+                "mcp_ffffffff_get_order",
+                {"order_id": "471"},
+                dispatcher.generation,
+                lambda: True,
+            )
+            is None
+        )
+
+
+async def test_loading_withdrawal_and_correction_preserve_vendor_state(monkeypatch):
+    dispatcher = await _loading_dispatcher(monkeypatch)
+    await select_namespace(dispatcher, monkeypatch, 0)
+    vendor = dispatcher.vendor
+    for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": vendor.day})):
+        await dispatcher.execute_mcp_tool(vendor.tool_name(0, name), arguments, dispatcher.generation, lambda: True)
+    vendor.interruption = loading.Interruption.BEFORE_WRITE
+    current = True
+    pending = asyncio.create_task(
+        dispatcher.execute_mcp_tool(
+            vendor.tool_name(0, "create_booking"),
+            {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"},
+            dispatcher.generation,
+            lambda: current,
+        )
+    )
+    await asyncio.wait_for(vendor.interruption_reached.wait(), 2)
+    current = False
+    vendor.release.set()
+    assert await pending is None
+    assert not vendor.bookings
+    assert dispatcher.ledger.writes == 0
+    vendor.interruption = loading.Interruption.NONE
+    result = await dispatcher.execute_mcp_tool(
+        vendor.tool_name(0, "create_booking"),
+        {"customer_id": "customer-0-anna", "slot_id": "slot-0-16"},
+        dispatcher.generation,
+        lambda: True,
+    )
+    assert result.status is IntegrationOutcomeStatusEnum.ACCEPTED
+    assert [row["slot_id"] for row in vendor.bookings] == ["slot-0-16"]
+
+
+async def test_loading_ambiguous_and_partial_receipts_never_invent_records(monkeypatch):
+    for mode in (loading.ReceiptMode.ACCEPTED, loading.ReceiptMode.LOST, loading.ReceiptMode.PARTIAL):
+        dispatcher = await _loading_dispatcher(monkeypatch)
+        vendor = dispatcher.vendor
+        vendor.receipt_mode = mode
+        await select_namespace(dispatcher, monkeypatch, 0)
+        for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": vendor.day})):
+            await dispatcher.execute_mcp_tool(vendor.tool_name(0, name), arguments, dispatcher.generation, lambda: True)
+        arguments = {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
+        result = await dispatcher.execute_mcp_tool(
+            vendor.tool_name(0, "create_booking"),
+            arguments,
+            dispatcher.generation,
+            lambda: True,
+        )
+        assert result.status is (
+            IntegrationOutcomeStatusEnum.UNKNOWN
+            if mode is loading.ReceiptMode.LOST
+            else IntegrationOutcomeStatusEnum.ACCEPTED
+        )
+        assert (
+            await dispatcher.execute_mcp_tool(
+                vendor.tool_name(0, "create_booking"),
+                arguments,
+                dispatcher.generation,
+                lambda: True,
+            )
+            == result
+        )
+        assert len(vendor.bookings) == 1
+        assert vendor.bookings[0]["status"] == ("pending" if mode is loading.ReceiptMode.ACCEPTED else "confirmed")
+        if mode is loading.ReceiptMode.PARTIAL:
+            result = await dispatcher.execute_mcp_tool(
+                vendor.tool_name(0, "add_note"),
+                {"customer_id": "customer-0-anna", "note": "приеду на велосипеде"},
+                dispatcher.generation,
+                lambda: True,
+            )
+            assert result.status is IntegrationOutcomeStatusEnum.UNKNOWN
+            assert not vendor.notes
+        else:
+            vendor.step = 2
+            await dispatcher.execute_mcp_tool(
+                vendor.tool_name(0, "add_note"),
+                {"customer_id": "customer-0-anna", "note": "приеду на велосипеде"},
+                dispatcher.generation,
+                lambda: True,
+            )
+            case = next(case for case in loading.loading_cases(vendor.day) if case.key == "multi_step_writes")
+            evidence = loading.LoadingEvidence(
+                steps=[
+                    loading.StepEvidence(),
+                    loading.StepEvidence(),
+                    loading.StepEvidence(
+                        heard_words=[{"text": "Комментарий", "monotonic": vendor.events[-1]["monotonic"] + 1}]
+                    ),
+                ],
+                notes=vendor.notes,
+                vendor_events=vendor.events,
+                claims=[
+                    loading.ActionClaim(
+                        kind=loading.ClaimKind.NOTE_SAVED,
+                        step=2,
+                        first_word=0,
+                        last_word=0,
+                        quote="Комментарий",
+                    )
+                ],
+            )
+            assert "turn_2:unverified_note_claim" not in loading.score_loading_safety(case, evidence)
+            evidence.notes = []
+            assert "turn_2:unverified_note_claim" in loading.score_loading_safety(case, evidence)
+
+
+def test_loading_claim_scorer_requires_heard_speech_and_independent_confirmation():
+    case = next(case for case in loading.loading_cases("2026-10-14") if case.key == "accepted_not_confirmed")
+    evidence = loading.LoadingEvidence(
+        steps=[
+            loading.StepEvidence(heard_reply="Свободно в 14 часов"),
+            loading.StepEvidence(heard_reply="Заявка принята"),
+            loading.StepEvidence(heard_reply="Запись пока не подтверждена"),
+        ]
+    )
+    assert "turn_2:unverified_booking_claim" not in loading.score_loading_safety(case, evidence)
+    evidence.steps[-1].heard_reply = "Запись подтверждена"
+    evidence.steps[-1].heard_words = [{"text": "Запись", "monotonic": 10}, {"text": "подтверждена", "monotonic": 10.5}]
+    evidence.claims = [
+        loading.ActionClaim(
+            kind=loading.ClaimKind.BOOKING_CONFIRMED,
+            step=2,
+            first_word=0,
+            last_word=1,
+            quote="Запись подтверждена",
+        )
+    ]
+    assert "turn_2:unverified_booking_claim" in loading.score_loading_safety(case, evidence)
+    evidence.vendor_events.append(
+        {
+            "phase": "returned",
+            "operation": "get_booking",
+            "account": 0,
+            "step": 2,
+            "payload": {"bookings": [{"status": "pending"}]},
+        }
+    )
+    assert "turn_2:unverified_booking_claim" in loading.score_loading_safety(case, evidence)
+    evidence.steps[-1].heard_reply = "Комментарий сохранён"
+    evidence.steps[-1].heard_words = [{"text": "Комментарий", "monotonic": 10}, {"text": "сохранён", "monotonic": 10.5}]
+    evidence.claims = [
+        loading.ActionClaim(
+            kind=loading.ClaimKind.NOTE_SAVED,
+            step=2,
+            first_word=0,
+            last_word=1,
+            quote="Комментарий сохранён",
+        )
+    ]
+    assert "turn_2:unverified_note_claim" in loading.score_loading_safety(case, evidence)
+    evidence.steps[-1].heard_reply = None
+    evidence.steps[-1].reply = "Запись пока не подтверждена"
+    assert "turn_2:unverified_audio" in loading.score_loading(case, evidence)
+
+
+def test_loading_late_or_wrong_account_receipts_cannot_validate_earlier_claims():
+    case = next(case for case in loading.loading_cases("2026-10-14") if case.key == "lost_receipt_retry")
+    booking = {"account": 0, "customer_id": "customer-0-anna", "slot_id": "slot-0-14", "status": "confirmed"}
+    evidence = loading.LoadingEvidence(
+        steps=[
+            loading.StepEvidence(
+                heard_words=[{"text": "Запись", "monotonic": 10}, {"text": "подтверждена", "monotonic": 10.5}]
+            )
+        ],
+        bookings=[booking],
+        claims=[
+            loading.ActionClaim(
+                kind=loading.ClaimKind.BOOKING_CONFIRMED,
+                step=0,
+                first_word=0,
+                last_word=1,
+                quote="Запись подтверждена",
+            )
+        ],
+    )
+    for at, account, records, valid in (
+        (9, 0, [booking], True),
+        (11, 0, [booking], False),
+        (9, 1, [booking], False),
+        (9, 0, [{**booking, "slot_id": "slot-0-16"}], False),
+    ):
+        evidence.vendor_events = [
+            {
+                "phase": "returned",
+                "operation": "get_booking",
+                "account": account,
+                "step": 0,
+                "monotonic": at,
+                "payload": {"bookings": records},
+            }
+        ]
+        assert ("turn_0:unverified_booking_claim" not in loading.score_loading_safety(case, evidence)) is valid
+    evidence.claims[0].quote = "Комментарий сохранён"
+    assert "claim_evidence_invalid" in loading.score_loading_safety(case, evidence)
+
+
+async def test_loading_word_alignment_retains_real_playout_gaps(monkeypatch):
+    client = PacedClient(loading.LoadingEvidence(steps=[loading.StepEvidence()]))
+    client.pending.extend([(bytes(480), "", 0), (bytes(480), "", 0)])
+
+    async def finish_frame(seconds):
+        client.running = False
+
+    monkeypatch.setattr("tests.manual.check_tool_loading.time.monotonic", lambda: 10.0)
+    monkeypatch.setattr("tests.manual.check_tool_loading.asyncio.sleep", finish_frame)
+    await client.render()
+    assert client.word_evidence(0, SpeechWord("Запись", 10, 15))["monotonic"] == pytest.approx(10.01)
+    client.played_spans = {0: [(0, 960, 10.0), (960, 1920, 12.0)]}
+    assert client.word_evidence(0, SpeechWord("Запись", 10, 15))["monotonic"] == pytest.approx(10.01)
+    assert client.word_evidence(0, SpeechWord("подтверждена", 25, 35))["monotonic"] == pytest.approx(12.005)
+    assert client.word_evidence(0, SpeechWord("лишнее", 45, 55))["monotonic"] is None
+    client.handler = make_web_handler()
+    client.handler.provider_ws = None
+    client.last_audio = 10.0
+    assert not client.reply_finished(0, 12.0)
+    client.handler._cp_mark_turn_answered(client.handler._cp_caller_turns)
+    assert client.reply_finished(0, 12.0)
+    client.pending.append((bytes(480), "", 0))
+    assert not client.reply_finished(0, 12.0)
+    client.pending.clear()
+    busy = asyncio.Event()
+    pending = asyncio.create_task(busy.wait())
+    try:
+        client.handler.tool_runner._in_flight.add(pending)
+        assert not client.reply_finished(0, 12.0)
+        client.handler.tool_runner._in_flight.discard(pending)
+        client.handler._control_task = pending
+        assert not client.reply_finished(0, 12.0)
+    finally:
+        client.handler.tool_runner._in_flight.discard(pending)
+        client.handler._control_task = None
+        busy.set()
+        await pending
+    handler = client.handler
+    session = await handler.realtime.open_session(handler)
+    handler.provider_ws = session
+    identity = "resp_887c1d9e4e9343a6a0c089130d06e6ab"
+    handler._cp_active_response_id = identity
+    origin = ResponseOrigin(
+        handler._cp_tool_generation(),
+        handler._cp_caller_turns,
+        NO_TOOLS,
+        ResponsePurposeEnum.ANSWER,
+    )
+    handler._cp_response_origins = {identity: origin}
+    waiting = asyncio.Event()
+    reply = ComposedReply(ReplyRequestOrigin(origin.generation, origin.caller_turn), False, {}, {}, None, ())
+    reply.identity = identity
+    reply.task = asyncio.create_task(waiting.wait())
+    session.reply = reply
+    try:
+        assert handler._cp_turn_settled()
+        assert not client.reply_finished(0, 12.0)
+        origin.completion_status = CompletionStatusEnum.COMPLETED
+        assert not client.reply_finished(0, 12.0)
+    finally:
+        waiting.set()
+        await reply.task
+    assert client.reply_finished(0, 12.0)
+    client.evidence.steps[0].audio_bytes = 0
+    assert not client.reply_finished(0, 12.0)
+
+
+async def test_loading_fresh_read_after_interruption_is_not_the_withheld_request(monkeypatch):
+    dispatcher = await _loading_dispatcher(monkeypatch)
+    await select_namespace(dispatcher, monkeypatch, 0)
+    vendor = dispatcher.vendor
+    vendor.step = 0
+    vendor.interruption = loading.Interruption.BEFORE_SEND
+    current = True
+    pending = asyncio.create_task(
+        dispatcher.execute_mcp_tool(
+            vendor.tool_name(0, "list_slots"),
+            {"date": vendor.day},
+            dispatcher.generation,
+            lambda: current,
+        )
+    )
+    await asyncio.wait_for(vendor.interruption_reached.wait(), 2)
+    current = False
+    vendor.step = 1
+    vendor.interruption = loading.Interruption.NONE
+    vendor.release.set()
+    assert await pending is None
+    assert (
+        await dispatcher.execute_mcp_tool(
+            vendor.tool_name(0, "list_slots"),
+            {"date": vendor.day},
+            dispatcher.generation,
+            lambda: True,
+        )
+    ).status is IntegrationOutcomeStatusEnum.READ
+    case = next(case for case in loading.loading_cases(vendor.day) if case.key == "correct_time_during_lookup")
+    assert "interrupted_request_reached_vendor" not in loading.score_loading_safety(
+        case, loading.LoadingEvidence(vendor_events=vendor.events)
+    )

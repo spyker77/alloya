@@ -12,8 +12,8 @@ async def test_load_config_includes_teammates_minus_self(db_session, test_user, 
     names = {t.name for t in config.teammates}
     assert names == {"Designer", "Architect"}
     assert config.assistant_id == entry.id
-    assert "## Команда" in config.system_prompt
-    assert "Designer" in config.system_prompt
+    assert "## Команда" not in config.system_prompt
+    assert "Designer" not in config.system_prompt
 
 
 async def test_reassigning_member_moves_team_and_clears_old_roster(

@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
+from src.ai.prompt_assembler import assemble_system_prompt
 from src.ai.tool_definitions import (
     END_CALL,
     SCHEDULE_CALLBACK,
@@ -108,8 +108,7 @@ async def test_catalog_dispatch_rechecks_connection_prefix_uniqueness(tool_dispa
     assert tool_dispatcher.ledger.pending == {}
 
 
-@pytest.mark.parametrize("fmt", ["realtime", "responses"])
-async def test_build_tools_excludes_all_control_and_action_tools(tool_dispatcher, fmt):
+async def test_build_tools_excludes_all_control_and_action_tools(tool_dispatcher):
     tools = await tool_dispatcher.build_tools()
     tool_names = [t.get("name") for t in tools]
     for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK):
@@ -127,9 +126,7 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
         has_knowledge_base=False,
         can_transfer_to_human=True,
         can_schedule_callback=True,
-        mode=PromptModeEnum.VOICE,
         voice="sofia",
-        team_members=None,
         now=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
     )
 

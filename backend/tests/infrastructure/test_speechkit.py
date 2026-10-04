@@ -18,6 +18,7 @@ from src.infrastructure.speechkit import (
     STT_SERVICE_NAME,
     TTS_INJECTED_TIMEOUT_SECONDS,
     TTS_SERVICE_NAME,
+    BufferedSynthesisUsage,
     StreamingSynthesisUsage,
     get_ai_studio,
     stream_speech,
@@ -163,7 +164,7 @@ async def test_voice_and_role_reach_the_service(synthesizer):
 
 @pytest.mark.parametrize("voice,role", [("sofia", "casual"), ("denis", "neutral")])
 async def test_every_injected_voice_uses_livetts(synthesizer, voice, role):
-    speech = await synthesize_timed_line("Здравствуйте", voice, role, 24000, 2.0)
+    speech = await synthesize_timed_line("Здравствуйте", voice, role, 24000, 2.0, BufferedSynthesisUsage())
     assert speech.data == EXPECTED_AUDIO
     assert speech.words == ()
     request = synthesizer.requests[0]
@@ -203,8 +204,13 @@ class TimedSynthesizer(FakeSynthesizer):
 
 async def test_synthesis_timings_and_audio_belong_to_the_successful_attempt(start_synthesizer):
     service = await start_synthesizer(TimedSynthesizer())
-    speech = await synthesize_timed_line("Стоимость 3000", "irina", "neutral", 8000, 2.0)
+    usage = BufferedSynthesisUsage()
+    speech = await synthesize_timed_line("Стоимость 3000", "irina", "neutral", 8000, 2.0, usage)
     assert len(service.requests) == 2
+    assert usage.attempts == [
+        StreamingSynthesisUsage(len("Стоимость 3000"), len(RETRY_AUDIO_CHUNKS[0]), False),
+        StreamingSynthesisUsage(len("Стоимость 3000"), sum(map(len, RETRY_AUDIO_CHUNKS[:2])), True),
+    ]
     assert speech.data == b"".join(RETRY_AUDIO_CHUNKS[:2])
     assert speech.words == (speechkit.SpeechWord("Стоимость", 0, 150), speechkit.SpeechWord("3000", 200, 350))
     assert [speech.text_through(ms) for ms in (0, 149, 150, 349, 350)] == [
@@ -390,7 +396,7 @@ async def test_the_deadline_actually_fires_on_a_hung_service(start_synthesizer):
     synthesizer = await start_synthesizer(HungSynthesizer())
     started = time.monotonic()
     with pytest.raises((TimeoutError, grpc.RpcError)):
-        await speechkit.synthesize("привет", "irina", "neutral", speechkit.MP3_FORMAT, 0.4)
+        await speechkit.synthesize("привет", "irina", "neutral", speechkit.MP3_FORMAT, 0.4, BufferedSynthesisUsage())
 
     assert time.monotonic() - started < 1.0
     await asyncio.wait_for(synthesizer.cancelled.wait(), 1.0)
@@ -522,12 +528,14 @@ async def test_the_original_deadline_includes_retry_backoff(start_synthesizer, m
     synthesizer = await start_synthesizer(FaultingSynthesizer(1, 1, grpc.StatusCode.UNAVAILABLE))
     monkeypatch.setattr(speechkit, "TTS_RETRY_DELAY_SECONDS", 1.0)
     started = time.monotonic()
+    usage = BufferedSynthesisUsage()
 
     with pytest.raises(TimeoutError):
-        await speechkit.synthesize("Проверка", "irina", "neutral", speechkit.MP3_FORMAT, 0.2)
+        await speechkit.synthesize("Проверка", "irina", "neutral", speechkit.MP3_FORMAT, 0.2, usage)
 
     assert time.monotonic() - started < 0.8
     assert len(synthesizer.requests) == 1
+    assert usage.attempts == [StreamingSynthesisUsage(len("Проверка"), len(RETRY_AUDIO_CHUNKS[0]), False)]
 
 
 async def test_a_retry_receives_only_the_remaining_deadline(start_synthesizer):
@@ -542,10 +550,62 @@ async def test_a_retry_receives_only_the_remaining_deadline(start_synthesizer):
                 yield chunk
 
     synthesizer = await start_synthesizer(RetrySynthesizer())
-    await speechkit.synthesize("Проверка", "irina", "neutral", speechkit.MP3_FORMAT, 2.0)
+    await speechkit.synthesize("Проверка", "irina", "neutral", speechkit.MP3_FORMAT, 2.0, BufferedSynthesisUsage())
 
     first, retry = synthesizer.deadlines
     assert 0 < retry < first - 0.1
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+async def test_buffered_synthesis_retains_each_submitted_attempt(start_synthesizer, failures, subtests):
+    for prefix_chunks in (0, 1, 2):
+        with subtests.test(prefix_chunks=prefix_chunks):
+            service = await start_synthesizer(FaultingSynthesizer(prefix_chunks, failures, grpc.StatusCode.UNAVAILABLE))
+            usage = BufferedSynthesisUsage()
+            if failures == 1:
+                speech = await synthesize_timed_line("Проверка", "irina", "neutral", 8000, 2.0, usage)
+                assert speech.data == b"".join(RETRY_AUDIO_CHUNKS)
+            else:
+                with pytest.raises(grpc.aio.AioRpcError):
+                    await synthesize_timed_line("Проверка", "irina", "neutral", 8000, 2.0, usage)
+            assert len(service.requests) == len(usage.attempts) == 2
+            failed_bytes = sum(map(len, RETRY_AUDIO_CHUNKS[:prefix_chunks]))
+            assert usage.attempts == [
+                StreamingSynthesisUsage(len("Проверка"), failed_bytes, False),
+                StreamingSynthesisUsage(
+                    len("Проверка"),
+                    sum(map(len, RETRY_AUDIO_CHUNKS)) if failures == 1 else failed_bytes,
+                    failures == 1,
+                ),
+            ]
+
+
+async def test_cancelled_buffered_synthesis_retains_the_submitted_attempt(start_synthesizer):
+    service = await start_synthesizer(HungSynthesizer())
+    usage = BufferedSynthesisUsage()
+    task = asyncio.create_task(synthesize_timed_line("Проверка", "irina", "neutral", 8000, 2.0, usage))
+    try:
+        await asyncio.wait_for(service.started.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.wait_for(service.cancelled.wait(), 1)
+        assert usage.attempts == [StreamingSynthesisUsage(len("Проверка"), 0, False)]
+        assert len(service.requests) == 1
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_buffered_synthesis_failure_before_submission_has_no_attempt(monkeypatch):
+    def unavailable():
+        raise RuntimeError("No transport")
+
+    monkeypatch.setattr(speechkit, "tts_channel", unavailable)
+    usage = BufferedSynthesisUsage()
+    with pytest.raises(RuntimeError, match="No transport"):
+        await synthesize_timed_line("Проверка", "irina", "neutral", 8000, 2.0, usage)
+    assert usage.attempts == []
 
 
 def test_the_service_key_is_the_one_the_sdk_actually_looks_up():

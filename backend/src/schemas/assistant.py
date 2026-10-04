@@ -4,8 +4,6 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, model_validator
 
-from src.ai.models import voices_for
-from src.config import CONFIG
 from src.enums.assistant import (
     VOICE_AMPLUA_COMPATIBILITY,
     AgentRoleEnum,
@@ -76,7 +74,7 @@ def validate_forward_number(enabled_builtin_tools: list[BuiltinToolEnum], forwar
 
 
 def validate_voice_serves_the_deployed_model(voice: VoiceEnum | str) -> None:
-    served = voices_for(CONFIG.REALTIME_MODEL)
+    served = tuple(YandexVoiceEnum)
     if str(voice) in served:
         return
     raise AssistantConfigurationError(

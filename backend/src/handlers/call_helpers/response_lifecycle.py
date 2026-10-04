@@ -56,12 +56,6 @@ class ResponseCompletion:
         return tuple((item.get("type"), item.get("name"), item.get("status")) for item in self.output)
 
 
-def parse_start(event: dict) -> ResponseStart:
-    body = event.get("response") or {}
-    response_id = body.get("id")
-    return ResponseStart(str(response_id) if response_id is not None else None, None)
-
-
 def parse_completion(event: dict) -> ResponseCompletion:
     body = event.get("response") or {}
     raw_status = body.get("status")

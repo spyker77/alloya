@@ -1,7 +1,6 @@
 import asyncio
 from unittest.mock import AsyncMock, Mock
 
-import orjson
 import pytest
 
 from src.enums.assistant import EndpointReasonEnum
@@ -20,10 +19,11 @@ from src.handlers.call_helpers.control_plane import (
     CutClip,
     transcript_outruns_forwarded_speech,
 )
+from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
-from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
+from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler, native_response_created
 from tests.handlers._turn_replay import hear, spoken_turn
 
 QUESTION = "сколько бесплатных минут я получу после регистрации"
@@ -36,11 +36,10 @@ def quiet(handler):
     handler.clock.advance(10.0)
     handler.update_call_messages = AsyncMock(return_value=True)
     handler._launch_control_decision = Mock()
-    handler._cp_provider_vad_forced = False
     handler._cp_launch_kb_prefetch = Mock()
-    handler._cp_launch_kb_speculation = Mock()
     handler._cp_commit_assistant_turn = AsyncMock()
     handler._cp_persist_audio_history = AsyncMock()
+    handler.provider_ws.reply = None
     return handler
 
 
@@ -50,7 +49,14 @@ def caller_rows(h) -> list[str]:
 
 
 async def caller_says(h, text: str, item_id: str) -> None:
-    await h._cp_ingest_caller_transcript({"transcript": text, "item_id": item_id, "content_index": 0})
+    await h._cp_dispatch_provider_event(
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "transcript": text,
+            "item_id": item_id,
+            "content_index": 0,
+        }
+    )
 
 
 async def forward(h, seconds: float) -> None:
@@ -155,7 +161,6 @@ async def test_a_revision_of_the_open_item_is_never_a_phantom(factory):
 
 
 CONFIRMED = "да все верно спасибо"
-CONFIRMED_AND_GOODBYE = "да все верно спасибо до свидания"
 
 
 @LEGS
@@ -169,16 +174,16 @@ async def test_a_confirmation_split_across_commits_is_heard_whole_not_retracted(
 
     await forward(h, 0.64)
     await commit(h)
-    await caller_says(h, CONFIRMED_AND_GOODBYE, "item-2")
+    await caller_says(h, "до свидания", "item-2")
 
-    assert caller_rows(h)[-1] == CONFIRMED_AND_GOODBYE
+    assert caller_rows(h) == [CONFIRMED, "до свидания"]
     assert CompensationEnum.WORDLESS_TURN_RETRACTED.value not in (h._cp_compensations or {})
     assert h._launch_control_decision.call_count == 2
     assert h._cp_caller_transcript.open_source == ("item-2", 0)
 
 
 @LEGS
-async def test_a_reissued_span_still_cannot_outrun_all_the_speech_behind_it(factory):
+async def test_a_new_input_span_cannot_borrow_the_previous_inputs_speech(factory):
     h = quiet(factory(clock=DrivenClock()))
     await onset(h)
     await forward(h, 0.3)
@@ -188,7 +193,7 @@ async def test_a_reissued_span_still_cannot_outrun_all_the_speech_behind_it(fact
 
     await forward(h, 0.3)
     await commit(h)
-    await caller_says(h, f"да {QUESTION}", "item-2")
+    await caller_says(h, QUESTION, "item-2")
 
     assert caller_rows(h)[-1] == "да"
     assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
@@ -214,8 +219,6 @@ async def test_a_bystanders_words_cannot_borrow_the_callers_open_span(factory):
 
 
 GREETING = "здравствуйте хочу"
-BOOKING = f"{GREETING} записаться"
-BOOKING_HAIRCUT = f"{BOOKING} на стрижку"
 
 
 @LEGS
@@ -232,18 +235,18 @@ async def test_words_spoken_before_a_late_transcript_still_back_the_next_one(fac
     await onset(h)
     await forward(h, 0.8)
 
-    await caller_says(h, BOOKING, "item-2")
+    await caller_says(h, "записаться", "item-2")
     h._cp_mark_turn_answered(h._cp_last_accepted_turn)
     await forward(h, 0.02)
     await commit(h)
-    await caller_says(h, BOOKING_HAIRCUT, "item-3")
+    await caller_says(h, "на стрижку", "item-3")
 
-    assert caller_rows(h)[-1] == "на стрижку"
+    assert caller_rows(h) == [GREETING, "записаться", "на стрижку"]
     assert CompensationEnum.WORDLESS_TURN_RETRACTED.value not in (h._cp_compensations or {})
 
 
 def requests(h) -> int:
-    return [orjson.loads(call.args[0])["type"] for call in h.provider_ws.send.call_args_list].count("response.create")
+    return [provider_event(call.args[0])["type"] for call in h.provider_ws.send.call_args_list].count("response.create")
 
 
 @LEGS
@@ -262,7 +265,7 @@ async def test_a_spoken_repeat_while_the_reply_is_still_owed_is_a_new_caller_tur
 
 
 @LEGS
-async def test_the_providers_own_commit_reissuing_the_owed_question_never_retracts_it(factory):
+async def test_a_duplicate_of_the_open_input_never_retracts_or_duplicates_the_owed_question(factory):
     h = quiet(factory(clock=DrivenClock()))
     await onset(h)
     await forward(h, 3.5)
@@ -272,11 +275,12 @@ async def test_the_providers_own_commit_reissuing_the_owed_question_never_retrac
     assert h.debt.owed is True
 
     await forward(h, 0.16)
-    await caller_says(h, QUESTION, "item-2")
+    await caller_says(h, QUESTION, "item-1")
 
     assert CompensationEnum.WORDLESS_TURN_RETRACTED.value not in (h._cp_compensations or {})
     assert h.debt.owed is True
     assert caller_rows(h) == [QUESTION]
+    assert h._launch_control_decision.call_count == 1
 
 
 @LEGS
@@ -297,7 +301,7 @@ async def test_a_delayed_spoken_repeat_is_a_new_caller_turn(factory):
 
 
 @LEGS
-async def test_the_held_words_reissued_after_a_written_off_commit_are_not_booked_twice(factory):
+async def test_a_closed_input_duplicate_after_a_written_off_commit_is_not_booked_twice(factory):
     h = quiet(factory(clock=DrivenClock()))
     await onset(h)
     await forward(h, 3.5)
@@ -311,11 +315,11 @@ async def test_the_held_words_reissued_after_a_written_off_commit_are_not_booked
     await commit(h)
     await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
     await asyncio.gather(*h._caller_side_tasks)
-    await h._cp_on_response_created({"type": "response.created", "response": {"id": "resp-2"}})
+    await reply_created(h, "resp-2")
     h.turn.gate_audio("reply-2", "AAAA")
     await h._words_task
 
-    await caller_says(h, QUESTION, "item-2")
+    await caller_says(h, QUESTION, "item-1")
     await asyncio.gather(*h._caller_side_tasks)
 
     assert caller_rows(h) == [QUESTION]
@@ -337,7 +341,7 @@ async def test_a_late_question_after_two_written_off_commits_is_still_answered(f
         await commit(h)
         await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
         await asyncio.gather(*h._caller_side_tasks)
-        await h._cp_on_response_created({"type": "response.created", "response": {"id": reply}})
+        await reply_created(h, reply)
         h.turn.gate_audio(f"reply-{reply}", "AAAA")
         await h._words_task
 
@@ -345,21 +349,6 @@ async def test_a_late_question_after_two_written_off_commits_is_still_answered(f
     await asyncio.gather(*h._caller_side_tasks)
 
     assert caller_rows(h) == [QUESTION, LATE_QUESTION]
-
-
-@LEGS
-async def test_a_reissue_with_no_commit_behind_it_is_never_booked_twice(factory):
-    h = quiet(factory(clock=DrivenClock()))
-    await onset(h)
-    await forward(h, 1.0)
-    await commit(h)
-    await caller_says(h, "алло", "item-1")
-
-    await onset(h)
-    await forward(h, 1.0)
-    await caller_says(h, "алло", "item-2")
-
-    assert caller_rows(h) == ["алло"]
 
 
 @LEGS
@@ -432,7 +421,6 @@ CALLBACK_NUMBER = (
     "девятьсот пятьдесят три ноль ноль девяносто восемь"
 )
 ANY_TIME = "мне будет удобно принять звонок в любое время"
-WHOLE = f"{CALLBACK_NUMBER} {ANY_TIME}"
 
 
 async def request(h) -> None:
@@ -441,7 +429,7 @@ async def request(h) -> None:
 
 
 async def reply_created(h, response_id: str) -> None:
-    await h._cp_on_response_created({"type": "response.created", "response": {"id": response_id}})
+    await h._cp_dispatch_provider_event(native_response_created(h, response_id))
 
 
 async def silence(h) -> None:
@@ -460,7 +448,7 @@ async def number_answered_then_time_with_a_breath_first(h) -> None:
     await silence(h)
     await commit(h)
     await onset(h)
-    await caller_says(h, WHOLE, "item-2")
+    await caller_says(h, ANY_TIME, "item-2")
     await asyncio.gather(*h._caller_side_tasks)
     await forward(h, 0.4)
     await silence(h)
@@ -468,21 +456,25 @@ async def number_answered_then_time_with_a_breath_first(h) -> None:
 
 
 @LEGS
-async def test_a_breath_that_outran_the_words_gives_them_back_their_reply_when_it_brings_no_new_words(factory):
+async def test_a_wordless_input_that_outran_the_words_retracts_held_audio_and_restores_their_reply(factory):
     h = quiet(factory(clock=DrivenClock()))
     h._deliver_released_audio = AsyncMock(return_value=(True, None))
     await number_answered_then_time_with_a_breath_first(h)
     assert caller_rows(h) == [CALLBACK_NUMBER, ANY_TIME]
     await request(h)
     await reply_created(h, "resp-breath")
+    origin = h._cp_response_origins["resp-breath"]
     assert h.turn.gate_audio("item-breath", "AAAA") == []
+    assert h.turn.awaiting_words
     before = requests(h)
 
-    await caller_says(h, WHOLE, "item-3")
+    await caller_says(h, "", "item-3")
     await asyncio.gather(*h._caller_side_tasks)
 
     assert caller_rows(h) == [CALLBACK_NUMBER, ANY_TIME]
     h._deliver_released_audio.assert_not_awaited()
+    assert origin.retired
+    assert not h.turn.awaiting_words
     assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
     assert h._cp_compensations[CompensationEnum.OWED_REPLY_REDRIVEN.value] == 1
     assert requests(h) == before + 1
@@ -533,44 +525,6 @@ async def test_a_noise_turn_after_the_outrun_words_were_answered_owes_nothing_ba
     assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
     assert CompensationEnum.OWED_REPLY_REDRIVEN.value not in h._cp_compensations
     assert requests(h) == before
-
-
-@LEGS
-async def test_the_whole_transcript_reissued_for_a_breath_is_a_wordless_turn_not_an_unclear_one(factory):
-    h = quiet(factory(clock=DrivenClock()))
-    await onset(h)
-    await forward(h, 5.0)
-    await commit(h)
-    await caller_says(h, CALLBACK_NUMBER, "item-1")
-    h._cp_mark_turn_answered(h._cp_caller_turns)
-    await onset(h)
-    await forward(h, 2.9)
-    await commit(h)
-    await caller_says(h, WHOLE, "item-2")
-    await asyncio.gather(*h._caller_side_tasks)
-    assert h._cp_caller_transcript.cumulative_seen is True
-    before = requests(h)
-
-    await onset(h)
-    await forward(h, 0.4)
-    await commit(h)
-    await caller_says(h, WHOLE, "item-3")
-    await asyncio.gather(*h._caller_side_tasks)
-
-    assert caller_rows(h) == [CALLBACK_NUMBER, ANY_TIME]
-    assert CompensationEnum.TRANSCRIPT_AMBIGUOUS.value not in h._cp_compensations
-    assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
-    assert h._cp_compensations[CompensationEnum.OWED_REPLY_REDRIVEN.value] == 1
-    assert requests(h) == before + 1
-
-    await caller_says(h, WHOLE, "item-4")
-    await asyncio.gather(*h._caller_side_tasks)
-
-    assert caller_rows(h) == [CALLBACK_NUMBER, ANY_TIME]
-    assert CompensationEnum.TRANSCRIPT_AMBIGUOUS.value not in h._cp_compensations
-    assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
-    assert requests(h) == before + 1
-    assert h.debt.owed is True
 
 
 FILLER = SynthesizedSpeech(b"\x00\x00" * 4800, (SpeechWord("Секунду,", 0, 900), SpeechWord("уточняю.", 900, 1800)))

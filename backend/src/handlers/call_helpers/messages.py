@@ -32,7 +32,7 @@ def last_caller_sequence(messages: list[MessageInput]) -> int | None:
 
 
 def is_meaningful_transcript(text: str) -> bool:
-    return any(c.isdigit() for c in text) or sum(c.isalpha() for c in text) >= 2
+    return any(c.isalnum() for c in text)
 
 
 def speech_text(content: str, interrupted: bool) -> str:

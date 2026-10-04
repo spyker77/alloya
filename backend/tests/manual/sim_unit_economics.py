@@ -8,24 +8,25 @@ from src.ai.models import (
     DEFAULT_AGENT_MODEL,
     MODEL_REGISTRY,
     POST_CALL_MODEL,
-    REALTIME_TO_CHAT_MODEL,
     STREAMING_STT_MODEL,
     SYNTHESIS_CHARS_PER_REQUEST,
     SYNTHESIS_MODEL,
+    VOICE_ANSWER_MODEL,
     Unit,
     price_usage,
 )
-from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from src.services.exolve_pricing import EXOLVE_MARKING_RUB_PER_ATTEMPT, exolve_call_cost_rub
 from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
 
-ANSWER_MODEL = REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]
+from ._provider_socket import BASELINE_REALTIME_MODEL
+
+ANSWER_MODEL = VOICE_ANSWER_MODEL
 
 
 def assert_rub_only() -> None:
     for model in (
-        CONFIG.REALTIME_MODEL,
+        BASELINE_REALTIME_MODEL,
         DEFAULT_AGENT_MODEL,
         POST_CALL_MODEL,
         ANSWER_MODEL,
@@ -79,31 +80,31 @@ PRICING_INPUTS: tuple[Rate, ...] = (
     ),
     Rate(
         "Realtime input audio",
-        registry_rate(CONFIG.REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND),
+        registry_rate(BASELINE_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND),
         "₽/sec",
         f"{YANDEX_PRICING_URL} — «Входящее аудио, за 1 секунду 0,0264 ₽»",
     ),
     Rate(
         "Realtime output audio",
-        registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND),
+        registry_rate(BASELINE_REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND),
         "₽/sec",
         f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, «Исходящее аудио, за 1 секунду 0,05 ₽»",
     ),
     Rate(
         "Realtime input text",
-        registry_rate(CONFIG.REALTIME_MODEL, Unit.INPUT_TEXT_TOKEN),
+        registry_rate(BASELINE_REALTIME_MODEL, Unit.INPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,3 ₽ / 1000 вх. токенов",
     ),
     Rate(
         "Realtime cached input text",
-        registry_rate(CONFIG.REALTIME_MODEL, Unit.CACHED_INPUT_TEXT_TOKEN),
+        registry_rate(BASELINE_REALTIME_MODEL, Unit.CACHED_INPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,075 ₽ / 1000 кеш. токенов",
     ),
     Rate(
         "Realtime output text",
-        registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_TEXT_TOKEN),
+        registry_rate(BASELINE_REALTIME_MODEL, Unit.OUTPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,5 ₽ / 1000 исх. токенов",
     ),
@@ -417,7 +418,7 @@ def realtime_text_rub(shape: CallShape, assume: Assumptions) -> float:
     if not assume.prompt_cache_works:
         fresh, cached = fresh + cached, 0.0
     return price_usage(
-        CONFIG.REALTIME_MODEL,
+        BASELINE_REALTIME_MODEL,
         {
             Unit.INPUT_TEXT_TOKEN: fresh,
             Unit.CACHED_INPUT_TEXT_TOKEN: cached,
@@ -483,9 +484,9 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         raise ValueError("Answer rate must be in (0, 1]")
     if not 0 <= shape.operator_seconds <= shape.duration_seconds or shape.duration_seconds <= 0:
         raise ValueError("Call duration must be positive and cover its operator leg")
-    audio_in = shape.ai_seconds * registry_rate(CONFIG.REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND)
+    audio_in = shape.ai_seconds * registry_rate(BASELINE_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND)
     spoken = shape.ai_seconds * shape.assistant_talk_fraction * (1 + assume.barge_in_waste_fraction)
-    audio_out = spoken * registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND)
+    audio_out = spoken * registry_rate(BASELINE_REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND)
 
     control_runs = shape.caller_turns * assume.control_runs_per_caller_turn
     control = control_runs * agent_call_rub(CONTROL_AGENT, shape, assume)

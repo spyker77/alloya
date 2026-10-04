@@ -8,7 +8,10 @@ from dataclasses import dataclass
 import orjson
 import pytest
 
+from src.handlers.call_helpers.cascade import CASCADE_REPLY_TIMEOUT
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
+from src.handlers.call_helpers.response_debt import MAX_CANCELLED_REDRIVES
 from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
 from tests.e2e.fake_yandex import ANSWER
 
@@ -23,6 +26,9 @@ CALLER_SCRIPT = "сколько стоит стрижка"
 GREETING_SECONDS = 10.0
 GREETING_TAIL_SECONDS = 1.5
 END_SECONDS = 5.0
+NATIVE_STALL_TIMEOUT_S = (LIMITS.MAX_CONSECUTIVE_RECONNECTS + 1) * (
+    (MAX_CANCELLED_REDRIVES + 2) * CASCADE_REPLY_TIMEOUT + TIMEOUTS.PROVIDER_QUIET_DEADLINE
+) + 20
 
 
 @dataclass(frozen=True)
@@ -44,8 +50,8 @@ CASES = [
             fault="silent",
             fault_count=None,
             asks=False,
-            listen_seconds=30.0,
-            terminal_lines=(RECONNECT_BRIDGE_LINE, PROVIDER_STALLED_LINE),
+            listen_seconds=NATIVE_STALL_TIMEOUT_S,
+            terminal_lines=(PROVIDER_STALLED_LINE,),
             expect_heard=(RECONNECT_BRIDGE_LINE, PROVIDER_STALLED_LINE),
             forbid_heard=(),
             expect_compensations={},
@@ -53,21 +59,6 @@ CASES = [
         ),
         id="silent",
         marks=pytest.mark.webstall,
-    ),
-    pytest.param(
-        ShapeCase(
-            fault="cancelled",
-            fault_count=2,
-            asks=True,
-            listen_seconds=25.0,
-            terminal_lines=(ANSWER, PROVIDER_STALLED_LINE),
-            expect_heard=(ANSWER,),
-            forbid_heard=(PROVIDER_STALLED_LINE,),
-            expect_compensations={"provider_cancelled_response": 2},
-            forbid_compensations=("response_owed_reconnect",),
-        ),
-        id="cancelled-twice",
-        marks=pytest.mark.shapes,
     ),
     pytest.param(
         ShapeCase(
@@ -157,25 +148,18 @@ async def test_the_measured_provider_shapes_never_leave_the_caller_in_silence(ca
         assert key not in compensations
 
 
-STALLED_LINE_TIMEOUT_S = 60
+STALLED_LINE_TIMEOUT_S = int(NATIVE_STALL_TIMEOUT_S)
 
 
-@pytest.mark.parametrize(
-    "fault",
-    [
-        pytest.param("silent", id="silent", marks=pytest.mark.stall),
-        pytest.param("ack_then_silent", id="ack-then-silent", marks=pytest.mark.acksilent),
-    ],
-)
+@pytest.mark.stall
 async def test_a_provider_that_goes_quiet_never_leaves_the_caller_in_silence(
-    fault,
     seeded_workspace,
     dial_and_await_room,
     call_assistant_transcripts,
     provider_shape,
 ):
-    await provider_shape(fault=fault, script="1")
-    room = await dial_and_await_room(room=f"e2e-{fault.replace('_', '-')}")
+    await provider_shape(fault="silent", script="1")
+    room = await dial_and_await_room(room="e2e-silent")
     assert room
 
     seen: list[str] = []
@@ -184,7 +168,7 @@ async def test_a_provider_that_goes_quiet_never_leaves_the_caller_in_silence(
         if any(PROVIDER_STALLED_LINE in t for t in seen):
             break
         await asyncio.sleep(1)
-    logger.info(f"stall tape: fault={fault} room={room} assistant said {seen!r}")
+    logger.info(f"stall tape: room={room} assistant said {seen!r}")
 
     assert any(RECONNECT_BRIDGE_LINE in t for t in seen)
     assert any(PROVIDER_STALLED_LINE in t for t in seen)

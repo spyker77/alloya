@@ -2,10 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import orjson
-
 from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.dtmf import (
     DTMF_CONFIRM_STEER,
     DTMF_INPUT_PREFIX,
@@ -13,6 +10,7 @@ from src.handlers.call_helpers.dtmf import (
     DTMF_MAX_BUFFERED_DIGITS,
     CallDTMFHandler,
 )
+from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from tests.handlers._factories import DrivenClock, make_call_handler
 
@@ -30,11 +28,12 @@ def _rig():
     handler._cp_on_accepted_caller_turn = MagicMock()
     handler._launch_control_decision = MagicMock()
     ws = SimpleNamespace(state=SimpleNamespace(name="OPEN"), send=AsyncMock())
+    handler.provider_ws = ws
     return CallDTMFHandler(handler), handler, ws, clock
 
 
 def _sent(ws) -> list[dict]:
-    return [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
+    return [provider_event(c.args[0]) for c in ws.send.await_args_list]
 
 
 async def test_hash_flushes_the_entry_as_a_full_caller_turn():
@@ -55,19 +54,7 @@ async def test_hash_flushes_the_entry_as_a_full_caller_turn():
     assert text.startswith(f"{DTMF_INPUT_PREFIX} 8953")
     assert DTMF_CONFIRM_STEER in text
     assert sent[1]["type"] == "response.create"
-
-
-async def test_a_keypad_entry_withdraws_the_open_directives_before_it_reaches_the_model():
-    dtmf, handler, ws, _clock = _rig()
-    await handler._cp_send_directive(ws, "Не вызывай инструменты в этом ответе.")
-    [directive] = _sent(ws)
-
-    for digit in "8953#":
-        await dtmf.handle_digit(digit, ws)
-
-    entry = _sent(ws)[1:]
-    assert entry[0] == {"type": "conversation.item.delete", "item_id": directive["item"]["id"]}
-    assert [frame["type"] for frame in entry[1:]] == ["conversation.item.create", "response.create"]
+    assert handler._cp_sent_reply[1].caller_turn == handler._cp_caller_turns
 
 
 async def test_a_pause_after_the_last_key_flushes_without_hash():
@@ -192,24 +179,28 @@ async def test_a_completed_lookup_cannot_ground_a_later_keypad_entry(monkeypatch
     del handler._cp_on_accepted_caller_turn
     handler.provider_ws = ws
     handler.update_call_messages.side_effect = handler.state.messages.append
-    handler._cp_tool_prefetch = asyncio.create_task(AsyncMock(return_value=("lookup", "Старая заявка: 4500 рублей"))())
-    await handler._cp_tool_prefetch
+    handler._cp_kb_prefetch = asyncio.create_task(AsyncMock(return_value="Старая заявка: 4500 рублей")())
+    handler._cp_kb_prefetch_query = "Старая заявка"
+    handler._cp_kb_prefetch_turn = handler._cp_caller_turns
+    await handler._cp_kb_prefetch
 
     for digit in "51#":
         await dtmf.handle_digit(digit, ws)
 
-    assert handler._cp_prefetched_tool_result() is None
+    fresh_search = AsyncMock(return_value="Новая заявка: 51")
+    handler._cp_search_with_cost = fresh_search
+    handler.tools_executor._ensure_dispatcher().vector_store_id = "store_qa"
+    assert await handler._cp_kb_snippets_lookup(handler._cp_caller_question()) == "Новая заявка: 51"
+    fresh_search.assert_awaited_once()
     replacement = AsyncMock()
     replacement.state.name = "OPEN"
-    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
-    handler._cp_send_session_config = AsyncMock()
+    handler.realtime.open_session = AsyncMock(return_value=replacement)
+    handler._cp_push_session = AsyncMock()
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     await handler._cp_reconnect_session()
 
     assert handler.provider_ws is replacement
     sent = _sent(replacement)
     assert [event for event in sent if event["type"] == "response.create"] == [{"type": "response.create"}]
-    restored = "\n".join(
-        event["item"]["content"][0]["text"] for event in sent if event["type"] == "conversation.item.create"
-    )
+    restored = "\n".join(item["content"] for item in handler._cp_composed_context(handler._cp_tool_generation(), ()))
     assert "51" in restored and "4500" not in restored

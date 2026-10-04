@@ -12,6 +12,7 @@ from src.ai.prompt_assembler import fence_tool_result
 from src.enums.integration import IntegrationProviderEnum
 from src.enums.telephony import MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
+from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.write_ledger import write_key
@@ -21,7 +22,7 @@ from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
 from src.models.message import Message
 from src.schemas.call import AssistantConfig
-from tests.handlers._factories import make_call_handler, make_web_handler
+from tests.handlers._factories import make_call_handler, make_web_handler, native_response_created
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 from tests.handlers._tool_catalog import offer_integrations
@@ -397,7 +398,7 @@ async def test_retarget_between_tool_output_and_response_create_does_not_start_a
     sent = []
 
     async def send(raw):
-        frame = orjson.loads(raw)
+        frame = provider_event(raw)
         sent.append(frame)
         if frame["type"] == "conversation.item.create":
             entered.set()
@@ -426,7 +427,7 @@ async def test_response_started_before_retarget_cannot_finish_with_new_tool_auth
     handler = make_handler(assistant_config=first.assistant_config)
     if make_handler is make_call_handler:
         handler.tools_executor.dispatcher = dispatcher
-        handler.openai_dispatcher.register("response.done", handler.handle_response_done)
+        handler.event_dispatcher.register("response.done", handler.handle_response_done)
         handler.update_call_messages = AsyncMock()
     else:
         handler.dispatcher = dispatcher
@@ -440,9 +441,7 @@ async def test_response_started_before_retarget_cannot_finish_with_new_tool_auth
         return IntegrationOutcome.read("Доступная услуга")
 
     async def created(response_id):
-        await handler._cp_dispatch_provider_event(
-            orjson.dumps({"type": "response.created", "response": {"id": response_id}}).decode()
-        )
+        await handler._cp_dispatch_provider_event(orjson.dumps(native_response_created(handler, response_id)).decode())
 
     async def done(response_id):
         await handler._cp_dispatch_provider_event(
@@ -514,8 +513,9 @@ async def _native_created(leg, response_id):
 
 
 async def _native_caller(leg, transcript):
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+    h = leg.h
+    await h._cp_leg_speech_started()
+    await h._cp_leg_speech_stopped()
     await _lifecycle_event(
         leg,
         {"type": "conversation.item.input_audio_transcription.completed", "transcript": transcript},
@@ -545,7 +545,7 @@ async def _native_write_done(leg, response_id, call_id):
 
 
 def _native_wire(leg):
-    return [orjson.loads(call.args[0]) for call in leg.h.provider_ws.send.call_args_list]
+    return [provider_event(call.args[0]) for call in leg.h.provider_ws.send.call_args_list]
 
 
 def _assert_native_result(leg, call_id, outcome):
@@ -631,7 +631,7 @@ async def test_native_write_caller_onset_respects_admission_boundary(
                 release.set()
                 await h.tool_runner.drain()
                 _assert_native_result(leg, old_call, outcome)
-            await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+            await h._cp_leg_speech_started()
             before_release = _native_wire(leg)
             release.set()
             await h.tool_runner.drain()
@@ -654,7 +654,7 @@ async def test_native_write_caller_onset_respects_admission_boundary(
                 assert dispatcher.ledger.replay_of(write_key(WRITE, requests[0]["arguments"])) == outcome
             else:
                 assert dispatcher.ledger.replays == {}
-            await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+            await h._cp_leg_speech_stopped()
             await _native_created(leg, new_response)
             await _lifecycle_event(
                 leg,
@@ -687,11 +687,12 @@ async def test_native_tool_response_keeps_same_utterance_authority_when_asr_is_d
 ):
     leg = await _native_authority_leg(make_leg, lifecycle_leg)
     outcome = IntegrationOutcome.written("Запись сохранена", "appointment-73")
+    h = leg.h
     vendor = AsyncMock(return_value=outcome)
     monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
     response_id, call_id = f"resp_{uuid4().hex}", f"call_{uuid4().hex}"
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
-    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+    await h._cp_leg_speech_started()
+    await h._cp_leg_speech_stopped()
     if not asr_first:
         await _native_created(leg, response_id)
     await _lifecycle_event(

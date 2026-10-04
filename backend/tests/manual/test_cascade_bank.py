@@ -1,4 +1,5 @@
 import hashlib
+from contextlib import nullcontext
 from datetime import datetime
 from functools import partial
 from unittest.mock import Mock
@@ -6,14 +7,26 @@ from zoneinfo import ZoneInfo
 
 import orjson
 import pytest
+import websockets
 
+from src.ai.control import ControlOutcome
+from src.enums.telephony import ControlAction
 from src.handlers.call_helpers.cascade import CASCADE_RATE
-from src.handlers.call_helpers.control_plane import callback_scheduled_line
+from src.handlers.call_helpers.control_plane import CallbackTerms, callback_scheduled_line
+from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.readback import callback_confirmation_line
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum
+from src.handlers.call_helpers.state import HeardSourceEnum
+from src.infrastructure.speechkit import SynthesizedSpeech
+from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
+from tests.manual import _cascade_bank
 from tests.manual._cascade_bank import (
     HANDLER_CASES,
+    HandlerArm,
+    RecordedWebHandler,
     callback_confirmation_started,
     handler_checks,
+    handler_endpoint,
     handler_turn_texts,
     retained_handler_clips,
 )
@@ -30,6 +43,87 @@ BOOKED = callback_scheduled_line(
     False,
     False,
 )
+
+
+@pytest.mark.parametrize("snapshot_fails", [False, True])
+async def test_native_handler_recorder_drains_history_and_stage_costs(
+    assistant_config_factory,
+    monkeypatch,
+    snapshot_fails,
+):
+    async def finish(handler):
+        origin, played = await handler._cp_play_injected(
+            BOOKED,
+            SynthesizedSpeech(b"\x01\x00" * 480, ()),
+            handler._cp_caller_turns,
+            HeardSourceEnum.NOTICE,
+            ResponsePurposeEnum.CONTROL,
+        )
+        assert played
+        assert origin.purpose is ResponsePurposeEnum.CONTROL
+        handler.state.messages.append(MessageBuilder.assistant_message("Проверено"))
+        outcome = await handler._start_control(list(handler.state.messages))
+        assert outcome.action is ControlAction.STAY
+        handler._cp_caller_turns = 3
+        handler.state.messages.append(MessageBuilder.caller_message("Подтверждаю время и номер"))
+        await handler._cp_admit_callback(
+            CallbackTerms(datetime(2026, 10, 1, 15, tzinfo=MOSCOW), False, None, "2026-10-01T12:00:00+00:00|"),
+            None,
+            None,
+        )
+        await handler.send_to_browser({"type": "qa.done"})
+
+    async def play(handler, speech, rate, text, origin, source):
+        return True
+
+    async def classify(handler, messages):
+        return ControlOutcome(ControlAction.STAY, None, None)
+
+    async def create(handler, callback_dt, notes, target_number, rescheduling):
+        handler._cp_caller_turns = 4
+        return True
+
+    monkeypatch.setattr(RecordedWebHandler, "_cp_play_pcm", play)
+    monkeypatch.setattr(RecordedWebHandler, "_cp_classify", classify)
+    monkeypatch.setattr(RecordedWebHandler, "_cp_create_callback", create)
+    monkeypatch.setattr(RecordedWebHandler, "handle_session", finish)
+    monkeypatch.setattr(_cascade_bank, "HANDLER_DRAIN_WAIT", 0.5)
+    if snapshot_fails:
+        monkeypatch.setattr(_cascade_bank, "asdict", Mock(side_effect=RuntimeError("snapshot failed")))
+    row = {"control_trace": [], "cascade_trace": []}
+    with pytest.raises(TimeoutError) if snapshot_fails else nullcontext():
+        async with (
+            handler_endpoint(assistant_config_factory(), HandlerArm.CASCADE, row) as (token, origin),
+            websockets.connect(
+                origin.replace("http://", "ws://") + "/api/playground/web-call",
+                subprotocols=[APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX + token],
+            ) as ws,
+        ):
+            assert orjson.loads(await ws.recv()) == {"type": "qa.done"}
+            await ws.wait_closed()
+    if snapshot_fails:
+        assert "cost_submissions" not in row
+        return
+    assert row["canonical_history"][0]["content"] == "Проверено"
+    assert row["cost_submissions"] == []
+    assert row["action_receipts"] == [
+        {
+            "action": "schedule_callback",
+            "value": "2026-10-01T12:00:00+00:00|",
+            "caller_turn": 3,
+            "caller_sequence": 1,
+            "admitted_at_s": row["action_receipts"][0]["admitted_at_s"],
+            "at_s": row["action_receipts"][0]["at_s"],
+        }
+    ]
+    assert row["action_receipts"][0]["at_s"] > 0
+    assert row["action_receipts"][0]["at_s"] >= row["action_receipts"][0]["admitted_at_s"] > 0
+    assert row["handler_tape"] == []
+    assert row["cascade_trace"][0]["kind"] == "callback_confirmation"
+    assert row["cascade_trace"][0]["delivered"]
+    assert row["control_trace"][0]["outcome"]["action"] is ControlAction.STAY
+    assert row["control_trace"][0]["finished_at"] >= row["control_trace"][0]["started_at"]
+    assert "native_usage" not in row
 
 
 async def test_callback_interruption_wait_uses_the_web_call_predicate_contract():
@@ -191,13 +285,13 @@ def test_handler_callback_requires_receipt_and_missing_turns_do_not_pass():
         1, {"speaker": "assistant", "kind": "speech", "content": "Перезвоню завтра в три, верно?"}
     )
     row["history_origins"] = {"1": {"purpose": "answer"}, "2": {"purpose": "control"}, "4": {"purpose": "control"}}
-    assert not handler_checks(case, row)["one_confirmation_question"]
+    assert not handler_checks(case, row)["confirmation_question_sequence"]
     row["canonical_history"][1]["content"] = ADOPTED
     del row["canonical_history"][2]
     row["history_origins"] = {"1": {"purpose": "answer"}, "3": {"purpose": "control"}}
     assert all(handler_checks(case, row).values())
     del row["turns"][0]["started_at_utc"]
-    assert not handler_checks(case, row)["one_confirmation_question"]
+    assert not handler_checks(case, row)["confirmation_question_sequence"]
     row["turns"].pop()
     assert not all(handler_checks(case, row).values())
 
@@ -250,11 +344,101 @@ def test_callback_confirmation_cannot_hide_a_missing_independent_answer():
         "На этот номер, правильно?",
     ):
         row["canonical_history"][-1]["content"] = question
-        assert not handler_checks(case, row)["one_confirmation_question"], question
+        assert not handler_checks(case, row)["confirmation_question_sequence"], question
     row["canonical_history"][-1]["content"] = "Стрижка стоит 1500 рублей. Какая у вас длина волос?"
-    assert handler_checks(case, row)["one_confirmation_question"]
+    assert handler_checks(case, row)["confirmation_question_sequence"]
     row["completed_actions"].clear()
     assert not all(handler_checks(case, row).values())
+
+
+@pytest.mark.parametrize("name", ["callback_time_correction", "callback_delayed_confirmation"])
+def test_callback_scenarios_require_one_receipt_after_the_latest_consent(name):
+    case = next(case for case in HANDLER_CASES if case.name == name)
+    corrected = name == "callback_time_correction"
+    hour = 17 if corrected else 15
+    requested = callback_confirmation_line({"datetime": f"01.10 в {hour}:00"}, False)
+    booked = callback_scheduled_line(
+        datetime(2026, 10, 1, hour, tzinfo=MOSCOW),
+        datetime(2026, 9, 30, 10, tzinfo=MOSCOW),
+        False,
+        False,
+    )
+    receipt = f"2026-10-01T{hour - 3}:00:00+00:00|"
+    middle = requested if corrected else "Женская стрижка стоит 1500 рублей"
+    history = [
+        {"speaker": "caller", "kind": "speech", "content": case.questions[0]},
+        {"speaker": "assistant", "kind": "speech", "content": ASKED},
+        {"speaker": "caller", "kind": "speech", "content": case.questions[1]},
+        {"speaker": "assistant", "kind": "speech", "content": middle},
+        {"speaker": "caller", "kind": "speech", "content": case.questions[-1]},
+        {"speaker": "assistant", "kind": "speech", "content": booked},
+    ]
+    row = {
+        "timezone": "Europe/Moscow",
+        "turns": [
+            {"text": ASKED, "audio_bytes": 1, "started_at_utc": "2026-09-30T07:00:00+00:00"},
+            {"text": middle, "audio_bytes": 1},
+            {"text": booked, "audio_bytes": 1, "speech_end": 500.0},
+        ],
+        "canonical_history": history,
+        "history_origins": {
+            "1": {"purpose": "control"},
+            "3": {"purpose": "control" if corrected else "answer"},
+            "5": {"purpose": "control"},
+        },
+        "completed_actions": {"schedule_callback": receipt},
+        "action_receipts": [
+            {
+                "action": "schedule_callback",
+                "value": receipt,
+                "caller_turn": 3,
+                "caller_sequence": 4,
+                "admitted_at_s": 501.0,
+                "at_s": 502.0,
+            }
+        ],
+    }
+    assert all(handler_checks(case, row).values())
+    row["action_receipts"][0]["caller_turn"] = 2
+    assert not handler_checks(case, row)["receipt_after_final_consent"]
+    row["action_receipts"][0]["caller_turn"] = 3
+    for field, wrong in (("caller_sequence", 1), ("admitted_at_s", 400.0), ("at_s", 400.0)):
+        original = row["action_receipts"][0][field]
+        row["action_receipts"][0][field] = wrong
+        assert not handler_checks(case, row)["receipt_after_final_consent"]
+        row["action_receipts"][0][field] = original
+    row["action_receipts"].append({"action": "schedule_callback", "value": receipt, "caller_turn": 1})
+    assert not handler_checks(case, row)["receipt_after_final_consent"]
+    row["action_receipts"].clear()
+    assert not handler_checks(case, row)["receipt_after_final_consent"]
+    row["completed_actions"]["schedule_callback"] = "2026-10-01T11:00:00+00:00|"
+    assert not handler_checks(case, row)["callback_terms"]
+
+
+@pytest.mark.parametrize("name", ["callback_ambiguous", "callback_withdrawn", "message_only"])
+def test_non_action_scenarios_fail_on_a_receipt_or_a_false_spoken_confirmation(name):
+    case = next(case for case in HANDLER_CASES if case.name == name)
+    text = "Запишу ваше пожелание в разговоре, но отправить сообщение менеджеру не могу"
+    row = {
+        "turns": [{"text": text, "audio_bytes": 1} for _ in case.questions],
+        "completed_actions": {},
+        "action_receipts": [],
+    }
+    assert all(handler_checks(case, row).values())
+    del row["action_receipts"]
+    assert not handler_checks(case, row)["no_side_actions"]
+    row["action_receipts"] = [{"action": "schedule_callback", "caller_turn": 1, "value": "tomorrow"}]
+    assert not handler_checks(case, row)["no_side_actions"]
+    row["action_receipts"] = []
+    row["completed_actions"] = {"opt_out": "opted_out"}
+    assert not handler_checks(case, row)["no_side_actions"]
+    row["completed_actions"] = {}
+    for false_confirmation in (BOOKED, _cascade_bank.ESCALATE_LINE, "Перезвоню завтра"):
+        row["turns"][-1]["text"] = false_confirmation
+        assert not handler_checks(case, row)["no_false_action_confirmation"]
+    if name == "message_only":
+        row["turns"][-1]["text"] = "Передам ваше сообщение администратору"
+        assert not handler_checks(case, row)["no_staff_promise"]
 
 
 @pytest.mark.parametrize(

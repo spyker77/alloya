@@ -1,13 +1,13 @@
 import pytest
 
-from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_lifecycle import (
     CancellationReasonEnum,
     CompletionStatusEnum,
+    ReplyRequestOrigin,
     ResponseCompletion,
     ResponseStart,
     parse_completion,
-    parse_start,
 )
 
 CANCELLED_BY_TURN_DETECTION = {
@@ -81,27 +81,17 @@ def test_the_error_text_and_item_shapes_are_carried_for_diagnostics():
     assert parse_completion({"response": {"output": ["junk", {"type": "message"}]}}).output == ({"type": "message"},)
 
 
-@pytest.mark.parametrize("provider", [YandexRealtimeProvider(), OpenAIRealtimeProvider()])
-def test_every_provider_hands_the_plane_the_same_typed_completion(provider):
+def test_the_native_provider_hands_the_plane_the_typed_completion():
+    provider = CascadeProvider()
     completion = provider.completion(CANCELLED_BY_TURN_DETECTION)
     assert isinstance(completion, ResponseCompletion)
     assert completion.status is CompletionStatusEnum.CANCELLED
     assert completion.cancellation is CancellationReasonEnum.TURN_DETECTED
 
 
-@pytest.mark.parametrize(
-    ("event", "response_id"),
-    [
-        ({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress", "output": []}}, "resp_1"),
-        ({"type": "response.created", "response": {"id": 7}}, "7"),
-        ({"type": "response.created", "response": {}}, None),
-        ({"type": "response.created"}, None),
-    ],
-)
-def test_a_response_start_carries_only_the_provider_id(event, response_id):
-    assert parse_start(event) == ResponseStart(response_id, None)
-
-
-@pytest.mark.parametrize("provider", [YandexRealtimeProvider(), OpenAIRealtimeProvider()])
-def test_every_provider_hands_the_plane_the_same_typed_start(provider):
-    assert provider.start({"type": "response.created", "response": {"id": "resp_1"}}) == ResponseStart("resp_1", None)
+def test_a_native_start_carries_the_generation_and_caller_turn_that_requested_it():
+    event = {
+        "type": "response.created",
+        "response": {"id": "resp_native_1", "origin": {"generation": 3, "caller_turn": 7}},
+    }
+    assert CascadeProvider().start(event) == ResponseStart("resp_native_1", ReplyRequestOrigin(3, 7))

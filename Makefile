@@ -27,15 +27,15 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # (developer velocity + credits). Run the affected target locally when a change touches its risk surface;
 # use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
 E2E_CORE_MARKERS     = telephony or medialoss or transfer or write or chain or recording
-E2E_FAULTS_MARKERS   = shapes or stall or webstall or acksilent or kbrace or barge or playback
-E2E_JOURNEYS_MARKERS = handoff or escalate or reroute or liveevents or manualturn or manualhandoff or webturns or webbarge
+E2E_FAULTS_MARKERS   = shapes or stall or webstall or kbrace or barge or playback
+E2E_JOURNEYS_MARKERS = handoff or escalate or reroute or liveevents or manualturn or webturns or webbarge
 E2E_ECHO_MARKERS     = echo or echotalk or replyecho
 E2E_MONOLOGUE_MARKERS = monologue
 E2E_MATRIX_SELECT = e2e and ($(E2E_CORE_MARKERS) or $(E2E_FAULTS_MARKERS) or $(E2E_JOURNEYS_MARKERS) or $(E2E_ECHO_MARKERS) or $(E2E_MONOLOGUE_MARKERS))
 E2E_MATRIX_STACKS = e2e-core e2e-faults e2e-journeys e2e-carrier-echo e2e-carrier-monologue
 # Single-suite targets (e2e-stall, e2e-handoff, e2e-echo, ...) stay for focused runs.
 # Suites held out of the matrix: they bill real vendor spend.
-E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
+E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency e2e-noisebank e2e-benchmark
 
 
 .PHONY: help all lint fix test build \
@@ -46,7 +46,7 @@ E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
         frontend-format frontend-test frontend-tech-debt generate-api check-api \
         up up-d up-fresh down logs logs-frontend shell db-shell \
         migrate-state migrate-check migrate-gen migrate-run \
-        seed generate-api compensation-report manual-measured simulate scan-tapes tape-fixture autopilot-draft e2e-benchmark \
+        seed generate-api compensation-report manual-measured simulate scan-tapes tape-fixture autopilot-draft \
         purge-app purge-all \
         helm-render-prod k8s-prereqs k8s-build k8s-load k8s-up k8s-down \
         k8s-logs k8s-logs-worker k8s-ps k8s-template
@@ -155,28 +155,19 @@ manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — 
 	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
 	uv run --directory backend python -u -m tests.manual.$(M) $(ARGS)
 
-vitals:  ## Selected voice-engine vitals: extractor, control/outcome gate and 2 live capture calls (REAL spend; CALLER=gemini to skip OpenAI)
+vitals:  ## Native voice vitals: extractor, outcome gate and 2 live capture calls (REAL spend; CALLER=gemini to skip OpenAI)
 	@set -a; . ./.env 2>/dev/null; set +a; red=""; \
-	if [ -n "$(VOICE_ENGINE)" ]; then export VOICE_ENGINE="$(VOICE_ENGINE)"; fi; \
-	engine=$$(uv run --directory backend python -c 'from src.config import CONFIG; print(CONFIG.VOICE_ENGINE.value)'); \
 	echo "── 1/3 callback extractor (real agent model) ──"; \
 	uv run --directory backend python -u -m tests.manual.probe_callback_extract || red="$$red extractor"; \
-	case "$$engine" in \
-	  cascade) \
-		echo "── 2/3 native cascade customer outcomes ──"; \
-		mkdir -p backend/output; \
-		artifact=$$(mktemp -d "$(CURDIR)/backend/output/vitals.XXXXXX"); \
+	echo "── 2/3 native cascade customer outcomes ──"; \
+	if mkdir -p backend/output && artifact=$$(mktemp -d "$(CURDIR)/backend/output/vitals.XXXXXX"); then \
 		echo "Native evidence: $$artifact/bank"; \
 		DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 		REDIS_URL="redis://localhost:6379/0" \
 		uv run --directory backend python -u -m tests.manual.probe_speechkit_matrix \
 		  --lane handler-chain --handler-arms cascade --handler-cases qualification no_booking callback callback_question \
-		  --repeats 1 --output "$$artifact/bank" || red="$$red native-outcomes" ;; \
-	  realtime) \
-		echo "── 2/3 realtime control-plane classifier floors ──"; \
-		uv run --directory backend python -u -m tests.manual.check_control_conformance --repeats 1 || red="$$red classifier" ;; \
-	  *) echo "Unsupported voice engine: $$engine"; exit 2 ;; \
-	esac; \
+		  --repeats 1 --output "$$artifact/bank" || red="$$red native-outcomes"; \
+	else echo "Native evidence directory could not be created"; red="$$red native-outcomes"; fi; \
 	echo "── 3/3 data capture over a live /web-call (caller: $(or $(CALLER),openai)) ──"; \
 	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 	REDIS_URL="redis://localhost:6379/0" \
@@ -209,7 +200,7 @@ endef
 e2e-telephony:  ## Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve). Needs Docker.
 	$(e2e-run)
 
-e2e-handoff:  ## Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap. Needs Docker.
+e2e-handoff:  ## Team-handoff e2e: manual speech → timely routing → specialist configuration → idle check-in. Needs Docker.
 	E2E_SELECT="e2e and handoff" $(e2e-run)
 
 e2e-recording:  ## Recording e2e on its OWN stack: full ~31s call → mp3 → S3 → billed duration. Needs Docker.
@@ -227,20 +218,16 @@ BENCHMARK_SUITE ?= v2
 BENCHMARK_CASES ?=
 BENCHMARK_REPEATS ?= 20
 BENCHMARK_SHARDS ?= 2
-BENCHMARK_ARMS ?= alloya provider_turns
+BENCHMARK_ARMS ?= alloya
 BENCHMARK_DISPATCHER_alloya = src.handlers.call_helpers.telephony.livekit_dispatcher:create_app
-BENCHMARK_DISPATCHER_provider_turns = tests.e2e.benchmark_arms:create_provider_turns_app
-BENCHMARK_DISPATCHER_provider_raw = tests.e2e.benchmark_arms:create_provider_raw_app
 BENCHMARK_DISPATCHER_alice_answers = $(BENCHMARK_DISPATCHER_alloya)
 BENCHMARK_BACKEND_alloya = src.main:app
-BENCHMARK_BACKEND_provider_turns = $(BENCHMARK_BACKEND_alloya)
-BENCHMARK_BACKEND_provider_raw = $(BENCHMARK_BACKEND_alloya)
 BENCHMARK_BACKEND_alice_answers = tests.e2e.benchmark_backends:alice_answers_app
 benchmark_stacks = $(foreach arm,$(BENCHMARK_ARMS),$(foreach shard,$(shell seq 0 $$(($(BENCHMARK_SHARDS) - 1))),e2e-benchmark-stack-$(arm).$(shard)))
 benchmark_arm = $(word 1,$(subst ., ,$*))
 benchmark_shard = $(word 2,$(subst ., ,$*))
 
-e2e-benchmark:  ## Turn-taking benchmark against REAL Yandex: the telephony noise bank once per arm (BENCHMARK_ARMS: alloya, provider_turns = Yandex's own turn detection, provider_raw = that plus unprocessed caller audio, alice_answers = Alice AI LLM Flash writes the off-band knowledge answers), BENCHMARK_REPEATS calls per case split over BENCHMARK_SHARDS concurrent stacks per arm; BENCHMARK_SUITE v2 (16 questions, 12 caller voices, three noise levels per bed, echo, bystanders, multi-turn scenarios: 17 cells; BENCHMARK_CASES=echo,hold narrows it to named cases, question/clean to one case/condition cell) or v1 (one question, 7 cells); writes backend/output/benchmark-<id>/REPORT.md (real spend: cells x repeats x arms calls)
+e2e-benchmark:  ## Native telephony noise bank against REAL Yandex (spend): BENCHMARK_ARMS=alloya or alice_answers; BENCHMARK_REPEATS=20, BENCHMARK_SHARDS=2, BENCHMARK_SUITE=v2; BENCHMARK_CASES narrows cases; reports in backend/output/benchmark-<id>
 	@$(foreach arm,$(BENCHMARK_ARMS),test -n "$(BENCHMARK_DISPATCHER_$(arm))" -a -n "$(BENCHMARK_BACKEND_$(arm))" || { echo "Unknown benchmark arm $(arm): define BENCHMARK_DISPATCHER_$(arm) and BENCHMARK_BACKEND_$(arm)"; exit 2; };)
 	@HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -f compose.test.yml --profile e2e build -q
 	@id=$$(date +%Y%m%d-%H%M%S); started=$$(date +%s); \
@@ -301,16 +288,13 @@ e2e-webturns:  ## Web-leg conversation on real decoded caller audio: a wordless 
 e2e-webbarge:  ## Web-leg barge-in over an INJECTED clip on the shipped manual engine: the caller's voice must stop our check-in within a second.
 	E2E_SELECT="e2e and webbarge" $(e2e-run)
 
-e2e-acksilent:  ## Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried.
-	E2E_SELECT="e2e and acksilent" $(e2e-run)
-
 e2e-playback:  ## Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it.
 	E2E_SELECT="e2e and playback" $(e2e-run)
 
 e2e-core:  ## Telephony, media loss, transfer, write, chain and recording journeys on ONE stack.
 	E2E_SELECT="e2e and ($(E2E_CORE_MARKERS))" $(e2e-run)
 
-e2e-faults:  ## Provider-shape e2e on ONE stack: every test configures the fake provider per call (POST /shape) — stall, ack-then-silent, narrated search, barge, playback, cancellation on turn_detected and empty completion.
+e2e-faults:  ## Native provider-fault journeys on one stack: stalled/failed generation, empty completion, interrupted playback and scoped tool execution.
 	E2E_SELECT="e2e and ($(E2E_FAULTS_MARKERS))" $(e2e-run)
 
 e2e-journeys:  ## Handoff, escalation, reroute, live events, manual-turn and web-leg journeys on ONE stack: each test shapes the fake provider, classifier and SpeechKit per call.
@@ -359,9 +343,6 @@ e2e-monologue:  ## Monologue e2e: a caller hesitates through a 21 s request on t
 e2e-replyecho:  ## Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo.
 	E2E_SELECT="e2e and replyecho" $(e2e-run)
 
-
-e2e-manualhandoff:  ## Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist.
-	E2E_SELECT="e2e and manualhandoff" $(e2e-run)
 
 # === Frontend ===
 

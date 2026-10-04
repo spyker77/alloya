@@ -400,11 +400,13 @@ and configuration backups stay in RU.
 
 ## Conversation engine cutover
 
-The engine and answer model belong to the application release, not a chart-level
-hot-swap setting. Local experiments may override the application defaults. Keep
-the engine unchanged in ordinary releases until native outcome gates, controlled
-physical PSTN and independent adversarial review qualify the candidate. A release tag deploys automatically;
-it does not enforce a maintenance window or protect a mixed-engine rollout.
+The native runtime and answer model belong to the application release; there is
+no chart-level or application engine override. The first STS-to-native release
+needs a coordinated replacement of all application processes. A release tag
+deploys automatically and does not enforce this maintenance procedure: do not
+push its production tag before admission/producers are paused and old pods drained.
+Candidate gate results and the unavailable physical-PSTN check must be recorded
+explicitly; local SIP is not a substitute for that missing evidence.
 
 1. Stage qualified images and retain the preceding Git baseline and evaluation
    artifacts. Back up the release, configuration, replica/autoscaling settings
@@ -413,21 +415,22 @@ it does not enforce a maintenance window or protect a mixed-engine rollout.
    autoscaling, drain owned `CallSession` rows and LiveKit rooms, then stop the
    application pods. Keep the database, storage and carrier edge running.
 3. Use the manual deployment above with the same qualified release for every
-   backend, worker and scheduler, without stale engine/model environment
-   overrides. Media admission reassembles the platform prompt from each frozen
+   backend, worker and scheduler. Remove obsolete engine/model environment keys
+   from private release settings rather than treating them as switches. Media
+   admission reassembles the platform prompt from each frozen
    customer profile and persists it with the winning session
    claim; do not bulk replace queued profiles with current assistant edits.
 4. Verify every process's configuration, a queued pre-cutover call, speech,
    interruptions, handoff, action receipts and cost records, including an owned
    physical PSTN destination. Restore replicas, autoscaling and admission only
-   after these checks pass. The chosen application defaults and removed runtime
-   must be part of the qualified release before the next tag.
+   after these checks pass. If owned physical PSTN is unavailable, retain the
+   explicit gap; do not label the release fully PSTN-qualified.
 
 Rollback requires the same pause and drain, then matching images and configuration.
 Historical call profiles and costs stay unchanged; old images may not understand
 new data. The LiveTTS migration above has separate data rollback requirements.
-Remove the retired runtime only after qualification, retaining its Git baseline
-and evaluation evidence.
+The retired runtime remains reproducible from Git baseline `8e588595` and retained
+evaluation evidence, not as a permanently selectable serving path.
 
 ## Rolling back
 
