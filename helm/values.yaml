@@ -171,7 +171,7 @@ postgres:
 
 valkey:
   enabled: false
-  image: valkey/valkey:9.1-alpine
+  image: valkey/valkey:9.1.2-alpine
   replicaCount: 1
   port: 6379
   resources:
@@ -211,7 +211,7 @@ livekit:
     # deploys in-cluster. Timeweb has no UDP LB, so this is the default. true -> all in-cluster, for a
     # UDP-LB-capable provider (e.g. Yandex) — the future-migration switch.
     inCluster: false
-    image: livekit/livekit-server:v1.13.5
+    image: livekit/livekit-server:v1.13.7
     replicaCount: 1
     port: 7880
     useExternalIp: false # in-cluster only; true on a public VM
@@ -237,7 +237,7 @@ livekit:
       limits:
         memory: "512Mi"
   sip:
-    image: livekit/sip:v1.8.0
+    image: livekit/sip:v1.17.0
     replicaCount: 1
     sipPort: 5060
     rtpPortRange: "10000-20000"

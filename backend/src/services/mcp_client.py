@@ -419,7 +419,7 @@ class McpClientService:
                 return None
             try:
                 attempted = True
-                return await client.call_tool(name, arguments, read_timeout_seconds=float(MCP_CALL_TIMEOUT))
+                return await client.session.call_tool(name, arguments, read_timeout_seconds=float(MCP_CALL_TIMEOUT))
             except Exception as exc:
                 raise McpToolExecutionError(f"tool call outcome unknown: {type(exc).__name__}") from exc
 

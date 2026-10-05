@@ -115,7 +115,7 @@ async def test_total_timeout_retains_whether_a_write_was_sent(monkeypatch, phase
 
     async def run(server_url, transport, headers, op, timeout, mode):
         async with asyncio.timeout(0.1):
-            return await op(SimpleNamespace(list_tools=list_tools, call_tool=call_tool))
+            return await op(SimpleNamespace(list_tools=list_tools, session=SimpleNamespace(call_tool=call_tool)))
 
     service = McpClientService()
     monkeypatch.setattr(service, "_run", run)

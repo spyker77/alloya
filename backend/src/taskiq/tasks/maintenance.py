@@ -3,7 +3,7 @@ from datetime import timedelta
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import Column, String, cast, distinct, func, select, update
+from sqlalchemy import Column, String, cast, func, select, update
 
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum
@@ -105,7 +105,7 @@ async def validate_enum_storage_task() -> dict[str, Any]:
     async with db_context() as db:
         for table_name, column in columns:
             raw = cast(column, String)
-            stored = (await db.execute(select(distinct(raw)).where(column.isnot(None)))).scalars().all()
+            stored = (await db.execute(select(raw).distinct().where(column.isnot(None)))).scalars().all()
             for value in stored:
                 if value in column.type.enums:
                     continue

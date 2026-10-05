@@ -566,13 +566,11 @@ async def _native_stored_messages(leg):
     if leg.name == "telephony":
         async with db_context() as db:
             return list(
-                (
-                    await db.execute(
-                        select(Message.kind, Message.content, Message.action_outcome)
-                        .where(Message.call_id == leg.h.call.id)
-                        .order_by(Message.sequence)
-                    )
-                ).tuples()
+                await db.execute(
+                    select(Message.kind, Message.content, Message.action_outcome)
+                    .where(Message.call_id == leg.h.call.id)
+                    .order_by(Message.sequence)
+                )
             )
     return [
         (

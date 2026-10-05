@@ -8,23 +8,31 @@ name: alloya-livekit
 services:
   valkey:
     container_name: livekit-valkey
-    image: valkey/valkey:9.1-alpine
+    image: valkey/valkey:9.1.2-alpine
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     network_mode: host
     command: ["valkey-server", "--bind", "127.0.0.1", "--port", "6379", "--appendonly", "yes", "--dir", "/data"]
     volumes:
       - livekit-valkey-data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-e", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 30s
 
   livekit-server:
     container_name: livekit-server
-    image: livekit/livekit-server:v1.13.5
+    image: livekit/livekit-server:v1.13.7
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     network_mode: host # bind the NIC directly (7880/7881 + the RTC UDP range 50000-50100)
     command: ["--config", "/etc/livekit.yaml"]
     env_file: .env.prod
-    depends_on: [valkey]
+    depends_on:
+      valkey:
+        condition: service_healthy
     volumes:
       - ./livekit.yaml:/etc/livekit.yaml:ro
     ulimits:
@@ -32,11 +40,15 @@ services:
 
   livekit-sip:
     container_name: livekit-sip
-    image: livekit/sip:v1.8.0
+    image: livekit/sip:v1.17.0
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     network_mode: host # bind the public IP for SIP 5060 + the RTP range
-    depends_on: [valkey, livekit-server]
+    depends_on:
+      valkey:
+        condition: service_healthy
+      livekit-server:
+        condition: service_started
     command: ["--config", "/etc/sip.yaml"]
     env_file: .env.prod
     volumes:

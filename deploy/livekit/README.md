@@ -45,6 +45,12 @@ scp .env.prod.example root@<MEDIA_VM_PUBLIC_IP>:/apps/livekit/.env.prod   # then
 pull && up -d`. It uses `~/.ssh/id_ed25519_alloya` when present; otherwise configure SSH normally or pass
 `SSH_IDENTITY_FILE=/path/to/key`. No build step — livekit uses upstream images (pinned).
 
+Keep server, SIP and Valkey versions aligned with `compose.test.yml` and `helm/values.yaml`.
+Before an authorized upgrade, run the media E2E matrix, verify there are no active rooms and preserve
+the deployed configuration, resolved images and Valkey data for rollback. This single-node restart
+interrupts any live calls; do not treat an application rollout as a media-VM upgrade.
+Both media services wait for Valkey to answer PING successfully, including after loading persisted data.
+
 ## Rebuild a VM from scratch (bootstrap.sh)
 
 `deploy.sh` updates an *existing* VM and re-applies/verifies the committed key-only SSH policy on every run;

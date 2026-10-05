@@ -500,8 +500,8 @@ class CallService:
         like_pat = f"%{search}%"
         phone_match = or_(Call.called_number.ilike(like_pat), Call.outgoing_number.ilike(like_pat))
         assistant_match = Call.assistant_config["name"].astext.ilike(like_pat)
-        summary_match = Call.search_vector.op("@@")(ts_q)
-        msg_match = Message.search_vector.op("@@")(ts_q)
+        summary_match = Call.search_vector.bool_op("@@")(ts_q)
+        msg_match = Message.search_vector.bool_op("@@")(ts_q)
 
         summary_rank = func.ts_rank(Call.search_vector, ts_q)
         msg_rank = func.ts_rank(Message.search_vector, ts_q)
