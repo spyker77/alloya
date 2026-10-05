@@ -41,6 +41,8 @@ Recognition segments rotate within provider limits on sent audio or elapsed time
 
 Retrieval prefetch and handoff destination search are read-only and generation/turn/store scoped. Superseded work may finish for accounting but cannot supply a replacement's facts. There is no concurrent STS answer attempt, speculative SpeechKit KB answer, denial detector or first-sentence rescue. Failed/empty native turns use the same generator, catalog and response-debt budget.
 
+`ControlPlaneMixin._cp_composed_evidence` distinguishes no lookup (no store/query or opening) from a current lookup without usable evidence. Empty/failed lookup remains a transient fenced tool result stating that information is unavailable; it cannot disappear into an invitation to search again. Generation rechecks reply authority after the lookup. This preserves retrieval outcome, not a semantic guarantee that every generated answer is truthful or complete.
+
 Vendor stage costs are recorded once: STT charges the provider's 15-second blocks of sent audio, generation uses received token usage, synthesis uses submitted characters and actual completion. Missing terminal usage remains unknown, never zero. Historical model tariffs and retired voice decoding remain for old records; they do not enable serving the old engine.
 
 Queued call profiles freeze customer instructions, roster, voice and allowlists. `services/call.py:CallService.prepare_assistant_config` reassembles platform instructions at media admission without replacing that customer snapshot. The winning `CallSession` claim persists the prepared configuration atomically. The first native-only production release requires the [coordinated cutover](../helm/README.md#conversation-engine-cutover), not mixed old/new application pods. This working tree does not authorize deployment or establish physical-PSTN clearance.
@@ -76,6 +78,8 @@ DTMF takes the floor only on confirmed multi-digit input or a nonempty `#` termi
 ## Teams and caller actions
 
 Selection uses the active specialist's scope and bounded server roster. Handoff retires outgoing authority, resolves provisional carrier input, prepares the destination's retrieval/tools and swaps under captured caller/session identity. Internal specialist switches are quiet; human transfer and END keep their separate audible confirmation/afterthought windows. No lexical routing table, generic workflow engine or outgoing-answer inheritance substitutes for this boundary. Failure returns a truthful notice and floor, not an invented price.
+
+The pending destination reply retains its socket and `ReplyRequestOrigin`, including while acquiring the shared send lock. An acknowledgment received during the swap settles readiness; publication then requests the current reply immediately instead of waiting for the acknowledgment fallback. A delayed or missing acknowledgment keeps the existing bounded path. Superseded caller/session authority cannot be rebound to a replacement question merely because the destination is ready.
 
 Built-in callback, opt-out, END and human-transfer owners execute validated conversational decisions. Actual capabilities/receipts outrank refusals or promises. Native intent distinguishes a question, hold and aside before speech. Holds stay quiet; an action notice cannot settle an independent question. Consequential actions retain eligibility, read-back, current-origin checks and deduplication.
 

@@ -585,7 +585,7 @@ class TeamLeg:
 
     @property
     def reply_pending(self) -> bool:
-        return self.h._pending_post_swap_reply
+        return self.h._pending_post_swap_reply is not None
 
     async def session_updated(self) -> None:
         if self.name == "telephony":

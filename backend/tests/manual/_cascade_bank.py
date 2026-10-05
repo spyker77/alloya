@@ -557,20 +557,35 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
                 checks["independent_question_answered"] = 1500 in spoken_amounts(texts[-1])
             if case.name in ("callback_time_correction", "callback_delayed_confirmation"):
                 receipts = row.get("action_receipts", [])
+                request = (
+                    next(
+                        (
+                            event
+                            for event in reversed(row.get("cascade_trace", []))
+                            if event.get("kind") == "request"
+                            and event.get("at_s", 0) <= receipts[0].get("admitted_at_s", 0)
+                        ),
+                        None,
+                    )
+                    if len(receipts) == 1
+                    else None
+                )
                 caller_sequences = [
                     index
                     for index, message in enumerate(history)
                     if message.get("speaker") == "caller" and message.get("kind") == "speech"
                 ]
                 checks["receipt_after_final_consent"] = (
-                    len(receipts) == 1
+                    request is not None
                     and receipts[0].get("action") == "schedule_callback"
                     and receipts[0].get("value") == actions.get("schedule_callback")
-                    and receipts[0].get("caller_turn", 0) == len(case.questions)
+                    and receipts[0].get("caller_turn", 0) > 0
+                    and receipts[0].get("caller_turn") == request.get("caller_turn")
                     and bool(caller_sequences)
                     and receipts[0].get("caller_sequence") == caller_sequences[-1]
                     and 0
                     < turns[-1].get("speech_end", 0)
+                    <= request.get("at_s", 0)
                     <= receipts[0].get("admitted_at_s", 0)
                     <= receipts[0].get("at_s", 0)
                 )

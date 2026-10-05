@@ -502,7 +502,7 @@ class ControlPlaneMixin(ABC):
     _cp_callback_readback: CallbackReadback | None = None
     _cp_callback_result_notice: CallbackResultNotice | None = None
     _cp_standing_whispers: list[StandingWhisper] | None = None
-    _pending_post_swap_reply: bool = False
+    _pending_post_swap_reply: tuple[Any, ReplyRequestOrigin] | None = None
     _post_swap_fallback_task: asyncio.Task[Any] | None = None
     _cp_settled_tool_generation: int = 0
     _cp_resumed_after_cap: bool = False
@@ -597,10 +597,10 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_composed_evidence(self) -> tuple[str, str] | None:
         query = self._cp_caller_question()
-        if not query or self.state.waiting_for_initial_greeting:
+        if not self._cp_vector_store_id or not query or self.state.waiting_for_initial_greeting:
             return None
         found = await self._cp_kb_snippets(query)
-        return (query, found) if found else None
+        return query, found or "Доступных сведений для ответа нет"
 
     def _cp_composed_action_state(self) -> dict:
         readback = self._cp_current_callback_readback()
@@ -4275,7 +4275,7 @@ class ControlPlaneMixin(ABC):
         self._cancel_pending_control()
         self._cancel_post_swap_fallback()
         self._post_swap_fallback_task = None
-        self._pending_post_swap_reply = False
+        self._pending_post_swap_reply = None
         self._cp_settled_tool_generation = self._cp_tool_generation()
         self._routed_this_utterance = False
 
@@ -5053,7 +5053,7 @@ class ControlPlaneMixin(ABC):
                 logger.exception(
                     f"{self._cp_label} - handoff session update failed; recovering the active configuration"
                 )
-                self._pending_post_swap_reply = False
+                self._pending_post_swap_reply = None
                 self._cp_settled_tool_generation = self._cp_tool_generation()
                 await self._cp_escalate_unresponsive_session()
                 return
@@ -5072,12 +5072,24 @@ class ControlPlaneMixin(ABC):
                 search_task = None
             self._routed_this_utterance = True
             logger.info(f"{self._cp_label} - *** CONTROL ROUTE -> {target_config.name} ***")
-            self._pending_post_swap_reply = self.provider_ws is not None and not self._cp_caller_voice_active
+            self._pending_post_swap_reply = (
+                (ws, self._cp_reply_request_origin())
+                if self._cp_side_action_current(ws, (self._cp_tool_generation(), adopted_turn))
+                and target_config.assistant_id == self.assistant_config.assistant_id
+                and not self._reconnect_requested
+                and not self._cp_session_suspended
+                else None
+            )
             if not self._pending_post_swap_reply:
-                logger.info(f"{self._cp_label} - skipped post-swap response.create (caller speaking)")
+                logger.info(f"{self._cp_label} - skipped post-swap reply (handoff superseded)")
             if self._post_swap_fallback_task is not None and not self._post_swap_fallback_task.done():
                 self._post_swap_fallback_task.cancel()
-            self._post_swap_fallback_task = asyncio.create_task(self._post_swap_reply_fallback())
+            if self._pending_post_swap_reply is not None and not self._cp_swap_settling:
+                await self._cp_fire_pending_post_swap_reply()
+            if self._pending_post_swap_reply is not None:
+                self._post_swap_fallback_task = asyncio.create_task(
+                    self._post_swap_reply_fallback(self._pending_post_swap_reply)
+                )
         finally:
             if search_task is not None:
                 search_task.cancel()
@@ -5095,11 +5107,17 @@ class ControlPlaneMixin(ABC):
             return False
         return await self._cp_floor_stayed_ours(caller_turn, lapsed, True, 0.0)
 
-    async def _post_swap_reply_fallback(self) -> None:
+    async def _post_swap_reply_fallback(self, pending: tuple[Any, ReplyRequestOrigin]) -> None:
         with contextlib.suppress(asyncio.CancelledError):
             await self.clock.wait(TIMEOUTS.SESSION_UPDATED_ACK)
-            if self._pending_post_swap_reply:
-                self._cp_compensate(CompensationEnum.POST_SWAP_REPLY_FALLBACK, "specialist_silent_after_swap")
+            ws, origin = pending
+            if (
+                pending is not self._pending_post_swap_reply
+                or ws is not self.provider_ws
+                or origin.generation != self._cp_tool_generation()
+            ):
+                return
+            self._cp_compensate(CompensationEnum.POST_SWAP_REPLY_FALLBACK, "specialist_silent_after_swap")
             await self._cp_fire_pending_post_swap_reply()
 
     async def _cp_fire_pending_post_swap_reply(self) -> None:
@@ -5107,13 +5125,21 @@ class ControlPlaneMixin(ABC):
         task = self._post_swap_fallback_task
         if task is not None and task is not asyncio.current_task():
             task.cancel()
-        if not self._pending_post_swap_reply:
+        pending = self._pending_post_swap_reply
+        if pending is None:
             return
-        self._pending_post_swap_reply = False
-        if not self._reflex_session_live or self._cp_caller_speaking:
-            return
-        self.tape.note_stage(self.clock.now(), self._cp_caller_turns, TurnStageEnum.DESTINATION_REQUESTED)
-        query = self._cp_pending_caller_text()
-        if query and self._cp_vector_store_id:
-            self._cp_launch_kb_prefetch(query)
-        await self._cp_send_provider(self.provider_ws, {"type": "response.create"})
+        self._pending_post_swap_reply = None
+        ws, origin = pending
+        async with self._cp_sending():
+            if (
+                not self._cp_side_action_current(ws, (origin.generation, origin.caller_turn))
+                or self._cp_caller_speaking
+                or self._reconnect_requested
+                or self._cp_session_suspended
+            ):
+                return
+            self.tape.note_stage(self.clock.now(), origin.caller_turn, TurnStageEnum.DESTINATION_REQUESTED)
+            query = self._cp_pending_caller_text()
+            if query and self._cp_vector_store_id:
+                self._cp_launch_kb_prefetch(query)
+            await self._cp_send_provider_sequence(ws, {"type": "response.create"})

@@ -1633,7 +1633,7 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
-    handler._pending_post_swap_reply = True
+    handler._pending_post_swap_reply = (handler.provider_ws, handler._cp_reply_request_origin())
     handler._routed_this_utterance = True
     cancelled = asyncio.Event()
 
@@ -1658,7 +1658,7 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
 
     assert cancelled.is_set()
     assert handler._control_task is None
-    assert handler._pending_post_swap_reply is False
+    assert handler._pending_post_swap_reply is None
     assert handler._routed_this_utterance is False
 
 

@@ -649,7 +649,16 @@ async def test_control_decision_stay_is_noop(control_handler):
 async def test_control_route_swaps_and_defers_reply_to_session_updated(monkeypatch, control_handler):
     handler = control_handler
     handler._cp_play_reengagement = AsyncMock(return_value=True)
-    target = SimpleNamespace(team_id=handler.assistant_config.team_id, name="Tech", assistant_id=uuid4())
+    handler.call.called_number = "+79991112233"
+    handler.call.outgoing_number = "+79994445566"
+    target = handler.assistant_config.model_copy(update={"name": "Tech", "assistant_id": uuid4()})
+
+    async def swap(config, reason, confidence):
+        handler.assistant_config = config
+        handler.active_assistant_id = config.assistant_id
+        handler.tools_executor.retarget()
+
+    handler.swap_active_assistant.side_effect = swap
     _patch_load(monkeypatch, target)
     handler.turn.caller_speaking = False
 
@@ -659,26 +668,26 @@ async def test_control_route_swaps_and_defers_reply_to_session_updated(monkeypat
     handler._cp_play_reengagement.assert_not_awaited()
     assert handler.swap_active_assistant.await_args.args[0] == target
     assert handler.transfer_count == 1
-    assert handler._pending_post_swap_reply is True
+    assert handler._pending_post_swap_reply is not None
     sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.call_args_list]
     assert not any(m.get("type") == "response.create" for m in sent)
 
     await handler._cp_fire_pending_post_swap_reply()
     sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.call_args_list]
     assert any(m.get("type") == "response.create" for m in sent)
-    assert handler._pending_post_swap_reply is False
+    assert handler._pending_post_swap_reply is None
 
 
 async def test_post_swap_reply_fallback_fires_when_session_updated_never_arrives(monkeypatch, control_handler):
     handler = control_handler
-    handler._pending_post_swap_reply = True
+    handler._pending_post_swap_reply = (handler.provider_ws, handler._cp_reply_request_origin())
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
-    await handler._post_swap_reply_fallback()
+    await handler._post_swap_reply_fallback(handler._pending_post_swap_reply)
 
     sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.call_args_list]
     assert any(m.get("type") == "response.create" for m in sent)
-    assert handler._pending_post_swap_reply is False
+    assert handler._pending_post_swap_reply is None
 
 
 async def test_route_supersedes_playback_before_swap(monkeypatch, control_handler):

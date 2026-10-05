@@ -1569,7 +1569,20 @@ async def test_parity_tool_prewarm_overlaps_the_playback_supersede(make_leg):
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("search_finished", [False, True])
-@pytest.mark.parametrize("change", ["unchanged", "announcement", "swap", "before_ack", "repeat", "socket", "store"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "unchanged",
+        "announcement",
+        "swap",
+        "before_ack",
+        "repeat",
+        "socket",
+        "store",
+        "send_lock_caller",
+        "send_lock_socket",
+    ],
+)
 async def test_composed_handoff_reuses_only_current_destination_search(make_leg, monkeypatch, search_finished, change):
     leg = make_leg()
     h = leg.h
@@ -1622,7 +1635,7 @@ async def test_composed_handoff_reuses_only_current_destination_search(make_leg,
     h.state.messages.append(MessageBuilder.caller_message(question))
     await leg.route(D_REF)
     assert entered.is_set()
-    adopted = change in {"unchanged", "before_ack", "repeat"}
+    adopted = change in {"unchanged", "before_ack", "repeat", "send_lock_caller", "send_lock_socket"}
     assert (h._cp_kb_prefetch is not None) is adopted
     if change in {"before_ack", "repeat"}:
         h._cp_on_caller_turn()
@@ -1631,10 +1644,31 @@ async def test_composed_handoff_reuses_only_current_destination_search(make_leg,
         h.state.messages.append(MessageBuilder.caller_message(question))
     release.set()
     if change != "announcement":
-        await leg.session_updated()
+        if change.startswith("send_lock_"):
+            async with h._cp_sending():
+                acknowledgment = asyncio.create_task(leg.session_updated())
+                await asyncio.sleep(0)
+                assert not acknowledgment.done()
+                if change == "send_lock_caller":
+                    h._cp_on_caller_turn()
+                    question = "Тринадцать лицензий"
+                    h.state.messages.append(MessageBuilder.caller_message(question))
+                else:
+                    prior_socket = h.provider_ws
+                    h.provider_ws = AsyncMock()
+                    h.provider_ws.state.name = "OPEN"
+            await asyncio.wait_for(acknowledgment, 1)
+            if change == "send_lock_socket":
+                assert not any(
+                    provider_event(call.args[0])["type"] == "response.create"
+                    for call in prior_socket.send.call_args_list
+                )
+        else:
+            await leg.session_updated()
+        assert leg.reply_driven() is (change in {"unchanged", "store"})
         assert await h._cp_kb_snippets(question) == f"{h._cp_vector_store_id}: {question}"
         expected = [("vs-sales", "Двенадцать, не одиннадцать. Сколько за все лицензии?")]
-        if change != "unchanged":
+        if change not in {"unchanged", "send_lock_socket"}:
             expected.append((h._cp_vector_store_id, question))
         assert searched == expected
 
@@ -2073,8 +2107,12 @@ async def test_parity_a_handoff_drops_the_previous_assistants_kb_evidence(make_l
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("early_ack", [False, True], ids=["after-swap", "during-swap"])
+@pytest.mark.parametrize("old_fallback", [False, True], ids=["no-old-timer", "old-timer"])
 async def test_handoff_keeps_the_question_pending_and_prepares_the_specialists_knowledge(
     make_leg,
+    early_ack,
+    old_fallback,
     lifecycle_leg,
     db_session,
     monkeypatch,
@@ -2097,8 +2135,33 @@ async def test_handoff_keeps_the_question_pending_and_prepares_the_specialists_k
         return dispatcher.vector_store_id is not None
 
     monkeypatch.setattr(type(leg.dispatcher), "check_knowledge", knowledge)
+    push = h._cp_push_active_config
+    timer_waiting, timer_release = asyncio.Event(), asyncio.Event()
+    old_task = None
+
+    async def wait(seconds):
+        if seconds == TIMEOUTS.SESSION_UPDATED_ACK:
+            timer_waiting.set()
+            await timer_release.wait()
+
+    async def push_with_ack():
+        if old_task is not None:
+            timer_release.set()
+            await old_task
+            assert h._cp_swap_settling
+        await push()
+        if early_ack:
+            await leg.session_updated()
+
+    h._cp_push_active_config = push_with_ack
     h._cp_on_caller_turn()
     await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    if old_fallback:
+        h.clock.on_wait = wait
+        h._pending_post_swap_reply = (h.provider_ws, h._cp_reply_request_origin())
+        old_task = asyncio.create_task(h._post_swap_reply_fallback(h._pending_post_swap_reply))
+        h._post_swap_fallback_task = old_task
+        await asyncio.wait_for(timer_waiting.wait(), 1)
     await leg.route(D_REF)
     await h._cp_drain_history()
     assert leg.active_name == SALES.name
@@ -2109,8 +2172,13 @@ async def test_handoff_keeps_the_question_pending_and_prepares_the_specialists_k
     if leg.name == "telephony":
         expected.append((MessageKindEnum.HANDOFF, SALES.name))
     assert [(m.kind, m.content) for m in h.state.messages] == expected
+    assert leg.reply_driven() is early_ack
     await leg.session_updated()
     await leg.session_updated()
+    assert (
+        sum(provider_event(call.args[0])["type"] == "response.create" for call in h.provider_ws.send.call_args_list)
+        == 1
+    )
     await h._cp_kb_prefetch
     backend.search.assert_awaited_once_with("vs-sales", question)
     assert h._cp_pending_caller_text() == question

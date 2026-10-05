@@ -387,6 +387,7 @@ def test_callback_scenarios_require_one_receipt_after_the_latest_consent(name):
             "5": {"purpose": "control"},
         },
         "completed_actions": {"schedule_callback": receipt},
+        "cascade_trace": [{"kind": "request", "at_s": 500.5, "caller_turn": 3}],
         "action_receipts": [
             {
                 "action": "schedule_callback",
@@ -398,15 +399,37 @@ def test_callback_scenarios_require_one_receipt_after_the_latest_consent(name):
             }
         ],
     }
-    assert all(handler_checks(case, row).values())
+    for turn_id in (3, 12):
+        row["action_receipts"][0]["caller_turn"] = turn_id
+        row["cascade_trace"][0]["caller_turn"] = turn_id
+        assert all(handler_checks(case, row).values())
     row["action_receipts"][0]["caller_turn"] = 2
     assert not handler_checks(case, row)["receipt_after_final_consent"]
-    row["action_receipts"][0]["caller_turn"] = 3
+    row["action_receipts"][0]["caller_turn"] = 12
     for field, wrong in (("caller_sequence", 1), ("admitted_at_s", 400.0), ("at_s", 400.0)):
         original = row["action_receipts"][0][field]
         row["action_receipts"][0][field] = wrong
         assert not handler_checks(case, row)["receipt_after_final_consent"]
         row["action_receipts"][0][field] = original
+    row["cascade_trace"][0]["at_s"] = 400.0
+    assert not handler_checks(case, row)["receipt_after_final_consent"]
+    row["cascade_trace"][0]["at_s"] = 501.5
+    assert not handler_checks(case, row)["receipt_after_final_consent"]
+    row["cascade_trace"][0]["at_s"] = 500.5
+    trace = row.pop("cascade_trace")
+    assert not handler_checks(case, row)["receipt_after_final_consent"]
+    for newer in (
+        {"kind": "request", "at_s": 500.75, "caller_turn": 2},
+        {"kind": "request", "at_s": 500.75},
+        {"kind": "request", "caller_turn": 12},
+    ):
+        row["cascade_trace"] = [*trace, newer]
+        assert not handler_checks(case, row)["receipt_after_final_consent"]
+    row["cascade_trace"] = [{"kind": "request", "at_s": 400.0, "caller_turn": 12}]
+    assert not handler_checks(case, row)["receipt_after_final_consent"]
+    row["cascade_trace"] = [*trace, {"kind": "request", "at_s": 501.5, "caller_turn": 99}]
+    assert all(handler_checks(case, row).values())
+    row["cascade_trace"] = trace
     row["action_receipts"].append({"action": "schedule_callback", "value": receipt, "caller_turn": 1})
     assert not handler_checks(case, row)["receipt_after_final_consent"]
     row["action_receipts"].clear()

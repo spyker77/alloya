@@ -732,22 +732,40 @@ async def test_a_generation_cut_short_by_its_token_bound_reports_incomplete(monk
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
-async def test_a_delayed_composed_start_cannot_borrow_new_caller_authority(monkeypatch, quiet_handler, factory):
+@pytest.mark.parametrize("stage", ["before-start", "search"])
+async def test_a_delayed_composed_start_cannot_borrow_new_caller_authority(monkeypatch, quiet_handler, factory, stage):
     requests, _, _ = _providers(monkeypatch, "response.completed", "Устаревший ответ", None)
     owner = _owner(factory, quiet_handler)
     session = _session(owner)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def search(store_id, query):
+        entered.set()
+        await release.wait()
+        return ""
+
+    if stage == "search":
+        owner._cp_tool_dispatcher.vector_store_id = "vs_1"
+        monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
     owner.turn.mark_response_requested()
     await session.send({"type": "response.create"})
-    owner._cp_caller_turns += 1
+    if stage == "before-start":
+        owner._cp_caller_turns += 1
     pump = asyncio.create_task(owner._cp_pump_provider())
     try:
         async with asyncio.timeout(2):
+            if stage == "search":
+                await entered.wait()
+                owner._cp_caller_turns += 1
+                owner._cp_retire_response()
+                release.set()
             await session.reply.task
         assert not requests
         origin = owner._cp_response_origins[session.reply.identity]
         assert origin.caller_turn == 1 and origin.retired
         assert not origin.audio_admitted
     finally:
+        release.set()
         await session.close()
         pump.cancel()
         await asyncio.gather(pump, return_exceptions=True)
@@ -883,7 +901,13 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
     if stage == "recognition":
         session.recognized = asyncio.create_task(wait())
     elif stage == "search":
-        owner._cp_composed_evidence = wait
+        owner._cp_tool_dispatcher.vector_store_id = "vs_1"
+
+        async def search(store_id, query):
+            await wait()
+            return ""
+
+        monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
     else:
         create = cascade.get_yandex_vector_store_client().chat.completions.create
 
@@ -1963,16 +1987,18 @@ async def test_a_context_note_without_an_id_reaches_the_next_reply_in_place(monk
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("backend", ["failing", "prefetched"])
+@pytest.mark.parametrize("backend", ["failing", "empty", "prefetched", "no-store"])
 async def test_composed_grounding_uses_the_planes_bounded_prefetched_search(
     monkeypatch,
     quiet_handler,
     factory,
     backend,
 ):
-    requests, _, _ = _providers(monkeypatch, "response.completed", "Стрижка стоит 1500.", None)
+    speech = "Не могу уточнить стоимость" if backend in ("failing", "empty") else "Стрижка стоит 1500."
+    requests, _, synthesized = _providers(monkeypatch, "response.completed", speech, None)
     owner = _owner(factory, quiet_handler)
-    owner._cp_tool_dispatcher.vector_store_id = "vs_1"
+    owner._cp_commit_assistant_turn = type(owner)._cp_commit_assistant_turn.__get__(owner)
+    owner._cp_tool_dispatcher.vector_store_id = None if backend == "no-store" else "vs_1"
     session = _session(owner)
     searches = []
 
@@ -1980,22 +2006,28 @@ async def test_composed_grounding_uses_the_planes_bounded_prefetched_search(
         searches.append((store_id, query))
         if backend == "failing":
             raise ConnectionError("store unavailable")
-        return "Стрижка — 1500 ₽"
+        return "" if backend == "empty" else "Стрижка — 1500 ₽"
 
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
     try:
         owner._cp_launch_kb_prefetch("Сколько стоит?")
-        await asyncio.wait({owner._cp_kb_prefetch})
+        if owner._cp_kb_prefetch is not None:
+            await asyncio.wait({owner._cp_kb_prefetch})
         await _reply(owner, session)
-        assert searches == [("vs_1", "Сколько стоит?")]
+        assert searches == ([] if backend == "no-store" else [("vs_1", "Сколько стоит?")])
         grounded = [
             item
             for item in requests[0]["messages"][1:]
             if any(call["function"]["name"] == FILE_SEARCH_TOOL_NAME for call in item.get("tool_calls", []))
         ]
-        assert len(grounded) == (0 if backend == "failing" else 1)
+        assert len(grounded) == (0 if backend == "no-store" else 1)
         if backend == "prefetched":
             assert requests[0]["messages"][1:][-1]["content"] == fence_tool_result("Стрижка — 1500 ₽")
+        elif backend != "no-store":
+            assert requests[0]["messages"][1:][-1]["content"] == fence_tool_result("Доступных сведений для ответа нет")
+        assert synthesized == [speech]
+        await owner._cp_drain_history()
+        assert owner.state.messages[-1].content == speech
     finally:
         await session.close()
         await owner._cp_drain_costs()
