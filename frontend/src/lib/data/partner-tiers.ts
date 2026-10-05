@@ -1,3 +1,5 @@
+import { PRICING_TIERS } from './pricing';
+
 export type PartnerTierKey = 'consultant' | 'integrator' | 'strategist';
 
 export interface PartnerTier {
@@ -18,10 +20,10 @@ export const PARTNER_PROJECTOR_RANGE = {
 	CLIENTS_MAX: 100,
 	CLIENTS_STEP: 1,
 	CLIENTS_DEFAULT: 10,
-	ARPU_MIN: 9_900,
-	ARPU_MAX: 99_000,
+	ARPU_MIN: PRICING_TIERS[0].monthlyPrice,
+	ARPU_MAX: PRICING_TIERS[2].monthlyPrice,
 	ARPU_STEP: 100,
-	ARPU_DEFAULT: 29_900
+	ARPU_DEFAULT: PRICING_TIERS[1].monthlyPrice
 } as const;
 
 export const STARTER_BONUS_PCT = 0.1;

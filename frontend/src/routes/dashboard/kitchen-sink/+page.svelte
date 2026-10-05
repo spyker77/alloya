@@ -370,8 +370,8 @@
 						tierKey="sprout"
 						price={9900}
 						currency="RUB"
-						includedMinutes={1000}
-						overageRatePerMinute={12}
+						includedMinutes={500}
+						overageRatePerMinute={25}
 						highlighted
 					>
 						{#snippet badge()}<Badge variant="outline">Текущий тариф</Badge>{/snippet}

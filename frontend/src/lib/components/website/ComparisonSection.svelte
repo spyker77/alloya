@@ -10,6 +10,11 @@
 		verdict: Verdict;
 	};
 
+	type Row = {
+		legacy: Point;
+		alloya: Point;
+	};
+
 	type Column = {
 		header: () => string;
 		points: Point[];
@@ -23,30 +28,43 @@
 		caveat: 'text-warning-700'
 	};
 
+	const rows: Row[] = [
+		{
+			legacy: { text: m.website_vslegacy_legacy_point1, verdict: 'loss' },
+			alloya: { text: m.website_vslegacy_alloya_point1, verdict: 'win' }
+		},
+		{
+			legacy: { text: m.website_vslegacy_legacy_point2, verdict: 'loss' },
+			alloya: { text: m.website_vslegacy_alloya_point2, verdict: 'win' }
+		},
+		{
+			legacy: { text: m.website_vslegacy_legacy_point3, verdict: 'loss' },
+			alloya: { text: m.website_vslegacy_alloya_point3, verdict: 'win' }
+		},
+		{
+			legacy: { text: m.website_vslegacy_legacy_point4, verdict: 'loss' },
+			alloya: { text: m.website_vslegacy_alloya_point4, verdict: 'win' }
+		},
+		{
+			legacy: { text: m.website_vslegacy_legacy_point5, verdict: 'loss' },
+			alloya: { text: m.website_vslegacy_alloya_point5, verdict: 'win' }
+		},
+		{
+			legacy: { text: m.website_vslegacy_legacy_point6, verdict: 'win' },
+			alloya: { text: m.website_vslegacy_alloya_point6, verdict: 'caveat' }
+		}
+	];
+
 	const columns: Column[] = [
 		{
 			tone: 'legacy',
 			header: m.website_vslegacy_legacy_header,
-			points: [
-				{ text: m.website_vslegacy_legacy_point1, verdict: 'loss' },
-				{ text: m.website_vslegacy_legacy_point2, verdict: 'loss' },
-				{ text: m.website_vslegacy_legacy_point3, verdict: 'loss' },
-				{ text: m.website_vslegacy_legacy_point4, verdict: 'loss' },
-				{ text: m.website_vslegacy_legacy_point5, verdict: 'loss' },
-				{ text: m.website_vslegacy_legacy_point6, verdict: 'win' }
-			]
+			points: rows.map((row) => row.legacy)
 		},
 		{
 			tone: 'alloya',
 			header: m.website_vslegacy_alloya_header,
-			points: [
-				{ text: m.website_vslegacy_alloya_point1, verdict: 'win' },
-				{ text: m.website_vslegacy_alloya_point2, verdict: 'win' },
-				{ text: m.website_vslegacy_alloya_point3, verdict: 'win' },
-				{ text: m.website_vslegacy_alloya_point4, verdict: 'win' },
-				{ text: m.website_vslegacy_alloya_point5, verdict: 'win' },
-				{ text: m.website_vslegacy_alloya_point6, verdict: 'caveat' }
-			]
+			points: rows.map((row) => row.alloya)
 		}
 	];
 </script>
@@ -61,12 +79,20 @@
 			{#snippet subtitle()}{m.website_vslegacy_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-2">
+		<div
+			style:--comparison-rows={rows.length + 1}
+			style:--comparison-points={rows.length}
+			class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-2 md:gap-y-3"
+		>
 			{#each columns as col (col.tone)}
-				<div class="surface border-surface-border shadow-soft-lg rounded-2xl border p-6 sm:p-8">
+				<div
+					class="surface border-surface-border shadow-soft-lg rounded-2xl border p-6 sm:p-8 md:row-span-[var(--comparison-rows)] md:grid md:grid-rows-subgrid"
+				>
 					<h3 class="text-foreground text-lg font-bold">{col.header()}</h3>
 
-					<ul class="border-border mt-5 space-y-3 border-t pt-5 text-sm">
+					<ul
+						class="border-border mt-5 space-y-3 border-t pt-5 text-sm md:row-span-[var(--comparison-points)] md:grid md:grid-rows-subgrid md:space-y-0"
+					>
 						{#each col.points as point, i (i)}
 							{@const Icon = VERDICT_ICON[point.verdict]}
 							<li class="flex items-start gap-2">

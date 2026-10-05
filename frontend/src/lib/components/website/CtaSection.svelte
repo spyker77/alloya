@@ -49,7 +49,7 @@
 			>
 				{title}
 			</h2>
-			<p class={cn('text-muted-foreground', compact ? 'mt-3 text-base' : 'mt-4 text-lg')}>
+			<p class={cn('text-muted-foreground text-pretty', compact ? 'mt-3 text-base' : 'mt-4 text-lg')}>
 				{subtitle}
 			</p>
 

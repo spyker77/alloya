@@ -109,6 +109,8 @@ describe('PARTNER_PROJECTOR_RANGE', () => {
 	it('ARPU floor is at least the cheapest pricing tier', () => {
 		const cheapestMonthly = Math.min(...PRICING_TIERS.map((t) => t.monthlyPrice));
 		expect(R.ARPU_MIN).toBeGreaterThanOrEqual(cheapestMonthly);
+		expect(R.ARPU_MAX).toBe(PRICING_TIERS[2].monthlyPrice);
+		expect(R.ARPU_DEFAULT).toBe(PRICING_TIERS[1].monthlyPrice);
 	});
 
 	it('default sliders land at or above the Integrator threshold', () => {

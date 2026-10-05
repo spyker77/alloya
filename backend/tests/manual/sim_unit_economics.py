@@ -14,22 +14,18 @@ from src.ai.models import (
     VOICE_ANSWER_MODEL,
     Unit,
     price_usage,
+    stt_billed_seconds,
 )
 from src.enums.common import CurrencyEnum
-from src.services.exolve_pricing import EXOLVE_MARKING_RUB_PER_ATTEMPT, exolve_call_cost_rub
+from src.services.exolve_pricing import EXOLVE_MARKING_RUB_PER_ATTEMPT, EXOLVE_MARKING_TARIFF_URL, exolve_call_cost_rub
 from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
-
-from ._provider_socket import BASELINE_REALTIME_MODEL
-
-ANSWER_MODEL = VOICE_ANSWER_MODEL
 
 
 def assert_rub_only() -> None:
     for model in (
-        BASELINE_REALTIME_MODEL,
         DEFAULT_AGENT_MODEL,
         POST_CALL_MODEL,
-        ANSWER_MODEL,
+        VOICE_ANSWER_MODEL,
         STREAMING_STT_MODEL,
         SYNTHESIS_MODEL,
     ):
@@ -45,14 +41,11 @@ EXOLVE_VOICE_URL = "https://community.exolve.ru/tariffs/api/voice/"
 EXOLVE_NUMBERS_URL = "https://community.exolve.ru/tariffs/api/phones/"
 EXOLVE_VOIP_TARIFF_URL = "https://community.exolve.ru/uploads/VOIP_Exolve_01_01_2026_ea93fe2f76.pdf"
 TIMEWEB_SERVERS_URL = "https://timeweb.cloud/services/cloud-servers"
-RATE_CHECKED_ON = "2026-09-06"
+RATE_CHECKED_ON = "2026-10-05"
 
 MOBILE_SAMPLE_NUMBER = "+79001234567"
 MOSCOW_SAMPLE_NUMBER = "+74951234567"
 
-SPEECHKIT_RUB_PER_REQUEST = MODEL_REGISTRY[SYNTHESIS_MODEL].rates[Unit.SYNTHESIS_REQUEST]
-SPEECHKIT_CHARS_PER_UNIT = SYNTHESIS_CHARS_PER_REQUEST
-STT_BLOCK_SECONDS = 15
 TRANSCRIBED_LEGS_PER_CALL = 2
 
 LIVEKIT_VM_RUB_MONTHLY = 1062.0
@@ -79,34 +72,22 @@ PRICING_INPUTS: tuple[Rate, ...] = (
         "streaming bills «по правилам тарификации синхронного распознавания»",
     ),
     Rate(
-        "Realtime input audio",
-        registry_rate(BASELINE_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND),
-        "₽/sec",
-        f"{YANDEX_PRICING_URL} — «Входящее аудио, за 1 секунду 0,0264 ₽»",
-    ),
-    Rate(
-        "Realtime output audio",
-        registry_rate(BASELINE_REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND),
-        "₽/sec",
-        f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, «Исходящее аудио, за 1 секунду 0,05 ₽»",
-    ),
-    Rate(
-        "Realtime input text",
-        registry_rate(BASELINE_REALTIME_MODEL, Unit.INPUT_TEXT_TOKEN),
+        "Native generation input text",
+        registry_rate(VOICE_ANSWER_MODEL, Unit.INPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,3 ₽ / 1000 вх. токенов",
+        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[VOICE_ANSWER_MODEL].display_name}, MODEL_REGISTRY",
     ),
     Rate(
-        "Realtime cached input text",
-        registry_rate(BASELINE_REALTIME_MODEL, Unit.CACHED_INPUT_TEXT_TOKEN),
+        "Native generation cached input text",
+        registry_rate(VOICE_ANSWER_MODEL, Unit.CACHED_INPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,075 ₽ / 1000 кеш. токенов",
+        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[VOICE_ANSWER_MODEL].display_name}, MODEL_REGISTRY",
     ),
     Rate(
-        "Realtime output text",
-        registry_rate(BASELINE_REALTIME_MODEL, Unit.OUTPUT_TEXT_TOKEN),
+        "Native generation output text",
+        registry_rate(VOICE_ANSWER_MODEL, Unit.OUTPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,5 ₽ / 1000 исх. токенов",
+        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[VOICE_ANSWER_MODEL].display_name}, MODEL_REGISTRY",
     ),
     Rate(
         "Control agent input text",
@@ -121,12 +102,6 @@ PRICING_INPUTS: tuple[Rate, ...] = (
         f"{YANDEX_PRICING_URL} — Alice AI LLM Flash, 0,2 ₽ / 1000 исх. токенов",
     ),
     Rate(
-        "Knowledge answer input text",
-        registry_rate(ANSWER_MODEL, Unit.INPUT_TEXT_TOKEN),
-        "₽/token",
-        f"{YANDEX_PRICING_URL} — DeepSeek-V4.1-Flash, 0,3 ₽ / 1000 вх. токенов (checked 2026-09-28)",
-    ),
-    Rate(
         "Post-call input text",
         registry_rate(POST_CALL_MODEL, Unit.INPUT_TEXT_TOKEN),
         "₽/token",
@@ -139,22 +114,16 @@ PRICING_INPUTS: tuple[Rate, ...] = (
         f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[POST_CALL_MODEL].display_name}, MODEL_REGISTRY",
     ),
     Rate(
-        "Knowledge answer output text",
-        registry_rate(ANSWER_MODEL, Unit.OUTPUT_TEXT_TOKEN),
-        "₽/token",
-        f"{YANDEX_PRICING_URL} — DeepSeek-V4.1-Flash, 0,5 ₽ / 1000 исх. токенов (checked 2026-09-28)",
-    ),
-    Rate(
         "file_search request",
-        registry_rate(ANSWER_MODEL, Unit.FILE_SEARCH_REQUEST),
+        registry_rate(VOICE_ANSWER_MODEL, Unit.FILE_SEARCH_REQUEST),
         "₽/request",
         f"{YANDEX_PRICING_URL} — «Инструмент поиска по файлам 300 ₽ / 1000 запросов»",
     ),
     Rate(
-        "SpeechKit TTS v3",
-        SPEECHKIT_RUB_PER_REQUEST,
+        "SpeechKit LiveTTS v3",
+        registry_rate(SYNTHESIS_MODEL, Unit.SYNTHESIS_REQUEST),
         "₽/250 chars",
-        f"{SPEECHKIT_PRICING_URL} — «Синтез с использованием API v3, за запрос 0,1626 ₽»",
+        f"{SPEECHKIT_PRICING_URL} — livetts API v3, MODEL_REGISTRY",
     ),
     Rate(
         "Exolve outbound RU mobile",
@@ -167,6 +136,12 @@ PRICING_INPUTS: tuple[Rate, ...] = (
         exolve_call_cost_rub(MOSCOW_SAMPLE_NUMBER, 60),
         "₽/min",
         f"{EXOLVE_VOIP_TARIFF_URL} — «7495 Москва 0,85» руб./минута с учетом НДС",
+    ),
+    Rate(
+        "Exolve marking (published mobile maximum)",
+        EXOLVE_MARKING_RUB_PER_ATTEMPT,
+        "₽/initiated call",
+        EXOLVE_MARKING_TARIFF_URL,
     ),
     Rate(
         "Exolve DID rental (Без категории)",
@@ -202,17 +177,35 @@ class Assumptions:
 
     system_prompt_chars: int
 
-    control_runs_per_caller_turn: float
+    generation_extra_chars: int
+
+    generation_output_overhead_tokens: int
+
+    extra_generations_per_caller_turn: float
+
+    team_routes_per_caller_turn: float
+
+    callback_extractions_per_call: float
+
+    end_checks_per_call: float
 
     prompt_cache_works: bool
 
-    barge_in_waste_fraction: float
+    recognition_tail_seconds: float
+
+    interrupted_replies_per_call: float
+
+    interruption_audio_seconds: float
 
     tts_requests_per_call: float
 
     tts_chars_per_line: float
 
-    reflection_enabled: bool
+    reflections_per_call: float
+
+    reflection_context_chars: int
+
+    dedup_checks_per_reflection: float
 
     acquiring_fee_pct: float
 
@@ -226,7 +219,7 @@ class Assumptions:
 
     kb_searches_per_caller_turn: float
 
-    kb_compensations_per_caller_turn: float
+    evidence_chars_per_caller_turn: int
 
     partner_pct: float
 
@@ -247,19 +240,28 @@ def central_assumptions() -> Assumptions:
     return Assumptions(
         chars_per_token=3.4,
         system_prompt_chars=12_000,
-        control_runs_per_caller_turn=1.70,
+        generation_extra_chars=2_000,
+        generation_output_overhead_tokens=40,
+        extra_generations_per_caller_turn=0.10,
+        team_routes_per_caller_turn=0.0,
+        callback_extractions_per_call=0.0,
+        end_checks_per_call=1.0,
         prompt_cache_works=False,
-        barge_in_waste_fraction=0.08,
+        recognition_tail_seconds=0.9,
+        interrupted_replies_per_call=0.5,
+        interruption_audio_seconds=8.0,
         tts_requests_per_call=2.0,
         tts_chars_per_line=180.0,
-        reflection_enabled=True,
+        reflections_per_call=0.0,
+        reflection_context_chars=12_000,
+        dedup_checks_per_reflection=1.0,
         acquiring_fee_pct=3.0,
         markirovka_rub_per_dial=EXOLVE_MARKING_RUB_PER_ATTEMPT,
         outbound_answer_rate=0.40,
         inbound_rub_per_minute=None,
         outbound_rub_per_minute=exolve_call_cost_rub(MOBILE_SAMPLE_NUMBER, 60),
         kb_searches_per_caller_turn=0.5,
-        kb_compensations_per_caller_turn=0.33,
+        evidence_chars_per_caller_turn=1_000,
         partner_pct=0.0,
         partner_bonus_pct=0.0,
         rub_to_currency=1.0,
@@ -275,12 +277,11 @@ def optimistic_assumptions(assume: Assumptions) -> Assumptions:
         assume,
         chars_per_token=4.0,
         system_prompt_chars=9_000,
-        control_runs_per_caller_turn=1.0,
+        extra_generations_per_caller_turn=0.0,
         prompt_cache_works=True,
-        barge_in_waste_fraction=0.0,
+        interrupted_replies_per_call=0.0,
         tts_requests_per_call=1.0,
         tts_chars_per_line=120.0,
-        reflection_enabled=False,
         platform_infra_rub_monthly=20_000.0,
         storage_rub_per_call_minute=0.01,
     )
@@ -291,12 +292,11 @@ def pessimistic_assumptions(assume: Assumptions) -> Assumptions:
         assume,
         chars_per_token=2.8,
         system_prompt_chars=16_000,
-        control_runs_per_caller_turn=2.5,
+        extra_generations_per_caller_turn=0.5,
         prompt_cache_works=False,
-        barge_in_waste_fraction=0.15,
+        interrupted_replies_per_call=2.0,
         tts_requests_per_call=4.0,
         tts_chars_per_line=400.0,
-        reflection_enabled=True,
         platform_infra_rub_monthly=45_000.0,
         storage_rub_per_call_minute=0.05,
     )
@@ -307,11 +307,11 @@ class CallShape:
     name: str
     duration_seconds: float
     caller_turns: int
-    assistant_talk_fraction: float
+    caller_audio_fraction: float
     caller_chars_per_turn: int
     assistant_chars_per_turn: int
     outbound_mobile: bool
-    operator_seconds: float = 0.0
+    operator_seconds: float
 
     @property
     def ai_seconds(self) -> float:
@@ -319,10 +319,10 @@ class CallShape:
 
 
 CALL_SHAPES: tuple[CallShape, ...] = (
-    CallShape("Wrong number (45s)", 45.0, 2, 0.45, 60, 110, True),
-    CallShape("Booking (3 min)", 180.0, 12, 0.45, 90, 180, True),
-    CallShape("Complex (10 min)", 600.0, 35, 0.50, 110, 210, True),
-    CallShape("Escalated (2 min AI + 3 min human)", 300.0, 8, 0.45, 90, 180, True, operator_seconds=180.0),
+    CallShape("Wrong number (45s)", 45.0, 2, 0.35, 60, 110, True, 0.0),
+    CallShape("Booking (3 min)", 180.0, 12, 0.35, 90, 180, True, 0.0),
+    CallShape("Complex (10 min)", 600.0, 35, 0.40, 110, 210, True, 0.0),
+    CallShape("Escalated (2 min AI + 3 min human)", 300.0, 8, 0.35, 90, 180, True, 180.0),
 )
 
 
@@ -339,17 +339,19 @@ class AgentSpec:
     output_tokens_per_caller_turn: float
 
 
-CONTROL_AGENT = AgentSpec(
-    "Control plane (route/end/escalate)",
+TEAM_AGENT = AgentSpec(
+    "Team selection",
     DEFAULT_AGENT_MODEL,
-    7_441,
-    1_598,
-    195,
+    1_600,
+    300,
+    1_000,
     12,
     False,
-    60,
+    20,
     0.0,
 )
+CALLBACK_AGENT = AgentSpec("Callback extraction", DEFAULT_AGENT_MODEL, 6_000, 3_000, 500, 0, False, 120, 0.0)
+END_AGENT = AgentSpec("Caller-ending check", DEFAULT_AGENT_MODEL, 1_100, 300, 100, 0, False, 20, 0.0)
 POST_CALL_AGENT = AgentSpec(
     "Post-call analysis (sentiment+summary+outcome)",
     POST_CALL_MODEL,
@@ -383,6 +385,7 @@ REFLECTION_AGENT = AgentSpec(
     300,
     0.0,
 )
+DEDUP_AGENT = AgentSpec("Learning deduplication", DEFAULT_AGENT_MODEL, 1_500, 500, 3_000, 0, False, 20, 0.0)
 
 
 def tokens(chars: float, assume: Assumptions) -> float:
@@ -403,26 +406,32 @@ def agent_call_rub(spec: AgentSpec, shape: CallShape, assume: Assumptions) -> fl
     out = spec.output_tokens_base + spec.output_tokens_per_caller_turn * shape.caller_turns
     return price_usage(
         spec.model,
-        {Unit.INPUT_TEXT_TOKEN: tokens(prompt_chars, assume), Unit.OUTPUT_TEXT_TOKEN: out},
+        {
+            Unit.INPUT_TEXT_TOKEN: tokens(prompt_chars, assume),
+            Unit.OUTPUT_TEXT_TOKEN: out,
+        },
     )
 
 
-def realtime_text_rub(shape: CallShape, assume: Assumptions) -> float:
-    turns = max(1, shape.caller_turns)
-    system = tokens(assume.system_prompt_chars, assume)
+def generation_rub(shape: CallShape, assume: Assumptions) -> float:
+    system = tokens(assume.system_prompt_chars + assume.generation_extra_chars, assume)
     caller = tokens(shape.caller_chars_per_turn, assume)
     assistant = tokens(shape.assistant_chars_per_turn, assume)
-    history = (caller + assistant) * turns * (turns - 1) / 2
-    fresh = system + turns * caller
-    cached = system * (turns - 1) + history
-    if not assume.prompt_cache_works:
-        fresh, cached = fresh + cached, 0.0
+    evidence = tokens(assume.evidence_chars_per_caller_turn, assume)
+    fresh, cached = system, 0.0
+    output = assistant + assume.generation_output_overhead_tokens
+    for turn in range(shape.caller_turns):
+        prefix = system + assistant + turn * (caller + assistant)
+        repeats = 1 + assume.extra_generations_per_caller_turn
+        fresh += repeats * (caller + evidence + (0 if assume.prompt_cache_works else prefix))
+        cached += repeats * prefix if assume.prompt_cache_works else 0
+        output += repeats * (assistant + assume.generation_output_overhead_tokens)
     return price_usage(
-        BASELINE_REALTIME_MODEL,
+        VOICE_ANSWER_MODEL,
         {
             Unit.INPUT_TEXT_TOKEN: fresh,
             Unit.CACHED_INPUT_TEXT_TOKEN: cached,
-            Unit.OUTPUT_TEXT_TOKEN: turns * assistant,
+            Unit.OUTPUT_TEXT_TOKEN: output,
         },
     )
 
@@ -441,9 +450,8 @@ def telephony_rub(shape: CallShape, assume: Assumptions) -> float | None:
 @dataclass(frozen=True)
 class CallCost:
     shape: CallShape
-    audio_in: float
-    audio_out: float
-    realtime_text: float
+    caller_stt: float
+    generation: float
     control_plane: float
     post_call: float
     speechkit_tts: float
@@ -451,20 +459,21 @@ class CallCost:
     storage: float
     markirovka: float
     knowledge: float
-    transcription: float = 0.0
+    interruption_stt: float
+    transfer_stt: float
 
     def components(self) -> tuple[tuple[str, float | None], ...]:
         return (
-            ("Post-transfer transcription (2 legs)", self.transcription),
-            ("Realtime audio in (whole call)", self.audio_in),
-            ("Realtime audio out (assistant)", self.audio_out),
-            ("Realtime text tokens", self.realtime_text),
-            ("Control-plane classifier", self.control_plane),
+            ("Caller streaming STT (per submitted utterance)", self.caller_stt),
+            ("Native generation (opening + turns + extra requests)", self.generation),
+            ("Conditional team/callback/end agents", self.control_plane),
             ("Post-call agents", self.post_call),
-            ("SpeechKit TTS", self.speechkit_tts),
+            ("LiveTTS (replies + interrupted requests + platform lines)", self.speechkit_tts),
+            ("Interruption-history STT", self.interruption_stt),
+            ("Post-transfer STT (2 legs)", self.transfer_stt),
             ("Caller/operator carrier legs", self.telephony),
             ("Маркировка (÷ answer rate)", self.markirovka),
-            ("KB search + compensation", self.knowledge),
+            ("KB search requests", self.knowledge),
             ("Recording storage", self.storage),
         )
 
@@ -484,34 +493,61 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         raise ValueError("Answer rate must be in (0, 1]")
     if not 0 <= shape.operator_seconds <= shape.duration_seconds or shape.duration_seconds <= 0:
         raise ValueError("Call duration must be positive and cover its operator leg")
-    audio_in = shape.ai_seconds * registry_rate(BASELINE_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND)
-    spoken = shape.ai_seconds * shape.assistant_talk_fraction * (1 + assume.barge_in_waste_fraction)
-    audio_out = spoken * registry_rate(BASELINE_REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND)
+    if shape.caller_turns < 1 or not 0 < shape.caller_audio_fraction <= 1 or assume.chars_per_token <= 0:
+        raise ValueError("Turns and token ratio must be positive; caller audio fraction in (0, 1]")
+    if any(
+        not math.isfinite(value) or value < 0
+        for value in (*asdict(assume).values(), *asdict(shape).values())
+        if isinstance(value, (int, float))
+    ):
+        raise ValueError("Scenario quantities must be finite and nonnegative")
+    if shape.caller_chars_per_turn < 1 or shape.assistant_chars_per_turn < 1:
+        raise ValueError("Speech sizes must be positive")
+    submitted = shape.ai_seconds * shape.caller_audio_fraction / shape.caller_turns + assume.recognition_tail_seconds
+    caller_stt = price_usage(
+        STREAMING_STT_MODEL,
+        {Unit.INPUT_AUDIO_SECOND: shape.caller_turns * stt_billed_seconds(submitted)},
+    )
 
-    control_runs = shape.caller_turns * assume.control_runs_per_caller_turn
-    control = control_runs * agent_call_rub(CONTROL_AGENT, shape, assume)
+    control = shape.caller_turns * assume.team_routes_per_caller_turn * agent_call_rub(TEAM_AGENT, shape, assume)
+    control += assume.callback_extractions_per_call * agent_call_rub(CALLBACK_AGENT, shape, assume)
+    control += assume.end_checks_per_call * agent_call_rub(END_AGENT, shape, assume)
 
     post = agent_call_rub(POST_CALL_AGENT, shape, assume)
     post += agent_call_rub(FRAUD_AGENT, shape, assume)
-    if assume.reflection_enabled:
-        post += agent_call_rub(REFLECTION_AGENT, shape, assume)
+    reflection = replace(REFLECTION_AGENT, fixed_extra_chars=assume.reflection_context_chars)
+    post += assume.reflections_per_call * (
+        agent_call_rub(reflection, shape, assume)
+        + assume.dedup_checks_per_reflection * agent_call_rub(DEDUP_AGENT, shape, assume)
+    )
 
-    units_per_line = math.ceil(assume.tts_chars_per_line / SPEECHKIT_CHARS_PER_UNIT)
-    tts = assume.tts_requests_per_call * units_per_line * SPEECHKIT_RUB_PER_REQUEST
-
-    blocks = math.ceil(shape.operator_seconds / STT_BLOCK_SECONDS) if shape.operator_seconds else 0
-    transcription = (
-        blocks
-        * STT_BLOCK_SECONDS
-        * TRANSCRIBED_LEGS_PER_CALL
-        * registry_rate(STREAMING_STT_MODEL, Unit.INPUT_AUDIO_SECOND)
+    synthesis_units = (shape.caller_turns + 1 + assume.interrupted_replies_per_call) * math.ceil(
+        shape.assistant_chars_per_turn / SYNTHESIS_CHARS_PER_REQUEST
+    )
+    synthesis_units += assume.tts_requests_per_call * max(
+        1, math.ceil(assume.tts_chars_per_line / SYNTHESIS_CHARS_PER_REQUEST)
+    )
+    tts = price_usage(SYNTHESIS_MODEL, {Unit.SYNTHESIS_REQUEST: synthesis_units})
+    interruption_stt = price_usage(
+        STREAMING_STT_MODEL,
+        {
+            Unit.INPUT_AUDIO_SECOND: assume.interrupted_replies_per_call
+            * stt_billed_seconds(assume.interruption_audio_seconds)
+        },
+    )
+    transfer_stt = (
+        price_usage(
+            STREAMING_STT_MODEL,
+            {Unit.INPUT_AUDIO_SECOND: TRANSCRIBED_LEGS_PER_CALL * stt_billed_seconds(shape.operator_seconds)},
+        )
+        if shape.operator_seconds
+        else 0.0
     )
 
     return CallCost(
         shape=shape,
-        audio_in=audio_in,
-        audio_out=audio_out,
-        realtime_text=realtime_text_rub(shape, assume),
+        caller_stt=caller_stt,
+        generation=generation_rub(shape, assume),
         control_plane=control,
         post_call=post,
         speechkit_tts=tts,
@@ -519,20 +555,12 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         storage=(shape.duration_seconds / 60.0) * assume.storage_rub_per_call_minute,
         markirovka=(assume.markirovka_rub_per_dial / assume.outbound_answer_rate if shape.outbound_mobile else 0.0)
         + (assume.markirovka_rub_per_dial if shape.operator_seconds else 0.0),
-        knowledge=shape.caller_turns
-        * (
-            assume.kb_searches_per_caller_turn * registry_rate(ANSWER_MODEL, Unit.FILE_SEARCH_REQUEST)
-            + assume.kb_compensations_per_caller_turn
-            * price_usage(
-                ANSWER_MODEL,
-                {
-                    Unit.FILE_SEARCH_REQUEST: 1,
-                    Unit.INPUT_TEXT_TOKEN: 2_000,
-                    Unit.OUTPUT_TEXT_TOKEN: 150,
-                },
-            )
+        knowledge=price_usage(
+            VOICE_ANSWER_MODEL,
+            {Unit.FILE_SEARCH_REQUEST: shape.caller_turns * assume.kb_searches_per_caller_turn},
         ),
-        transcription=transcription,
+        interruption_stt=interruption_stt,
+        transfer_stt=transfer_stt,
     )
 
 
@@ -670,8 +698,28 @@ def print_rates() -> None:
 
 
 def print_inputs(assume: Assumptions) -> None:
+    print(f"\n=== Native cascade: {STREAMING_STT_MODEL} → {VOICE_ANSWER_MODEL} → {SYNTHESIS_MODEL} ===")
     print("\n=== Scenario assumptions, not measured cohort facts ===")
     print(json.dumps(asdict(assume), ensure_ascii=False, indent=2))
+    print("Agent payload estimates, not measured token usage:")
+    print(
+        json.dumps(
+            [
+                asdict(spec)
+                for spec in (
+                    TEAM_AGENT,
+                    CALLBACK_AGENT,
+                    END_AGENT,
+                    POST_CALL_AGENT,
+                    FRAUD_AGENT,
+                    REFLECTION_AGENT,
+                    DEDUP_AGENT,
+                )
+            ],
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
     print(
         "Inbound standard-DID tariff is UNKNOWN unless supplied. Numeric inbound scenarios are hypotheses, not bounds "
         "on a provider invoice. Answer rate allocates the marking fee across connected calls; zero answers require "
@@ -679,7 +727,15 @@ def print_inputs(assume: Assumptions) -> None:
         "VympelCom is 0.2928. Explicit scenario rates override that reference; optional MAV/authorized-call charges "
         "may be additional. "
         "Carrier rounding and the outbound sub-3s exemption still need contract verification. "
-        "Control cadence, prompt sizes, cached tokens, KB rates, storage and infra are scenario inputs. "
+        "One opening and one synthesized answer per caller turn are assumed. Each caller utterance has equal "
+        "submitted audio duration (AI time × caller audio fraction ÷ turns, plus intake/endpoint tail), rounded "
+        "individually to STT blocks. Real segment lengths/rotations, abandoned work and missing usage need telemetry. "
+        "Extra generations cover tool continuations/retries; interrupted synthesis is charged on submitted text, "
+        "not audible seconds. Interruption-history STT is separate. "
+        "Solo calls have no team selection. Callback extraction, ending checks and eligible learning are explicit. "
+        "Generation includes schema/state, growing heard history and evidence; no parallel KB answer or STS audio "
+        "is priced. Cache reuse is hypothetical and excludes fresh caller/evidence tokens. "
+        "Agent payloads/cadence, prompt sizes, KB rates, storage and infra are scenario inputs. "
         "A transfer includes a second carrier leg, two-leg STT and one connected-transfer marking estimate; "
         "failed transfer attempts are not observed."
     )
@@ -774,6 +830,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--customers", type=int, default=50)
     parser.add_argument("--shape", type=int, choices=range(len(CALL_SHAPES)), default=1)
     parser.add_argument("--inbound", action="store_true")
+    parser.add_argument("--team", action="store_true")
+    parser.add_argument("--callback-extractions", type=float, default=0.0)
+    parser.add_argument("--learning-share", type=float, default=0.0)
+    parser.add_argument("--extra-generations-per-turn", type=float)
+    parser.add_argument("--interruptions-per-call", type=float)
     parser.add_argument("--inbound-rub-per-minute", type=float)
     parser.add_argument("--outbound-rub-per-minute", type=float)
     parser.add_argument("--answer-rate", type=float, default=0.40)
@@ -814,9 +875,15 @@ def main(argv: list[str] | None) -> int:
             args.marking_rub_per_attempt,
             args.number_cost_rub,
             args.number_revenue,
+            args.callback_extractions,
+            args.learning_share,
+            args.extra_generations_per_turn,
+            args.interruptions_per_call,
         )
     ):
         parser.error("Rates and amounts must be finite and nonnegative")
+    if args.learning_share > 1:
+        parser.error("Eligible learning share must be in [0, 1]")
     if args.partner_pct + args.partner_bonus_pct > 100 or (
         args.payment_fee_pct is not None and args.payment_fee_pct > 100
     ):
@@ -858,6 +925,15 @@ def main(argv: list[str] | None) -> int:
     baseline = central_assumptions()
     assume = replace(
         baseline,
+        team_routes_per_caller_turn=1.0 if args.team else 0.0,
+        callback_extractions_per_call=args.callback_extractions,
+        reflections_per_call=args.learning_share,
+        extra_generations_per_caller_turn=args.extra_generations_per_turn
+        if args.extra_generations_per_turn is not None
+        else baseline.extra_generations_per_caller_turn,
+        interrupted_replies_per_call=args.interruptions_per_call
+        if args.interruptions_per_call is not None
+        else baseline.interrupted_replies_per_call,
         inbound_rub_per_minute=args.inbound_rub_per_minute,
         outbound_rub_per_minute=args.outbound_rub_per_minute
         if args.outbound_rub_per_minute is not None
@@ -890,8 +966,8 @@ def main(argv: list[str] | None) -> int:
     print(
         "\nDecision limits: these are contribution scenarios, NOT net profit, accounting statements or proof of product-market fit. "
         "Refund timing, fiscalization, taxes, pooled number inventory, setup, support, CAC and optional carrier services "
-        "need actual cohort inputs. Partner terms are cash-based; this model allocates the acquisition/partner cost "
-        "across 12 service months for comparison, not for statutory accounting. Wallet topups are assumed to cover usage "
+        "need actual cohort inputs. Partner terms are cash-based; monthly scenarios are not statutory accounting. "
+        "Wallet topups are assumed to cover usage "
         "and rental in the same month, without carryover or payout lag. The initial bonus is approximated as 3 months; "
         "actual 90-day dates/refunds are owned by the billing services. Validate carrier and Yandex invoices, a fee/receipt "
         "round trip and measured customer utilization before changing the flat offer or presenting investor margins."

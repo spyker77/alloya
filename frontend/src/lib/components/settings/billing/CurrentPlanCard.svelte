@@ -170,6 +170,9 @@
 							{pricingTierMessages(plan.tier as PricingTierKey)?.name() ?? plan.name}
 						</h3>
 						<StatusBadge kind="subscription" status={subscription.status} />
+						{#if !plan.is_active && plan.monthly_price > 0}
+							<Badge variant="secondary">{m.settings_plan_archived()}</Badge>
+						{/if}
 						{#if subscription.cancel_at_period_end}
 							<Badge variant="warning">{m.settings_cancelatperiodend()}</Badge>
 						{/if}

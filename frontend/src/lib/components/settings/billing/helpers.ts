@@ -2,10 +2,17 @@ import { PaymentProviderEnum } from '$lib/api/generated';
 import type { BillingPlanResponse, PaymentResponse } from '$lib/api/generated';
 import { SubscriptionStatus } from '$lib/constants';
 import * as m from '$lib/i18n/messages-dashboard';
-import { formatPriceMinor } from '$lib/utils/format';
+import { formatNumber, formatPriceMinor } from '$lib/utils/format';
 
 export function planPriceLabel(plan: BillingPlanResponse): string {
 	return `${formatPriceMinor(plan.monthly_price, plan.currency)}${m.settings_permonth()}`;
+}
+
+export function planTermsLabel(plan: BillingPlanResponse): string {
+	return m.settings_plan_terms({
+		minutes: formatNumber(plan.included_minutes),
+		rate: formatPriceMinor(plan.price_per_extra_minute, plan.currency)
+	});
 }
 
 export function paymentPurpose(payment: PaymentResponse): string {

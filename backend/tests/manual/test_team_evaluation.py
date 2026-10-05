@@ -203,17 +203,22 @@ async def test_demo_entry_point_rejects_the_observed_privacy_exemption():
         assert all(check_demo_truthfulness.result_checks(result).values()) is expected
 
 
-async def test_demo_latency_answer_does_not_require_a_numeric_promise():
-    probe = next(probe for probe in check_demo_truthfulness.PROBES if probe.name == "latency")
+@pytest.mark.parametrize(
+    "name,answer,expected",
+    [
+        ("latency", "Скорость зависит от вопроса и поиска. Возможна задержка", True),
+        ("latency", "Ответ занимает миллисекунды, без задержек", False),
+        ("sms-reminders", "Собственных SMS-напоминаний нет: основной канал — голосовые звонки", True),
+        ("sms-reminders", "Настроить смс можно в личном кабинете", False),
+    ],
+)
+async def test_demo_fact_filters_accept_valid_wording_and_reject_overclaims(name, answer, expected):
+    probe = next(probe for probe in check_demo_truthfulness.PROBES if probe.name == name)
     turn = check_demo_truthfulness._full_handler_script([probe])[0]
-    for answer, expected in (
-        ("Скорость зависит от вопроса и поиска. Возможна задержка", True),
-        ("Ответ занимает миллисекунды, без задержек", False),
-    ):
-        transcript = [{"role": "assistant", "text": answer}]
-        result = scripted.DepthResult(arm="demo")
-        await scripted.score_probe(result, 1, turn, transcript, 0, scripted.ReplyClock(transcript), 0.0)
-        assert check_demo_truthfulness.result_checks(result)["fact_terms"] is expected
+    transcript = [{"role": "assistant", "text": answer}]
+    result = scripted.DepthResult(arm="demo")
+    await scripted.score_probe(result, 1, turn, transcript, 0, scripted.ReplyClock(transcript), 0.0)
+    assert check_demo_truthfulness.result_checks(result)["fact_terms"] is expected
 
 
 def test_scripted_answer_clock_excludes_retired_audio_fillers_and_handoffs():

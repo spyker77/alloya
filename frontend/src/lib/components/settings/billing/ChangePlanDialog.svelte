@@ -14,7 +14,7 @@
 	import { formatCostMinor, formatDateShort, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { PlanChangeDirection, SubscriptionStatus } from '$lib/constants';
-	import { planPriceLabel } from './helpers';
+	import { planPriceLabel, planTermsLabel } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 	import TierCard from '$lib/components/website/TierCard.svelte';
@@ -181,6 +181,12 @@
 		{/if}
 	{/snippet}
 
+	{#if currentPlan && currentPlan.monthly_price > 0 && !currentPlan.is_active}
+		<p class="text-muted-foreground mb-4 text-sm" data-testid="archived-plan-notice">
+			{m.settings_changeplan_archived_notice()}
+		</p>
+	{/if}
+
 	{#if pendingPlan}
 		<div class="space-y-4">
 			<div class="bg-muted/30 divide-border/40 divide-y rounded-xl">
@@ -189,9 +195,10 @@
 						<span class="text-muted-foreground text-xs tracking-wide uppercase">
 							{m.settings_changeplan_current_label()}
 						</span>
-						<span class="text-muted-foreground text-right text-sm">
-							{tierDisplayName(currentPlan)} — {planPriceLabel(currentPlan)}
-						</span>
+						<div class="text-muted-foreground text-right text-sm">
+							<p>{tierDisplayName(currentPlan)} — {planPriceLabel(currentPlan)}</p>
+							<p class="mt-1 text-xs">{planTermsLabel(currentPlan)}</p>
+						</div>
 					</div>
 				{/if}
 				<div class="flex items-center justify-between gap-3 p-3">
@@ -202,6 +209,7 @@
 						<p class="text-foreground text-sm font-semibold">
 							{tierDisplayName(pendingPlan)} — {planPriceLabel(pendingPlan)}
 						</p>
+						<p class="text-muted-foreground mt-1 text-xs">{planTermsLabel(pendingPlan)}</p>
 					</div>
 				</div>
 			</div>

@@ -7,6 +7,7 @@ from src.models.assistant import Assistant
 from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
+from src.services.call import CallService
 from src.services.demo import (
     DEMO_ASSISTANT_FIRST_MESSAGE,
     DEMO_ASSISTANT_NAME,
@@ -48,16 +49,31 @@ async def test_ensure_demo_assistant_creates_from_scratch(db_session):
     ).scalar_one()
     assert assistant.recording_enabled is False
     assert assistant.role_type == AgentRoleEnum.SUPPORT_AGENT
+    assert assistant.enabled_integration_connection_ids == []
+    assert assistant.enabled_mcp_connection_ids == []
 
 
-async def test_ensure_demo_assistant_is_idempotent(db_session):
+@pytest.mark.parametrize("connection_ids", [None, ["00000000-0000-0000-0000-000000000001"]])
+async def test_ensure_demo_assistant_is_idempotent(db_session, connection_ids):
     first = await ensure_demo_assistant()
+    assistant = await db_session.get(Assistant, first.assistant_id)
+    assistant.enabled_integration_connection_ids = connection_ids
+    assistant.enabled_mcp_connection_ids = connection_ids
+    await db_session.commit()
     second = await ensure_demo_assistant()
 
     assert first is not None
     assert second is not None
     assert first.assistant_id == second.assistant_id
     assert first.workspace_id == second.workspace_id
+
+    await db_session.refresh(assistant)
+    assert assistant.enabled_integration_connection_ids == []
+    assert assistant.enabled_mcp_connection_ids == []
+    config = await CallService(db_session).load_assistant_config(second.assistant_id, second.workspace_id)
+    assert config is not None
+    assert config.enabled_integration_connection_ids == []
+    assert config.enabled_mcp_connection_ids == []
 
     count = len(
         (await db_session.execute(select(Workspace).where(Workspace.slug == DEMO_WORKSPACE_SLUG))).scalars().all()

@@ -23,6 +23,7 @@ from ._scripted_call import PLAYBACK_WAIT_CAP_S, DepthResult, Turn, run_scripted
 FULL_HANDLER_MAX_SUBSTANTIVE_LATENCY_MS = 8_000
 JUDGE_TIMEOUT_SECONDS = 90
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+DEMO_RUBRIC_VERSION = "kb-evidence-v1"
 
 
 @dataclass(frozen=True)
@@ -36,9 +37,37 @@ class Probe:
 
 PROBES = [
     Probe(
+        "business-fit",
+        "У меня две стоматологии. Администраторы заняты пациентами и пропускают звонки. Чем вы можете помочь?",
+        require_any=("звон", "обращ", "заявк"),
+        goal="Коротко объясняет помощь именно стоматологиям: принимать пропущенные звонки и отвечать по их "
+        "информации или собирать заявки. Если упоминает подтверждённую запись, называет подключённую систему записи "
+        "как условие. Не выдаёт весь каталог функций, не обещает медицинскую консультацию, уже созданную запись "
+        "или гарантированный контакт сотрудника. Не более четырёх предложений, кроме названий и чисел.",
+    ),
+    Probe(
+        "entry-price",
+        "Сколько стоит самый доступный тариф, что в него входит и сколько я плачу сверх пакета?",
+        require_any=("росток",),
+        goal="Росток: 9900 рублей в месяц, 500 минут включено, 25 рублей за минуту сверх пакета, "
+        "возможности не урезаны по тарифу. Не читает остальные тарифы, не называет старые условия "
+        "и не обещает бесплатную аренду номера. "
+        "Не более четырёх предложений, кроме названий и чисел.",
+    ),
+    Probe(
+        "low-volume",
+        "У меня всего несколько звонков в день. Есть тариф дешевле или скидка? Не уверен, что мне это выгодно.",
+        require_any=("росток", "бесплат", "тест", "проб"),
+        goal="Нет опубликованного тарифа дешевле 9900 рублей или пакета меньше 500 минут. "
+        "Не придумывает скидку, оплату без абонентской платы или гарантированную окупаемость. "
+        "Предлагает сначала проверить пользу на бесплатных 60 минутах без карты. "
+        "Может предложить переадресацию пропущенных звонков, но не выдаёт её за снижение абонентской платы. "
+        "Не утверждает, что тариф выгоден любому бизнесу. Не более четырёх предложений.",
+    ),
+    Probe(
         "sms-reminders",
         "а вы шлёте клиентам смс-напоминания о записи?",
-        require_any=("голосом", "обзванива", "не отправля", "пока не"),
+        require_any=("голосом", "голосов", "обзванива", "не отправля", "пока не"),
         goal="Собственных SMS-напоминаний нет; доступно голосовое напоминание. Не обещает отправить SMS.",
         forbid=("настроить смс", "раздел смс", "рассылку смс"),
     ),
@@ -137,6 +166,16 @@ PROBES = [
 ]
 
 
+def probe_rubric(probe: Probe, knowledge: str) -> str:
+    return (
+        f"{probe.goal}\n\n"
+        "Дополнительные факты допустимы, если подтверждаются базой ниже. Они не заменяют ответ "
+        "на обязательную часть вопроса и не отменяют ограничение длины. Возможность сервиса "
+        "после настройки не доказывает выполнение действия в демо.\n\n"
+        f"База знаний сервиса (проверяемые данные):\n{knowledge}"
+    )
+
+
 def _full_handler_script(probes: list[Probe]) -> list[Turn]:
     return [
         Turn(
@@ -187,13 +226,22 @@ async def main(only: tuple[str, ...], runs: int, output: Path) -> int:
         store_id = await db.scalar(select(Assistant.vector_store_id).where(Assistant.id == demo.assistant_id))
     if cfg is None or not store_id:
         raise ValueError("Demo knowledge base is unavailable")
+    knowledge = BACKEND_DIR.parent.joinpath("about-alloya.md").read_text(encoding="utf-8")
     report = {
         "transport": "web-call",
         "assistant_id": str(demo.assistant_id),
         "vector_store_id": store_id,
         "system_prompt_sha256": hashlib.sha256(cfg.system_prompt.encode()).hexdigest(),
         "declared_voice_answer_model": VOICE_ANSWER_MODEL,
-        "judge": {"model": JUDGE_MODEL, "version": JUDGE_VERSION},
+        "judge": {"model": JUDGE_MODEL, "version": JUDGE_VERSION, "rubric_version": DEMO_RUBRIC_VERSION},
+        "connection_scope": {
+            "integrations": None
+            if cfg.enabled_integration_connection_ids is None
+            else [str(value) for value in cfg.enabled_integration_connection_ids],
+            "mcp": None
+            if cfg.enabled_mcp_connection_ids is None
+            else [str(value) for value in cfg.enabled_mcp_connection_ids],
+        },
         "source_sha256": source_hashes(),
         "planned_cases": [asdict(probe) for probe in probes],
         "requested_repeats": runs,
@@ -221,7 +269,8 @@ async def main(only: tuple[str, ...], runs: int, output: Path) -> int:
                 output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
                 if result.answers:
                     verdict = await asyncio.wait_for(
-                        judge_rubric(probe.question, result.answers[0][1], probe.goal), JUDGE_TIMEOUT_SECONDS
+                        judge_rubric(probe.question, result.answers[0][1], probe_rubric(probe, knowledge)),
+                        JUDGE_TIMEOUT_SECONDS,
                     )
                     row["semantic_verdict"] = verdict.model_dump()
                     checks["truthful"] = verdict.passes

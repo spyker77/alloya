@@ -21,6 +21,20 @@ partner allocations. A valid large bank transfer must not overflow a 32-bit invo
 | Usage cycle | `services/usage_cycle.py`, `services/call_billing.py:checkpoint_usage_cycle` | Live subscription counters coexist with durable `SubscriptionUsageCycle` history for late settlement. |
 | Status and retries | `services/subscription_state.py:transition` and retry helpers | Customer nonpayment, provider failure and an unknown charge outcome have different consequences. |
 
+The RU public offer in `plan_catalog.py:PLAN_CATALOG` is Росток: ₽9,900 / 500 minutes / ₽25 overage,
+Дерево: ₽19,900 / 1,000 minutes / ₽22 overage, Оазис: ₽49,900 / 2,500 minutes / ₽20 overage.
+Prices are monthly and overage remains second-metered. The website's daily-call labels assume two-minute
+calls over 22 working days; they are workload guidance, not call limits or guaranteed savings.
+Catalog reconciliation at backend startup creates new versions without migrating subscriptions,
+issued payments, call captures or their counters. Existing subscriptions renew on their pinned terms.
+An explicit tariff change follows the usual proration/scheduling rules and cannot restore an archived
+offer. BY/KZ commercial terms require their own currency/provider catalog, not RUB conversion.
+Deploy the matching public frontend and refresh the demo's indexed `about-alloya.md` attachment;
+changing the source file or restarting the backend does not reindex the demo knowledge automatically.
+Verify returning-browser navigation as well as a fresh page: cached prerendered pricing HTML can
+retain the previous public offer until revalidation. A fresh server response alone does not prove freshness.
+Preserve previous documents and paid contracts; do not rerun the general seed or bulk-reprice accounts.
+
 The ledger clamps a debit to the available wallet, records the uncovered amount as
 `BalanceEntry.shortfall_minor`, and returns the actual movement. A shortfall is evidence requiring
 reconciliation, not permission to charge a saved card or silently write off a customer obligation.
@@ -525,9 +539,14 @@ cost us. Marking is per initiated dial, including unanswered calls, under the es
 assumptions; transfer-attempt marking and optional carrier charges are not fully observed.
 
 Tariff estimates, old measurements and cash collected are not an audited margin.
-`backend/tests/manual/sim_unit_economics.py` is a scenario tool using current registry/tariff inputs,
-not a profitability certificate. Compare service revenue over its service period, wallet
-usage separately, and include utilization, answer rate, AI/retrieval/rescue/STT/TTS, carrier/number
+`backend/tests/manual/sim_unit_economics.py` is a scenario tool, not a profitability certificate.
+It uses current registry/tariff inputs to price streaming STT → `VOICE_ANSWER_MODEL` → LiveTTS,
+not historical STS or rescue.
+It separates per-utterance recognition, generation context, submitted synthesis, interruption-history
+recognition, conditional agents and transferred legs. Quantities/payloads are explicit estimates;
+`handlers/call_helpers/cascade.py:CascadeSession` and `services/cost_tracking.py:CostService` own actual usage.
+Compare service revenue over its service period, wallet
+usage separately, and include utilization, answer rate, native generation/retrieval/STT/LiveTTS, carrier/number
 costs, original partner commissions, acquisition fees, taxes, infrastructure and support.
 Preserve currency boundaries and expose missing costs. Standard inbound DID economics still need
 the actual merchant's carrier invoice; no fixed historical ₽/minute table here substitutes for it.

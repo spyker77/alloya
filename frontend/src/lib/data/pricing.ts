@@ -12,22 +12,22 @@ export const PRICING_TIERS: readonly PricingTier[] = [
 	{
 		key: 'sprout',
 		monthlyPrice: 9_900,
-		includedMinutes: 1_000,
-		overageRate: 12,
+		includedMinutes: 500,
+		overageRate: 25,
 		popular: false
 	},
 	{
 		key: 'tree',
-		monthlyPrice: 29_900,
-		includedMinutes: 3_000,
-		overageRate: 11,
+		monthlyPrice: 19_900,
+		includedMinutes: 1_000,
+		overageRate: 22,
 		popular: true
 	},
 	{
 		key: 'oasis',
-		monthlyPrice: 99_000,
-		includedMinutes: 10_000,
-		overageRate: 10,
+		monthlyPrice: 49_900,
+		includedMinutes: 2_500,
+		overageRate: 20,
 		popular: false
 	}
 ] as const;

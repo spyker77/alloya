@@ -153,6 +153,8 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                     first_message=DEMO_ASSISTANT_FIRST_MESSAGE,
                     role_type=AgentRoleEnum.SUPPORT_AGENT,
                     enabled_builtin_tools=[],
+                    enabled_integration_connection_ids=[],
+                    enabled_mcp_connection_ids=[],
                     recording_enabled=False,
                 )
                 session.add(assistant)
@@ -164,6 +166,8 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
                 if assistant.first_message != DEMO_ASSISTANT_FIRST_MESSAGE:
                     assistant.first_message = DEMO_ASSISTANT_FIRST_MESSAGE
                     logger.info("Updated demo assistant greeting")
+                assistant.enabled_integration_connection_ids = []
+                assistant.enabled_mcp_connection_ids = []
 
             await session.commit()
 

@@ -51,6 +51,7 @@ from src.services.campaign import CampaignService
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
+from src.services.plan_catalog import PLAN_CATALOG, PLAN_NAME_RU
 from src.services.user import UserService
 from src.utils.billing_dates import add_months
 from src.utils.phone_geo import country_for_e164
@@ -59,7 +60,9 @@ from src.utils.time_utils import utcnow
 
 async def _demo_minute_rate(session) -> int:
     rate = (
-        await session.execute(select(BillingPlan.price_per_extra_minute).where(BillingPlan.slug == "tree"))
+        await session.execute(
+            select(BillingPlan.price_per_extra_minute).where(BillingPlan.slug == "tree", BillingPlan.is_current)
+        )
     ).scalar_one_or_none()
     return rate or 0
 
@@ -1141,9 +1144,16 @@ TRANSFER_POLICY_TEXT = (
 )
 
 PRICING_ONE_PAGER_TEXT = (
-    "Тарифы аллоя. Росток — 9 900 рублей в месяц: 1 000 минут включено, сверх пакета 12 рублей за минуту. "
-    "Дерево — 29 900 рублей в месяц: 3 500 минут включено, сверх пакета 10 рублей за минуту. "
-    "Оазис — 79 900 рублей в месяц: 10 000 минут включено, сверх пакета 8 рублей за минуту. "
+    "Тарифы аллоя. "
+    + " ".join(
+        f"{PLAN_NAME_RU[spec.tier]} — {spec.monthly_price // 100:,} ₽/мес: "
+        f"{spec.included_minutes:,} минут включено, сверх пакета — {spec.price_per_extra_minute // 100} ₽/мин.".replace(
+            ",", " "
+        )
+        for spec in PLAN_CATALOG
+        if spec.is_active
+    )
+    + " "
     "Во все тарифы входят запись и расшифровка разговоров, аналитика, база знаний и командная "
     "маршрутизация. Оплата картой или по СБП, чек по 54-ФЗ приходит на почту."
 )
@@ -1325,7 +1335,7 @@ async def seed_billing_data(session, workspace_id: str) -> None:
         print("\n⏭️  Billing data already exists — skipping.")
         return
 
-    tree_result = await session.execute(select(BillingPlan).where(BillingPlan.slug == "tree"))
+    tree_result = await session.execute(select(BillingPlan).where(BillingPlan.slug == "tree", BillingPlan.is_current))
     tree_plan = tree_result.scalar_one_or_none()
     if not tree_plan:
         print("  ⚠️  Tree plan not found — skipping billing data.")

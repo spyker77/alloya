@@ -127,10 +127,14 @@
 
 				<div class="text-center">
 					<p class="text-muted-foreground text-sm font-medium">
-						{m.website_pricing_calc_savings()}
+						{savings >= 0 ? m.website_pricing_calc_savings() : m.website_pricing_calc_extra_cost()}
 					</p>
-					<p class="text-primary mt-1 text-2xl font-extrabold tracking-tight tabular-nums @md:text-3xl">
-						<AnimatedNumber value={savings} format={fmtRub} />
+					<p
+						class="mt-1 text-2xl font-extrabold tracking-tight tabular-nums @md:text-3xl"
+						class:text-primary={savings >= 0}
+						class:text-foreground={savings < 0}
+					>
+						<AnimatedNumber value={Math.abs(savings)} format={fmtRub} />
 					</p>
 					{#if savingsPercent > 0}
 						<p class="text-success-700 mt-1 text-sm font-semibold">

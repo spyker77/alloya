@@ -289,10 +289,18 @@ async def test_the_nightly_invariant_check_reports_a_subscription_that_stopped_b
     assert any("renewal_liveness" in record.message for record in caplog.records)
 
 
+@pytest.mark.parametrize(
+    ("field", "delta"),
+    (("monthly_price", 100_000), ("included_minutes", -250), ("price_per_extra_minute", 1_300)),
+)
 async def test_a_catalog_price_change_never_reprices_an_existing_subscription(
     db_session,
     test_user,
     create_subscription,
+    create_payment,
+    create_call,
+    field,
+    delta,
 ):
     plan = (
         await db_session.execute(
@@ -303,16 +311,30 @@ async def test_a_catalog_price_change_never_reprices_an_existing_subscription(
         )
     ).scalar_one()
     subscription = await create_subscription(plan=plan)
+    payment = await create_payment(
+        plan_id=plan.id, subscription_id=subscription.id, amount=plan.monthly_price, currency=plan.currency
+    )
+    call = await create_call(
+        billing_plan_id=plan.id,
+        billing_cycle_start=subscription.usage_cycle_start,
+        billing_included_seconds=plan.included_minutes * 60,
+        currency=plan.currency,
+    )
     await db_session.commit()
     subscription_id = subscription.id
-    bought_at_price = plan.monthly_price
+    bought_terms = {
+        name: getattr(plan, name)
+        for name in ("monthly_price", "included_minutes", "price_per_extra_minute", "currency")
+    }
+    bought_id = plan.id
     bought_version = plan.version
 
-    dearer = replace(
+    changed = replace(
         next(spec for spec in PLAN_CATALOG if spec.slug == "sprout"),
-        monthly_price=bought_at_price + 100_000,
+        **{field: bought_terms[field] + delta},
     )
-    with patch("src.services.plan_catalog.PLAN_CATALOG", (dearer,)):
+    with patch("src.services.plan_catalog.PLAN_CATALOG", (changed,)):
+        await _reconcile(db_session)
         await _reconcile(db_session)
 
     db_session.expire_all()
@@ -332,11 +354,19 @@ async def test_a_catalog_price_change_never_reprices_an_existing_subscription(
         )
     ).scalar_one()
 
-    assert still_on.monthly_price == bought_at_price
+    assert still_on.id == bought_id
+    assert {name: getattr(still_on, name) for name in bought_terms} == bought_terms
     assert still_on.version == bought_version
     assert still_on.is_current is False
-    assert sellable.monthly_price == bought_at_price + 100_000
+    assert getattr(sellable, field) == bought_terms[field] + delta
     assert sellable.version == bought_version + 1
+    assert sellable.is_active
+    assert not still_on.is_active
+    await db_session.refresh(payment)
+    await db_session.refresh(call)
+    assert payment.plan_id == call.billing_plan_id == bought_id
+    assert payment.amount == bought_terms["monthly_price"]
+    assert call.billing_included_seconds == bought_terms["included_minutes"] * 60
 
 
 async def test_the_invariant_catches_a_customer_promised_time_but_refused_service(

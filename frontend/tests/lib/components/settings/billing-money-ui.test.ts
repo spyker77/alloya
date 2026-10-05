@@ -10,7 +10,7 @@ import type {
 	SubscriptionWithPlanResponse
 } from '$lib/api/generated';
 import * as api from '$lib/api/generated';
-import { deriveRunway, formatCostMinor, formatDate, formatDateShort, formatNumber } from '$lib/utils';
+import { deriveRunway, formatCostMinor, formatDate, formatDateShort, formatNumber, formatPriceMinor } from '$lib/utils';
 import { RunwayCard } from '$lib/components/ui/runway-card';
 import * as m from '$lib/i18n/messages-dashboard';
 import * as mShared from '$lib/i18n/messages-shared';
@@ -1060,6 +1060,59 @@ describe('payment history', () => {
 });
 
 describe('archived tariff change', () => {
+	it('shows archived status and old/new minute terms before consenting to a same-name tariff', async () => {
+		const current = show(CurrentPlanCard, cardProps);
+		expect(current.textContent).toContain(m.settings_plan_archived());
+		const replacement = {
+			...plan,
+			id: 'tree-new',
+			monthly_price: 1990000,
+			included_minutes: 1000,
+			price_per_extra_minute: 2200,
+			is_active: true
+		};
+		vi.mocked(api.listPlans).mockResolvedValue([replacement]);
+		vi.mocked(api.previewChangePlan).mockResolvedValue({
+			direction: 'downgrade',
+			applies_at: '2027-10-06T12:00:00Z',
+			net_charge: 0,
+			net_credit: 0,
+			credit_for_remaining: 0,
+			new_prorated_cost: 0,
+			requires_topup: false,
+			shortfall: 0,
+			currency: 'RUB'
+		});
+		show(ChangePlanDialog, {
+			open: true,
+			currentPlan: plan,
+			scheduledChange: null,
+			subscriptionStatus: 'active',
+			cancelAtPeriodEnd: false,
+			canChangePlan: true,
+			cardProvider: 'cloudpayments',
+			onChanged: vi.fn()
+		});
+		await vi.waitFor(() => expect(document.querySelector('[role="dialog"] .surface')).not.toBeNull());
+		expect(document.querySelector('[data-testid="archived-plan-notice"]')?.textContent).toContain(
+			m.settings_changeplan_archived_notice()
+		);
+		document.querySelector<HTMLButtonElement>('[role="dialog"] .surface button')!.click();
+		await vi.waitFor(() => expect(document.querySelector('[data-testid="plan-change-scheduled"]')).not.toBeNull());
+		const confirmation = document.querySelector('[role="dialog"]')!;
+		for (const terms of [plan, replacement]) {
+			expect(confirmation.textContent).toContain(
+				m.settings_plan_terms({
+					minutes: formatNumber(terms.included_minutes),
+					rate: formatPriceMinor(terms.price_per_extra_minute, terms.currency)
+				})
+			);
+		}
+		expect(confirmation.textContent).toContain(m.settings_changeplan_archived_notice());
+		expect(api.changePlan).not.toHaveBeenCalled();
+		expect(api.subscribe).not.toHaveBeenCalled();
+	});
+
 	it('selects invoice tariffs with native radios without changing the subscription', async () => {
 		vi.mocked(api.listPlans).mockResolvedValue([
 			{ ...plan, id: 'one', is_active: true },

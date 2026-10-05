@@ -253,5 +253,8 @@
 	title={msgs?.ctaTitle() ?? m.website_pricing_alt_title()}
 	subtitle={msgs?.ctaSubtitle() ?? m.website_pricing_alt_subtitle()}
 	compact
-	primaryHref="/pricing"
+	primaryHref="/register"
+	primaryLabel={m.website_pricing_tier_cta()}
+	secondaryHref="/pricing"
+	secondaryLabel={m.website_cta_primary()}
 />

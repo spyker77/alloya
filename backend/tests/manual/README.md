@@ -978,6 +978,13 @@ normal knowledge service, wait for READY and verify the demo's attached provider
 `services/demo.py:ensure_demo_assistant` updates the prompt but does not upload that file; a code deployment
 alone does not refresh the production KB. Preserve previous documents when replacing the attachment.
 
+The bank covers sales fit, entry pricing and low-volume objections alongside capability and security questions.
+Capabilities that need a connection must retain that condition when tailored to a business; a request is not
+a confirmed booking. Correct ancillary billing facts are not hallucinations simply because a rubric omits them.
+Demo rubrics include the canonical KB as evidence without relaxing the shared closed-world action judge.
+The report pins the demo's external connection scope: the product demo denies integration and MCP tools;
+it must not inherit test or customer connections added to its workspace.
+
 Run locally with explicit host endpoints:
 
 ```sh
@@ -1005,24 +1012,36 @@ OpenClaw-installation certification; product questions do not prove the actions 
 ## Unit economics: scenario evidence, not an investor margin claim
 
 `sim_unit_economics` is offline: it makes no calls, queries no customer data and changes no prices.
-Its STS audio/compensation scenarios use the explicit historical Max baseline, not the current
-native runtime. Its answer/retrieval rate comes from `ai/models.py:VOICE_ANSWER_MODEL`.
-Historical scenario totals are not native production unit economics.
+It prices the serving native cascade: `STREAMING_STT_MODEL` → `VOICE_ANSWER_MODEL` → `SYNTHESIS_MODEL`.
+Caller STT is rounded per submitted utterance; primary LiveTTS is rounded per reply, including the opening.
+Generation includes schema/state, growing conversation history, evidence and explicit extra tool/retry requests.
+Interrupted synthesis and interruption-history STT are separate costs; a cancelled submitted request is not free.
+There is no historical STS audio charge or parallel KB rescue answer. Historical model tariffs remain in the
+registry for old cost records, not in the active scenario.
 It reuses the model registry, carrier estimator and catalog. Official Yandex/Exolve prices were checked on
-2026-09-06; the output names the sources and separates tariff estimates from contract-dependent assumptions.
+2026-10-05; the output names the sources and separates tariff estimates from contract-dependent assumptions.
 The VM budget is historical, not a fresh supplier quote. Rates must be rechecked before commercial use.
 
 ```bash
 make manual M=sim_unit_economics ARGS="--partner-pct 20 --partner-bonus-pct 10 --sensitivity"
 make manual M=sim_unit_economics ARGS="--inbound --absorption 50"
 make manual M=sim_unit_economics ARGS="--inbound --inbound-rub-per-minute 0.5 --partner-pct 30"
+make manual M=sim_unit_economics ARGS="--team --callback-extractions 3 --learning-share 0.1 --sensitivity"
 ```
 
 An omitted standard-DID inbound rate is **unknown**, not zero. The simulator suppresses full contribution
 and break-even results on that path; a supplied zero is an explicit hypothesis, not a claim that inbound is free.
 Answer-rate sensitivity includes unanswered initiation fees and an all-unanswered budget. Transfers include
-both carrier legs. Historical search and managed compensation are separate costs. Token/cadence/cache/KB assumptions
-are not calibrated production distributions; sensitivity outputs are not statistical confidence intervals.
+both carrier legs and two-leg recognition. Search requests are charged once; their returned evidence is an
+input to ordinary generation, not another answer model. Solo scenarios have no team router; `--team` adds
+one selection per caller turn. Callback/end checks are conditional; learning is off unless an eligible share
+is supplied, including its context and deduplication estimate.
+
+The printed payload sizes, equal-length caller segments, interruption frequency, request cadence and cache/KB
+assumptions are not calibrated production distributions. `--extra-generations-per-turn` and
+`--interruptions-per-call` vary abandoned/repeated work independently. Long/irregular recognition segments,
+rotation/reconnects, unpriced usage and post-call retries require actual `CostEvent` coverage and invoices.
+Sensitivity outputs are not statistical confidence intervals.
 
 Every plan is billed monthly, so cash collection and service recognition coincide and the simulator reports
 one month at a time. The actual partner payout follows cash-based agreement terms. Wallet topups are assumed

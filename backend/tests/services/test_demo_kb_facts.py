@@ -31,6 +31,9 @@ def test_the_hand_uploaded_demo_kb_quotes_the_real_prices():
         assert bullet
         expected = {spec.monthly_price // 100, spec.included_minutes, spec.price_per_extra_minute // 100}
         assert _digits(bullet) == expected
+        for sentence in re.split(r"[.!?]\s+", flat):
+            if f"«{ru_name}»" in sentence and "в месяц" in sentence:
+                assert _digits(sentence) <= expected
         checked.append(ru_name)
     assert len(checked) == len(active)
 

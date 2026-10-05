@@ -3,7 +3,7 @@
 	import * as mWebsite from '$lib/i18n/messages-website';
 	const m = { ...mShared, ...mWebsite };
 
-	import { PRICING_TIERS } from '$lib/data/pricing';
+	import { PRICING_TIERS, ROI } from '$lib/data/pricing';
 	import { REGION } from '$lib/region';
 	import { Button } from '$lib/components/ui/button';
 	import TierCard from './TierCard.svelte';
@@ -26,3 +26,7 @@
 		</TierCard>
 	{/each}
 </div>
+
+<p class="text-muted-foreground mx-auto mt-6 max-w-xl text-center text-sm">
+	{m.website_pricing_volume_hint({ days: ROI.WORKING_DAYS })}
+</p>

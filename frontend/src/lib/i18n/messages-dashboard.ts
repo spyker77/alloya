@@ -932,6 +932,11 @@ export const settings_changeplan = (): string => 'Сменить тариф';
 export const settings_changeplan_confirm_description = (): string => 'Проверьте новый тариф перед подтверждением.';
 export const settings_changeplan_confirm_title = (): string => 'Подтвердить смену тарифа';
 export const settings_changeplan_current = (): string => 'Текущий';
+export const settings_plan_archived = (): string => 'Архивный тариф';
+export const settings_changeplan_archived_notice = (): string =>
+	'После смены тарифа вернуться к архивным условиям нельзя.';
+export const settings_plan_terms = (p: { minutes: string; rate: string }): string =>
+	`${p.minutes} минут включено · ${p.rate}/мин сверх включённых`;
 export const settings_changeplan_current_label = (): string => 'Сейчас';
 export const settings_changeplan_description = (): string =>
 	'Выберите новый тариф. Повышение действует сразу, понижение — с начала следующего периода.';

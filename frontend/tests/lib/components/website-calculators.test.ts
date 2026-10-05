@@ -56,12 +56,12 @@ it('reconciles partner amounts, qualification and starter bonus through repeated
 	const target = show(PartnerEarningsProjector, {});
 	const clients = m.website_partners_projector_clients_label();
 	const arpu = m.website_partners_projector_arpu_label();
-	expect(amounts(target)).toEqual([299000, 29900, 358800, 59800, 717600, 89700, 1076400].map(rubles));
-	expect(target.textContent).toContain(m.website_partners_projector_starter_bonus_hint({ amount: rubles(89700) }));
+	expect(amounts(target)).toEqual([199000, 19900, 238800, 39800, 477600, 59700, 716400].map(rubles));
+	expect(target.textContent).toContain(m.website_partners_projector_starter_bonus_hint({ amount: rubles(59700) }));
 	for (const [key, expected] of [
-		['End', [9900000, 990000, 11880000, 1980000, 23760000, 2970000, 35640000]],
+		['End', [4990000, 499000, 5988000, 998000, 11976000, 1497000, 17964000]],
 		['Home', [9900, 990, 11880, 1980, 23760, 2970, 35640]],
-		['End', [9900000, 990000, 11880000, 1980000, 23760000, 2970000, 35640000]]
+		['End', [4990000, 499000, 5988000, 998000, 11976000, 1497000, 17964000]]
 	] as const) {
 		move(target, clients, key);
 		move(target, arpu, key);
@@ -81,14 +81,18 @@ it('selects the cheapest tariff and exposes coherent final savings, with duratio
 	const target = show(RoiCalculator, {});
 	const calls = m.website_pricing_calc_calls_per_day();
 	const duration = m.website_pricing_calc_avg_duration();
-	expect(amounts(target)).toEqual([21660, 88000, 66340].map(rubles));
+	expect(amounts(target)).toEqual([41460, 88000, 46540].map(rubles));
 	expect(move(target, calls, 'End')).toBe(200);
 	expect(move(target, duration, 'End')).toBe(15);
-	expect(amounts(target)).toEqual([659000, 792000, 133000].map(rubles));
+	expect(amounts(target)).toEqual([1319900, 792000, 527900].map(rubles));
+	expect(target.textContent).toContain(m.website_pricing_calc_extra_cost());
+	expect(target.textContent).not.toContain(m.website_pricing_calc_savings());
 	expect(target.querySelector(`[aria-label="${duration}"]`)?.getAttribute('aria-valuetext')).toBe('15 мин');
 	move(target, calls, 'Home');
 	move(target, duration, 'Home');
 	expect(amounts(target)).toEqual([9900, 88000, 78100].map(rubles));
+	expect(target.textContent).toContain(m.website_pricing_calc_savings());
+	expect(target.textContent).not.toContain(m.website_pricing_calc_extra_cost());
 	move(target, calls, 'ArrowRight');
 	move(target, duration, 'ArrowRight');
 	expect(amounts(target)).toEqual([9900, 88000, 78100].map(rubles));
