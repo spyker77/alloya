@@ -450,7 +450,8 @@ class OpenAICaller:
 
 @dataclass(frozen=True)
 class GeminiCaller:
-    model: str = GEMINI_CALLER_MODEL
+    model: str
+    hang_up: bool
 
     @property
     def live(self) -> bool:
@@ -476,7 +477,9 @@ class GeminiCaller:
                             {"name": "hang_up", "description": HANG_UP_TOOL["description"], "behavior": "BLOCKING"},
                         ]
                     }
-                ],
+                ]
+                if self.hang_up
+                else [],
             }
         }
 
@@ -507,7 +510,7 @@ def premature_hang_up(transcript_events: list[dict], caller_spoke: bool) -> bool
 def caller_leg(caller: str, caller_model: str, eagerness: str, hang_up: bool) -> CallerLeg:
     match caller:
         case "gemini":
-            return GeminiCaller(caller_model)
+            return GeminiCaller(caller_model, hang_up)
         case "live":
             return OpenAICaller(CallerModel.LIVE, eagerness, (), CallerCoach.OFF)
         case _:
@@ -713,6 +716,8 @@ async def bridge_run(
                     rec_c.append((t, "caller_speech_off"))
                 case "response.function_call_arguments.done":
                     if m.get("name") == "hang_up":
+                        if not any(tool.get("name") == "hang_up" for tool in caller.tools):
+                            raise ValueError("QA caller invoked an unoffered hang_up tool")
                         terminate({"type": "caller_hang_up", "call": m})
                 case "response.done":
                     run.caller_usage.append((m.get("response") or {}).get("usage"))
@@ -792,6 +797,8 @@ async def bridge_run(
             for function_call in (m.get("toolCall") or {}).get("functionCalls", []):
                 if function_call.get("name") != "hang_up":
                     continue
+                if not caller.hang_up:
+                    raise ValueError("QA caller invoked an unoffered hang_up tool")
                 if state["hang_up_declines"] < MAX_HANG_UP_DECLINES and premature_hang_up(
                     run.transcript_events, bool(caller_text)
                 ):

@@ -97,11 +97,6 @@ async def native_seams(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def called():
-    return CALLED
-
-
-@pytest.fixture
 async def seeded_workspace():
     return await seed_inbound_assistant(CALLED)
 
@@ -468,19 +463,6 @@ def dial_and_await_room(dial_loopback):
         return ""
 
     return _dial
-
-
-@pytest.fixture
-def list_rooms():
-    async def _list() -> list[str]:
-        lk = livekit_api()
-        try:
-            resp = await lk.room.list_rooms(api.ListRoomsRequest())
-            return [r.name for r in resp.rooms]
-        finally:
-            await lk.aclose()
-
-    return _list
 
 
 async def room_names() -> list[str]:

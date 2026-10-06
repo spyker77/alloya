@@ -8,20 +8,32 @@ from src.enums.telephony import EndCallReasonEnum
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from src.infrastructure.db import engine
 from src.models.message import Message
+from tests.e2e.conftest import await_participant, caller_rooms
 from tests.e2e.fake_yandex import GREETING
 
 pytestmark = [pytest.mark.e2e, pytest.mark.telephony]
 
+DISPATCH_TIMEOUT_SECONDS = 10
+
 
 async def test_silent_inbound_call_triggers_reengagement_nudge(
     seeded_workspace,
-    dial_and_await_room,
+    dial_loopback,
     call_assistant_transcripts,
     finalized_call,
 ):
     marker = IDLE_REENGAGE_LINE
-    room = await dial_and_await_room(room="e2e-idle")
-    assert room
+    before = await caller_rooms()
+    await dial_loopback(room="e2e-idle")
+    dispatched = set()
+    async with asyncio.timeout(DISPATCH_TIMEOUT_SECONDS):
+        while not dispatched:
+            dispatched = await caller_rooms() - before
+            if not dispatched:
+                await asyncio.sleep(1)
+    assert len(dispatched) == 1, dispatched
+    room = dispatched.pop()
+    assert await await_participant(room, "alloya-bridge")
 
     for _ in range(40):
         greeting = await call_assistant_transcripts(seeded_workspace, room)

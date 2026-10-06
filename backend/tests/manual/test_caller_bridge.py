@@ -17,8 +17,8 @@ from tests.manual import _web_call as web_call
 from tests.manual import check_data_capture as capture
 from tests.manual._caller_stream import AudioBuffer, CallerCoach, CallerModel
 
-GEMINI = bridge.GeminiCaller("test")
-REALTIME = bridge.OpenAICaller(CallerModel.REALTIME, "medium", (), CallerCoach.OFF)
+GEMINI = bridge.GeminiCaller("test", True)
+REALTIME = bridge.OpenAICaller(CallerModel.REALTIME, "medium", (bridge.HANG_UP_TOOL,), CallerCoach.OFF)
 
 
 def connect_pair(monkeypatch, assistant, caller_socket):
@@ -1179,6 +1179,57 @@ QUESTION = {"type": "transcript", "speaker": "assistant", "text": "Перезв�
 )
 def test_a_hang_up_over_an_unanswered_question_is_premature(events, caller_spoke, premature):
     assert bridge.premature_hang_up(events, caller_spoke) is premature
+
+
+async def test_capture_caller_leaves_callback_completion_to_the_assistant(monkeypatch):
+    observed = []
+
+    async def inspect_run(auth, assistant_id, instructions, caller, beats, telephony, snr_db):
+        frame = caller.start_frame(instructions, True)
+        observed.append((instructions, frame, beats, telephony, snr_db))
+        return bridge.BridgeRun()
+
+    monkeypatch.setattr(capture, "bridge_run", inspect_run)
+    for provider in ("gemini", "openai", "live"):
+        for name in ("phone-plain", "time-tomorrow-afternoon", "surname-plain"):
+            case = next(case for case in capture.CASES if case.name == name)
+            await capture.run_bridge_for(case, {}, "assistant", provider, "test", "medium", False, None)
+            instructions, frame, beats, telephony, snr_db = observed[-1]
+            setup = frame["setup"] if provider == "gemini" else frame["session"]
+            tools = setup.get("tools", [])
+            no_hangup = provider == "live" or name != "surname-plain"
+            assert bool(tools) is not no_hangup
+            assert (bridge.FREE_PREAMBLE_NO_HANGUP in instructions) is no_hangup
+            assert (beats, telephony, snr_db) == ([], False, None)
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai"])
+async def test_capture_rejects_an_unoffered_caller_hangup(monkeypatch, provider):
+    assistant = Socket([{"type": "audio", "audio": base64.b64encode(b"greeting").decode()}])
+    message = (
+        {"toolCall": {"functionCalls": [{"id": "early", "name": "hang_up", "args": {}}]}}
+        if provider == "gemini"
+        else {"type": "response.function_call_arguments.done", "name": "hang_up", "call_id": "early"}
+    )
+    caller_socket = Socket([message])
+    connect_pair(monkeypatch, assistant, caller_socket)
+    case = next(case for case in capture.CASES if case.name == "time-tomorrow-afternoon")
+    run = await asyncio.wait_for(
+        capture.run_bridge_for(
+            case,
+            {"Authorization": "Bearer test"},
+            "assistant",
+            provider,
+            "test",
+            "medium",
+            False,
+            None,
+        ),
+        2,
+    )
+    assert run.termination["type"] == "task_failure"
+    assert run.error == "caller_receiver: ValueError: QA caller invoked an unoffered hang_up tool"
+    assert not any(event["type"] == "caller_hang_up" for event in run.events)
 
 
 class TellingSocket(Socket):

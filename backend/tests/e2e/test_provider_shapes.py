@@ -1,8 +1,6 @@
 import asyncio
-import base64
 import contextlib
 import logging
-import time
 from dataclasses import dataclass
 
 import orjson
@@ -12,16 +10,12 @@ from src.handlers.call_helpers.cascade import CASCADE_REPLY_TIMEOUT
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.response_debt import MAX_CANCELLED_REDRIVES
-from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
+from tests.e2e.caller import CALLER_SPEECH_MS, WEB_SAMPLE_RATE, caller_speech_pcm, send_web_audio, send_web_silence
 from tests.e2e.fake_yandex import ANSWER
 
 pytestmark = [pytest.mark.e2e]
 logger = logging.getLogger(__name__)
 
-RATE = 24000
-FRAME_MS = 20
-FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
-SILENCE_FRAME = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
 CALLER_SCRIPT = "сколько стоит стрижка"
 GREETING_SECONDS = 10.0
 GREETING_TAIL_SECONDS = 1.5
@@ -78,22 +72,11 @@ CASES = [
 ]
 
 
-def caller_speech_frames() -> list[str]:
-    pcm = caller_speech_pcm(CALLER_SPEECH_MS, RATE)
-    return [base64.b64encode(pcm[start : start + FRAME_BYTES]).decode() for start in range(0, len(pcm), FRAME_BYTES)]
-
-
-async def _send_silence(ws, seconds: float, until) -> None:
-    deadline = time.monotonic() + seconds
-    while not until() and time.monotonic() < deadline:
-        await ws.send(orjson.dumps({"type": "audio", "audio": SILENCE_FRAME}).decode())
-        await asyncio.sleep(FRAME_MS / 1000)
-
-
 async def _drive(ws, case: ShapeCase) -> tuple[list[str], dict]:
     heard: list[str] = []
     ended: dict = {}
     terminal = asyncio.Event()
+    greeted = asyncio.Event()
 
     async def pump() -> None:
         async for raw in ws:
@@ -101,6 +84,7 @@ async def _drive(ws, case: ShapeCase) -> tuple[list[str], dict]:
             if message.get("type") == "transcript" and message.get("speaker") == "assistant":
                 text = message.get("text", "")
                 heard.append(text)
+                greeted.set()
                 if any(line in text for line in case.terminal_lines):
                     terminal.set()
             elif message.get("type") == "call_ended":
@@ -110,13 +94,11 @@ async def _drive(ws, case: ShapeCase) -> tuple[list[str], dict]:
     reader = asyncio.create_task(pump())
     try:
         if case.asks:
-            await _send_silence(ws, GREETING_SECONDS, lambda: bool(heard))
+            await send_web_silence(ws, GREETING_SECONDS, greeted)
             assert heard
-            await _send_silence(ws, GREETING_TAIL_SECONDS, lambda: False)
-            for frame in caller_speech_frames():
-                await ws.send(orjson.dumps({"type": "audio", "audio": frame}).decode())
-                await asyncio.sleep(FRAME_MS / 1000)
-        await _send_silence(ws, case.listen_seconds, terminal.is_set)
+            await send_web_silence(ws, GREETING_TAIL_SECONDS, asyncio.Event())
+            await send_web_audio(ws, caller_speech_pcm(CALLER_SPEECH_MS, WEB_SAMPLE_RATE))
+        await send_web_silence(ws, case.listen_seconds, terminal)
         if not ended:
             await ws.send(orjson.dumps({"type": "end"}).decode())
             with contextlib.suppress(TimeoutError):
@@ -139,7 +121,8 @@ async def test_the_measured_provider_shapes_never_leave_the_caller_in_silence(ca
     async with web_call() as (_workspace_id, ws):
         heard, ended = await _drive(ws, case)
 
-    assert any(line in text for text in heard for line in case.expect_heard)
+    for line in case.expect_heard:
+        assert any(line in text for text in heard), (line, heard)
     assert not any(line in text for text in heard for line in case.forbid_heard)
     compensations = ended.get("compensations") or {}
     for key, count in case.expect_compensations.items():

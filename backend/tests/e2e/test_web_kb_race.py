@@ -1,33 +1,17 @@
 import asyncio
-import base64
 import contextlib
 import time
 
 import orjson
 import pytest
 
-from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
+from tests.e2e.caller import CALLER_SPEECH_MS, WEB_SAMPLE_RATE, caller_speech_pcm, send_web_audio, send_web_silence
 from tests.e2e.seed import seed_web_kb_caller
 
 pytestmark = [pytest.mark.e2e, pytest.mark.kbrace]
 
-RATE = 24000
-FRAME_MS = 20
-FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
-SILENCE_FRAME = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
 ANSWER_WITHIN_SECONDS = 2.0
 LISTEN_SECONDS = 12.0
-
-
-def caller_speech_frames() -> list[str]:
-    pcm = caller_speech_pcm(CALLER_SPEECH_MS, RATE)
-    return [base64.b64encode(pcm[start : start + FRAME_BYTES]).decode() for start in range(0, len(pcm), FRAME_BYTES)]
-
-
-async def send_frames(ws, frames: list[str]) -> None:
-    for frame in frames:
-        await ws.send(orjson.dumps({"type": "audio", "audio": frame}).decode())
-        await asyncio.sleep(FRAME_MS / 1000)
 
 
 async def test_native_generation_answers_from_prefetched_knowledge_before_the_dead_air_budget(
@@ -36,7 +20,7 @@ async def test_native_generation_answers_from_prefetched_knowledge_before_the_de
     provider_status,
 ):
     await provider_shape(script="сколько стоит окрашивание в один тон")
-    frames = caller_speech_frames()
+    pcm = caller_speech_pcm(CALLER_SPEECH_MS, WEB_SAMPLE_RATE)
     events: list[tuple[float, str, dict]] = []
     answered = asyncio.Event()
     async with web_call(seed_web_kb_caller) as (_workspace_id, ws):
@@ -59,11 +43,8 @@ async def test_native_generation_answers_from_prefetched_knowledge_before_the_de
 
         reader = asyncio.create_task(pump())
         try:
-            await send_frames(ws, frames)
-            deadline = time.monotonic() + LISTEN_SECONDS
-            while not answered.is_set() and time.monotonic() < deadline:
-                await ws.send(orjson.dumps({"type": "audio", "audio": SILENCE_FRAME}).decode())
-                await asyncio.sleep(FRAME_MS / 1000)
+            await send_web_audio(ws, pcm)
+            await send_web_silence(ws, LISTEN_SECONDS, answered)
             await asyncio.sleep(0.5)
         finally:
             reader.cancel()

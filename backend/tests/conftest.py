@@ -7,6 +7,7 @@ from contextlib import ExitStack, asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -193,6 +194,7 @@ from tests._network_guard import EGRESS, GRPC_CHANNEL_FACTORIES
 from tests._transcript import clip_recognizer
 from tests._webhook_receiver import Receiver
 from tests.billing._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
+from tests.billing._money_world import money_inputs
 from tests.e2e.fake_speechkit import FakeSynthesizer
 from tests.handlers import _parity, _replay
 from tests.handlers._factories import DrivenClock, drain_handlers, make_assistant_config, make_call_handler
@@ -404,17 +406,15 @@ async def _override_db(db_session, monkeypatch):
     app.dependency_overrides.pop(get_db, None)
 
 
-@pytest.fixture(autouse=True)
-async def _money_specification_holds(request, db_session):
-    scored = (
+def _scores_money_specification(request):
+    return (
         MONEY_TEST_AREAS.match(request.node.nodeid) is not None
         and request.node.get_closest_marker("breaks_money_specification") is None
         and request.node.nodeid not in UNTRIAGED_MONEY_SPECIFICATION_DEBT
     )
-    before = set((await db_session.execute(select(Subscription.id))).scalars().all()) if scored else set()
-    yield
-    if not scored:
-        return
+
+
+async def _assert_money_specification(db_session, before):
     rows = (await db_session.execute(select(Subscription.id, Subscription.workspace_id))).all()
     workspace_ids = sorted({row.workspace_id for row in rows if row.id not in before})
     broken = [
@@ -424,6 +424,15 @@ async def _money_specification_holds(request, db_session):
     ]
 
     assert broken == []
+
+
+@pytest.fixture(autouse=True)
+async def _money_specification_holds(request, db_session):
+    scored = _scores_money_specification(request)
+    before = set((await db_session.execute(select(Subscription.id))).scalars().all()) if scored else set()
+    yield
+    if scored:
+        await _assert_money_specification(db_session, before)
 
 
 @asynccontextmanager
@@ -511,7 +520,7 @@ async def committed_billing_schema():
 
 
 @pytest.fixture
-async def committed_billing_database(_override_db, monkeypatch, request, committed_billing_schema):
+async def committed_billing_database(_override_db, request, committed_billing_schema):
     schema, admin_engine = committed_billing_schema
     isolated_engine = create_async_engine(
         CONFIG.DATABASE_URL,
@@ -522,13 +531,44 @@ async def committed_billing_database(_override_db, monkeypatch, request, committ
     previous_bind = async_session_maker.kw["bind"]
     try:
         async_session_maker.configure(bind=isolated_engine)
-        monkeypatch.setattr("src.infrastructure.db.async_session_maker", async_session_maker)
-        monkeypatch.delitem(app.dependency_overrides, get_db)
-        yield isolated_engine
+        with pytest.MonkeyPatch.context() as overrides:
+            overrides.setattr("src.infrastructure.db.async_session_maker", async_session_maker)
+            overrides.delitem(app.dependency_overrides, get_db)
+            yield isolated_engine
     finally:
         async_session_maker.configure(bind=previous_bind)
         await isolated_engine.dispose()
         await empty_committed_schema(admin_engine, schema)
+
+
+@pytest.fixture
+async def committed_money_simulation(committed_billing_database, request):
+    await reconcile_plan_catalog()
+    async with (
+        committed_billing_database.connect() as connection,
+        async_session_maker(bind=connection) as session,
+    ):
+        with pytest.MonkeyPatch.context() as overrides:
+
+            async def database():
+                yield session
+
+            overrides.setattr("src.infrastructure.db.async_session_maker", asynccontextmanager(database))
+            overrides.setitem(app.dependency_overrides, get_db, database)
+
+            async def seed(count: int):
+                users, plans = await money_inputs(
+                    partial(_create_test_user, session),
+                    partial(_create_billing_plan, session),
+                    count,
+                )
+                return session, users, plans
+
+            try:
+                yield seed
+            finally:
+                if _scores_money_specification(request):
+                    await _assert_money_specification(session, set())
 
 
 @dataclass
@@ -737,33 +777,34 @@ class TestUser:
         return AuthContext(user=self.user, workspace=ActiveWorkspace(self.workspace_id, self.role))
 
 
+async def _create_test_user(db_session, **kwargs) -> TestUser:
+    user_service = UserService(db_session)
+    user_data = {"email": f"test-{uuid4()}@example.com", "password": "testpassword123"}
+    user_data.update(kwargs)
+
+    password = user_data.pop("password")
+    user = await user_service.create_user(email=user_data.get("email"), password=password)
+    membership = user.memberships[0]
+    workspace_id, role = membership.workspace_id, membership.role
+
+    if "is_active" in kwargs:
+        await user_service.update_user_fields(user, is_active=kwargs["is_active"])
+
+    if kwargs.get("email_verified", True):
+        await user_service.update_user_fields(user, email_verified_at=utcnow())
+
+    if "workspace_role" in kwargs:
+        workspace_service = WorkspaceService(db_session)
+        updated = await workspace_service.update_user_role(workspace_id, user.id, kwargs["workspace_role"])
+        assert updated is not None
+        role = kwargs["workspace_role"]
+
+    return TestUser(user=user, workspace_id=workspace_id, role=role, password=password)
+
+
 @pytest.fixture
-async def create_test_user(db_session):
-    async def create(**kwargs) -> TestUser:
-        user_service = UserService(db_session)
-        user_data = {"email": f"test-{uuid4()}@example.com", "password": "testpassword123"}
-        user_data.update(kwargs)
-
-        password = user_data.pop("password")
-        user = await user_service.create_user(email=user_data.get("email"), password=password)
-        membership = user.memberships[0]
-        workspace_id, role = membership.workspace_id, membership.role
-
-        if "is_active" in kwargs:
-            await user_service.update_user_fields(user, is_active=kwargs["is_active"])
-
-        if kwargs.get("email_verified", True):
-            await user_service.update_user_fields(user, email_verified_at=utcnow())
-
-        if "workspace_role" in kwargs:
-            workspace_service = WorkspaceService(db_session)
-            updated = await workspace_service.update_user_role(workspace_id, user.id, kwargs["workspace_role"])
-            assert updated is not None
-            role = kwargs["workspace_role"]
-
-        return TestUser(user=user, workspace_id=workspace_id, role=role, password=password)
-
-    return create
+def create_test_user(db_session):
+    return partial(_create_test_user, db_session)
 
 
 @pytest.fixture
@@ -1303,27 +1344,28 @@ async def test_campaign(create_campaign):
     return await create_campaign()
 
 
-@pytest.fixture
-async def create_billing_plan(db_session):
-    async def _create(**overrides):
-        data = {
-            "name": "Sprout",
-            "slug": f"sprout-{uuid4().hex[:8]}",
-            "tier": "sprout",
-            "monthly_price": 990_000,
-            "currency": CurrencyEnum.RUB,
-            "included_minutes": 1_000,
-            "price_per_extra_minute": 1_200,
-            "is_active": True,
-            "sort_order": 0,
-        }
-        data.update(overrides)
-        plan = BillingPlan(**data)
-        db_session.add(plan)
-        await db_session.flush()
-        return plan
+async def _create_billing_plan(db_session, **overrides):
+    data = {
+        "name": "Sprout",
+        "slug": f"sprout-{uuid4().hex[:8]}",
+        "tier": "sprout",
+        "monthly_price": 990_000,
+        "currency": CurrencyEnum.RUB,
+        "included_minutes": 1_000,
+        "price_per_extra_minute": 1_200,
+        "is_active": True,
+        "sort_order": 0,
+    }
+    data.update(overrides)
+    plan = BillingPlan(**data)
+    db_session.add(plan)
+    await db_session.flush()
+    return plan
 
-    return _create
+
+@pytest.fixture
+def create_billing_plan(db_session):
+    return partial(_create_billing_plan, db_session)
 
 
 @pytest.fixture

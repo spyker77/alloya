@@ -1,3 +1,7 @@
+from collections.abc import Iterable
+from uuid import UUID
+
+from src.enums.telephony import SpeakerEnum
 from src.infrastructure.transcription import ClipTranscriptionUsage, transcribe_clip
 from tests.e2e.audio import SAMPLE_RATE
 from tests.e2e.turn_tape import line_settled
@@ -15,6 +19,14 @@ def hits(texts: list[str], needles: tuple[str, ...]) -> int:
         amounts = spoken_amounts(text) if any(needle.isdecimal() for needle in needles) else set()
         count += any(int(needle) in amounts if needle.isdecimal() else needle in text.lower() for needle in needles)
     return count
+
+
+def matched_calls(
+    messages: Iterable[tuple[UUID, SpeakerEnum, str]],
+    speaker: SpeakerEnum,
+    needles: tuple[str, ...],
+) -> set[UUID]:
+    return {call_id for call_id, owner, content in messages if owner == speaker and hits([content], needles)}
 
 
 async def heard_answer(line, since: float) -> str:

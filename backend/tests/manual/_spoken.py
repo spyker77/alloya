@@ -67,6 +67,51 @@ NUMBER_WORDS = {
     "девятисот": 900,
 }
 THOUSAND_WORDS = ("тысяч", "тысячи", "тысяча", "тысячу", "тыс")
+TRANSCRIPT_NUMBER_WORDS = {
+    word: NUMBER_WORDS[word]
+    for word in [
+        "ноль",
+        "один",
+        "одна",
+        "одно",
+        "два",
+        "две",
+        "три",
+        "четыре",
+        "пять",
+        "шесть",
+        "семь",
+        "восемь",
+        "девять",
+        "десять",
+        "одиннадцать",
+        "двенадцать",
+        "тринадцать",
+        "четырнадцать",
+        "пятнадцать",
+        "шестнадцать",
+        "семнадцать",
+        "восемнадцать",
+        "девятнадцать",
+        "двадцать",
+        "тридцать",
+        "сорок",
+        "пятьдесят",
+        "шестьдесят",
+        "семьдесят",
+        "восемьдесят",
+        "девяносто",
+        "сто",
+        "двести",
+        "триста",
+        "четыреста",
+        "пятьсот",
+        "шестьсот",
+        "семьсот",
+        "восемьсот",
+        "девятьсот",
+    ]
+}
 HALF_THOUSAND_WORDS = ("полторы", "полутора")
 UNICODE_SPACES = str.maketrans({"\u202f": " ", "\u00a0": " ", "\u2009": " ", "\u2007": " "})
 SPOKEN_NUMBER_TOKEN = "(?:" + "|".join((*NUMBER_WORDS, *THOUSAND_WORDS, *HALF_THOUSAND_WORDS, r"\d+(?:[.,]\d+)?")) + ")"
@@ -178,3 +223,35 @@ def spoken_values(text: str) -> set[int]:
 
 def ruble_amounts(text: str) -> set[Decimal]:
     return {Decimal(value) for value in NORMALIZED_RUBLE_PATTERN.findall(normalize_ruble_amounts(text))}
+
+
+def _transcript_tokens(text: str) -> list[str]:
+    tokens = re.sub(r"[^\w\s]", " ", text.lower().replace("ё", "е")).split()
+    out = []
+    accumulated, active = 0, False
+    for token in tokens:
+        if token in TRANSCRIPT_NUMBER_WORDS:
+            accumulated += TRANSCRIPT_NUMBER_WORDS[token]
+            active = True
+        elif token in ("тысяча", "тысячи", "тысяч"):
+            accumulated = (accumulated or 1) * 1000
+            active = True
+        else:
+            if active:
+                out.append(str(accumulated))
+                accumulated, active = 0, False
+            out.append(token)
+    if active:
+        out.append(str(accumulated))
+    return out
+
+
+def word_error_rate(reference: str, hypothesis: str) -> float:
+    ref, hyp = _transcript_tokens(reference), _transcript_tokens(hypothesis)
+    previous = list(range(len(hyp) + 1))
+    for index, word in enumerate(ref, 1):
+        current = [index]
+        for column, other in enumerate(hyp, 1):
+            current.append(min(previous[column] + 1, current[column - 1] + 1, previous[column - 1] + (word != other)))
+        previous = current
+    return previous[-1] / max(len(ref), 1)

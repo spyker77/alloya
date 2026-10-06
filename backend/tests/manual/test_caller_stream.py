@@ -500,7 +500,11 @@ async def test_live_rejects_beat_or_tool_contracts_before_connecting(monkeypatch
     monkeypatch.setattr(bridge.websockets, "connect", connect)
     monkeypatch.setattr(web_call.websockets, "connect", connect)
     armed = bridge.OpenAICaller(CallerModel.LIVE, "medium", (bridge.HANG_UP_TOOL,), CallerCoach.OFF)
-    for leg, beats in [(LIVE, [bridge.Ask("скажи привет")]), (armed, []), (bridge.GeminiCaller(), [bridge.Ask("x")])]:
+    for leg, beats in [
+        (LIVE, [bridge.Ask("скажи привет")]),
+        (armed, []),
+        (bridge.GeminiCaller(bridge.GEMINI_CALLER_MODEL, True), [bridge.Ask("x")]),
+    ]:
         with pytest.raises(ValueError):
             await bridge.bridge_run({}, "qa", "Клиент", leg, beats, False, None)
     connect.assert_not_called()

@@ -39,6 +39,12 @@ because a fake that resets or re-mints a shared file would reach into a neighbou
 image once, prints one verdict line per stack and keeps a failed stack's log. Caller-driven tapes publish real
 audio; there is no second server-VAD matrix pass.
 
+Keep the host awake throughout media gates. Host suspension invalidates audio timing
+and can leave LiveKit without an available routing node. On macOS,
+`caffeinate -i -s make e2e-matrix` prevents idle/system sleep only while the command runs;
+it does not alter persistent power settings. Retain interrupted runs as evidence, not
+as a clean gate.
+
 `conftest.py:finalized_call` waits for the completed call and its ended media session,
 then applies the caller's selection predicate. A completed status alone precedes
 recording, accounting and analysis; it is not the final outcome boundary. Timeout
@@ -78,6 +84,16 @@ three duplicate calls: timely routing, changed specialist configuration and call
 persisted greeting. Separate recording, write safety, recovery, carrier echo and transport
 journeys remain distinct. Fewer dial attempts do not weaken their deadlines or justify
 combining unrelated failure boundaries into one long conversation.
+
+The silent-inbound call also owns signalling: a fresh correctly prefixed dispatch room
+must appear within ten seconds after dialing, before its separate bridge wait. The
+signalling-only call and its unused fixtures are removed. Browser scenarios share
+`caller.py:send_web_audio` and `caller.py:send_web_silence`: exact 24 kHz PCM, 20 ms
+pacing and an explicit stopping event, without sharing scenario state or scorers.
+Provider-shape recovery requires every expected transcript line; published transcripts
+alone do not establish acoustic intelligibility or device playback.
+The startup-isolation control targets this keeper too and requires its file and
+conftest import; pytest aborting against a retired path cannot satisfy the guard.
 
 | Target | What it proves |
 | --- | --- |
@@ -172,6 +188,11 @@ with the isolated backend test services through `make backend-test`.
   validates tool-call arguments and usage. Shape controls reject obsolete STS knobs and
   undeclared tools. Acoustic controls retain caller-versus-echo discrimination at 8/24 kHz, transcript
   plausibility, distinct follow-up answers and silence that cannot consume the script.
+- **`test_caller.py`** — exact browser wire bytes, final partial frames, 20 ms pacing,
+  event cancellation and bounded silence driving, without a browser or provider call.
+- **`test_kb_probe.py:test_concurrency_outcomes_cannot_count_duplicates_or_the_wrong_speaker`** —
+  unique call identity and speaker-scoped grounding. This cheap scorer control is no
+  longer skipped behind the paid concurrency marker; the actual load probe stays paid.
 
 Removed Max-only contracts have no native counterpart: websocket handshakes/drops, assistant item content
 types/deletion acknowledgements, request coalescing, implicit commits, cumulative ASR reissues, unsolicited
@@ -202,14 +223,13 @@ dropped-intake, failed-synthesis, terminal-disconnect and current-question contr
 passes, vendor item deletion, websocket-drop accounting and coalesced requests are retired with their
 runtime; original caller seeds remain native outcome checks, not proof that Max wire faults were replayed.
 
-## Layer 1 — signalling (`test_inbound_signalling.py`)
+## Layers 1–2 — signalling and transcript (`test_inbound_transcript.py`)
 
 Provisions the inbound trunk + trunk-bound `--individual alloya-call` dispatch + a loopback outbound trunk (all via the
 prod `LiveKitSipTrunkManager` SDK, no `lk` CLI), dials a real INVITE that re-enters as inbound, and asserts a
-`alloya-call_<number>_*` dispatch room was created. Teeth: a stale/wrong trunk binding or room prefix (the exact
-prod drift, see `project_inbound_dispatch_trunk_drift`) creates zero owned rooms → fail.
-
-## Layer 2 — transcript (`test_inbound_transcript.py`)
+fresh `alloya-call_<number>_*` dispatch room was created within ten seconds after dialing.
+A stale/wrong trunk binding or room prefix creates zero fresh owned rooms and fails;
+an existing room cannot satisfy this call. The same call then proves the transcript boundary.
 
 The full answer chain: `INVITE → dispatch room → room_started webhook → real dispatcher → bridge →
 /api/webhook/call/attach → real process_inbound_call → media-stream WS → native generation and synthesis → Message row in

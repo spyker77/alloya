@@ -420,9 +420,11 @@ async def run_bridge_for(
     telephony: bool,
     snr_db: float | None,
 ) -> BridgeRun:
-    preamble = FREE_PREAMBLE_NO_HANGUP if caller == "live" else FREE_PREAMBLE
+    callback = any(value is not None for value in (case.expect_phone, case.expect_at, case.expect_asap_minutes))
+    hang_up = caller != "live" and not callback
+    preamble = FREE_PREAMBLE if hang_up else FREE_PREAMBLE_NO_HANGUP
     instructions = f"{preamble}\n\nТвоя цель в этом звонке: {case.goal}"
-    leg = caller_leg(caller, caller_model, eagerness, caller != "live")
+    leg = caller_leg(caller, caller_model, eagerness, hang_up)
     return await bridge_run(auth, assistant_id, instructions, leg, [], telephony, snr_db)
 
 

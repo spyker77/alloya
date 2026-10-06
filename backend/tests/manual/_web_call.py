@@ -235,8 +235,10 @@ class WebCall:
         return await self.wait_until(lambda call: call.has("session.started"), timeout)
 
     async def wait_greeting(self, timeout: float = GREETING_TIMEOUT, settle_s: float = VAD_SETTLE_S) -> bool:
-        greeted = await self.wait_until(lambda call: bool(call.assistant_transcripts()), timeout)
-        await asyncio.sleep(settle_s)
+        await self.wait_until(lambda call: call.ended or bool(call.assistant_transcripts()), timeout)
+        greeted = bool(self.assistant_transcripts())
+        if greeted and not self.ended and not self.closed:
+            await asyncio.sleep(settle_s)
         return greeted
 
     async def wait_reply(self, since: float, timeout: float = RESPONSE_TIMEOUT) -> bool:

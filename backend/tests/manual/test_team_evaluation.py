@@ -23,7 +23,7 @@ from tests.manual import _web_call as web_call
 from tests.manual import check_conversations as conversations
 from tests.manual import check_demo_truthfulness, check_integration_depth, check_kb_depth
 from tests.manual._speechkit_probe import to_wav
-from tests.manual._voice_eval import _NUMWORDS
+from tests.manual._spoken import TRANSCRIPT_NUMBER_WORDS
 
 MATRIX = Path(__file__).resolve().parents[1] / "BEHAVIOUR_MATRIX.md"
 SCENARIOS = (
@@ -1157,7 +1157,7 @@ def test_a_required_price_needs_rubles_in_its_own_reply(journey_key):
 def test_pricing_preserves_every_prior_number_word(journey_key):
     pricing_journey = _pricing_journey(journey_key)
     scenario, result = pricing_journey
-    for word, amount in _NUMWORDS.items():
+    for word, amount in TRANSCRIPT_NUMBER_WORDS.items():
         replies = deepcopy(result.turn_replies)
         replies[0].insert(0, f"Цена — {word} рублей")
         candidate = priced_journey(scenario, replies)
@@ -1263,23 +1263,31 @@ class Socket:
             self.messages.put_nowait({"type": "call_ended", "compensations": {"test": 1}})
 
 
-async def test_scripted_caller_reports_an_end_before_a_planned_turn(monkeypatch):
+@pytest.mark.parametrize("greeting", [False, True], ids=["no-greeting", "partial-greeting"])
+async def test_scripted_caller_reports_an_end_before_a_planned_turn(monkeypatch, greeting):
     socket = Socket()
+    if greeting:
+        socket.messages.put_nowait({"type": "transcript", "speaker": "assistant", "text": "Здравствуйте"})
+        socket.messages.put_nowait({"type": "audio", "audio": "AAA="})
     socket.messages.put_nowait({"type": "call_ended", "compensations": {}})
     monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
     clip = Mock()
     monkeypatch.setattr(scripted, "caller_clip", clip)
 
-    result = await scripted.run_scripted_call(
-        "token",
-        "assistant",
-        "test",
-        [scripted.Turn("probe", "Сколько стоит?")],
-        False,
+    result = await asyncio.wait_for(
+        scripted.run_scripted_call(
+            "token",
+            "assistant",
+            "test",
+            [scripted.Turn("probe", "Сколько стоит?")],
+            False,
+        ),
+        2,
     )
 
     assert result.error == "call ended before planned turn 1"
     assert result.events[-1]["type"] == "call_ended"
+    assert result.audio_bytes == (2 if greeting else 0)
     clip.assert_not_called()
 
 
@@ -1305,8 +1313,10 @@ async def sequenced_journey(monkeypatch, scenario, frames):
         patch.setattr(web_call.WebCall, "linger", AsyncMock())
         patch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         patch.setattr(web_call, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-        patch.setattr(runner.asyncio, "sleep", advance)
-        patch.setattr(web_call.asyncio, "sleep", advance)
+        virtual_asyncio = SimpleNamespace(**(vars(asyncio) | {"sleep": advance}))
+        patch.setattr(runner, "asyncio", virtual_asyncio)
+        patch.setattr(web_call, "asyncio", virtual_asyncio)
+        assert asyncio.sleep is original_sleep
         return await asyncio.wait_for(runner.run_scenario("token", "assistant", scenario, False, None), 2)
 
 
@@ -1329,7 +1339,10 @@ def journey_frames(result):
 @pytest.mark.parametrize("asr_first", [False, True], ids=["reply-before-asr", "asr-before-reply"])
 @pytest.mark.parametrize("journey_key", PRICING_JOURNEY_KEYS)
 def test_priced_handoffs_cannot_borrow_an_answer_from_the_next_caller_window(
-    monkeypatch, handoff, asr_first, journey_key
+    monkeypatch,
+    handoff,
+    asr_first,
+    journey_key,
 ):
     pricing_journey = _pricing_journey(journey_key)
     scenario, expected = pricing_journey

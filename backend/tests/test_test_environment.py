@@ -67,6 +67,7 @@ BOOTSTRAP_OVERRIDES = (
 )
 PYTEST_BOOTSTRAP = """
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 def audit(event, args):
@@ -82,6 +83,13 @@ def environment_only(cls, settings_cls, init_settings, env_settings, dotenv_sett
 
 class SessionBoundary:
     def pytest_sessionstart(self):
+        expected = Path(sys.argv[-1]).with_name('conftest.py').resolve()
+        loaded = {
+            Path(module.__file__).resolve()
+            for module in list(sys.modules.values())
+            if getattr(module, '__file__', None) and Path(module.__file__).name == 'conftest.py'
+        }
+        assert expected in loaded, 'TARGET_CONFTEST_IMPORT_MISSING'
         raise AssertionError('SESSION_START_BOUNDARY_REACHED')
 
 with (
@@ -246,7 +254,7 @@ class TestEnvironmentGuard(TestCase):
                             self.assertIn("PYTEST_EXIT=0", output)
 
 
-GUARD_TARGETS = (Path(__file__).resolve(), BACKEND / "tests/e2e/test_inbound_signalling.py")
+GUARD_TARGETS = (Path(__file__).resolve(), BACKEND / "tests/e2e/test_inbound_transcript.py")
 GUARD_ENVIRONMENT = {
     "OPENAI_API_KEY": "test-no-network",
     "YANDEX_API_KEY": "test-no-network",
@@ -257,6 +265,7 @@ GUARD_ENVIRONMENT = {
 @pytest.mark.parametrize("overrides", BOOTSTRAP_OVERRIDES, ids=["safe", "development-database"])
 @pytest.mark.parametrize("target", GUARD_TARGETS, ids=["unit-suite", "e2e-suite"])
 def test_direct_pytest_guards_before_collection_and_fixture_execution(target, overrides):
+    assert target.is_file(), target
     result = subprocess.run(
         [
             sys.executable,

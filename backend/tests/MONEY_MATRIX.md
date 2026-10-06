@@ -153,4 +153,12 @@ the code. If the row has no guard, write the guard and prove it red against the 
 ★ = this has actually broken in this project before; those rows are the highest-value guards because the failure
 mode is proven rather than imagined.
 
+Long-running money worlds must commit through the same transaction boundary as services. Their test-scoped
+rollback transaction retained the monthly invoice lock across simulated days and blocked parallel workers.
+The explicit `tests/conftest.py:committed_money_simulation` fixture owns their committed session, seed data
+and API binding; ordinary database fixtures retain rollback isolation without marker-driven switching.
+`test_money_simulation.py:test_a_seeded_money_world_keeps_every_money_invariant` must observe committed seed rows
+from an independent connection; invoice commit/rollback serialization remains owned by
+`test_invoice.py:test_concurrent_invoices_follow_transaction_outcomes`.
+
 `Sev` is the cost of a breach to a customer or to the books, not the effort to fix it.

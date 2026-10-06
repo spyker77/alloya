@@ -27,8 +27,7 @@ from ._helper import (
     get_auth_headers,
     get_or_create_assistant_by_name,
 )
-from ._spoken import normalize_ruble_amounts, ruble_amounts
-from ._voice_eval import _wer
+from ._spoken import normalize_ruble_amounts, ruble_amounts, word_error_rate
 from ._web_call import (
     PCM_RATE,
     RESPONSE_TIMEOUT,
@@ -530,7 +529,7 @@ def score(scenario: Scenario, result: RunResult) -> tuple[bool, str]:
         if index in result.interrupted_turns:
             continue
         actual = " ".join(event.get("text", "") for event in caller_events if event.get("caller_turn") == index)
-        error_rate = _wer(expected, actual)
+        error_rate = word_error_rate(expected, actual)
         if error_rate > MAX_CALLER_WORD_ERROR_RATE:
             return False, f"caller history {index + 1}: WER={error_rate:.1%}; recognized={actual!r}"
     if not result.audio_bytes or not result.assistant_turns():
@@ -666,7 +665,6 @@ async def run_batch(
         Path(__file__).with_name("_caller_bridge.py"),
         Path(__file__).with_name("_caller_stream.py"),
         Path(__file__).with_name("_web_call.py"),
-        Path(__file__).with_name("_voice_eval.py"),
         Path(__file__).with_name("_spoken.py"),
     }
     sources.update(source_files)

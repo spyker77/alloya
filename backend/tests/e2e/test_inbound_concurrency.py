@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import time
+from uuid import UUID
 
 import pytest
 from sqlalchemy import select
@@ -12,7 +13,7 @@ from src.enums.telephony import MessageKindEnum, SpeakerEnum
 from src.infrastructure.db import engine
 from src.models.call import Call
 from src.models.message import Message
-from tests.e2e._kb_probe import GROUNDED, HEARD_STEMS, QUESTION, heard_answer, hits
+from tests.e2e._kb_probe import GROUNDED, HEARD_STEMS, QUESTION, heard_answer, hits, matched_calls
 from tests.e2e.conftest import caller_rooms
 from tests.e2e.speaking_participant import (
     CALLER_SPEED,
@@ -31,11 +32,7 @@ ROOM_WAIT_S = 40
 logger = logging.getLogger(__name__)
 
 
-def _matched_calls(messages, speaker: SpeakerEnum, needles: tuple[str, ...]) -> set:
-    return {call_id for call_id, owner, content in messages if owner == speaker and hits([content], needles)}
-
-
-async def _messages(workspace_id) -> list:
+async def _messages(workspace_id: UUID) -> list[tuple[UUID, SpeakerEnum, str]]:
     async with AsyncSession(engine, expire_on_commit=False) as db:
         rows = await db.execute(
             select(Message.call_id, Message.speaker, Message.content)
@@ -46,24 +43,7 @@ async def _messages(workspace_id) -> list:
                 Message.interrupted.is_(False),
             )
         )
-        return list(rows.all())
-
-
-def test_concurrency_outcomes_cannot_count_duplicates_or_the_wrong_speaker():
-    rows = [
-        ("first", SpeakerEnum.CALLER, QUESTION),
-        ("first", SpeakerEnum.ASSISTANT, "Цена 1500 рублей"),
-        ("first", SpeakerEnum.ASSISTANT, "Повторяю, 1500 рублей"),
-        ("first", SpeakerEnum.ASSISTANT, "Итого 1500 рублей"),
-        ("second", SpeakerEnum.ASSISTANT, QUESTION),
-        ("second", SpeakerEnum.CALLER, "Цена 1500 рублей?"),
-        ("third", SpeakerEnum.CALLER, QUESTION),
-    ]
-    heard = _matched_calls(rows, SpeakerEnum.CALLER, HEARD_STEMS)
-    answered = _matched_calls(rows, SpeakerEnum.ASSISTANT, GROUNDED)
-    assert heard == {"first", "third"}
-    assert answered == {"first"}
-    assert heard & answered == {"first"}
+        return [(call_id, speaker, content) for call_id, speaker, content in rows.all()]
 
 
 async def _speak_into(room: str, pcm: bytes, finished: asyncio.Event) -> bool:
@@ -124,8 +104,8 @@ async def test_concurrent_inbound_calls(
     try:
         for _ in range(45):
             messages = await _messages(workspace_id)
-            heard = _matched_calls(messages, SpeakerEnum.CALLER, HEARD_STEMS)
-            answered = _matched_calls(messages, SpeakerEnum.ASSISTANT, GROUNDED)
+            heard = matched_calls(messages, SpeakerEnum.CALLER, HEARD_STEMS)
+            answered = matched_calls(messages, SpeakerEnum.ASSISTANT, GROUNDED)
             if len(heard & answered) >= CONCURRENCY:
                 break
             await asyncio.sleep(1)

@@ -66,6 +66,10 @@ missing/unknown reasons and transport errors cannot pass a natural-ending check.
 Ordinary non-ending journeys may still use client cleanup. Rescore retained
 failures separately without overwriting their original artifacts or verdicts.
 
+A terminal frame before a planned caller turn ends greeting waits promptly and
+fails the scripted journey, with or without a partial greeting. It never makes
+that journey successful or discards received audio. Playback drain remains separate.
+
 `check_turn_taking.py:Playback` is a received-audio estimate, not paced browser
 playout reporting. Its queued-duration wait can miss streamed KB audio and later
 cut into an idle check-in instead of the requested answer. Inspect the actual
@@ -87,6 +91,19 @@ Their sources remain at Git `5db8e3bd` (`check_realtime_conformance` and `probe_
 with dated observations in `PROVIDER_FACTS.md` and original source snapshots in retained runs.
 Reconstruct that isolated baseline only to reconsider STS. Its wire behavior is not native
 application evidence; current turns, actions and handoffs use the native handler banks below.
+
+The 2026-10-06 consolidation also retires `probe_control_latency`,
+`probe_generation_streaming`, `probe_greeting_fidelity`, `sweep_transcript_fidelity`
+and `eval_bystander`; their sources and scorer controls remain at Git `d69da89c`.
+They measure retired classifier/Max/Responses paths, not shipped cascade behavior.
+Use `check_core_bank`/`check_conversations` for native conversations, the existing
+SpeechKit `handler-chain`/`grounded-chain` lanes for generation comparisons, and
+`noise_bank.check_noise_bank` plus `e2e-noisebank` for bystander/noise outcomes.
+General isolation and physical-PSTN delivery remain separate, unqualified boundaries.
+`probe_stt_post_transfer` is absorbed by `probe_speechkit_matrix --lane stt`, which
+already exercises mono/stereo byte input and the recognition tiers. Transcript
+error scoring lives in `_spoken.py:word_error_rate` with its previous normalization
+unchanged; it no longer imports a raw-provider experiment.
 
 `make simulate` uses the actual `CascadeProvider`/`CascadeSession`, with recognition derived
 from received frame provenance and generation over canonical history. Native
@@ -514,6 +531,13 @@ including when observed after its first termination event. Missing terminal evid
 is incomplete, never a pass; these bridges do not retry to obtain one. The Live adapter
 below separately allows up to 15 seconds to obtain its caller-side final usage.
 
+Callback cases in `check_data_capture.py:run_bridge_for` use the existing assistant-ended
+mode for every caller adapter: no `hang_up` tool is offered. Consent followed immediately
+by goodbye therefore cannot trigger caller-tool termination. Deadlines
+and strict result scoring remain; assistant ending, confirmation delivery and actor fidelity
+are separate findings. Ordinary Realtime/Gemini capture cases retain caller termination, and early-abandonment
+journeys remain in their own banks. An unoffered caller hangup fails the attempt.
+
 `check_data_capture` prints each attempt's first observed termination, subsequent task
 failures/completions, pending caller-audio counts and raw sequence-tagged transcripts.
 Actor-generated `caller` text and backend ASR `user` text remain distinct; canonical
@@ -813,12 +837,8 @@ The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACT
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
 | `check_email` | Does Postbox accept a test email? Inbox placement and SPF/DKIM/DMARC require inspecting the received message. | Postbox static key pair; explicit `--to` |
 | `check_integration_depth` | Does the yclients integration survive real conversation depth — lookup→hold→write chains against the stateful fake (433 on unheld slots = the fabrication detector)? Seeds and TEARS DOWN its own connection. | real model, dev stack up |
-| `probe_generation_streaming` | Standalone managed-search Responses timing over the salon bank using `VOICE_ANSWER_MODEL` and manual-only synthesis rules. Measures search, first delta, first sentence and completion; not the native Chat generation path or an STS rescue guarantee. `GENERATION_REPEATS=N` (default 3), takes the vector store id. | real Yandex, cents |
 | `check_judge_calibration` | Is the pinned judge still the right model, and is a candidate better or cheaper? Runs the four shipped verdict kinds (`judge_rubric`, `judge_goal`, `judge_rag`, naturalness `judge`) through the production `_judge.py` path with the model swapped, over golden cases whose labels are unambiguous, and ranks model × reasoning-effort configurations by agreement minus run-to-run spread, with p50 latency and OpenRouter list cost per 1 000 verdicts (reasoning tokens are billed as output, so the cost column is the cost-efficiency answer). `JUDGE_ONLY=<labels>`, `JUDGE_EFFORTS=default,none,low,high,max` (each model runs only the efforts the models API says it offers), `JUDGE_TRIALS=N` (default 3). A candidate is adopted only from this table, pinned as `JUDGE_MODEL` plus `JUDGE_REASONING_EFFORT`, with a `JUDGE_VERSION` bump. | cents per model; OpenRouter key |
 | `eval_agents` | Sole coverage of outcome / sentiment / reflection / dedup agents. | real model + judge |
-| `eval_bystander` | Does the assistant stay silent when a bystander (not the caller) speaks? | real model + judge |
-| `sweep_transcript_fidelity` | **Sole guard** that what the caller HEARS equals what the transcript SHOWS, through the real `TurnEngine`. | real model |
-| `probe_greeting_fidelity` | Verbatim consent/greeting delivery as a RATE at n≥10. | real model, cents |
 | `probe_recorder_concurrency` | How many simultaneous recorded calls one worker carries before the tape drifts off wallclock. | CPU only, in-container |
 | `bench_call_load` | Does call #N sound like call #1 (`--mode concurrency --fleet 1 4 8`), and does a long call drift (`--mode endurance --minutes 12`)? SpeechKit caller clips, no OpenAI. | real model — рубли, dev stack up |
 | `check_data_capture` | Can dictated data reach a SYSTEM intact? An AI caller (`--caller openai\|live\|gemini`) dictates phone numbers (plain/corrected/two-numbers), dates, order IDs, addresses, emails to the real /web-call; scores the SCHEDULED CALLBACK notice + spoken read-back. `limitation` rows document channel limits (letter-by-letter surnames, spoken emails) without gating. | real model + OpenAI/Google caller — localhost only, dev stack up; Gemini degradation needs ffmpeg |
@@ -827,7 +847,6 @@ The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACT
 | `check_dashboard_numbers` | Recomputes the analytics summary, per-assistant rows and the daily series from raw SQL and compares them with the API. Run after touching analytics, billing cost columns or the call status machine. | dev stack up, seed user |
 | `probe_concurrency` | Dials N simultaneous inbound calls through our own SIP edge (loopback trunk, deleted afterwards) and counts rooms, established sessions and answered turns. `--window` is the maintenance-window form: widens the platform inbound trunk to admit the loopback INVITE, probes, restores the trunk exactly, and refuses to start while any room is live. Works on the e2e stack; on prod the inbound trunk admits only the carrier's address, so use `deploy/probe-concurrency.sh <ctx> <ns>` only after widening it in a maintenance window, or measure with real calls. | LiveKit API + DB of the target stack |
 | `check_demo_truthfulness` | 14 prospect questions through the actual demo assistant and shared KB/recovery: security, personal-data duties, MCP/OpenClaw, booking, CRM, notifications, callbacks, speed and own number. `--only <name>` is repeatable; `--runs N --output output/<unique>.json` retains all planned/started attempts, answers, ASR/wire events and model verdicts. Truth, complete text/audio and handler answer-timing checks must all pass; no replacement retries or flake allowance. See demo QA notes below. | real Yandex + pinned judge |
-| `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
 | `probe_speechkit_matrix` | Direct gRPC synthesis comparison (`--lane tts --voice sofia --role casual --repeats 3 --sample-rates 8000 24000 --output output/<new-directory>`): UtteranceSynthesis, complete-input StreamSynthesis and paced incremental input. Retains input/PCM timestamps, word timings, errors and WAVs; chunk count is not proof of progressivity. `--lane stt` compares recognition tiers. The paid comparison lanes `grounded-chain`, `retrieval-contract` and `handler-chain` are described below; every attempt is paid and `--repeats` defaults to 3. Opt-in `--lane chain --voice sofia --role casual --repeats 2 --output output/<new-directory>` compares raw realtime and streaming STT → chat → LiveTTS on two existing three-turn price-correction cases. Same synthetic G.711-degraded PCM, facts and voice; fixed specialists, explicit turn ends, no tools/KB/router/recovery or PSTN. Timestamps estimate paced playout, not caller-heard latency. Retains partial attempts and errors; no replacement retries. This component experiment does not certify a production cascade. | real Yandex — paid |
 | `probe_realtime_caller` | Realtime caller plus opt-in GPT-Live free caller driving `/web-call`; controlled beat tests remain Realtime-only. | OpenAI key, synthetic localhost workspace only; paid manual QA |

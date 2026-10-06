@@ -1,16 +1,17 @@
 import pytest
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.notification import NotificationEventEnum
 from src.models.billing import Payment
+from src.models.workspace import Workspace
 from src.services.billing_invariants import billing_violations
 from src.services.invoice import InvoiceService
 from src.services.payment import PaymentService
 from src.taskiq.tasks.notification import dispatch_notification_task
 from tests.billing._money_world import (
     exercised,
-    money_inputs,
     money_violations,
     money_world,
     simulate_money,
@@ -25,12 +26,17 @@ WORKSPACES = 3
 @pytest.mark.parametrize("seed", SEEDS)
 async def test_a_seeded_money_world_keeps_every_money_invariant(
     seed,
-    db_session,
+    committed_money_simulation,
+    committed_billing_database,
     test_client,
-    create_test_user,
-    create_billing_plan,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, WORKSPACES)
+    db_session, users, plans = await committed_money_simulation(WORKSPACES)
+
+    async with AsyncSession(bind=committed_billing_database) as observer:
+        visible = set(
+            await observer.scalars(select(Workspace.id).where(Workspace.id.in_(u.workspace_id for u in users)))
+        )
+    assert visible == {user.workspace_id for user in users}
 
     outcome = await simulate_money(seed, DAYS, db_session, test_client, users, plans)
 
@@ -39,12 +45,10 @@ async def test_a_seeded_money_world_keeps_every_money_invariant(
 
 
 async def test_a_period_refunded_in_full_is_not_chained_against_the_purchase_that_replaces_it(
-    db_session,
+    committed_money_simulation,
     test_client,
-    create_test_user,
-    create_billing_plan,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, 1)
+    db_session, users, plans = await committed_money_simulation(1)
     with money_world(0, db_session, test_client, users, plans) as world:
         workspace = world.workspaces[0]
         world.at(0, 0)
@@ -65,12 +69,10 @@ async def test_a_period_refunded_in_full_is_not_chained_against_the_purchase_tha
 
 
 async def test_a_lapse_before_a_new_purchase_is_an_unbilled_gap_not_a_broken_chain(
-    db_session,
+    committed_money_simulation,
     test_client,
-    create_test_user,
-    create_billing_plan,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, 1)
+    db_session, users, plans = await committed_money_simulation(1)
     with money_world(0, db_session, test_client, users, plans) as world:
         workspace = world.workspaces[0]
         world.at(0, 0)
@@ -96,28 +98,29 @@ async def test_a_lapse_before_a_new_purchase_is_an_unbilled_gap_not_a_broken_cha
 
 @pytest.mark.breaks_money_specification("the violation is the subject: two kept payments bill the same time")
 async def test_two_kept_payments_for_the_same_time_are_still_a_double_bill(
-    db_session,
+    committed_money_simulation,
     test_client,
-    create_test_user,
-    create_billing_plan,
-    create_payment,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, 1)
+    db_session, users, plans = await committed_money_simulation(1)
     with money_world(0, db_session, test_client, users, plans) as world:
         workspace = world.workspaces[0]
         world.at(0, 0)
         await world.subscribe(workspace, 0)
         subscription = await subscription_of(db_session, workspace.workspace_id)
-        twice = await create_payment(
-            owner=users[0],
+        twice = Payment(
+            workspace_id=users[0].workspace_id,
             amount=plans[0].monthly_price,
             received_amount=plans[0].monthly_price,
+            currency=plans[0].currency,
             status=PaymentStatusEnum.SUCCEEDED,
             payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
             provider_transaction_id="double-charge",
             plan_id=plans[0].id,
             subscription_id=subscription.id,
+            description="Test payment",
         )
+        db_session.add(twice)
+        await db_session.flush()
         await InvoiceService(db_session).create_period_invoice(
             subscription,
             subscription.plan,
@@ -134,12 +137,10 @@ async def test_two_kept_payments_for_the_same_time_are_still_a_double_bill(
 
 
 async def test_an_unknown_charge_the_bank_never_saw_is_resolved_and_the_customer_is_charged_again(
-    db_session,
+    committed_money_simulation,
     test_client,
-    create_test_user,
-    create_billing_plan,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, 1)
+    db_session, users, plans = await committed_money_simulation(1)
     with money_world(0, db_session, test_client, users, plans) as world:
         workspace = world.workspaces[0]
         world.at(0, 0)
@@ -172,12 +173,10 @@ async def test_an_unknown_charge_the_bank_never_saw_is_resolved_and_the_customer
 
 
 async def test_an_unknown_charge_the_bank_did_take_is_settled_without_charging_the_card_again(
-    db_session,
+    committed_money_simulation,
     test_client,
-    create_test_user,
-    create_billing_plan,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, 1)
+    db_session, users, plans = await committed_money_simulation(1)
     with money_world(0, db_session, test_client, users, plans) as world:
         workspace = world.workspaces[0]
         world.at(0, 0)
@@ -216,12 +215,10 @@ async def test_an_unknown_charge_the_bank_did_take_is_settled_without_charging_t
 
 
 async def test_an_unknown_charge_that_never_reached_the_bank_is_not_announced_as_a_decline(
-    db_session,
+    committed_money_simulation,
     test_client,
-    create_test_user,
-    create_billing_plan,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, 1)
+    db_session, users, plans = await committed_money_simulation(1)
     with money_world(0, db_session, test_client, users, plans) as world:
         workspace = world.workspaces[0]
         world.at(0, 0)
@@ -252,12 +249,10 @@ async def test_an_unknown_charge_that_never_reached_the_bank_is_not_announced_as
 
 
 async def test_a_customer_can_pay_another_way_while_an_unknown_charge_is_unresolved(
-    db_session,
+    committed_money_simulation,
     test_client,
-    create_test_user,
-    create_billing_plan,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, 1)
+    db_session, users, plans = await committed_money_simulation(1)
     with money_world(0, db_session, test_client, users, plans) as world:
         workspace = world.workspaces[0]
         world.at(0, 0)
@@ -292,12 +287,10 @@ async def test_a_customer_can_pay_another_way_while_an_unknown_charge_is_unresol
 
 
 async def test_only_an_unresolved_card_charge_can_be_resolved(
-    db_session,
+    committed_money_simulation,
     test_client,
-    create_test_user,
-    create_billing_plan,
 ):
-    users, plans = await money_inputs(create_test_user, create_billing_plan, 1)
+    db_session, users, plans = await committed_money_simulation(1)
     with money_world(0, db_session, test_client, users, plans) as world:
         workspace = world.workspaces[0]
         world.at(0, 0)

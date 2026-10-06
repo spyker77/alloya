@@ -139,7 +139,7 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
         call.hooks.append(clock.observe)
         await call.wait_greeting(GREETING_TIMEOUT)
         greeted = await call.wait_until(
-            lambda c: turn_settled(c.events, time.monotonic()) and c.playback_drained(time.monotonic()),
+            lambda c: c.ended or (turn_settled(c.events, time.monotonic()) and c.playback_drained(time.monotonic())),
             GREETING_TIMEOUT,
         )
         if not greeted and not call.ended:
