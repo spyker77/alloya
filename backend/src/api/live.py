@@ -39,6 +39,7 @@ from src.security.auth import (
     still_authorized,
 )
 from src.security.jwt import DEMO_TOKEN_TTL, decode_demo_token, security
+from src.services.call import CallService
 from src.services.call_session import CallSessionService
 from src.services.call_state import cancel_pending_call
 from src.services.live import LiveConnectionManager
@@ -163,12 +164,7 @@ async def _handle_subscribe_call(websocket: WebSocket, auth: AuthContext, data: 
         return
 
     async with db_context() as db:
-        result = await db.execute(
-            select(Call)
-            .options(selectinload(Call.messages))
-            .where(Call.id == call_uuid, Call.workspace_id == auth.workspace.workspace_id)
-        )
-        call = result.scalar_one_or_none()
+        call = await CallService(db).get_call_for_workspace(call_uuid, auth.workspace.workspace_id)
 
         if not call:
             await websocket.send_json(not_found)

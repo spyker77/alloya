@@ -319,6 +319,7 @@ async def test_interrupted_recognition_retains_history_and_unknown_cost(
         history=MessageBuilder.assistant_message("Стоимость 3000 рублей"),
         playback=playback,
         audio_admitted=True,
+        recovery_started=True,
     )
     handler._cp_queue_audio_history(origin.history, origin)
     await handler._cp_drain_history()

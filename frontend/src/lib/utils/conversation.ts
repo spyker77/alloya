@@ -211,7 +211,7 @@ export function isDisplayableMessage(message: { speaker: SpeakerType; kind: stri
 
 export type TranscriptRow =
 	| { kind: 'whisper'; key: number; whisperText: string }
-	| { kind: 'action'; key: number; outcome: ActionOutcome }
+	| { kind: 'action'; key: number; outcome: ActionOutcome | null }
 	| { kind: 'handover'; key: number; variant: HandoverVariant; target: string }
 	| {
 			kind: 'message';
@@ -240,7 +240,7 @@ export function buildTranscriptRows(
 	const rows: TranscriptRow[] = [];
 	for (const msg of messages) {
 		if (msg.kind === MessageKind.ACTION) {
-			if (msg.action_outcome) rows.push({ kind: 'action', key: msg.sequence, outcome: msg.action_outcome });
+			rows.push({ kind: 'action', key: msg.sequence, outcome: msg.action_outcome ?? null });
 			continue;
 		}
 		if (isWhisperMessage(msg)) {

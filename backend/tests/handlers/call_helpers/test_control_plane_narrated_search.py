@@ -19,7 +19,7 @@ from src.handlers.call_helpers.response_output import (
     ResponseOrigin,
     ResponsePurposeEnum,
     TurnVerdictEnum,
-    tool_grounded_recovery_command,
+    dead_turn_recovery_command,
 )
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SpeechWord, StreamingSynthesisUsage, SynthesizedSpeech
@@ -215,6 +215,38 @@ KB_MISS_SPOKEN = "Точно не подскажу. Могу помочь с ч�
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_optional_filler_cannot_adopt_speech_prepared_before_revocation(
+    make_leg,
+    revoked,
+    lifecycle_leg,
+    db_session,
+):
+    lifecycle = await lifecycle_leg(make_leg)
+    h = lifecycle.h
+    leg = ParityLeg(lifecycle.name, h)
+    release = asyncio.Event()
+    pending = asyncio.create_task(release.wait())
+
+    async def synthesize(text, config):
+        if revoked:
+            asyncio.get_running_loop().call_soon(h._cp_stop_self_speech)
+        return SynthesizedSpeech(RECOVERY_PCM, ())
+
+    h._cp_synthesize_line = synthesize
+    try:
+        assert await h._cp_bridge_the_wait(pending, TOOL_FILLER_LINES[0]) is (not revoked)
+        assert leg.audio_emitted() is (not revoked)
+        assert await leg.assistant_lines() == ([] if revoked else [TOOL_FILLER_LINES[0]])
+        await _assert_lifecycle_history(
+            lifecycle, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        )
+    finally:
+        release.set()
+        await pending
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("phase", ["synthesis", "playback"])
 async def test_optional_filler_never_replaces_existing_speech(make_leg, phase, lifecycle_leg, db_session, monkeypatch):
     team_leg = await lifecycle_leg(make_leg)
@@ -340,7 +372,7 @@ async def test_reply_ownership_and_attempt_clock_are_registered_before_send_yiel
             raise ConnectionError("response request was not accepted")
 
     ws.send.side_effect = send
-    task = asyncio.create_task(h._cp_redrive_answer(ws, tool_grounded_recovery_command(FACTS, "")))
+    task = asyncio.create_task(h._cp_redrive_answer(ws, dead_turn_recovery_command()))
     try:
         await asyncio.wait_for(entered.wait(), 2)
         assert h.turn.last_response_request_monotonic == 10.0
@@ -511,7 +543,7 @@ async def test_cancelled_native_speech_keeps_history_and_usage_without_settling_
         assert leg.audio_bytes() == expected_audio
         assert h.debt.answered_turn != h._cp_caller_turns
         assert h._cp_spawn_control_tail.call_args.args[1] is False
-        verdict = TurnVerdictEnum.NARRATED_SEARCH if narrated else TurnVerdictEnum.CANCELLED
+        verdict = TurnVerdictEnum.CANCELLED
         assert h._cp_spawn_control_tail.call_args.args[2] is verdict
         usage.assert_awaited_once()
         recognize.assert_called_once()

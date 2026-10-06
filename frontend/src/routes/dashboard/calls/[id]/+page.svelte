@@ -7,7 +7,8 @@
 	import { getLocale } from '$lib/i18n/runtime';
 	import { callCounterparty, callOwnNumber } from '$lib/utils/conversation';
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
+	import { scrollBehavior } from '$lib/motion';
 	import type { Snapshot } from './$types';
 	import { findMessageIndexByOffset, CALL_MOMENT_PARAM, isPlainCallNavigation } from '$lib/utils/call-deeplink';
 	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall } from '$lib/api/generated';
@@ -632,6 +633,37 @@
 		if (idx >= 0) handleMessageClick(idx);
 	});
 
+	let actionCued: string | null = null;
+	$effect(() => {
+		const raw = page.url.searchParams.get('sequence');
+		const currentCall = call;
+		if (!currentCall || raw === null || !/^\d+$/.test(raw)) return;
+		const sequence = Number(raw);
+		if (!Number.isSafeInteger(sequence)) return;
+		const id = `call-action-${currentCall.id}-${sequence}`;
+		if (
+			actionCued === id ||
+			!currentCall.messages.some((message) => message.kind === MessageKind.ACTION && message.sequence === sequence)
+		)
+			return;
+		let disposed = false;
+		let frame: number | undefined;
+		void tick().then(() => {
+			if (disposed) return;
+			frame = requestAnimationFrame(() => {
+				const target = document.getElementById(id);
+				if (disposed || !target) return;
+				actionCued = id;
+				target.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+				target.focus({ preventScroll: true });
+			});
+		});
+		return () => {
+			disposed = true;
+			if (frame !== undefined) cancelAnimationFrame(frame);
+		};
+	});
+
 	const effectiveDuration = $derived.by(() => {
 		const serverDuration = call?.recording_duration ?? 0;
 		if (serverDuration > 0) return serverDuration;
@@ -1170,7 +1202,13 @@
 												<span>{row.whisperText}</span>
 											</div>
 										{:else if row.kind === MessageKind.ACTION}
-											<ActionOutcomeRow outcome={row.outcome} />
+											<div
+												id={`call-action-${call.id}-${row.key}`}
+												tabindex="-1"
+												class="focus-visible:ring-ring rounded-lg outline-none focus-visible:ring-2"
+											>
+												<ActionOutcomeRow outcome={row.outcome} />
+											</div>
 										{:else if row.kind === MessageKind.HANDOVER}
 											{@const handoverAt =
 												isAudioSyncEnabled && typeof transcriptEndsAtSeconds === 'number'

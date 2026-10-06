@@ -9,7 +9,8 @@ import pytest
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.lines import CALLER_REPEAT_LINE
 from tests.e2e.caller import WEB_SAMPLE_RATE, send_web_audio, send_web_silence
-from tests.e2e.fake_yandex import ANSWER, DEFAULT_CALLER_SCRIPT, FOLLOWUP_ANSWER_CHUNKS, GREETING
+from tests.e2e.fake_yandex import ANSWER, DEFAULT_CALLER_SCRIPT, FOLLOWUP_ANSWER_CHUNKS
+from tests.e2e.seed import OPENING_LINE
 from tests.e2e.speaking_participant import decode_to_pcm
 
 pytestmark = [pytest.mark.e2e, pytest.mark.webturns]
@@ -47,7 +48,7 @@ async def test_a_wordless_commit_during_our_answer_earns_no_second_answer(web_ca
                     said.append((time.monotonic(), message.get("speaker", ""), message.get("text", "")))
                     if message.get("speaker") == "user" and message.get("text") == DEFAULT_CALLER_SCRIPT:
                         caller_transcribed.set()
-                    if message.get("speaker") == "assistant" and message.get("text") == GREETING:
+                    if message.get("speaker") == "assistant" and message.get("text") == OPENING_LINE:
                         greeted.set()
 
         reader = asyncio.create_task(pump())

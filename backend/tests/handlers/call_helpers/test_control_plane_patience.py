@@ -18,13 +18,14 @@ LEGS = pytest.mark.parametrize("factory", [make_call_handler, make_web_handler],
 def response_done(text: str) -> dict:
     return {
         "response": {
+            "status": "completed",
             "output": [
                 {
                     "type": "message",
                     "role": "assistant",
                     "content": [{"type": "output_audio", "transcript": text}],
                 }
-            ]
+            ],
         }
     }
 

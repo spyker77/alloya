@@ -23,8 +23,6 @@ from src.ai.prompt_assembler import (
     _build_voice_contract,
     assemble_system_prompt,
     build_call_facts_section,
-    build_opening_directive,
-    build_opening_prompt,
     build_session_instructions,
     call_context_block,
     callback_context_block,
@@ -47,7 +45,10 @@ CONVERSATION_RULES = (
     "не произноси имена инструментов, JSON или разметку",
     "При угрозе жизни или здоровью первой фразой направь к 103 или 112",
     "не выдавай себя за человека",
-    "Принятый запрос ещё не выполнен",
+    "Принятый запрос ещё не подтверждает выполнение",
+    "не утверждай, что изменение выполнено или не выполнено",
+    "не читай данные клиента ради действия, которое выполнить нельзя",
+    "самостоятельный вопрос доступным чтением",
     "не повторяй такую запись",
 )
 MESSAGE_REFUSAL = re.compile(
@@ -376,15 +377,6 @@ def test_an_unmapped_voice_still_gets_one_gender_so_the_model_cannot_drift_betwe
     assert "женском роде" in contract
 
 
-def test_build_opening_directive_carries_the_line_verbatim_and_scopes_it():
-    line = "Этот звонок записывается. Здравствуйте, чем помочь?"
-    directive = build_opening_directive(line)
-
-    assert line in directive
-    assert "больше никогда не повторяй" in directive
-    assert directive.startswith("## Первая реплика")
-
-
 def test_call_facts_state_the_known_number_and_promise_nothing():
     section = build_call_facts_section("+79991234567")
 
@@ -395,12 +387,10 @@ def test_call_facts_state_the_known_number_and_promise_nothing():
     assert build_call_facts_section("anonymous") == ""
 
 
-def test_session_instructions_put_the_opening_line_before_the_call_facts_and_the_routing_limit_last():
-    opening = build_opening_prompt("BASE PROMPT", "Здравствуйте!")
-    instructions = build_session_instructions(opening, "+79991234567", True)
+def test_session_instructions_put_the_call_facts_after_the_policy_and_the_routing_limit_last():
+    instructions = build_session_instructions("BASE PROMPT", "+79991234567", True)
 
-    assert instructions.index("BASE PROMPT") < instructions.index(build_opening_directive("Здравствуйте!"))
-    assert instructions.index(build_opening_directive("Здравствуйте!")) < instructions.index(CALL_FACTS_HEADING)
+    assert instructions.index("BASE PROMPT") < instructions.index(CALL_FACTS_HEADING)
     assert instructions.endswith(ROUTING_DISABLED_INSTRUCTION)
     assert build_session_instructions("BASE PROMPT", None, False) == "BASE PROMPT"
 

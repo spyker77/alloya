@@ -27,7 +27,9 @@ def conversation_turns(frames: list[dict]) -> list[tuple[str, str]]:
 
 def directed_requests(frames: list[dict]) -> list[str | None]:
     return [
-        (frame.get("response") or {}).get("instructions") or (whisper_text(frames[index - 1]) if index else None)
+        (frame.get("response") or {}).get("opening_line")
+        or (frame.get("response") or {}).get("instructions")
+        or (whisper_text(frames[index - 1]) if index else None)
         for index, frame in enumerate(frames)
         if frame.get("type") == "response.create"
     ]

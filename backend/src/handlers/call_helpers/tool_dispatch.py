@@ -11,6 +11,7 @@ from sqlalchemy import select
 from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.assistant import CapabilityIssueEnum
 from src.enums.integration import IntegrationStatusEnum
+from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
 from src.enums.telephony import CallDirectionEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.readback import (
@@ -35,9 +36,9 @@ from src.handlers.call_helpers.write_ledger import (
 )
 from src.infrastructure.db import db_context
 from src.integrations import registry as integration_registry
-from src.integrations.base import IntegrationOutcome, IntegrationTransientError
+from src.integrations.base import IntegrationContext, IntegrationOutcome, IntegrationTransientError
 from src.integrations.crypto import get_default_crypto
-from src.integrations.dispatch import dispatch_integration_tool
+from src.integrations.dispatch import dispatch_integration_tool, prepare_integration_tool, refresh_integration_context
 from src.models.integration import IntegrationConnection
 from src.models.mcp import McpConnection
 from src.schemas.assistant import AssistantCapabilities, CapabilityIssue, ToolCapability
@@ -54,7 +55,11 @@ MCP_TOOL_PREFIX = "mcp_"
 MCP_DISCOVER_TIMEOUT = 5.0
 MCP_MAX_CONNECTIONS = 5
 MCP_UNREACHABLE_MESSAGE = "Сейчас это не получилось — попробуйте, пожалуйста, чуть позже."
-TOOL_ARGUMENTS_INVALID_MESSAGE = "Не хватает корректных данных для этого действия. Уточни их у собеседника."
+TOOL_ARGUMENTS_INVALID_MESSAGE = (
+    "Вызов не отправлен: аргументы не соответствуют объявленной схеме. "
+    "Используй уже полученный подходящий результат; иначе исправь аргументы по схеме "
+    "и известным сведениям. Уточняй у собеседника только действительно отсутствующие данные."
+)
 TOOL_WORK_LIMIT_MESSAGE = (
     "Сейчас нельзя выполнить ещё одно действие. Используй уже полученные результаты или предложи помощь сотрудника."
 )
@@ -64,19 +69,37 @@ MAX_CATALOG_BYTES = 65536
 MAX_CATALOG_TOOLS = 64
 
 
-def retain_read_tool_defs(tools: list[dict], writes: frozenset[str], unknown: frozenset[str]) -> list[dict]:
-    return [
-        tool
-        for tool in tools
-        if (name := tool.get("name") or "")
-        and name != FILE_SEARCH_TOOL_NAME
-        and name not in writes
-        and name not in unknown
-    ]
-
-
 def _mcp_prefix(connection_id: UUID) -> str:
     return f"{MCP_TOOL_PREFIX}{connection_id.hex[:8]}_"
+
+
+@dataclass(frozen=True)
+class McpTarget:
+    connection_id: UUID
+    workspace_id: UUID
+    server_url: str
+    transport: McpTransportEnum
+    auth_type: McpAuthTypeEnum
+    encrypted_credentials: bytes = field(repr=False)
+    encryption_key_version: int
+
+    @classmethod
+    def capture(cls, connection: McpConnection) -> "McpTarget":
+        return cls(
+            connection.id,
+            connection.workspace_id,
+            connection.server_url,
+            connection.transport,
+            connection.auth_type,
+            connection.encrypted_credentials,
+            connection.encryption_key_version,
+        )
+
+
+@dataclass(frozen=True)
+class McpCatalog:
+    target: McpTarget
+    tools: list[dict]
 
 
 @dataclass(frozen=True)
@@ -98,9 +121,10 @@ class ToolDispatcher:
     vector_store_id: str | None = field(default=None, init=False)
     ledger: WriteLedger = field(default_factory=WriteLedger, init=False)
     readback_refusals: dict[str, int] = field(default_factory=dict, init=False)
-    mcp_discovered: dict[UUID, list[dict]] = field(default_factory=dict, init=False)
+    mcp_discovered: dict[UUID, McpCatalog] = field(default_factory=dict, init=False)
+    integration_targets: dict[str, IntegrationContext] = field(default_factory=dict, init=False)
+    integration_destinations: dict[UUID, bytes] = field(default_factory=dict, init=False)
     tool_metrics: Counter = field(default_factory=Counter, init=False)
-    read_tool_defs: list[dict] = field(default_factory=list, init=False)
     write_tools: frozenset[str] = field(default=frozenset(), init=False)
     unknown_tools: frozenset[str] = field(default=frozenset(), init=False)
     generation: int = field(default=0, init=False)
@@ -112,7 +136,7 @@ class ToolDispatcher:
     def retarget(self, ctx: ToolContext) -> None:
         self.ctx = ctx
         self.generation += 1
-        self.read_tool_defs = []
+        self.integration_targets = {}
         self.offered_tools = {}
         self.write_tools = frozenset()
         self.unknown_tools = frozenset()
@@ -180,7 +204,6 @@ class ToolDispatcher:
         classified = classify_tools(tools)
         self.write_tools = classified.writes
         self.unknown_tools = classified.unknown
-        self.read_tool_defs = retain_read_tool_defs(tools, self.write_tools, self.unknown_tools)
         return tools
 
     def capabilities(self) -> AssistantCapabilities:
@@ -287,20 +310,21 @@ class ToolDispatcher:
         return tools
 
     async def _discover_mcp_tools(self, conn: McpConnection) -> list[dict] | None:
+        target = McpTarget.capture(conn)
         if (cached := self.mcp_discovered.get(conn.id)) is not None:
-            return cached
+            return cached.tools if cached.target == target else None
         try:
             discovered = await get_mcp_client_service().discover_tools(
-                conn.server_url,
-                conn.transport,
+                target.server_url,
+                target.transport,
                 connection_auth_headers(conn, get_default_crypto()),
                 timeout=MCP_DISCOVER_TIMEOUT,
             )
         except Exception as e:
             logger.warning(f"Session {self.ctx.session_id} - mcp discover failed for {conn.id}: {e}")
             return None
-        self.mcp_discovered[conn.id] = discovered
-        return discovered
+        cached = self.mcp_discovered.setdefault(conn.id, McpCatalog(target, discovered))
+        return cached.tools if cached.target == target else None
 
     def _meter_tool(self, tool_name: str, outcome: IntegrationOutcome | None) -> None:
         if outcome is None:
@@ -374,26 +398,33 @@ class ToolDispatcher:
         if not matches:
             return None
         match = matches[0]
+        catalog = self.mcp_discovered.get(match.id)
+        if catalog is None or catalog.target != McpTarget.capture(match):
+            return IntegrationOutcome.blocked(MCP_UNREACHABLE_MESSAGE)
+        target = catalog.target
+        try:
+            headers = connection_auth_headers(match, get_default_crypto())
+        except Exception:
+            logger.warning(f"Session {ctx.session_id} - MCP credentials unavailable for {target.connection_id}")
+            return IntegrationOutcome.declined(MCP_UNREACHABLE_MESSAGE)
         original = tool_name[len(_mcp_prefix(match.id)) :]
 
-        key, blocked, reserved = await self._guard_write(tool_name, arguments, frozenset())
+        key, blocked, reserved = await self._guard_write(tool_name, arguments, frozenset(), str(target.connection_id))
         if generation != self.generation or not is_current():
             if reserved:
                 self.ledger.abandon(key)
+                self.active_tool_calls -= 1
             return None
         if blocked is not None:
             return blocked
 
-        if not self._admit_tool_call():
-            if reserved:
-                self.ledger.abandon(key)
+        if not reserved and not self._admit_tool_call():
             return IntegrationOutcome.blocked(TOOL_WORK_LIMIT_MESSAGE)
 
         try:
-            headers = connection_auth_headers(match, get_default_crypto())
             result = await get_mcp_client_service().call_tool(
-                match.server_url,
-                match.transport,
+                target.server_url,
+                target.transport,
                 headers,
                 original,
                 arguments,
@@ -478,16 +509,52 @@ class ToolDispatcher:
             return []
 
         tool_defs = []
+        targets = {}
         withheld = []
         for provider in providers:
             spec = integration_registry.get_or_none(provider)
             if spec is None:
+                continue
+            try:
+                context = (
+                    await prepare_integration_tool(
+                        config.workspace_id,
+                        spec.tools[0].name,
+                        allowlist,
+                        self.ctx.caller_direction,
+                        lambda: generation == self.generation,
+                    )
+                    if spec.tools
+                    else None
+                )
+            except Exception:
+                if generation != self.generation:
+                    return []
+                logger.warning(f"Session {self.ctx.session_id} - integration preparation failed for {provider.value}")
+                self.catalog_issues.append(
+                    CapabilityIssue(source=provider.value, reason=CapabilityIssueEnum.UNAVAILABLE)
+                )
+                continue
+            if generation != self.generation:
+                return []
+            if not isinstance(context, IntegrationContext):
+                self.catalog_issues.append(
+                    CapabilityIssue(source=provider.value, reason=CapabilityIssueEnum.UNAVAILABLE)
+                )
+                continue
+            destination = orjson.dumps(context.config, option=orjson.OPT_SORT_KEYS)
+            if self.integration_destinations.setdefault(context.connection_id, destination) != destination:
+                self.catalog_issues.append(
+                    CapabilityIssue(source=provider.value, reason=CapabilityIssueEnum.UNAVAILABLE)
+                )
                 continue
             for tool in spec.tools:
                 if self.ctx.test_mode and tool.destructive:
                     withheld.append(tool.name)
                     continue
                 tool_defs.append(tool)
+                targets[tool.name] = context
+        self.integration_targets = targets
         if withheld:
             logger.info(f"Session {self.ctx.session_id} - test mode withholds destructive tools: {sorted(withheld)}")
         return tool_defs
@@ -497,8 +564,9 @@ class ToolDispatcher:
         tool_name: str,
         arguments: dict,
         server_supplied: frozenset[str],
+        destination: str,
     ) -> tuple[str, IntegrationOutcome | None, bool]:
-        key = write_key(tool_name, arguments)
+        key = write_key(tool_name, arguments, destination)
         is_write = tool_name in self.write_tools
         declared_write = is_write and tool_name not in self.unknown_tools
 
@@ -513,6 +581,9 @@ class ToolDispatcher:
                 return key, IntegrationOutcome.blocked(IN_FLIGHT_FAILED_MESSAGE), False
             return key, settled, False
 
+        if not is_write:
+            return key, None, False
+
         spoken_args = {k: v for k, v in arguments.items() if k not in server_supplied}
         if declared_write and (missing := missing_readbacks(spoken_args, retained_assistant_speech(self.transcript))):
             self.readback_refusals[key] = seen = self.readback_refusals.get(key, 0) + 1
@@ -521,13 +592,13 @@ class ToolDispatcher:
                 return key, IntegrationOutcome.readback_required(READBACK_REQUIRED_MESSAGE, tuple(missing)), False
             logger.warning(f"Session {self.ctx.session_id} - '{tool_name}' read-back unproven after {seen}; allowing")
 
-        if is_write and self.ledger.at_cap(declared_write):
+        if self.ledger.at_cap(declared_write):
             logger.warning(f"Session {self.ctx.session_id} - cap reached, refusing '{tool_name}'")
             return key, IntegrationOutcome.blocked(self.ledger.cap_message(declared_write)), False
-
-        if is_write:
-            self.ledger.reserve(key, declared_write)
-        return key, None, is_write
+        if not self._admit_tool_call():
+            return key, IntegrationOutcome.blocked(TOOL_WORK_LIMIT_MESSAGE), False
+        self.ledger.reserve(key, declared_write)
+        return key, None, True
 
     @staticmethod
     def _integration_tool(tool_name: str):
@@ -569,9 +640,9 @@ class ToolDispatcher:
             or integration_registry.find_by_tool_name(tool_name) is None
         ):
             return None
-        config = ctx.assistant_config
-        allowlist = config.enabled_integration_connection_ids
-        allowlist = list(allowlist) if allowlist is not None else None
+        target = self.integration_targets.get(tool_name)
+        if target is None:
+            return IntegrationOutcome.blocked(TOOL_WORK_LIMIT_MESSAGE)
         if not isinstance(arguments, dict):
             return IntegrationOutcome.declined(TOOL_ARGUMENTS_INVALID_MESSAGE)
         arguments, server_supplied = self._with_caller_phone(tool_name, arguments)
@@ -584,24 +655,31 @@ class ToolDispatcher:
                 return IntegrationOutcome.blocked(DESTRUCTIVE_REFUSED_MESSAGE)
             if tool is not None and tool.writes_external:
                 arguments = mark_test_arguments(arguments, tool.parameters.get("properties") or {})
-        key, blocked, reserved = await self._guard_write(tool_name, arguments, server_supplied)
+        target = await refresh_integration_context(target, lambda: generation == self.generation and is_current())
+        if generation != self.generation or not is_current():
+            return None
+        if target is None:
+            return IntegrationOutcome.blocked(MCP_UNREACHABLE_MESSAGE)
+        key, blocked, reserved = await self._guard_write(
+            tool_name,
+            arguments,
+            server_supplied,
+            str(target.connection_id),
+        )
         if generation != self.generation or not is_current():
             if reserved:
                 self.ledger.abandon(key)
+                self.active_tool_calls -= 1
             return None
         if blocked is not None:
             return blocked
-        if not self._admit_tool_call():
-            if reserved:
-                self.ledger.abandon(key)
+        if not reserved and not self._admit_tool_call():
             return IntegrationOutcome.blocked(TOOL_WORK_LIMIT_MESSAGE)
         try:
             outcome = await dispatch_integration_tool(
-                workspace_id=config.workspace_id,
+                context=target,
                 tool_name=tool_name,
                 arguments=arguments,
-                enabled_connection_ids=allowlist,
-                direction=ctx.caller_direction,
                 is_current=lambda: generation == self.generation and is_current(),
             )
         except IntegrationTransientError as e:

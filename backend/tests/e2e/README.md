@@ -16,7 +16,7 @@ lifecycle events: the native session owns them. Every fake starts in its code-le
 60 ms native audio, a classifier that stays, three-frame injected synthesis, an empty order book), and each
 test shapes what it needs through the control
 endpoints — `provider_shape`, `classifier_shape`, `speechkit_shape` (reset at teardown) and
-`forget_vendor_orders` — so the stack carries no per-suite environment and one stack runs every suite. `seed.py:_attach_price_list`
+`forget_vendor_orders` — so the stack carries no per-suite environment and one stack runs every suite. `seed.py:attach_price_list`
 temporarily overrides the KB qualifier model with a schema-valid local result when
 the KB backend is fake, preserving real normalization and ingest without a provider
 request from the runner. The override restores on exit and is not applied to the paid
@@ -67,10 +67,20 @@ after their calls close, it removes its assistant store and knowledge documents 
 the normal services, including on assertion failure. Container teardown alone cannot
 clean provider-side resources. `_kb_probe.py:hits` reuses spoken-number parsing for
 numeric targets; digit substrings and different Russian inflections are not price evidence.
+The noise-bank scorer uses that same matcher for answer, background-reply and
+short-answer attribution. Its duration and run-count checks remain proxies, not
+word-aligned proof of complete speech or causally identified background replies.
+Its plan/scorer/fake-recognition controls run in the ordinary isolated backend
+suite; only the real SIP journey carries the `e2e` marker and spends credits.
 `_kb_probe.py:heard_answer` waits for post-question receiver audio to settle and recognizes
 that PCM: persisted text or the presence of some audio cannot establish a heard price.
 Cleanup waits for owned media sessions to finish before removing their assistant and KB;
 an unowned CONNECTING row from failed media admission cannot write late call history.
+Retired stores and orphaned uploaded files are included through their owned pending-deletion
+handles. A failed deletion fails cleanup with retained resource references, rather than
+letting stack removal hide it. Unexpected noise-bank capture exceptions stop further
+dials and preserve the remaining planned attempts as unstarted. Pattern probes in v2
+reports are diagnostics, not substitutes for whole-fact or heard-answer validation.
 
 ## Every suite, and what it is for
 

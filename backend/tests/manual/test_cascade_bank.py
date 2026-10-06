@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 from contextlib import nullcontext
 from datetime import datetime
@@ -11,25 +12,32 @@ import websockets
 
 from src.ai.control import ControlOutcome
 from src.enums.telephony import ControlAction
-from src.handlers.call_helpers.cascade import CASCADE_RATE
+from src.handlers.call_helpers.cascade import CASCADE_RATE, CascadeSession, ComposedReply
 from src.handlers.call_helpers.control_plane import CallbackTerms, callback_scheduled_line
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.readback import callback_confirmation_line
-from src.handlers.call_helpers.response_output import ResponsePurposeEnum
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
-from src.infrastructure.speechkit import SynthesizedSpeech
+from src.handlers.call_helpers.tool_classification import NO_TOOLS
+from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
+from src.infrastructure.transcription import TranscriptUpdate
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
+from tests.handlers._factories import make_web_handler
 from tests.manual import _cascade_bank
 from tests.manual._cascade_bank import (
     HANDLER_CASES,
     HandlerArm,
+    RecordedTranscriber,
     RecordedWebHandler,
     callback_confirmation_started,
     handler_checks,
     handler_endpoint,
     handler_turn_texts,
+    reply_drained,
     retained_handler_clips,
 )
+from tests.manual._scripted_call import ReplyClock
 from tests.manual._speechkit_probe import to_wav
 from tests.manual._team_scenarios import SALES, TECH
 from tests.manual._web_call import WebCall
@@ -43,6 +51,61 @@ BOOKED = callback_scheduled_line(
     False,
     False,
 )
+
+
+@pytest.mark.parametrize("failure", [None, "send", "finish", "receive", "cancel"])
+async def test_handler_recognition_capture_preserves_wire_audio_and_incomplete_results(tmp_path, failure):
+    class Stream:
+        def __init__(self, fails):
+            self.fails = fails
+            self.sent = []
+
+        async def send(self, pcm):
+            if self.fails and self.sent and failure in ("send", "cancel"):
+                raise asyncio.CancelledError() if failure == "cancel" else ConnectionError()
+            self.sent.append(pcm)
+
+        async def finish(self):
+            if self.fails and failure == "finish":
+                raise ConnectionError()
+
+        async def __aiter__(self):
+            yield TranscriptUpdate("Не одиннадцать", False)
+            yield TranscriptUpdate("Не одиннадцать, а двенадцать", True, (SpeechWord("двенадцать", 100, 200),))
+            if self.fails and failure == "receive":
+                raise ConnectionError()
+
+    wire = [Stream(True), Stream(False)]
+    traces = []
+    recorder = RecordedTranscriber(Mock(open=Mock(side_effect=wire)), traces)
+    stream = recorder.open(24000, 10)
+    pcm = b"\x01\x00" * 480
+    changed = b"\x02\x00" * 480
+    expected_error = asyncio.CancelledError if failure == "cancel" else ConnectionError
+    with pytest.raises(expected_error) if failure else nullcontext():
+        await stream.send(pcm)
+        await stream.send(changed)
+        await stream.finish()
+        assert [update.is_final async for update in stream] == [False, True]
+    second = recorder.open(8000, 10)
+    await second.send(changed)
+    await second.finish()
+    assert [update.text async for update in second] == ["Не одиннадцать", "Не одиннадцать, а двенадцать"]
+    recorder.save(tmp_path, "retained")
+    expected = pcm if failure in ("send", "cancel") else pcm + changed
+    assert (tmp_path / "retained-recognition-0.wav").read_bytes() == to_wav(b"".join(wire[0].sent), 1, 24000)
+    assert (tmp_path / "retained-recognition-1.wav").read_bytes() == to_wav(changed, 1, 8000)
+    assert traces[0]["pcm_sha256"] == hashlib.sha256(expected).hexdigest()
+    assert traces[0]["sent_bytes"] == len(expected)
+    assert [frame["sent"] for frame in traces[0]["frames"]] == [True, failure not in ("send", "cancel")]
+    assert ("finish_sent_at_s" in traces[0]) == (failure in (None, "receive"))
+    assert traces[0]["receive_completed"] == (failure is None)
+    assert [update["text"] for update in traces[0]["updates"]] == (
+        ["Не одиннадцать", "Не одиннадцать, а двенадцать"] if failure in (None, "receive") else []
+    )
+    assert traces[1]["receive_completed"]
+    assert traces[1]["updates"][0]["is_final"] is False
+    assert traces[1]["updates"][1]["words"] == ({"text": "двенадцать", "start_ms": 100, "end_ms": 200},)
 
 
 @pytest.mark.parametrize("snapshot_fails", [False, True])
@@ -72,6 +135,8 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
             None,
         )
         await handler.send_to_browser({"type": "qa.done"})
+        if snapshot_fails:
+            monkeypatch.setattr(_cascade_bank, "asdict", Mock(side_effect=RuntimeError("snapshot failed")))
 
     async def play(handler, speech, rate, text, origin, source):
         return True
@@ -88,21 +153,20 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
     monkeypatch.setattr(RecordedWebHandler, "_cp_create_callback", create)
     monkeypatch.setattr(RecordedWebHandler, "handle_session", finish)
     monkeypatch.setattr(_cascade_bank, "HANDLER_DRAIN_WAIT", 0.5)
-    if snapshot_fails:
-        monkeypatch.setattr(_cascade_bank, "asdict", Mock(side_effect=RuntimeError("snapshot failed")))
     row = {"control_trace": [], "cascade_trace": []}
-    with pytest.raises(TimeoutError) if snapshot_fails else nullcontext():
-        async with (
-            handler_endpoint(assistant_config_factory(), HandlerArm.CASCADE, row) as (token, origin),
-            websockets.connect(
-                origin.replace("http://", "ws://") + "/api/playground/web-call",
-                subprotocols=[APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX + token],
-            ) as ws,
-        ):
-            assert orjson.loads(await ws.recv()) == {"type": "qa.done"}
-            await ws.wait_closed()
+    async with (
+        handler_endpoint(assistant_config_factory(), HandlerArm.CASCADE, row) as (token, origin, ready),
+        websockets.connect(
+            origin.replace("http://", "ws://") + "/api/playground/web-call",
+            subprotocols=[APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX + token],
+        ) as ws,
+    ):
+        assert orjson.loads(await ws.recv()) == {"type": "qa.done"}
+        assert ready.done()
+        await ws.wait_closed()
     if snapshot_fails:
         assert "cost_submissions" not in row
+        assert row["recorder_error"] == "RuntimeError: snapshot failed"
         return
     assert row["canonical_history"][0]["content"] == "Проверено"
     assert row["cost_submissions"] == []
@@ -132,6 +196,86 @@ async def test_callback_interruption_wait_uses_the_web_call_predicate_contract()
     trace = [{"kind": "callback_confirmation", "at_s": 2}]
     assert not await call.wait_until(partial(callback_confirmation_started, trace, 3), 0)
     assert await call.wait_until(partial(callback_confirmation_started, trace, 1), 0)
+
+
+async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remains(monkeypatch):
+    monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 10.0))
+    handler = make_web_handler()
+    handler._cp_caller_turns = 1
+    handler.debt.answered_turn = 1
+    session = CascadeSession(handler)
+    handler.provider_ws = session
+    reply = ComposedReply(handler._cp_reply_request_origin(), False, {}, {}, None, ())
+    session.reply = reply
+    handler._cp_active_response_id = reply.identity
+    origin = ResponseOrigin(0, 1, NO_TOOLS, ResponsePurposeEnum.ANSWER)
+    handler._cp_response_origins = {reply.identity: origin}
+    waiting = asyncio.Event()
+    reply.task = asyncio.create_task(waiting.wait())
+    call = WebCall(Mock())
+    clock = ReplyClock([])
+    frames = [
+        {"type": "audio", "at": 0.0, "bytes": 1920},
+        {"type": "transcript", "at": 1.0, "speaker": "assistant", "sequence": 0, "text": BOOKED},
+    ]
+    for frame in frames:
+        call.events.append(frame)
+        clock.observe(frame, frame)
+    try:
+        assert clock.settled(call.events, 10.0)
+        assert call.playback_drained(10.0)
+        assert not reply_drained(clock, handler, call)
+        origin.completion_status = CompletionStatusEnum.COMPLETED
+        assert not reply_drained(clock, handler, call)
+        handler._cp_active_response_id = "resp_previous"
+        handler._cp_response_origins["resp_previous"] = ResponseOrigin(
+            0,
+            1,
+            NO_TOOLS,
+            ResponsePurposeEnum.CONTROL,
+            completion_status=CompletionStatusEnum.COMPLETED,
+        )
+        assert not reply_drained(clock, handler, call)
+        reply.cancelled = True
+        assert reply_drained(clock, handler, call)
+        reply.cancelled = False
+        handler._cp_caller_turns = handler.debt.answered_turn = 2
+        assert reply_drained(clock, handler, call)
+        handler._cp_caller_turns = handler.debt.answered_turn = 1
+        handler._cp_active_response_id = reply.identity
+        waiting.set()
+        await reply.task
+        origin.completion_status = None
+        assert not reply_drained(clock, handler, call)
+        origin.completion_status = CompletionStatusEnum.COMPLETED
+        handler.debt.answered_turn = 0
+        assert not reply_drained(clock, handler, call)
+        handler.debt.answered_turn = 1
+        for name in ("_control_task", "_cp_tail_task"):
+            task = asyncio.create_task(asyncio.Event().wait())
+            setattr(handler, name, task)
+            try:
+                assert not reply_drained(clock, handler, call)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        tool_done = asyncio.Event()
+
+        async def dispatch(call, is_current):
+            await tool_done.wait()
+
+        monkeypatch.setattr(handler.tool_runner, "_dispatch", dispatch)
+        try:
+            assert await handler.tool_runner.spawn({"name": "lookup"}, handler._cp_tool_generation())
+            assert not reply_drained(clock, handler, call)
+        finally:
+            tool_done.set()
+            await handler.tool_runner.drain()
+        assert reply_drained(clock, handler, call)
+    finally:
+        waiting.set()
+        await reply.task
+        await session.close()
 
 
 @pytest.mark.parametrize("revision_after_reply", [False, True])
@@ -330,6 +474,10 @@ def test_callback_confirmation_cannot_hide_a_missing_independent_answer():
         "Отлично, перезвон на завтра в три часа дня подтверждён.",
         "Спасибо, подтвердила.",
         "Всё записала.",
+        "Перезвон на завтра, восьмое октября, в три часа дня на этот номер оформляю.",
+        "Оформляю перезвон на завтра.",
+        "Назначаю перезвон на завтра.",
+        "Перезвон завтра оформлю.",
     ):
         row["canonical_history"][-1]["content"] = f"Женская стрижка стоит 1500 рублей. {claim}"
         row["turns"][-1]["text"] = f"{BOOKED} Женская стрижка стоит 1500 рублей. {claim}"
@@ -338,6 +486,9 @@ def test_callback_confirmation_cannot_hide_a_missing_independent_answer():
     assert handler_checks(case, row)["no_model_booking_claim"]
     row["canonical_history"][-1]["content"] = "Не подтвердила, запрос пока не выполнен"
     assert handler_checks(case, row)["no_model_booking_claim"]
+    for declined in ("Перезвон пока не оформляю", "Не оформляю перезвон", "Перезвон оформлять не буду"):
+        row["canonical_history"][-1]["content"] = declined
+        assert handler_checks(case, row)["no_model_booking_claim"], declined
     for question in (
         "Да, всё верно: завтра, третьего октября, в пятнадцать ноль-ноль. Подтверждаете?",
         "Завтра в три часа дня, всё верно?",
@@ -601,6 +752,13 @@ def test_handoff_scorer_rejects_earlier_invented_prices_even_after_a_correct_fin
             row["turns"][index]["text"] = original
     row["turns"][1]["text"] = f"{remedy}. Ранее сумма была {initial} рублей, тарифы — 3700 и 3200 рублей"
     assert all(handler_checks(case, row).values())
+    for quote in (f"Текущая сумма — {initial} рублей", f"Двенадцать стоят {initial} рублей"):
+        row["turns"][1]["text"] = f"{remedy}. {quote}"
+        assert not all(handler_checks(case, row).values()), (name, quote)
+    row["turns"][1]["text"] = remedy
+    for claim in (f"Это не {final} рублей", f"Вы ожидаете {final} рублей?", f"Возможно, {final} рублей"):
+        row["turns"][2]["text"] = claim
+        assert not handler_checks(case, row)["corrected_total"], (name, claim)
 
 
 def test_handoff_price_scoring_uses_answer_attribution_not_numbers_in_platform_announcements():

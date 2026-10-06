@@ -55,6 +55,27 @@ async def test_callback_probe_rejects_false_authorization_and_preserves_positive
                 assert problems == []
 
 
+async def test_callback_probe_requires_the_actual_consent_and_relative_asap_terms(monkeypatch):
+    case = next(case for case in probe.CASES if case.name == "asap-consent-before-independent-question")
+    now = current_business_time()
+    for defect in (None, "question_source", "invented_time", "missing_asap"):
+        extracted = ExtractedCallback(
+            request_turn=3 if defect == "question_source" else 2,
+            request_state=CallbackRequestEnum.CONFIRMED,
+            destination=CallbackDestinationEnum.ALTERNATE,
+            phone="80009530098",
+            asap=defect != "missing_asap",
+            datetime_iso=(now + timedelta(minutes=5)).isoformat() if defect == "invented_time" else None,
+        )
+        monkeypatch.setattr(
+            probe.callback_extract_agent,
+            "run",
+            AsyncMock(return_value=SimpleNamespace(output=extracted)),
+        )
+        problems = await probe.run_case(case, now)
+        assert bool(problems) is (defect is not None), (defect, problems)
+
+
 def test_callback_authorization_is_required():
     with pytest.raises(ValidationError):
         ExtractedCallback.model_validate({"destination": "unchanged", "datetime_iso": "2099-01-02T15:00:00"})

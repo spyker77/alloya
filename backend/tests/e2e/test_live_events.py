@@ -13,8 +13,7 @@ from livekit import api
 
 from src.infrastructure.livekit import livekit_api
 from tests.e2e.conftest import APP_BASE_URL, login
-from tests.e2e.fake_yandex import GREETING
-from tests.e2e.seed import WEB_CALLER_PASSWORD, seed_dashboard_user
+from tests.e2e.seed import OPENING_LINE, WEB_CALLER_PASSWORD, seed_dashboard_user
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +152,7 @@ async def test_a_real_call_emits_the_live_frames_the_dashboard_store_consumes(
         try:
             assert await until(
                 lambda: any(
-                    frame.get("type") == "transcript_update" and GREETING in frame["message"]["message"]
+                    frame.get("type") == "transcript_update" and frame["message"]["message"] == OPENING_LINE
                     for frame in frames
                 ),
                 60,
@@ -237,7 +236,7 @@ async def test_a_real_call_emits_the_live_frames_the_dashboard_store_consumes(
         assert CONSUMED_PATHS[frame["type"]] <= key_paths(frame), frame
         assert datetime.fromisoformat(frame["timestamp"]).utcoffset() is not None
 
-    assert any(GREETING in f["message"]["message"] for f in captured if f["type"] == "transcript_update")
+    assert any(f["message"]["message"] == OPENING_LINE for f in captured if f["type"] == "transcript_update")
     assert all(
         type(f["message"]["sequence"]) is int and f["message"]["sequence"] >= 0
         for f in captured

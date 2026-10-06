@@ -2,11 +2,10 @@ import asyncio
 import base64
 import contextlib
 import logging
-import time
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, call, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 from uuid import uuid4
 
 import orjson
@@ -33,9 +32,11 @@ from src.enums.telephony import (
     AudioSourceEnum,
     CallDirectionEnum,
     CallOutcomeEnum,
+    CallSessionStatusEnum,
     CallStatusEnum,
     ControlAction,
     EndCallReasonEnum,
+    MessageKindEnum,
     SentimentEnum,
     SideActionEnum,
     SpeakerEnum,
@@ -57,6 +58,7 @@ from src.handlers.call_helpers.pcm_audio import ulaw2lin
 from src.handlers.call_helpers.persistence import persist_call_record, terminal_guarded_value
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
 from src.handlers.call_helpers.response_output import (
     ResponseOrigin,
     ResponsePurposeEnum,
@@ -74,13 +76,21 @@ from src.handlers.call_helpers.telephony.livekit_bridge import WS_CLOSE_MEDIA_LO
 from src.handlers.call_helpers.telephony.livekit_provider import LiveKitProvider
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tools import CallToolsExecutor
+from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import db_context
 from src.infrastructure.speechkit import SynthesizedSpeech
 from src.models.call import Call
+from src.models.call_session import CallSession
 from src.models.cost_event import CostEvent
 from src.models.message import Message
 from src.schemas.call import ActionOutcome, AssistantConfig, TeammateRef
-from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_RETRY_SECONDS
+from src.services.call_session import (
+    HANDLER_ID,
+    HEARTBEAT_INTERVAL_SECONDS,
+    HEARTBEAT_RETRY_SECONDS,
+    STALE_THRESHOLD_SECONDS,
+    CallSessionService,
+)
 from src.services.live import LiveConnectionManager
 from src.services.telephony_cost import TransferLeg
 from src.utils.time_utils import utcnow
@@ -100,6 +110,86 @@ def _open_ws():
     ws = AsyncMock()
     ws.state.name = "OPEN"
     return ws
+
+
+@pytest.mark.parametrize("fail_pricing", [False, True])
+async def test_running_cost_publication_cannot_block_completion_or_outlive_teardown(monkeypatch, fail_pricing):
+    h = make_call_handler(clock=DrivenClock())
+    h.clock.advance(TIMEOUTS.RUNNING_COST_BROADCAST_INTERVAL)
+    entered, release = asyncio.Event(), asyncio.Event()
+    published = AsyncMock()
+
+    async def price(usage):
+        entered.set()
+        await release.wait()
+        if fail_pricing:
+            raise RuntimeError("pricing unavailable")
+        return 100
+
+    monkeypatch.setattr(call_module, "price_running_total", price)
+    monkeypatch.setattr(call_module, "publish_workspace_event", published)
+    tail = Mock()
+    monkeypatch.setattr(h, "_cp_spawn_control_tail", tail)
+    event = {"response": {"id": "resp_cost", "status": "completed", "output": []}}
+    completion = parse_completion(event)
+    try:
+        async with asyncio.timeout(2):
+            await h._cp_on_response_created(native_response_created(h, "resp_cost"))
+            await h._cp_finish_response(event)
+            await entered.wait()
+            assert h._cp_response_origins["resp_cost"].completion_status is CompletionStatusEnum.COMPLETED
+            tail.assert_called_once()
+            original = h.tasks.running_cost
+            h.clock.advance(TIMEOUTS.RUNNING_COST_BROADCAST_INTERVAL)
+            await h._cp_record_response_usage(completion)
+            assert h.tasks.running_cost is original
+            published.assert_not_awaited()
+            release.set()
+            await original
+            assert published.await_count == int(not fail_pricing)
+            entered.clear()
+            release.clear()
+            h.clock.advance(TIMEOUTS.RUNNING_COST_BROADCAST_INTERVAL)
+            await h._cp_record_response_usage(completion)
+            await entered.wait()
+            h.state.finalized = True
+            h.clock.advance(TIMEOUTS.RUNNING_COST_BROADCAST_INTERVAL)
+
+            async def close_provider():
+                await h._cp_record_response_usage(completion)
+
+            monkeypatch.setattr(h, "_cp_close_provider", close_provider)
+            await h._drain_call_work()
+            assert h.tasks.running_cost is not None and h.tasks.running_cost.cancelled()
+            assert published.await_count == int(not fail_pricing)
+    finally:
+        h._cp_cancel_caller_turn_tasks()
+        release.set()
+        if h.tasks.running_cost:
+            await asyncio.gather(h.tasks.running_cost, return_exceptions=True)
+
+
+async def test_carrier_conversion_preserves_fragmented_pcm_and_fails_closed_on_conversion_errors(monkeypatch):
+    h = make_call_handler()
+    frame = {"type": "response.audio.delta", "response_id": "resp_codec", "item_id": "item_codec"}
+    encoded = lambda pcm: {**frame, "delta": base64.b64encode(pcm).decode()}
+    first = await h._normalize_conversation_event(encoded(b"\x00"))
+    assert first["delta"] == ""
+    second = await h._normalize_conversation_event(encoded(b"\x00" * 479))
+    assert base64.b64decode(second["delta"]) == b"\xff" * 80
+    done = {"type": "response.done", "response": {"id": "resp_codec", "status": "completed", "output": []}}
+    assert await h._normalize_conversation_event(done) == done
+    await h._normalize_conversation_event(encoded(b"\x00"))
+    failed = await h._normalize_conversation_event(done)
+    assert parse_completion(failed).status is CompletionStatusEnum.FAILED
+    h._assistant_downsampler().reset()
+    h.turn.release_failed = False
+    monkeypatch.setattr(h._assistant_downsampler(), "push", lambda pcm: (_ for _ in ()).throw(ValueError("bad PCM")))
+    failed_audio = await h._normalize_conversation_event(encoded(b"\x01\x00"))
+    assert failed_audio["type"] == "response.output_audio.delta"
+    assert failed_audio["delta"] == ""
+    assert h.turn.release_failed
+    assert parse_completion(await h._normalize_conversation_event(done)).status is CompletionStatusEnum.FAILED
 
 
 def _make_closing_handler() -> CallWebSocketHandler:
@@ -220,6 +310,7 @@ async def test_response_done_structured_call_skips_leak_recovery():
     response = {
         "response": {
             "id": response_id,
+            "status": "completed",
             "output": [
                 {"type": "function_call", "name": "transfer_to_assistant", "call_id": "c1", "arguments": "{}"},
             ],
@@ -253,6 +344,7 @@ async def test_narrated_file_search_filler_not_recorded():
     await handler.handle_response_done(
         {
             "response": {
+                "status": "completed",
                 "output": [
                     {
                         "content": [
@@ -262,7 +354,7 @@ async def test_narrated_file_search_filler_not_recorded():
                             }
                         ]
                     }
-                ]
+                ],
             }
         }
     )
@@ -270,37 +362,6 @@ async def test_narrated_file_search_filler_not_recorded():
 
     assert len(directed_requests(wire_frames(handler.provider_ws))) == 1
     handler.update_call_messages.assert_not_awaited()
-
-
-async def test_narrated_filler_recorded_when_actually_spoken():
-    handler = _make_leak_handler()
-    handler.tools_executor.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
-    handler.hangup_state = HangupState()
-    handler.debt.remedy_attempted = False
-
-    await handler._handle_audio_delta_event({"delta": "AAAAAA=="})
-    assert handler.turn.audio_forwarded is True
-
-    await handler.handle_response_done(
-        {
-            "response": {
-                "output": [
-                    {
-                        "content": [
-                            {
-                                "type": "output_text",
-                                "text": 'Минутку, уточню.\n\n<file_search>{"query":"x"}</file_search>',
-                            }
-                        ]
-                    }
-                ]
-            }
-        }
-    )
-    await handler._cp_await_tail()
-
-    handler.update_call_messages.assert_awaited_once()
-    assert len(directed_requests(wire_frames(handler.provider_ws))) == 1
 
 
 async def test_spoken_turn_is_recorded():
@@ -312,11 +373,12 @@ async def test_spoken_turn_is_recorded():
     await handler.handle_response_done(
         {
             "response": {
+                "status": "completed",
                 "output": [
                     {
                         "content": [{"type": "output_audio", "transcript": "Чем помочь?"}],
                     }
-                ]
+                ],
             }
         }
     )
@@ -566,12 +628,29 @@ async def test_control_decision_dispatches_route_and_escalate(control_handler):
     handler._cp_apply_escalate.assert_awaited_once()
 
 
-async def test_control_escalate_announces_before_transfer(control_handler):
+@pytest.mark.parametrize("changed", [None, "synthesis_failure", "playback", "socket", "caller", "grace"])
+async def test_control_escalate_announces_before_transfer(control_handler, changed):
     handler = control_handler
     handler.state.finalized = False
     handler.turn.caller_speaking = False
     handler._cp_apply_escalate = AsyncMock()
-    handler._cp_play_reengagement = AsyncMock()
+
+    async def announce(*args):
+        if changed == "playback":
+            handler._cp_stop_self_speech()
+        elif changed == "socket":
+            handler.provider_ws = AsyncMock()
+        elif changed == "caller":
+            handler._cp_caller_turns += 1
+        return changed is None or changed == "grace"
+
+    async def floor(*args):
+        if changed == "grace":
+            handler._cp_stop_self_speech()
+        return True
+
+    handler._cp_play_reengagement = AsyncMock(side_effect=announce)
+    handler._cp_floor_stayed_ours = AsyncMock(side_effect=floor)
 
     await handler._apply_escalate_decision()
 
@@ -580,7 +659,7 @@ async def test_control_escalate_announces_before_transfer(control_handler):
         HeardSourceEnum.NOTICE,
         ResponsePurposeEnum.CONTROL,
     )
-    handler._cp_apply_escalate.assert_awaited_once()
+    assert handler._cp_apply_escalate.await_count == int(changed in (None, "synthesis_failure"))
 
 
 async def test_control_escalate_deferred_while_caller_speaking(control_handler):
@@ -646,7 +725,7 @@ async def test_control_decision_stay_is_noop(control_handler):
     handler._cp_apply_escalate.assert_not_called()
 
 
-async def test_control_route_swaps_and_defers_reply_to_session_updated(monkeypatch, control_handler):
+async def test_control_route_swaps_and_requests_a_reply_after_configuration(monkeypatch, control_handler):
     handler = control_handler
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler.call.called_number = "+79991112233"
@@ -668,26 +747,8 @@ async def test_control_route_swaps_and_defers_reply_to_session_updated(monkeypat
     handler._cp_play_reengagement.assert_not_awaited()
     assert handler.swap_active_assistant.await_args.args[0] == target
     assert handler.transfer_count == 1
-    assert handler._pending_post_swap_reply is not None
-    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.call_args_list]
-    assert not any(m.get("type") == "response.create" for m in sent)
-
-    await handler._cp_fire_pending_post_swap_reply()
     sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.call_args_list]
     assert any(m.get("type") == "response.create" for m in sent)
-    assert handler._pending_post_swap_reply is None
-
-
-async def test_post_swap_reply_fallback_fires_when_session_updated_never_arrives(monkeypatch, control_handler):
-    handler = control_handler
-    handler._pending_post_swap_reply = (handler.provider_ws, handler._cp_reply_request_origin())
-    monkeypatch.setattr("asyncio.sleep", AsyncMock())
-
-    await handler._post_swap_reply_fallback(handler._pending_post_swap_reply)
-
-    sent = [provider_event(c.args[0]) for c in handler.provider_ws.send.call_args_list]
-    assert any(m.get("type") == "response.create" for m in sent)
-    assert handler._pending_post_swap_reply is None
 
 
 async def test_route_supersedes_playback_before_swap(monkeypatch, control_handler):
@@ -706,15 +767,30 @@ async def test_route_supersedes_playback_before_swap(monkeypatch, control_handle
     handler._cp_play_reengagement.assert_not_awaited()
 
 
-async def test_escalate_drains_playback_before_bridge(control_handler):
+@pytest.mark.parametrize("changed", [None, "playback", "socket", "caller", "assistant"])
+async def test_escalate_drains_playback_before_bridge(control_handler, changed):
     handler = control_handler
     order: list[str] = []
-    handler.lifecycle_manager = SimpleNamespace(drain_playback=AsyncMock(side_effect=lambda: order.append("supersede")))
+
+    async def drain():
+        order.append("drain")
+        if changed == "playback":
+            handler._cp_stop_self_speech()
+        elif changed == "socket":
+            handler.provider_ws = AsyncMock()
+        elif changed == "caller":
+            handler._cp_caller_turns += 1
+        elif changed == "assistant":
+            handler.call.called_number = "+79991112233"
+            handler.call.outgoing_number = None
+            handler.tools_executor.retarget()
+
+    handler.lifecycle_manager = SimpleNamespace(drain_playback=AsyncMock(side_effect=drain))
     handler.tools_executor.execute_transfer = AsyncMock(side_effect=lambda *a, **k: order.append("bridge"))
 
     await CallWebSocketHandler._cp_apply_escalate(handler)
 
-    assert order == ["supersede", "bridge"]
+    assert order == ["drain", "bridge"] if changed is None else order == ["drain"]
 
 
 async def test_control_route_deferred_entirely_when_caller_speaking(monkeypatch, control_handler):
@@ -1759,14 +1835,61 @@ async def test_master_failsafe_skips_when_already_finalized(monkeypatch):
     lm.terminate_call.assert_not_called()
 
 
-async def test_finalize_call_with_error_is_idempotent():
-    handler = _make_lifecycle_handler()
-    handler.state.finalized = True
-    handler.call = SimpleNamespace(status="active")
+@pytest.mark.parametrize("winner", [None, CallStatusEnum.COMPLETED, CallStatusEnum.ERROR])
+async def test_finalize_call_with_error_is_idempotent(committed_handler, monkeypatch, winner):
+    handler = committed_handler
+    handler.state.call_start_time = utcnow() - timedelta(seconds=30)
+    handler.assistant_config.recording_enabled = False
+    handler._run_post_call_analysis = AsyncMock()
+    handler._end_call_session = AsyncMock()
+    handler._broadcast_and_notify = AsyncMock()
+    handler._save_recording = AsyncMock()
 
-    await handler.finalize_call_with_error("boom")
+    async def persist_settlement():
+        await persist_call_record(handler.call)
 
-    assert handler.call.status == "active"
+    handler._bill_and_settle = AsyncMock(side_effect=persist_settlement)
+    entered, release = asyncio.Event(), asyncio.Event()
+    notice_count = 0
+
+    async def held_notice(*args):
+        nonlocal notice_count
+        notice_count += 1
+        if notice_count == 1:
+            entered.set()
+            await release.wait()
+        return False
+
+    monkeypatch.setattr(handler, "_cp_play_reengagement", held_notice)
+    if winner is None:
+        handler.state.finalized = True
+        before = handler.call.status
+        await handler.finalize_call_with_error("late error")
+        assert handler.call.status is before
+        handler._save_recording.assert_not_awaited()
+        handler._bill_and_settle.assert_not_awaited()
+        return
+
+    pending_error = asyncio.create_task(handler.finalize_call_with_error("late error"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        if winner is CallStatusEnum.COMPLETED:
+            await handler.finalize_call_once()
+        else:
+            await handler.finalize_call_with_error("winning error")
+        ended_at = handler.call.ended_at
+    finally:
+        release.set()
+        await pending_error
+
+    async with db_context() as db:
+        saved = await db.get_one(Call, handler.call.id)
+        assert saved.status is winner
+        assert saved.ended_at == ended_at
+        assert saved.error == ("winning error" if winner is CallStatusEnum.ERROR else None)
+    assert handler.call.status is winner
+    handler._save_recording.assert_awaited_once()
+    handler._bill_and_settle.assert_awaited_once()
 
 
 async def test_finalize_with_error_saves_recording_and_runs_fraud(monkeypatch):
@@ -1854,6 +1977,52 @@ async def test_update_call_messages_collapses_growing_prefix(create_call, db_ses
     assert len(rows) == 1 and rows[0].content == "привет я не знаю о чём"
 
 
+async def test_transcript_publication_keeps_internal_vendor_evidence_private(create_call, db_session, monkeypatch):
+    published = []
+
+    async def publish(workspace_id, event):
+        published.append(event.model_dump(mode="json"))
+
+    monkeypatch.setattr(call_module, "publish_workspace_event", publish)
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    await db_session.commit()
+    handler = make_call_handler()
+    handler.state = CallState()
+    handler.call = call
+    outcome = ActionOutcome(
+        assistant_id=None,
+        assistant_name="Продажи",
+        tool_name="create_booking",
+        outcome=IntegrationOutcomeStatusEnum.UNKNOWN,
+        summary="Результат не подтверждён",
+    )
+    messages = [
+        MessageBuilder.tool_call_message("create_booking", "PRIVATE_VENDOR_ARGUMENTS"),
+        MessageBuilder.tool_result_message("create_booking", "PRIVATE_VENDOR_RESULT"),
+        MessageBuilder.caller_message("Проверьте запись"),
+        MessageBuilder.action_message(outcome, None),
+    ]
+    for message in messages:
+        await handler.update_call_messages(message)
+    await handler._cp_drain_history()
+    assert [event["message"]["sequence"] for event in published] == [2, 3]
+    assert published[0]["message"]["message"] == "Проверьте запись"
+    assert published[1]["message"]["action_outcome"] == outcome.model_dump(mode="json")
+    assert "PRIVATE_VENDOR" not in orjson.dumps(published).decode()
+    stored = (
+        await db_session.execute(
+            select(Message.kind, Message.content).where(Message.call_id == call.id).order_by(Message.sequence)
+        )
+    ).all()
+    assert [row.content for row in stored] == [message.content for message in messages]
+    assert [row.kind for row in stored] == [
+        MessageKindEnum.INTERNAL,
+        MessageKindEnum.INTERNAL,
+        MessageKindEnum.SPEECH,
+        MessageKindEnum.ACTION,
+    ]
+
+
 async def test_a_transcript_row_outlives_the_cancellation_of_the_task_that_wrote_it(
     create_call,
     db_session,
@@ -1880,7 +2049,7 @@ async def test_a_transcript_row_outlives_the_cancellation_of_the_task_that_wrote
         return await persist(row, message, replaces_open_turn)
 
     handler._persist_reserved_call_message = persist_once_released
-    row = MessageBuilder.hangup_request_message(1)
+    row = MessageBuilder.caller_message("Завершим разговор")
 
     writer = asyncio.create_task(handler.update_call_messages(row))
     await persisting.wait()
@@ -1986,7 +2155,7 @@ async def test_handle_call_publishes_whisper_available_only_after_initialization
         await handler.handle_call()
         await asyncio.sleep(0)
     finally:
-        handler.tasks.cancel_all()
+        handler.tasks.cancel_all(False)
         await asyncio.gather(handler.tasks.session_heartbeat, return_exceptions=True)
 
     assert availability() == ([False, True, False] if initializes else [False])
@@ -2037,7 +2206,7 @@ async def test_provider_start_waits_for_persisted_call_billing_terms(
     try:
         await handler.handle_call()
     finally:
-        handler.tasks.cancel_all()
+        handler.tasks.cancel_all(False)
 
     assert len(observed) == 1
     plan_id, included, started_at = observed[0]
@@ -2066,7 +2235,7 @@ async def test_failed_billing_capture_never_opens_the_voice_provider(create_call
     try:
         await handler.handle_call()
     finally:
-        handler.tasks.cancel_all()
+        handler.tasks.cancel_all(False)
 
     provider.assert_not_awaited()
     handler.websocket.send_json.assert_not_awaited()
@@ -2528,30 +2697,36 @@ def _monitoring_handler(
     forward: str | None = "+79995556677",
     recording_offset_ms: int | None = None,
 ) -> CallWebSocketHandler:
-    handler = make_call_handler()
+    handler = make_call_handler(clock=DrivenClock())
     handler.call_id = "test-monitor"
     handler.state = CallState()
+    handler.clock.advance(100)
     if monitor_seconds is not None and forward:
         handler.state.handover = Handover(
             to=forward,
-            started_monotonic=time.monotonic() - monitor_seconds,
+            started_monotonic=handler.clock.now() - monitor_seconds,
             recording_offset_ms=recording_offset_ms,
         )
     handler.assistant_config = make_assistant_config(forward_phone_number=forward)
     handler.call = SimpleNamespace(cost_details=None, status=None, started_at=None, ended_at=None, duration=0)
-    handler.state.call_start_time = utcnow() - timedelta(seconds=90)
-    handler.state.call_end_time = utcnow()
+    handler._capture_call_end()
+    handler.state.call_start_time = handler.state.call_end_time - timedelta(seconds=90)
     return handler
 
 
 def test_transferred_call_records_the_operator_leg_for_metering():
     handler = _monitoring_handler(monitor_seconds=42)
+    ended = handler.state.call_end_time
+    handler.clock.advance(180)
+    handler._capture_call_end()
 
     handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
 
     leg = TransferLeg.from_summary(handler.call.cost_details["transfer_leg"])
     assert leg is not None and leg.to == "+79995556677"
-    assert 41 <= leg.seconds <= 44
+    assert leg.seconds == 42
+    assert handler.call.duration == 90
+    assert handler.call.ended_at == ended
 
 
 def test_transfer_leg_carries_the_recording_offset_the_ui_marks_the_handover_at():
@@ -3010,8 +3185,10 @@ async def test_a_failed_heartbeat_is_retried_quickly_instead_of_waiting_a_full_i
     handler.lifecycle_manager.terminate_call.assert_not_awaited()
 
 
-async def test_a_lost_lease_ends_the_leg_as_media_lost(monkeypatch):
+@pytest.mark.parametrize("finalized", [False, True])
+async def test_a_lost_lease_ends_the_leg_as_media_lost(monkeypatch, finalized):
     handler = make_call_handler()
+    handler.state.finalized = finalized
     monkeypatch.setattr("src.handlers.call.db_context", _fake_db_context)
     monkeypatch.setattr("src.handlers.call.CallSessionService", _session_service_with([False]))
     monkeypatch.setattr("src.handlers.call.HEARTBEAT_INTERVAL_SECONDS", 0.001)
@@ -3020,9 +3197,9 @@ async def test_a_lost_lease_ends_the_leg_as_media_lost(monkeypatch):
 
     await asyncio.wait_for(handler._session_heartbeat_loop(), timeout=1)
 
-    assert handler.hangup_state.media_lost is True
-    handler.lifecycle_manager.terminate_call.assert_awaited_once()
-    handler.lifecycle_manager.close_connections.assert_awaited_once()
+    assert handler.hangup_state.media_lost is not finalized
+    assert handler.lifecycle_manager.terminate_call.await_count == int(not finalized)
+    assert handler.lifecycle_manager.close_connections.await_count == int(not finalized)
 
 
 async def test_a_provider_drain_timeout_is_the_drain_outcome_not_the_handlers_own_cancellation(
@@ -3067,39 +3244,124 @@ async def test_a_provider_drain_timeout_is_the_drain_outcome_not_the_handlers_ow
     handler._broadcast_and_notify.assert_awaited_once()
 
 
-@pytest.mark.parametrize("startup_error", [False, True])
+@pytest.mark.parametrize("startup_error,notification_failure", [(False, False), (False, True), (True, False)])
+@pytest.mark.parametrize("transport_ended", [False, True])
 async def test_telephony_finalize_settles_a_consented_callback_before_draining(
     create_call,
+    create_call_session,
+    create_phone_number,
     db_session,
     monkeypatch,
     startup_error,
+    notification_failure,
+    transport_ended,
 ):
     call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_consented_callback")
+    number = await create_phone_number()
+    serving_session = await create_call_session(
+        call_id=call.id,
+        phone_number_id=number.id,
+        workspace_id=call.workspace_id,
+        handler_id=HANDLER_ID,
+    )
     await db_session.commit()
     handler = _make_lifecycle_handler()
     handler.call = call
     handler.call_id = str(call.id)
     handler.recorder = None
     handler.live_manager = None
-    handler.call_session = None
+    handler.call_session = serving_session
     handler.assistant_config = make_assistant_config(
         teammates=[],
         recording_enabled=False,
         transcript_email_recipients=[],
     )
-    handler._run_post_call_analysis = AsyncMock()
-    handler._end_call_session = AsyncMock()
-    handler._broadcast_and_notify = AsyncMock()
+    handler.clock = DrivenClock()
+    handler.clock.advance(100)
+    handler.state.handover = Handover(to="+70000000000", started_monotonic=80, recording_offset_ms=10000)
     ended = utcnow()
     handler.state.call_start_time = ended - timedelta(seconds=30)
     handler.state.call_end_time = None
     now = MagicMock(return_value=ended)
     monkeypatch.setattr("src.handlers.call.utcnow", now)
+    monkeypatch.setattr("src.services.call_session.utcnow", now)
     order: list[str] = []
+    heartbeat_waiting, heartbeat_completed = asyncio.Event(), asyncio.Event()
+    heartbeat_ticks = asyncio.Queue()
+    heartbeat = CallSessionService.heartbeat
+
+    async def wait_for_heartbeat_tick(seconds):
+        heartbeat_waiting.set()
+        await heartbeat_ticks.get()
+        heartbeat_waiting.clear()
+
+    async def observed_heartbeat(service, call_id):
+        owned = await heartbeat(service, call_id)
+        heartbeat_completed.set()
+        return owned
+
+    monkeypatch.setattr(handler.clock, "wait", wait_for_heartbeat_tick)
+    monkeypatch.setattr(CallSessionService, "heartbeat", observed_heartbeat)
+
+    @contextlib.asynccontextmanager
+    async def maker():
+        yield db_session
+
+    manager = ShutdownManager(asyncio.Event(), maker)
+
+    async def assert_terminal_call_still_blocks(phase):
+        async with asyncio.timeout(5):
+            await heartbeat_waiting.wait()
+            assert handler.state.finalized is True
+            assert not handler.tasks.session_heartbeat.done()
+            now.return_value += timedelta(seconds=STALE_THRESHOLD_SECONDS + HEARTBEAT_INTERVAL_SECONDS)
+            heartbeat_completed.clear()
+            heartbeat_ticks.put_nowait(None)
+            await heartbeat_completed.wait()
+            assert await CallSessionService(db_session).cleanup_stale_sessions() == 0
+            assert (
+                await db_session.scalar(
+                    select(CallSession.last_heartbeat_at).where(CallSession.id == serving_session.id)
+                )
+                == now.return_value
+            )
+        status, session_status = (
+            await db_session.execute(
+                select(Call.status, CallSession.status).join(CallSession).where(CallSession.id == serving_session.id)
+            )
+        ).one()
+        assert status is (CallStatusEnum.ERROR if startup_error else CallStatusEnum.COMPLETED)
+        assert session_status is CallSessionStatusEnum.ACTIVE
+        assert await manager._count_active_calls() == 1
+        order.append(phase)
+
+    async def analysis(*args):
+        await assert_terminal_call_still_blocks("analysis")
+
+    async def broadcast(*args):
+        await assert_terminal_call_still_blocks("broadcast")
+
+    close_connections = handler.lifecycle_manager.close_connections
+
+    async def close():
+        await assert_terminal_call_still_blocks("connections")
+        await close_connections()
+
+    handler._run_post_call_analysis = AsyncMock(side_effect=analysis)
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock(side_effect=broadcast))
+    notification = AsyncMock(side_effect=RuntimeError("broker unavailable") if notification_failure else None)
+    monkeypatch.setattr(call_module.notify_workspace_new_call_task, "kiq", notification)
+    monkeypatch.setattr(handler.lifecycle_manager, "close_connections", close)
+
+    if transport_ended:
+        handler._capture_call_end()
+        now.return_value = ended + timedelta(seconds=10)
+        handler.clock.advance(10)
 
     def drain():
         order.append("drain")
         now.return_value = ended + timedelta(seconds=45)
+        handler.clock.advance(45)
 
     monkeypatch.setattr(handler, "_cp_settle_consented_callback", AsyncMock(side_effect=lambda: order.append("settle")))
     monkeypatch.setattr(handler, "_cp_drain_history", AsyncMock(side_effect=drain))
@@ -3107,14 +3369,45 @@ async def test_telephony_finalize_settles_a_consented_callback_before_draining(
     monkeypatch.setattr(handler, "_cp_close_provider", AsyncMock(side_effect=lambda: order.append("close")))
     monkeypatch.setattr(handler, "_cp_drain_costs", AsyncMock(side_effect=lambda: order.append("costs")))
 
-    if startup_error:
-        await handler.finalize_call_with_error("provider initialization failed")
-    else:
-        await handler.finalize_call_once()
+    handler.tasks.session_heartbeat = asyncio.create_task(handler._session_heartbeat_loop())
+    try:
+        if startup_error:
+            await handler.finalize_call_with_error("provider initialization failed")
+        else:
+            await handler.finalize_call_once()
+        assert handler.tasks.session_heartbeat.done()
+        assert handler.hangup_state.media_lost is False
+    finally:
+        handler.tasks.session_heartbeat.cancel()
+        await asyncio.gather(handler.tasks.session_heartbeat, return_exceptions=True)
 
-    assert order == ["close", "settle", "drain", "costs"]
+    assert order == [
+        "close",
+        "settle",
+        "drain",
+        "costs",
+        *([] if startup_error else ["analysis"]),
+        "broadcast",
+        "connections",
+    ]
     assert handler.state.finalized is True
     assert handler.call.ended_at == ended
     assert handler.call.duration == 30
+    leg = TransferLeg.from_summary(handler.call.cost_details["transfer_leg"])
+    assert leg == TransferLeg(to="+70000000000", seconds=20, at_ms=10000)
+    saved = (
+        await db_session.execute(select(Call.duration, Call.ended_at, Call.cost_details).where(Call.id == call.id))
+    ).one()
+    assert saved.duration == 30
+    assert saved.ended_at == ended
+    assert saved.cost_details["transfer_leg"] == leg.to_summary()
+    await db_session.refresh(serving_session)
+    assert serving_session.status is (CallSessionStatusEnum.FAILED if startup_error else CallSessionStatusEnum.ENDED)
+    assert serving_session.ended_at is not None
+    assert await manager._count_active_calls() == 0
     if startup_error:
         assert handler.call.status is CallStatusEnum.ERROR
+        notification.assert_not_awaited()
+    else:
+        assert handler.call.status is CallStatusEnum.COMPLETED
+        notification.assert_awaited_once_with(str(call.id))

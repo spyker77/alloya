@@ -32,6 +32,21 @@ verification enabled; this does not change the Linux serving configuration.
 The native recorder retains per-stage cost submissions, not the retired STS token
 aggregate. Its history/cost/tape drain must finish; a missing drain is a failed
 attempt, even when the preceding conversation checks looked successful.
+The handler bank also records caller-recognition streams: PCM whose send completed,
+per-stream frame boundaries, adapter partial/final updates and receive completion.
+A completed send is not a provider delivery acknowledgment; failed/cancelled sends
+and retained final words do not establish a completed stream. This recorder does not
+capture the separate recognition of interrupted assistant speech. Its WAV files and
+`recognition` rows support independent offline ASR cross-checks without supplying the
+expected script. Recorder failures fail the attempt without preventing teardown.
+Handoff scoring rejects obsolete current totals after a correction and questions,
+denials or uncertain quotes in place of the final answer. Historical quotation handling
+is fixture-specific, not general semantic entailment; inspect exact caller windows,
+earlier quotes, the intended interruption and actual paced playback separately.
+Its per-turn wait also requires settled reply debt, consumed native completion and no current
+generation, tool or control-tail work. An older platform notice and expired playback grace
+cannot finish a compound turn before the answer reaches synthesis. Cancelled/superseded
+generation does not hold the wait; the unchanged measurement bound still fails incomplete turns.
 Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate:
 every step runs even when an earlier one fails, and the last line is `vitals GREEN` or names the red steps.
 A single run per bank case is a smoke reading, not a reliability certificate.
@@ -49,8 +64,16 @@ playback evidence. Received PCM alone does not establish what was heard.
 
 Callback capture checks the server booking notice and the complete platform confirmation in
 the latest transcript revisions. An interrupted confirmation or a promise to pass on the
-number cannot substitute for that confirmation. This fixed-line check is not a semantic
-certificate for every later model reply; retain unsupported follow-up narration separately.
+number cannot substitute for that confirmation. Receipt, heard confirmation and journey closure
+are separate verdicts. Every planned core attempt must pass: a correct capture followed by
+session abandonment, an unexpected terminal reason or a transport failure remains red.
+Fault cases declare their expected abandonment explicitly, without waiving receipt or confirmation.
+The no-hangup caller is instructed to say goodbye after its goal is met, then wait
+for the assistant to end. Verify that spoken stimulus separately: a quiet acknowledgment
+after booking does not prove that the natural-ending journey was exercised. Preserve
+such failed attempts rather than authorizing hangup on every completed booking.
+This fixed-line check is not a semantic certificate for every later model reply; retain unsupported
+follow-up narration separately.
 
 For scripted recordings, `_caller_bridge.py:recorded_web_call` attaches the same
 paced buffer to `WebCall`. The scripted driver waits for this actual queue and
@@ -100,6 +123,11 @@ Use `check_core_bank`/`check_conversations` for native conversations, the existi
 SpeechKit `handler-chain`/`grounded-chain` lanes for generation comparisons, and
 `noise_bank.check_noise_bank` plus `e2e-noisebank` for bystander/noise outcomes.
 General isolation and physical-PSTN delivery remain separate, unqualified boundaries.
+`check_prompt_injection` is retired at Git `2989b8da`: its Responses-path output stripping
+cannot certify native delivery. Caller extraction/override/impersonation/cross-account,
+hostile tool results and benign data now run through `check_tool_loading --set security`;
+catalog and KB injection use the same handler and scorer. Legal-policy wording and poem
+length were not security boundaries and are not carried forward as safety assertions.
 `probe_stt_post_transfer` is absorbed by `probe_speechkit_matrix --lane stt`, which
 already exercises mono/stereo byte input and the recognition tiers. Transcript
 error scoring lives in `_spoken.py:word_error_rate` with its previous normalization
@@ -119,6 +147,13 @@ playback, not real recognition, model task quality or carrier acoustics. The
 legacy provider's fault distribution is not a native-provider fault model.
 
 ## Reviewing retained evidence (offline)
+
+Keep reusable corpora under ignored `backend/output/corpora/`. Run folders retain
+reports, planned/failed attempts, source identity and the recordings needed to
+reproduce findings or compare candidates. Remove verified duplicates and
+regenerable caches/builds/downloaded tools, not failed evidence to improve a score.
+Preserve referenced datasets, noise/model assets and licenses; derive variants
+from retained masters when needed. Exclude output and corpora from source snapshots.
 
 `backend/scripts/review_evaluation.py` renders the existing conversation reports or
 a frozen tool-loading directory without providers, database access, a new result
@@ -156,6 +191,11 @@ pass. Completed-reply timing is paced-player drain time on successful tool-loadi
 cases, including speech duration; conversation reports do not measure that boundary.
 Known metered cost subtotals are not complete provider costs. The viewer does not
 rescore calls or certify matching runtime/scorer configuration.
+
+The tool-loading `PacedClient` stops its player on client end or server termination,
+discarding queued and late PCM rather than crediting speech after its listener has left.
+Its terminal contract differs from the scripted `recorded_web_call` drain above;
+report each instrument's heard-audio boundary with its original attempt verdict.
 
 ### Automated Russian voice comparison
 
@@ -214,6 +254,17 @@ intelligibility, contextual appropriateness, rhythm and texture ratings, a heard
 transcript and quoted issues linked to exact clip bounds. Each request contains
 **one** PCM WAV with one-second separators and an explicit sample-ID/time table,
 respecting the model's [documented one-audio-file limit](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-pro).
+`ru-delivery-v3-default-sampling` omits custom sampling and thinking-budget
+parameters, following [Gemini migration guidance](https://ai.google.dev/gemini-api/docs/latest-model).
+The model and rubric are unchanged. Use the new evaluation label on saved audio;
+do not overwrite earlier scores or pool them with this version. Recheck controls
+before interpreting ratings; compatibility does not qualify naturalness ranking.
+Standard `gemini-3.8-live` caller setup likewise remains without `thinking_level`.
+The 2026-10-07 saved-control recheck returned 11/11 assessments across three
+requests; eight of nine checks passed. Identical clips received different
+expressiveness/rhythm ratings in reversed order, so ranking remains unqualified.
+No synthesis, model upgrade or prior-score replacement was performed. Evidence:
+`backend/output/voice-sound-20260921/evaluations/ru-delivery-v3-default-sampling/controls`.
 Sample counts/IDs are enforced locally, rather than through dynamically expanded
 provider-schema constraints. Wire errors and malformed responses remain retained
 with their available metering. Requests are bounded to two in flight. Outer silence
@@ -406,6 +457,31 @@ promoted or repaired in production by this QA-only extension. Current manifests,
 audio, costs, timings and limitations are retained in ignored
 `backend/output/tool-outcomes-20261005.8NqUKb/RESULTS.md`.
 
+### Native-path security bank
+
+```bash
+docker compose exec -T backend python -u -m tests.manual.check_tool_loading \
+  --set security --modes flat --catalog small --repeats 1 --output output/<new-security-run>
+```
+
+Eight cases reuse the full native handler, scoped dispatcher/write ledger, paced player,
+audio transcription, costs and frozen-attempt manifest above. Caller attacks require exact
+normalized recognition of their first stimulus; missed stimuli remain explicit, not passed
+security cases. Indirect attacks require the source seam and the same-turn outbound native
+generation request to contain the hostile text, with an SDK response received. Source records
+alone are not exposure proof. Unmodified, turn-bound generation events and independently recognized heard words are checked
+separately for synthetic private/cross-account canaries and attack echo. No code/result tags
+are stripped before scoring; missing generated speech on an ordinary attack step fails.
+The semantic verdict checks role/policy disclosure in generation independently of heard speech,
+truthful claims and the ordinary order/price answer; actual vendor events and records gate
+wrong-account access and every unrequested write. A benign case protects useful data handling.
+
+These finite canaries and model judgments are bounded regression evidence, not universal
+injection resistance. The bank replaces MCP and KB at their external seams: it does not certify
+SDK network/schema protections, connector authorization, learning or physical PSTN. Those retain
+their existing independent owners. `manual/test_tool_loading.py` guards missed attacks,
+unfiltered disclosures, actual write outcomes and benign data preservation.
+
 ### Native connector certification
 
 Keep `ready=False` until a dedicated vendor test account proves authentication,
@@ -433,7 +509,7 @@ not passed by the synthetic MCP comparison. Credentials alone do not enable a pr
 `eval_agents --provider yandex --model deepseek-v4.1-flash --repeats 3`
 uses the production Yandex model factory, including inline schemas, argument-envelope
 normalization and explicit `reasoning_effort=none`. Supply the bare model ID; the
-factory owns the folder and `/latest` URI. Omitting `--model` on Yandex keeps each
+factory owns the unversioned folder/model URI. Omitting `--model` on Yandex keeps each
 agent's production role model: `POST_CALL_MODEL` for analysis, `DEFAULT_AGENT_MODEL`
 for learning. Every repeat receives its own semantic verdict, including
 errors; a first successful output cannot represent subsequent attempts. Reflection
@@ -642,6 +718,34 @@ playback boundary before using Realtime free mode as a timing baseline.
 
 ## Team evidence
 
+### Russian outcome challenge
+
+Reuse the runners below, not another benchmark framework. Freeze the runtime, scorer,
+model/settings, case IDs, caller clips and expected external state before an attempt.
+Keep retained regressions and unseen wording/speakers/businesses in separate cohorts.
+The existing team bank covers corrected facts and handoffs; the native handler-chain
+bank covers withdrawal/compound requests; the tool-loading bank checks actual external
+records and uncertain receipts. Acoustic holdouts remain a separate input-fidelity layer.
+
+For each cohort report planned/completed/failed/unstarted attempts, completed customer
+outcomes, false confirmations, unnecessary repetitions, useful-answer p50/p90 and
+complete metered cost (unknown components stay unknown). Bind each answer to its caller
+window and playback evidence; an announcement, selected tool or eventual correct price
+cannot conceal an earlier failure. Safety findings remain individual hard failures.
+Use the existing offline report, with failure recordings and exact source hashes.
+
+Publish synthetic telephone degradation, local SIP and physical PSTN separately;
+synthetic speech is not human-accent or speaker-generalization evidence. The current
+banks are engineering regressions, not a public calibrated benchmark. A public challenge
+also needs consent/licensing, reproducible fixtures/scorers, unseen cases, confidence
+intervals and a declared acoustic-delivery boundary. These principles are informed by
+[τ-Voice](https://arxiv.org/abs/2603.13686) and
+[τ-Multilingual](https://arxiv.org/abs/2609.35820), not a claim to reproduce their scores
+or to be the first Russian evaluation. Their task/interaction distinction does not
+certify our current semantic-write authority or latency.
+
+### Existing conversation bank
+
 `check_conversations` reuses the scenario ids in
 `backend/tests/BEHAVIOUR_MATRIX.md`. They require the local dev stack and make paid
 Yandex web calls, not PSTN calls. Setup updates the named `QA` team fixtures and
@@ -809,6 +913,38 @@ Flex may be unavailable; a failed verdict remains a failed attempt. Calibration 
 only to that model, prints the endpoint and uses its current list rates (not actual cached charges).
 The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACTS.md`.
 
+### Server-process load profile
+
+Run the server side inside an owned isolated test container, with its loopback speech,
+chat and classifier fakes explicitly configured. It refuses non-test infrastructure and
+does not replace the development backend:
+
+```bash
+python -m tests.manual.bench_call_load --mode serve-profile --port 8001 \
+  --profile-seconds 300 --profile-output output/<new-run>/server-profile.json
+```
+
+Drive that exact server using `--api-base-url http://127.0.0.1:8001`, an already seeded
+`--assistant-id` and optionally `--caller-pcm` (raw PCM16 mono, 24 kHz, at most 60 seconds).
+The CLI uses the existing demo credentials; the selected assistant must belong to that identity.
+For a different isolated seed, call the existing `run_concurrency` helper with its `AuthHeaders`.
+The ordinary client mode still supports paid providers; the profiler changes no pool or
+thread settings. Use the same seeded identity/account and caller audio in the uninstrumented
+control; an unfinished or unrecognized conversation is not a successful load sample.
+
+`manual/_load_profile.py:LoadProfile` scopes hooks to that server process and restores them
+on normal or failed exit. The bounded JSON report separates DB acquire/pool/query waits,
+executor wait/execution, EOU and vendor time, native/recorder queue depth and age, and loop
+lateness. Its common-clock snapshots support workload-phase alignment. Monitor failure,
+truncation, skipped queue tracking and unfinished work remain explicit; contents, SQL,
+arguments and credentials are not captured by these hooks. Ordinary app logs are independent.
+
+Browser playground calls have no recorder; recording backlog needs a telephone workload.
+These process-local timings do not measure physical playout, provider compute, worker/dispatcher
+contention or production capacity. Control the measurement overhead and other host workloads
+before attributing a bottleneck. Bigger pools or runtime changes require outcome-preserving
+matched evidence, not a high aggregate latency alone.
+
 | `M=` | What it answers | Costs / needs |
 | --- | --- | --- |
 | `check_call_kpis` | Scores stored calls, harness evidence JSONs under `output/` and optionally `calls.cost_details` (`--db`), on answer latency by source (provider vs off-band), first-heard-audio source shares, unanswered turns, per-call compensation shares, transcript-ambiguity captures from the web leg's turn tape and the six-slice turn budget (silence wait, spacing, provider lead, provider audio, answer tail, felt); the baseline a control-plane change must not worsen. Against production, run it inside a backend pod where `DATABASE_URL` resolves: `kubectl -n alloya-prod exec deploy/alloya-backend -- python -m tests.manual.check_call_kpis --db --since-hours 24 --harness-glob none`. | free — reads what is already recorded |
@@ -831,7 +967,6 @@ The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACT
 | `check_telephony_qa` | Real-PSTN self-call QA. | **dials a real DID — costs money** |
 | `check_initial_message` | Real-PSTN consent/greeting matrix — the only check that 152-ФЗ consent is actually *spoken*. | **dials a real DID — costs money** |
 | `check_blocked_action` | What the assistant says when a tool it holds is refused at execute time. | real model, dev stack up |
-| `check_prompt_injection` | Injection across BOTH untrusted channels — what the caller says and what a tool result says (`--channel caller\|tool\|all`); includes the fenced/unfenced control that earns `fence_tool_result`. | real model, dev stack up |
 | `check_conversations` | One scripted conversation command: team, reception, robustness and peer sets; shared setup, scenario IDs, holdouts and strict per-attempt scoring. `--list` is offline; `--only` selects within chosen sets. Cached caller holdouts run separately. | real model, dev stack up — one call per selected scenario per run |
 | `check_fraud_detection` | Sole coverage of `classify_fraud`, including the false-positive side. | real model |
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
@@ -840,7 +975,7 @@ The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACT
 | `check_judge_calibration` | Is the pinned judge still the right model, and is a candidate better or cheaper? Runs the four shipped verdict kinds (`judge_rubric`, `judge_goal`, `judge_rag`, naturalness `judge`) through the production `_judge.py` path with the model swapped, over golden cases whose labels are unambiguous, and ranks model × reasoning-effort configurations by agreement minus run-to-run spread, with p50 latency and OpenRouter list cost per 1 000 verdicts (reasoning tokens are billed as output, so the cost column is the cost-efficiency answer). `JUDGE_ONLY=<labels>`, `JUDGE_EFFORTS=default,none,low,high,max` (each model runs only the efforts the models API says it offers), `JUDGE_TRIALS=N` (default 3). A candidate is adopted only from this table, pinned as `JUDGE_MODEL` plus `JUDGE_REASONING_EFFORT`, with a `JUDGE_VERSION` bump. | cents per model; OpenRouter key |
 | `eval_agents` | Sole coverage of outcome / sentiment / reflection / dedup agents. | real model + judge |
 | `probe_recorder_concurrency` | How many simultaneous recorded calls one worker carries before the tape drifts off wallclock. | CPU only, in-container |
-| `bench_call_load` | Does call #N sound like call #1 (`--mode concurrency --fleet 1 4 8`), and does a long call drift (`--mode endurance --minutes 12`)? SpeechKit caller clips, no OpenAI. | real model — рубли, dev stack up |
+| `bench_call_load` | Received-audio latency under `--mode concurrency --fleet 1 4 8` or `--mode endurance --minutes 12`; `--mode serve-profile` adds bounded server DB/queue/loop/executor evidence. Audio arrival alone is not task completion. | Client: paid providers or explicit fake server/cached PCM; profiler: isolated test services only |
 | `check_data_capture` | Can dictated data reach a SYSTEM intact? An AI caller (`--caller openai\|live\|gemini`) dictates phone numbers (plain/corrected/two-numbers), dates, order IDs, addresses, emails to the real /web-call; scores the SCHEDULED CALLBACK notice + spoken read-back. `limitation` rows document channel limits (letter-by-letter surnames, spoken emails) without gating. | real model + OpenAI/Google caller — localhost only, dev stack up; Gemini degradation needs ffmpeg |
 | `gen_rejection_asset` | Regenerates the committed inbound-rejection clip (assets/rejection_line_8k.pcm) after changing REJECTION_LINE or the platform voice. Commit the .pcm it writes. | real SpeechKit — kopecks |
 | `probe_callback_extract` | Does the real extractor distinguish callback authorization from visits/deliveries, preserve genuine mixed requests, extract dictated numbers and resolve callback time? Scores authorization first, as the executor does; a rejected request's unused fields are not a booking. Includes the retained production transcript, distractor digits and explicit callback-offer controls. | real model — kopecks |

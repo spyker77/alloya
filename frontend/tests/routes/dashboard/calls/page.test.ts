@@ -164,6 +164,7 @@ it('loads every assistant page only for the list layout, skipping direct detail 
 
 it('loads sentiment and validates pagination, then preserves the same filters and size on the next page', async () => {
 	await show();
+	expect(target.querySelector('#needs-action-check')).toBeNull();
 	expect(vi.mocked(api.listCalls).mock.calls[0][0]!.query).toMatchObject({
 		page: 2,
 		page_size: 50,

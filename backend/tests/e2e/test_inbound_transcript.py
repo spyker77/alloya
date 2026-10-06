@@ -9,7 +9,7 @@ from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from src.infrastructure.db import engine
 from src.models.message import Message
 from tests.e2e.conftest import await_participant, caller_rooms
-from tests.e2e.fake_yandex import GREETING
+from tests.e2e.seed import OPENING_LINE
 
 pytestmark = [pytest.mark.e2e, pytest.mark.telephony]
 
@@ -37,10 +37,10 @@ async def test_silent_inbound_call_triggers_reengagement_nudge(
 
     for _ in range(40):
         greeting = await call_assistant_transcripts(seeded_workspace, room)
-        if any(GREETING in line for line in greeting):
+        if OPENING_LINE in greeting:
             break
         await asyncio.sleep(1)
-    assert any(GREETING in line for line in greeting)
+    assert OPENING_LINE in greeting
     seen: list[str] = []
     for _ in range(60):
         seen = await call_assistant_transcripts(seeded_workspace, room)
@@ -56,5 +56,5 @@ async def test_silent_inbound_call_triggers_reengagement_nudge(
         rows = await db.execute(select(Message.content).where(Message.call_id == call.id))
         own_lines = list(rows.scalars())
     assert any(marker in line for line in own_lines)
-    assert any(GREETING in line for line in own_lines)
+    assert OPENING_LINE in own_lines
     assert call.end_call_reason == EndCallReasonEnum.SILENCE_TIMEOUT

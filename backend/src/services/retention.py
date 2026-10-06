@@ -2,12 +2,16 @@ import logging
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, exists, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.enums.telephony import CALL_TERMINAL_STATUSES, CallSessionStatusEnum
+from src.infrastructure.db import lock_rows
 from src.infrastructure.storage import delete_file
 from src.models.call import Call
+from src.models.call_session import CallSession
 from src.models.workspace import Workspace
+from src.services.assistant_learning import erase_call_guidelines
 from src.services.demo import DEMO_WORKSPACE_SLUG
 from src.utils.time_utils import utcnow
 
@@ -24,7 +28,7 @@ class RetentionService:
 
     async def purge_expired_calls(self, retention_days: int) -> int:
         cutoff = utcnow() - timedelta(days=retention_days)
-        purged = await self.purge_calls_before(cutoff)
+        purged = await self.purge_calls_before(cutoff, None)
         if purged:
             logger.info(f"Retention: purged {purged} calls older than {retention_days}d (152-ФЗ ст. 5)")
         return purged
@@ -41,37 +45,111 @@ class RetentionService:
             logger.info(f"Retention: purged {purged} demo calls older than {DEMO_CALL_RETENTION_DAYS}d")
         return purged
 
-    async def purge_calls_before(self, cutoff: datetime, workspace_id: UUID | None = None) -> int:
+    async def purge_calls_before(self, cutoff: datetime, workspace_id: UUID | None) -> int:
         total = 0
         failed_ids: set[UUID] = set()
+        not_serving = ~exists().where(
+            CallSession.call_id == Call.id,
+            CallSession.workspace_id == Call.workspace_id,
+            CallSession.status == CallSessionStatusEnum.ACTIVE,
+        )
 
         while True:
-            query = select(Call.id, Call.recording_key).where(Call.created_at < cutoff).limit(PURGE_BATCH_SIZE)
+            query = (
+                select(Call.id, Call.workspace_id)
+                .where(Call.created_at < cutoff, Call.status.in_(tuple(CALL_TERMINAL_STATUSES)), not_serving)
+                .order_by(Call.created_at, Call.id)
+                .limit(PURGE_BATCH_SIZE)
+            )
             if workspace_id is not None:
                 query = query.where(Call.workspace_id == workspace_id)
             if failed_ids:
                 query = query.where(Call.id.notin_(failed_ids))
             rows = (await self.db.execute(query)).all()
+            await self.db.commit()
             if not rows:
                 break
 
-            ids = []
-            for row in rows:
-                if row.recording_key:
-                    try:
-                        await delete_file(row.recording_key)
-                    except Exception:
-                        failed_ids.add(row.id)
-                        logger.exception(f"Retention: keeping call {row.id}; recording deletion failed")
-                        if len(failed_ids) >= MAX_DELETE_FAILURES:
-                            break
-                        continue
-                ids.append(row.id)
+            await lock_rows(
+                self.db,
+                select(Workspace.id).where(Workspace.id.in_({row.workspace_id for row in rows})).order_by(Workspace.id),
+                Workspace,
+            )
+            eligible = (
+                await lock_rows(
+                    self.db,
+                    select(Call.id, Call.workspace_id, Call.recording_key)
+                    .where(
+                        tuple_(Call.id, Call.workspace_id).in_([(row.id, row.workspace_id) for row in rows]),
+                        Call.created_at < cutoff,
+                        Call.status.in_(tuple(CALL_TERMINAL_STATUSES)),
+                        not_serving,
+                    )
+                    .order_by(Call.id),
+                    Call,
+                )
+            ).all()
+            unrecorded = [(row.id, row.workspace_id) for row in eligible if row.recording_key is None]
+            if unrecorded:
+                await erase_call_guidelines(
+                    self.db,
+                    select(Call.id, Call.workspace_id).where(
+                        tuple_(Call.id, Call.workspace_id).in_(unrecorded),
+                        Call.created_at < cutoff,
+                        Call.status.in_(tuple(CALL_TERMINAL_STATUSES)),
+                        Call.recording_key.is_(None),
+                        not_serving,
+                    ),
+                )
+                removed = await self.db.execute(
+                    delete(Call).where(
+                        tuple_(Call.id, Call.workspace_id).in_(unrecorded),
+                        Call.created_at < cutoff,
+                        Call.status.in_(tuple(CALL_TERMINAL_STATUSES)),
+                        Call.recording_key.is_(None),
+                        not_serving,
+                    ),
+                    execution_options={"synchronize_session": False},
+                )
+                total += removed.rowcount
+            await self.db.commit()
 
-            if ids:
-                await self.db.execute(delete(Call).where(Call.id.in_(ids)))
+            deleted_recordings: list[tuple[UUID, UUID, str]] = []
+            for row in eligible:
+                if row.recording_key is None:
+                    continue
+                try:
+                    await delete_file(row.recording_key)
+                except Exception:
+                    failed_ids.add(row.id)
+                    logger.exception(f"Retention: keeping call {row.id}; recording deletion failed")
+                    if len(failed_ids) >= MAX_DELETE_FAILURES:
+                        break
+                else:
+                    deleted_recordings.append((row.id, row.workspace_id, row.recording_key))
+
+            if deleted_recordings:
+                await lock_rows(
+                    self.db,
+                    select(Workspace.id)
+                    .where(Workspace.id.in_({workspace for _, workspace, _ in deleted_recordings}))
+                    .order_by(Workspace.id),
+                    Workspace,
+                )
+                unchanged = (
+                    tuple_(Call.id, Call.workspace_id, Call.recording_key).in_(deleted_recordings),
+                    Call.created_at < cutoff,
+                    Call.status.in_(tuple(CALL_TERMINAL_STATUSES)),
+                    not_serving,
+                )
+                await lock_rows(self.db, select(Call.id).where(*unchanged).order_by(Call.id), Call)
+                await erase_call_guidelines(self.db, select(Call.id, Call.workspace_id).where(*unchanged))
+                removed = await self.db.execute(
+                    delete(Call).where(*unchanged),
+                    execution_options={"synchronize_session": False},
+                )
                 await self.db.commit()
-                total += len(ids)
+                total += removed.rowcount
 
             if len(failed_ids) >= MAX_DELETE_FAILURES:
                 break

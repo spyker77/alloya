@@ -149,7 +149,6 @@ class WebCallHandler(ControlPlaneMixin):
             await self._cp_close_provider()
             self._cancel_pending_control()
             self._cancel_control_tail()
-            self._cancel_post_swap_fallback()
             self._cp_cancel_caller_turn_tasks()
             await self._cp_settle_consented_callback()
             await self.tool_runner.drain()
@@ -289,6 +288,8 @@ class WebCallHandler(ControlPlaneMixin):
                     return
                 if self.state.finalized or (origin is not None and not self._cp_response_origin_is_current(origin)):
                     self._cp_record_delivered_interruption(origin, None)
+                    return
+                if self.turn.is_audio_dropped(item):
                     return
                 self._cp_note_audio_delivery(origin, base64.b64decode(response["delta"]), self._cp_audio_rate, item)
                 self.turn.account_audio_out(item, response["delta"])
@@ -602,9 +603,6 @@ class WebCallHandler(ControlPlaneMixin):
 
     def _cp_tool_generation(self) -> int:
         return self.dispatcher.generation
-
-    def _cp_read_tool_defs(self) -> list[dict]:
-        return self.dispatcher.read_tool_defs
 
     @property
     def _cp_tool_dispatcher(self):

@@ -285,6 +285,35 @@ def test_a_cancelled_completion_yields_to_an_engaged_caller():
     assert debt.cancelled_redrives == 0
 
 
+def test_native_deadline_exhaustion_terminates_without_spending_a_new_recovery_attempt():
+    debt = _owed()
+    debt.answered_turn = 2
+
+    action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.DEADLINE_EXHAUSTED))
+
+    assert action is CompletionActionEnum.TERMINATE
+    assert not debt.owed and not debt.remedy_attempted
+    assert debt.cancelled_redrives == debt.reconnects == 0
+    assert debt.answered_turn == 2
+    assert debt.decide_on_tick(_tick()) is TickActionEnum.WAIT
+
+
+def test_native_deadline_exhaustion_does_not_replace_an_answer_or_an_engaged_caller():
+    for fields in ({"suppressed": True}, {"caller_engaged": True}):
+        debt = _owed()
+        assert (
+            debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.DEADLINE_EXHAUSTED, **fields))
+            is CompletionActionEnum.NONE
+        )
+        assert debt == _owed()
+    debt = ResponseDebt(answered_turn=3)
+    exhausted = _completion(verdict=TurnVerdictEnum.DEADLINE_EXHAUSTED)
+    assert debt.decide_on_completion(exhausted) is CompletionActionEnum.NONE
+    debt.continuation_expected = True
+    assert debt.decide_on_completion(exhausted) is CompletionActionEnum.TERMINATE
+    assert debt.answered_turn == 3
+
+
 def test_a_cancelled_duplicate_of_an_answered_turn_is_never_re_driven():
     debt = _owed()
     debt.answered_turn = 3
@@ -358,10 +387,12 @@ def test_an_empty_turn_is_reprompted_once_then_escalated():
 
 def test_a_truncated_answer_gets_one_continuation_then_bounded_escalation():
     debt = _owed()
+    debt.answered_turn = 1
 
     assert debt.decide_on_truncation() is TruncationActionEnum.CONTINUE
     assert debt.truncation_remedied
     assert debt.continuation_expected
+    assert debt.answered_turn == -1
 
     debt.continuation_expected = False
 

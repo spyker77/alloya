@@ -27,11 +27,15 @@ def test_summary_fixture_round_trip_preserves_interruption_without_rewriting_spe
         MessageInput(SpeakerEnum.CALLER, "Можно узнать адрес?"),
         MessageInput(SpeakerEnum.ASSISTANT, "Лесная пять", interrupted=True),
         MessageInput(SpeakerEnum.ASSISTANT, "Буквально [Реплика прервана]", interrupted=False),
+        MessageInput(SpeakerEnum.OPERATOR, "Сотрудник: Лесная пять", interrupted=True),
+        MessageInput(SpeakerEnum.CALLER, "Спасибо, а почта?"),
+        MessageInput(SpeakerEnum.OPERATOR, "office@example.com"),
     ]
     parsed = summary_messages(_format_transcript(messages))
     assert [(row.speaker, row.content, row.interrupted) for row in parsed] == [
         (row.speaker, row.content, row.interrupted) for row in messages
     ]
+    assert _format_transcript(parsed) == _format_transcript(messages)
 
 
 def test_guideline_style_screen_ignores_attached_punctuation():

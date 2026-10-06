@@ -234,7 +234,6 @@
 		{/snippet}
 
 		<AssistantForm
-			hasUnsavedChanges={unsavedTracker.dirty}
 			bind:this={assistantFormRef}
 			bind:name
 			bind:description

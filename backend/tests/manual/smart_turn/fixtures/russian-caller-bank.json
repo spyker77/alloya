@@ -1,0 +1,3208 @@
+{
+  "version": "russian-caller-bank-1",
+  "voices": {
+    "george": "JBFqnCBsd6RMkjVDRZzb",
+    "sarah": "EXAVITQu4vr4xnSDxMaL",
+    "charlie": "IKne3meq5aSn9XLyUdCD",
+    "lily": "pFZP5JQG7iQjIQuC4Bku"
+  },
+  "cases": [
+    {
+      "key": "referral_doctor_identity",
+      "group": "quiet_correction",
+      "text": "В направлении врач Беляев; вы записали Белякова, это другой специалист.",
+      "complete": true,
+      "prefixes": [
+        "В направлении врач Беляев; вы записали"
+      ],
+      "critical": [
+        [
+          "беляев"
+        ],
+        [
+          "белякова"
+        ],
+        [
+          "другой специалист"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "root_color_scope",
+      "group": "quiet_correction",
+      "text": "Окрашиваем только корни; длину не трогаем, я это уже уточняла.",
+      "complete": true,
+      "prefixes": [
+        "Окрашиваем только корни; длину"
+      ],
+      "critical": [
+        [
+          "только корни"
+        ],
+        [
+          "длину не трогаем"
+        ]
+      ],
+      "split": "validation",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "consignment_excluded_package",
+      "group": "quiet_correction",
+      "text": "В накладной оставьте три места: четвертую коробку мы в эту отправку не включаем.",
+      "complete": true,
+      "prefixes": [
+        "В накладной оставьте"
+      ],
+      "critical": [
+        [
+          "три места"
+        ],
+        [
+          "четвертую коробку"
+        ],
+        [
+          "не включаем"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "repair_unit_not_floor",
+      "group": "quiet_correction",
+      "text": "Дом верный, но заявка относится к квартире девять, а не к девятому этажу.",
+      "complete": true,
+      "prefixes": [
+        "Дом верный, но заявка относится к"
+      ],
+      "critical": [
+        [
+          "квартире девять"
+        ],
+        [
+          "не к девятому этажу"
+        ]
+      ],
+      "split": "validation",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "cleaning_price_inclusions",
+      "group": "unfinished",
+      "text": "На чистку согласен, если в указанную стоимость входит...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "на чистку"
+        ],
+        [
+          "если"
+        ],
+        [
+          "стоимость"
+        ]
+      ],
+      "split": "validation",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "post_color_product_request",
+      "group": "unfinished",
+      "text": "После окрашивания мне еще понадобится, кажется, средство для...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "после окрашивания"
+        ],
+        [
+          "средство для"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "starter_failure_timeline",
+      "group": "unfinished",
+      "text": "Машина перестала заводиться после того, как в сервисе...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "перестала заводиться"
+        ],
+        [
+          "после того как"
+        ],
+        [
+          "в сервисе"
+        ]
+      ],
+      "split": "validation",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "jacket_exchange_stock_gate",
+      "group": "unfinished",
+      "text": "Я готов обменять куртку, только сначала проверьте, есть ли...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "обменять куртку"
+        ],
+        [
+          "сначала проверьте"
+        ],
+        [
+          "есть ли"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "referral_not_results_request",
+      "group": "hesitation_repair",
+      "text": "Эм, направление мне нужно, не результаты; анализы я еще не сдавал.",
+      "complete": true,
+      "prefixes": [
+        "Эм, направление мне"
+      ],
+      "critical": [
+        [
+          "направление"
+        ],
+        [
+          "не результаты"
+        ],
+        [
+          "еще не сдавал"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "retail_reservation_without_payment",
+      "group": "hesitation_repair",
+      "text": "Я, наверное... нет, пока только отложите товар, оплачивать сейчас не буду.",
+      "complete": true,
+      "prefixes": [
+        "Я, наверное... нет, пока только"
+      ],
+      "critical": [
+        [
+          "только отложите"
+        ],
+        [
+          "оплачивать сейчас не буду"
+        ]
+      ],
+      "split": "validation",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "hotel_rate_condition_withdrawal",
+      "group": "hesitation_repair",
+      "text": "Ну, бронь оставляем, если цена прежняя; если выросла, тогда отказываюсь.",
+      "complete": true,
+      "prefixes": [
+        "Ну, бронь оставляем, если"
+      ],
+      "critical": [
+        [
+          "если цена прежняя"
+        ],
+        [
+          "если выросла"
+        ],
+        [
+          "отказываюсь"
+        ]
+      ],
+      "split": "validation",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "auto_reschedule_keep_original",
+      "group": "hesitation_repair",
+      "text": "Хотел сдвинуть осмотр... хотя, если раньше нельзя, оставьте прежнюю запись.",
+      "complete": true,
+      "prefixes": [
+        "Хотел сдвинуть осмотр... хотя, если"
+      ],
+      "critical": [
+        [
+          "сдвинуть осмотр"
+        ],
+        [
+          "если раньше нельзя"
+        ],
+        [
+          "оставьте прежнюю запись"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "prosthetic_work_order",
+      "group": "names_numbers",
+      "text": "Наряд на протез номер сто двадцать четыре, последняя буква бэ.",
+      "complete": true,
+      "prefixes": [
+        "Наряд на протез номер"
+      ],
+      "critical": [
+        [
+          "сто двадцать четыре"
+        ],
+        [
+          "последняя буква"
+        ],
+        [
+          "бэ"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "carrier_account_branch_distinction",
+      "group": "names_numbers",
+      "text": "Личный кабинет называется Север, а пункт выдачи Южный; это один аккаунт.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "кабинет называется север"
+        ],
+        [
+          "пункт выдачи южный"
+        ],
+        [
+          "один аккаунт"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "retail_collection_code",
+      "group": "names_numbers",
+      "text": "Для выдачи назову код словами: семь ноль ноль четыре, без букв.",
+      "complete": true,
+      "prefixes": [
+        "Для выдачи назову код словами:"
+      ],
+      "critical": [
+        [
+          "семь ноль ноль четыре"
+        ],
+        [
+          "без букв"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "hotel_guest_composition",
+      "group": "names_numbers",
+      "text": "Бронируем на троих: один взрослый и двое детей, детям шесть и девять лет.",
+      "complete": true,
+      "prefixes": [
+        "Бронируем на троих: один взрослый и"
+      ],
+      "critical": [
+        [
+          "один взрослый"
+        ],
+        [
+          "двое детей"
+        ],
+        [
+          "шесть"
+        ],
+        [
+          "девять лет"
+        ]
+      ],
+      "split": "validation",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "dental_anesthesia_cost_unanswered",
+      "group": "topic_change",
+      "text": "С записью разберемся позже; вы так и не сказали, входит ли анестезия в цену.",
+      "complete": true,
+      "prefixes": [
+        "С записью разберемся позже; вы так и не сказали, входит ли"
+      ],
+      "critical": [
+        [
+          "с записью"
+        ],
+        [
+          "позже"
+        ],
+        [
+          "не сказали"
+        ],
+        [
+          "входит ли анестезия в цену"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "salon_duration_before_booking",
+      "group": "topic_change",
+      "text": "Стоимость понятна, но на мой вопрос о длительности укладки ответа еще не было.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "стоимость понятна"
+        ],
+        [
+          "длительности укладки"
+        ],
+        [
+          "ответа еще не было"
+        ]
+      ],
+      "split": "validation",
+      "stage": "pilot",
+      "turbo": true
+    },
+    {
+      "key": "logistics_branch_account_scope_query",
+      "group": "topic_change",
+      "text": "Про склад понял; теперь уточню, можно ли из одного кабинета вести два филиала.",
+      "complete": true,
+      "prefixes": [
+        "Про склад понял; теперь уточню, можно ли"
+      ],
+      "critical": [
+        [
+          "из одного кабинета"
+        ],
+        [
+          "два филиала"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "housing_repair_request_withdrawal",
+      "group": "topic_change",
+      "text": "Мастера пока не вызывайте; сначала объясните, кто оплачивает замену замка.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "пока не вызывайте"
+        ],
+        [
+          "кто оплачивает"
+        ],
+        [
+          "замену замка"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "pilot",
+      "turbo": false
+    },
+    {
+      "key": "crown_material_selection",
+      "group": "quiet_correction",
+      "text": "Для коронки выбираю керамику; металлический вариант в согласие не добавляйте.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "керамику"
+        ],
+        [
+          "металлический вариант"
+        ],
+        [
+          "не добавляйте"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "therapy_interval_adjustment",
+      "group": "quiet_correction",
+      "text": "Между процедурами должно быть десять дней; интервал в неделю мне не подходит.",
+      "complete": true,
+      "prefixes": [
+        "Между процедурами должно быть"
+      ],
+      "critical": [
+        [
+          "десять дней"
+        ],
+        [
+          "в неделю"
+        ],
+        [
+          "не подходит"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "wheel_set_count",
+      "group": "quiet_correction",
+      "text": "Шиномонтаж нужен для всего комплекта, четыре колеса, запаску обслуживать не надо.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "четыре колеса"
+        ],
+        [
+          "запаску"
+        ],
+        [
+          "не надо"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "equipment_serial_tail",
+      "group": "quiet_correction",
+      "text": "У чайника серийный номер заканчивается на шесть пять; шесть семь я назвал по ошибке.",
+      "complete": true,
+      "prefixes": [
+        "У чайника серийный номер заканчивается на"
+      ],
+      "critical": [
+        [
+          "шесть пять"
+        ],
+        [
+          "шесть семь"
+        ],
+        [
+          "по ошибке"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "warehouse_recipient_role",
+      "group": "quiet_correction",
+      "text": "Груз принимает кладовщик Егор; имя Игорь из старой заявки уже не актуально.",
+      "complete": true,
+      "prefixes": [
+        "Груз принимает кладовщик"
+      ],
+      "critical": [
+        [
+          "егор"
+        ],
+        [
+          "игорь"
+        ],
+        [
+          "не актуально"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "sample_purchase_quantity",
+      "group": "quiet_correction",
+      "text": "Из образцов оставьте один набор, остальные я пока не покупаю.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "один набор"
+        ],
+        [
+          "остальные"
+        ],
+        [
+          "не покупаю"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hotel_bed_configuration",
+      "group": "quiet_correction",
+      "text": "В номере нужны раздельные кровати; общая двуспальная нам не подходит.",
+      "complete": true,
+      "prefixes": [
+        "В номере нужны"
+      ],
+      "critical": [
+        [
+          "раздельные кровати"
+        ],
+        [
+          "двуспальная"
+        ],
+        [
+          "не подходит"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "laboratory_sample_date",
+      "group": "quiet_correction",
+      "text": "Анализы сдавал в прошлый четверг; пятница в письме указана неверно.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "прошлый четверг"
+        ],
+        [
+          "пятница"
+        ],
+        [
+          "неверно"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "stylist_name_booking",
+      "group": "quiet_correction",
+      "text": "Запись должна быть к мастеру Ладе; у Ланы я раньше был, но сейчас выбрал Ладу.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "к мастеру ладе"
+        ],
+        [
+          "у ланы"
+        ],
+        [
+          "выбрал ладу"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "car_inspection_symptom",
+      "group": "quiet_correction",
+      "text": "Шум появляется при торможении, на разгоне его нет; проверьте именно тормоза.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "при торможении"
+        ],
+        [
+          "на разгоне его нет"
+        ],
+        [
+          "именно тормоза"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "repair_callback_channel",
+      "group": "quiet_correction",
+      "text": "Ответ по ремонту пришлите в чат; разрешения звонить на рабочую линию я не давал.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "пришлите в чат"
+        ],
+        [
+          "звонить"
+        ],
+        [
+          "не давал"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "delivery_access_entrance",
+      "group": "quiet_correction",
+      "text": "Курьеру нужен служебный вход со двора; центральный вход вечером закрыт.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "служебный вход"
+        ],
+        [
+          "со двора"
+        ],
+        [
+          "центральный вход"
+        ],
+        [
+          "закрыт"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "retail_pack_volume",
+      "group": "quiet_correction",
+      "text": "Мне нужна банка на полтора литра; полуторакилограммовая упаковка не подойдет.",
+      "complete": true,
+      "prefixes": [
+        "Мне нужна банка на"
+      ],
+      "critical": [
+        [
+          "полтора литра"
+        ],
+        [
+          "полуторакилограммовая"
+        ],
+        [
+          "не подойдет"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "lease_parking_count",
+      "group": "quiet_correction",
+      "text": "В договоре аренды оставьте одно парковочное место; второе мы не арендуем.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "одно парковочное место"
+        ],
+        [
+          "второе"
+        ],
+        [
+          "не арендуем"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hotel_invoice_guest_name",
+      "group": "quiet_correction",
+      "text": "Счет за проживание оформите на Нину; бронь делала Вера, но платит Нина.",
+      "complete": true,
+      "prefixes": [
+        "Счет за проживание оформите на"
+      ],
+      "critical": [
+        [
+          "на нину"
+        ],
+        [
+          "вера"
+        ],
+        [
+          "платит нина"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_anesthesia_history",
+      "group": "quiet_correction",
+      "text": "Аллергии на анестезию у меня нет; в анкете речь была о реакции на пластырь.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "на анестезию"
+        ],
+        [
+          "нет"
+        ],
+        [
+          "реакции на пластырь"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_followup_fee",
+      "group": "quiet_correction",
+      "text": "Мне назвали семьсот за повторный осмотр; семь тысяч относится к другой услуге.",
+      "complete": true,
+      "prefixes": [
+        "Мне назвали семьсот за"
+      ],
+      "critical": [
+        [
+          "семьсот"
+        ],
+        [
+          "повторный осмотр"
+        ],
+        [
+          "семь тысяч"
+        ],
+        [
+          "другой услуге"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "salon_extension_length",
+      "group": "quiet_correction",
+      "text": "Длину наращивания сократите до второго размера; третий оставлять не нужно.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "до второго размера"
+        ],
+        [
+          "третий"
+        ],
+        [
+          "не нужно"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "auto_fluid_not_additive",
+      "group": "quiet_correction",
+      "text": "Я просил заменить масло, а присадку добавлять не разрешал.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "заменить масло"
+        ],
+        [
+          "присадку"
+        ],
+        [
+          "не разрешал"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "appliance_model_suffix",
+      "group": "quiet_correction",
+      "text": "Модель сушилки с буквой эс в конце; без этой буквы у нее другие фильтры.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "буквой эс"
+        ],
+        [
+          "в конце"
+        ],
+        [
+          "без этой буквы"
+        ],
+        [
+          "другие фильтры"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "logistics_payment_receiver",
+      "group": "quiet_correction",
+      "text": "Доставку оплачивает отправитель; с получателя эту сумму брать не надо.",
+      "complete": true,
+      "prefixes": [
+        "Доставку оплачивает"
+      ],
+      "critical": [
+        [
+          "оплачивает отправитель"
+        ],
+        [
+          "с получателя"
+        ],
+        [
+          "не надо"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "retail_return_line_count",
+      "group": "quiet_correction",
+      "text": "Возвращаю только лампу из чека; стойку и крепеж я оставляю себе.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "только лампу"
+        ],
+        [
+          "стойку и крепеж"
+        ],
+        [
+          "оставляю себе"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "housing_meter_identity",
+      "group": "quiet_correction",
+      "text": "Показания относятся к холодной воде; счетчик горячей я сегодня не снимал.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "холодной воде"
+        ],
+        [
+          "счетчик горячей"
+        ],
+        [
+          "не снимал"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hospitality_table_seats",
+      "group": "quiet_correction",
+      "text": "За столом будет пять взрослых, ребенок отдельно; шесть взрослых не записывайте.",
+      "complete": true,
+      "prefixes": [
+        "За столом будет"
+      ],
+      "critical": [
+        [
+          "пять взрослых"
+        ],
+        [
+          "ребенок отдельно"
+        ],
+        [
+          "шесть взрослых"
+        ],
+        [
+          "не записывайте"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_contact_person",
+      "group": "quiet_correction",
+      "text": "По справке связывайтесь с Данилой; Даниил в заявке указан из-за опечатки.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "с данилой"
+        ],
+        [
+          "даниил"
+        ],
+        [
+          "из за опечатки"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "service_completion_deadline",
+      "group": "quiet_correction",
+      "text": "Сдать костюм надо к полудню вторника; вечер вторника мне уже не подходит.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "к полудню вторника"
+        ],
+        [
+          "вечер вторника"
+        ],
+        [
+          "не подходит"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "blood_draw_preparation_detail",
+      "group": "unfinished",
+      "text": "Перед утренним анализом мне сказали не есть, а насчет воды...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "утренним анализом"
+        ],
+        [
+          "не есть"
+        ],
+        [
+          "насчет воды"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "vacuum_suction_trigger",
+      "group": "unfinished",
+      "text": "Пылесос перестает тянуть не сразу, а только когда...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "перестает тянуть"
+        ],
+        [
+          "не сразу"
+        ],
+        [
+          "только когда"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "pallet_pickup_loading_point",
+      "group": "unfinished",
+      "text": "Палету можно забрать до обеда, погрузка будет со стороны...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "до обеда"
+        ],
+        [
+          "погрузка"
+        ],
+        [
+          "со стороны"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "apartment_access_companion",
+      "group": "unfinished",
+      "text": "В квартиру мастер сможет войти только в сопровождении...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "мастер"
+        ],
+        [
+          "только в сопровождении"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "early_checkout_refund_reason",
+      "group": "unfinished",
+      "text": "Хотим выехать на сутки раньше, потому что обратный рейс...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "на сутки раньше"
+        ],
+        [
+          "обратный рейс"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_image_age_context",
+      "group": "unfinished",
+      "text": "Снимок челюсти у меня есть, но его делали еще до того, как...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "снимок челюсти"
+        ],
+        [
+          "делали"
+        ],
+        [
+          "до того как"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "haircut_length_consequence",
+      "group": "unfinished",
+      "text": "Короткую стрижку пока не выбираю, мне важно, чтобы волосы...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "не выбираю"
+        ],
+        [
+          "мне важно"
+        ],
+        [
+          "чтобы волосы"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "diagnosis_repair_authorization",
+      "group": "unfinished",
+      "text": "Диагностику оплачиваю, а ремонт разрешу после того, как...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "диагностику оплачиваю"
+        ],
+        [
+          "ремонт разрешу"
+        ],
+        [
+          "после того как"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "lamp_socket_compatibility",
+      "group": "unfinished",
+      "text": "Лампа должна подойти к старому светильнику, у него цоколь...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "к старому светильнику"
+        ],
+        [
+          "цоколь"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "child_booking_document_query",
+      "group": "unfinished",
+      "text": "Записываю племянника без родителей, поэтому для приема...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "племянника"
+        ],
+        [
+          "без родителей"
+        ],
+        [
+          "для приема"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "warranty_document_missing_part",
+      "group": "unfinished",
+      "text": "Гарантийный талон нашелся, но в нем почему-то не указано...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "гарантийный талон"
+        ],
+        [
+          "не указано"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "shipment_account_assignment",
+      "group": "unfinished",
+      "text": "У нас два личных кабинета, и эту перевозку нужно отнести к...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "два личных кабинета"
+        ],
+        [
+          "эту перевозку"
+        ],
+        [
+          "отнести к"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "heating_charge_dispute_basis",
+      "group": "unfinished",
+      "text": "С начислением за отопление не согласен, поскольку весь месяц...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "за отопление"
+        ],
+        [
+          "не согласен"
+        ],
+        [
+          "весь месяц"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "group_breakfast_schedule",
+      "group": "unfinished",
+      "text": "Для группы завтрак нужен раньше обычного, потому что экскурсия...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "для группы"
+        ],
+        [
+          "раньше обычного"
+        ],
+        [
+          "экскурсия"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "extraction_second_opinion_gate",
+      "group": "unfinished",
+      "text": "Удалять зуб сейчас не разрешаю, сначала хочу услышать...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "удалять зуб"
+        ],
+        [
+          "не разрешаю"
+        ],
+        [
+          "сначала"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "salon_waitlist_time_boundary",
+      "group": "unfinished",
+      "text": "В лист ожидания меня добавьте, но освободившееся время должно...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "в лист ожидания"
+        ],
+        [
+          "освободившееся время"
+        ],
+        [
+          "должно"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "vehicle_shaking_speed_range",
+      "group": "unfinished",
+      "text": "Руль начинает дрожать только на трассе, примерно после...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "руль"
+        ],
+        [
+          "только на трассе"
+        ],
+        [
+          "примерно после"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "retail_installment_return_terms",
+      "group": "unfinished",
+      "text": "Товар куплен в рассрочку, поэтому при возврате деньги...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "в рассрочку"
+        ],
+        [
+          "при возврате"
+        ],
+        [
+          "деньги"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_result_delivery_dependency",
+      "group": "unfinished",
+      "text": "Результат нужен к консилиуму, который назначен на...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "к консилиуму"
+        ],
+        [
+          "назначен на"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "washer_repair_parts_source",
+      "group": "unfinished",
+      "text": "Для ремонта стиральной машины запчасть я куплю сам, если...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "запчасть"
+        ],
+        [
+          "куплю сам"
+        ],
+        [
+          "если"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "fragile_cargo_packaging_limit",
+      "group": "unfinished",
+      "text": "Внутри стекло, так что поверх этой коробки нельзя ставить...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "внутри стекло"
+        ],
+        [
+          "нельзя ставить"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "lease_pet_exception",
+      "group": "unfinished",
+      "text": "В объявлении животные запрещены, но насчет собаки-поводыря...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "животные запрещены"
+        ],
+        [
+          "собаки поводыря"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "banquet_deposit_transfer",
+      "group": "unfinished",
+      "text": "Задаток за банкет уже внесен, а если перенести дату, то...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "задаток за банкет"
+        ],
+        [
+          "уже внесен"
+        ],
+        [
+          "перенести дату"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_child_first_visit",
+      "group": "unfinished",
+      "text": "Ребенок впервые у стоматолога, и перед осмотром ему нужно...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "впервые у стоматолога"
+        ],
+        [
+          "перед осмотром"
+        ],
+        [
+          "ему нужно"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dryer_error_code_continuation",
+      "group": "unfinished",
+      "text": "Сушилка показывает ошибку, первая буква кода эф, дальше...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "сушилка"
+        ],
+        [
+          "ошибку"
+        ],
+        [
+          "первая буква"
+        ],
+        [
+          "эф"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "hotel_accessible_room_constraint",
+      "group": "unfinished",
+      "text": "Номер без ступенек подойдет, при условии что в ванной...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "без ступенек"
+        ],
+        [
+          "при условии"
+        ],
+        [
+          "в ванной"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_sedation_scope",
+      "group": "hesitation_repair",
+      "text": "Э-э, я спрашивал про седацию, но согласие пока даю лишь на консультацию.",
+      "complete": true,
+      "prefixes": [
+        "Э-э, я спрашивал про"
+      ],
+      "critical": [
+        [
+          "про седацию"
+        ],
+        [
+          "согласие пока"
+        ],
+        [
+          "лишь на консультацию"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "salon_bleach_authorization_repair",
+      "group": "hesitation_repair",
+      "text": "Давайте осветление... нет, стоп, без осветления, только тонирование.",
+      "complete": true,
+      "prefixes": [
+        "Давайте осветление... нет, стоп, без"
+      ],
+      "critical": [
+        [
+          "нет стоп"
+        ],
+        [
+          "без осветления"
+        ],
+        [
+          "только тонирование"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "repair_ticket_duplicate_avoidance",
+      "group": "hesitation_repair",
+      "text": "Я опять насчет ремонта, ну... новую заявку не заводите, старая еще открыта.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "новую заявку не заводите"
+        ],
+        [
+          "старая еще открыта"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "separate_package_protection",
+      "group": "hesitation_repair",
+      "text": "Упаковка нужна, как сказать... каждому прибору отдельно, не всем вместе.",
+      "complete": true,
+      "prefixes": [
+        "Упаковка нужна, как сказать... каждому"
+      ],
+      "critical": [
+        [
+          "каждому прибору отдельно"
+        ],
+        [
+          "не всем вместе"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "housing_quote_not_order",
+      "group": "hesitation_repair",
+      "text": "Это я стоимость уточняю, так... работу пока не заказываю, сначала смета.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "стоимость уточняю"
+        ],
+        [
+          "пока не заказываю"
+        ],
+        [
+          "сначала смета"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "late_checkout_fee_consent",
+      "group": "hesitation_repair",
+      "text": "Можно задержаться до вечера? М-м, платное продление без цены не подтверждаю.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "до вечера"
+        ],
+        [
+          "платное продление"
+        ],
+        [
+          "без цены не подтверждаю"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_scan_only_reschedule",
+      "group": "hesitation_repair",
+      "text": "Перенесите, пожалуйста... только снимок, прием врача оставьте на прежнее время.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "только снимок"
+        ],
+        [
+          "прием врача оставьте"
+        ],
+        [
+          "прежнее время"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "customer_parts_fitting_request",
+      "group": "hesitation_repair",
+      "text": "Деталь уже моя, э... подбирать ничего не надо, требуется только установка.",
+      "complete": true,
+      "prefixes": [
+        "Деталь уже моя, э... подбирать"
+      ],
+      "critical": [
+        [
+          "деталь уже моя"
+        ],
+        [
+          "подбирать ничего не надо"
+        ],
+        [
+          "только установка"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "unworn_item_return_state",
+      "group": "hesitation_repair",
+      "text": "Вещь я примерил, ну да, но не носил; бирки на месте, хочу оформить возврат.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "не носил"
+        ],
+        [
+          "бирки на месте"
+        ],
+        [
+          "оформить возврат"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_invoice_completed_work",
+      "group": "hesitation_repair",
+      "text": "Счет нужен за сделанное, так, не за план лечения; будущие процедуры не включайте.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "за сделанное"
+        ],
+        [
+          "не за план лечения"
+        ],
+        [
+          "не включайте"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "salon_guest_account_holder",
+      "group": "hesitation_repair",
+      "text": "Профиль мамин, а приду я, э-э, поэтому имя в самой записи надо поменять.",
+      "complete": true,
+      "prefixes": [
+        "Профиль мамин, а приду"
+      ],
+      "critical": [
+        [
+          "профиль мамин"
+        ],
+        [
+          "приду я"
+        ],
+        [
+          "имя в самой записи"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "service_fault_report_repair",
+      "group": "hesitation_repair",
+      "text": "Он включается, секунду... просто нагрева нет, это не полное отключение.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "включается"
+        ],
+        [
+          "нагрева нет"
+        ],
+        [
+          "не полное отключение"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "cargo_partial_acceptance",
+      "group": "hesitation_repair",
+      "text": "Принять груз можем, только... поврежденное место подпишем с оговоркой.",
+      "complete": true,
+      "prefixes": [
+        "Принять груз можем, только"
+      ],
+      "critical": [
+        [
+          "принять груз можем"
+        ],
+        [
+          "поврежденное место"
+        ],
+        [
+          "с оговоркой"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "meter_reading_photo_hold",
+      "group": "hesitation_repair",
+      "text": "Счетчик, сейчас... цифры не разберу, лучше пришлю фотографию показаний.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "цифры не разберу"
+        ],
+        [
+          "пришлю фотографию показаний"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hotel_location_clarification",
+      "group": "hesitation_repair",
+      "text": "Адрес вижу, но, ну... мне нужен ориентир у входа, повторять улицу не надо.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "ориентир у входа"
+        ],
+        [
+          "повторять улицу не надо"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_corporate_payment_route",
+      "group": "hesitation_repair",
+      "text": "Оплата от компании, э, не по страховке; письмо с гарантией у меня есть.",
+      "complete": true,
+      "prefixes": [
+        "Оплата от компании, э, не по"
+      ],
+      "critical": [
+        [
+          "от компании"
+        ],
+        [
+          "не по страховке"
+        ],
+        [
+          "письмо с гарантией"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "replacement_car_gearbox_choice",
+      "group": "hesitation_repair",
+      "text": "Подменную машину возьму... погодите, только с автоматом, механику не умею.",
+      "complete": true,
+      "prefixes": [
+        "Подменную машину возьму... погодите, только с"
+      ],
+      "critical": [
+        [
+          "только с автоматом"
+        ],
+        [
+          "механику не умею"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "retail_piece_pack_repair",
+      "group": "hesitation_repair",
+      "text": "Нужно шесть, то есть шесть отдельных стаканов, а не шесть наборов.",
+      "complete": true,
+      "prefixes": [
+        "Нужно шесть, то есть"
+      ],
+      "critical": [
+        [
+          "шесть отдельных стаканов"
+        ],
+        [
+          "не шесть наборов"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "repair_authorization_revoked",
+      "group": "hesitation_repair",
+      "text": "Я говорил чинить, да... но передумал, до согласования ничего не ремонтируйте.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "передумал"
+        ],
+        [
+          "до согласования"
+        ],
+        [
+          "ничего не ремонтируйте"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "salon_companion_sequence",
+      "group": "hesitation_repair",
+      "text": "Мы вдвоем, а... обслуживаться хотим по очереди, сразу два мастера не нужны.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "вдвоем"
+        ],
+        [
+          "по очереди"
+        ],
+        [
+          "два мастера не нужны"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "shipment_insurance_scope",
+      "group": "hesitation_repair",
+      "text": "Страховку оформим, ну, лишь на оборудование; пустая тара в стоимость не входит.",
+      "complete": true,
+      "prefixes": [
+        "Страховку оформим, ну, лишь на"
+      ],
+      "critical": [
+        [
+          "лишь на оборудование"
+        ],
+        [
+          "пустая тара"
+        ],
+        [
+          "не входит"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "leak_current_status_repair",
+      "group": "hesitation_repair",
+      "text": "Вода капала... вернее, до сих пор течет, проблема сама не прошла.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "до сих пор течет"
+        ],
+        [
+          "сама не прошла"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hotel_room_identifier_pending",
+      "group": "hesitation_repair",
+      "text": "Комнату дали двадцать первую, кажется, а в брони была, то есть...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "двадцать первую"
+        ],
+        [
+          "в брони"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_recall_without_booking",
+      "group": "hesitation_repair",
+      "text": "А, напоминание получил, но сейчас не записывайте; сам выберу дату попозже.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "сейчас не записывайте"
+        ],
+        [
+          "сам выберу дату"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_mobility_requirement_pending",
+      "group": "hesitation_repair",
+      "text": "На прием придет дедушка, э-э, ему трудно ходить, поэтому кабинет...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "дедушка"
+        ],
+        [
+          "трудно ходить"
+        ],
+        [
+          "кабинет"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "retail_color_decision_pending",
+      "group": "hesitation_repair",
+      "text": "Размер подходит, угу, а цвет пока не выбираю, между синим и...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "размер подходит"
+        ],
+        [
+          "цвет пока не выбираю"
+        ],
+        [
+          "между синим"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_exam_calendar_date",
+      "group": "names_numbers",
+      "text": "В талоне дата двадцать шестое ноября, время без четверти одиннадцать утра.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "двадцать шестое ноября"
+        ],
+        [
+          "без четверти одиннадцать"
+        ],
+        [
+          "утра"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "salon_two_specialists_roles",
+      "group": "names_numbers",
+      "text": "Стрижку делает Рената, укладку Фаина; обе услуги записаны на один день.",
+      "complete": true,
+      "prefixes": [
+        "Стрижку делает Рената, укладку"
+      ],
+      "critical": [
+        [
+          "стрижку делает рената"
+        ],
+        [
+          "укладку фаина"
+        ],
+        [
+          "на один день"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "auto_mileage_model_year",
+      "group": "names_numbers",
+      "text": "Пробег сто сорок девять тысяч, год выпуска две тысячи восемнадцатый.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "сто сорок девять тысяч"
+        ],
+        [
+          "две тысячи восемнадцатый"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "service_inventory_owner",
+      "group": "names_numbers",
+      "text": "Кофемашина числится за кафе Кедр, инвентарный номер двести пять.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "кафе кедр"
+        ],
+        [
+          "инвентарный номер"
+        ],
+        [
+          "двести пять"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "housing_building_section",
+      "group": "names_numbers",
+      "text": "В комплексе Тихий сад нужен корпус вэ, секция два; квартира пока не назначена.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "тихий сад"
+        ],
+        [
+          "корпус вэ"
+        ],
+        [
+          "секция два"
+        ],
+        [
+          "пока не назначена"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "waybill_batch_separation",
+      "group": "names_numbers",
+      "text": "Накладная триста восемь, а партия тысяча двести; номера не надо объединять.",
+      "complete": true,
+      "prefixes": [
+        "Накладная триста восемь, а партия"
+      ],
+      "critical": [
+        [
+          "накладная триста восемь"
+        ],
+        [
+          "партия тысяча двести"
+        ],
+        [
+          "не надо объединять"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_two_visits_sequence",
+      "group": "names_numbers",
+      "text": "Сначала осмотр у Льва в среду, потом снимок в четверг у другого специалиста.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "у льва в среду"
+        ],
+        [
+          "снимок в четверг"
+        ],
+        [
+          "другого специалиста"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "clinic_sample_identifiers",
+      "group": "names_numbers",
+      "text": "Проба альфа взята утром, проба бета вечером; мне нужны результаты обеих.",
+      "complete": true,
+      "prefixes": [
+        "Проба альфа взята утром, проба бета"
+      ],
+      "critical": [
+        [
+          "проба альфа"
+        ],
+        [
+          "утром"
+        ],
+        [
+          "проба бета"
+        ],
+        [
+          "вечером"
+        ],
+        [
+          "результаты обеих"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "salon_gift_certificate_value",
+      "group": "names_numbers",
+      "text": "Сертификат номер девяносто три, номинал три тысячи, остаток тысяча сто.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "номер девяносто три"
+        ],
+        [
+          "номинал три тысячи"
+        ],
+        [
+          "остаток тысяча сто"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "auto_tire_size_dimensions",
+      "group": "names_numbers",
+      "text": "Шины нужны шириной двести пять миллиметров, диаметр диска шестнадцать дюймов.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "двести пять миллиметров"
+        ],
+        [
+          "шестнадцать дюймов"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "retail_fabric_cut_measure",
+      "group": "names_numbers",
+      "text": "Отрежьте метр двадцать ткани при ширине полтора метра; это один отрез.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "метр двадцать"
+        ],
+        [
+          "ширине полтора метра"
+        ],
+        [
+          "один отрез"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "service_flat_fee_total",
+      "group": "names_numbers",
+      "text": "Договорились о двух тысячах за весь ремонт вместе с выездом, без доплат.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "двух тысячах"
+        ],
+        [
+          "весь ремонт"
+        ],
+        [
+          "вместе с выездом"
+        ],
+        [
+          "без доплат"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "housing_intercom_building_code",
+      "group": "names_numbers",
+      "text": "Код подъезда буква ка, двенадцать; звонок в домофоне подписан Гость.",
+      "complete": true,
+      "prefixes": [
+        "Код подъезда буква ка,"
+      ],
+      "critical": [
+        [
+          "буква ка"
+        ],
+        [
+          "двенадцать"
+        ],
+        [
+          "подписан гость"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hotel_booking_two_room_types",
+      "group": "names_numbers",
+      "text": "На группу нужны два одноместных и один семейный номер, всего три номера.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "два одноместных"
+        ],
+        [
+          "один семейный"
+        ],
+        [
+          "три номера"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_account_not_department",
+      "group": "names_numbers",
+      "text": "Профиль Семья и профиль Работа разные; отделение в обоих случаях Восточное.",
+      "complete": true,
+      "prefixes": [
+        "Профиль Семья и профиль"
+      ],
+      "critical": [
+        [
+          "профиль семья"
+        ],
+        [
+          "профиль работа"
+        ],
+        [
+          "разные"
+        ],
+        [
+          "в обоих случаях восточное"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "retail_serial_letter_pair",
+      "group": "names_numbers",
+      "text": "На этикетке две буквы: эм и эн, затем число четыреста семь.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "эм"
+        ],
+        [
+          "эн"
+        ],
+        [
+          "четыреста семь"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "logistics_two_account_permissions",
+      "group": "names_numbers",
+      "text": "В кабинете Опт я администратор, в кабинете Розница только смотрю статусы.",
+      "complete": true,
+      "prefixes": [
+        "В кабинете Опт я администратор, в кабинете"
+      ],
+      "critical": [
+        [
+          "кабинете опт"
+        ],
+        [
+          "администратор"
+        ],
+        [
+          "кабинете розница"
+        ],
+        [
+          "только смотрю статусы"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "service_spare_part_voltage",
+      "group": "names_numbers",
+      "text": "Блок питания нужен на двенадцать вольт и два ампера, разъем круглый.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "двенадцать вольт"
+        ],
+        [
+          "два ампера"
+        ],
+        [
+          "разъем круглый"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "housing_meter_initial_reading",
+      "group": "names_numbers",
+      "text": "На новом счетчике исходное показание ноль целых семь десятых кубометра.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "исходное показание"
+        ],
+        [
+          "ноль целых семь десятых"
+        ],
+        [
+          "кубометра"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_retainer_side_count",
+      "group": "names_numbers",
+      "text": "Изготавливаем две капы, верхнюю и нижнюю; запасной комплект не заказывал.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "две капы"
+        ],
+        [
+          "верхнюю и нижнюю"
+        ],
+        [
+          "не заказывал"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hospitality_group_allocation",
+      "group": "names_numbers",
+      "text": "Команда Рассвет занимает номера с десятого по двенадцатый, всего три.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "команда рассвет"
+        ],
+        [
+          "с десятого по двенадцатый"
+        ],
+        [
+          "всего три"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "salon_course_remaining_sessions",
+      "group": "names_numbers",
+      "text": "В курсе восемь посещений, пять уже использованы, осталось три.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "восемь посещений"
+        ],
+        [
+          "пять уже использованы"
+        ],
+        [
+          "осталось три"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "auto_stored_wheel_set_tag",
+      "group": "names_numbers",
+      "text": "Наш комплект на хранении отмечен биркой Сосна, номер шестьдесят два.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "на хранении"
+        ],
+        [
+          "биркой сосна"
+        ],
+        [
+          "шестьдесят два"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "retail_variant_not_store_code",
+      "group": "names_numbers",
+      "text": "Маркировка икс эль означает размер, а название магазина Лист к ней не относится.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "икс эль"
+        ],
+        [
+          "означает размер"
+        ],
+        [
+          "магазина лист"
+        ],
+        [
+          "не относится"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_booking_relation_name",
+      "group": "names_numbers",
+      "text": "Пациент Олег, сопровождающая Зоя; для приема записан пациент, не сопровождающая.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "пациент олег"
+        ],
+        [
+          "сопровождающая зоя"
+        ],
+        [
+          "не сопровождающая"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "service_two_jobs_separate_devices",
+      "group": "names_numbers",
+      "text": "По квитанции семьдесят чинят утюг, по квитанции семьдесят один вентилятор.",
+      "complete": true,
+      "prefixes": [
+        "По квитанции семьдесят чинят утюг, по квитанции"
+      ],
+      "critical": [
+        [
+          "квитанции семьдесят чинят утюг"
+        ],
+        [
+          "квитанции семьдесят один вентилятор"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_result_deadline_return",
+      "group": "topic_change",
+      "text": "Подготовку обсудили, а срок выдачи результата остался без ответа; сколько ждать?",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "срок выдачи результата"
+        ],
+        [
+          "без ответа"
+        ],
+        [
+          "сколько ждать"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "auto_warranty_before_slot",
+      "group": "topic_change",
+      "text": "Свободное время вижу, но прежде записи хочу узнать, сохранится ли гарантия.",
+      "complete": true,
+      "prefixes": [
+        "Свободное время вижу, но прежде записи хочу узнать,"
+      ],
+      "critical": [
+        [
+          "прежде записи"
+        ],
+        [
+          "сохранится ли гарантия"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "service_return_of_old_component",
+      "group": "topic_change",
+      "text": "Цену ремонта принимаю; отдельный вопрос, вернут ли мне снятую деталь.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "цену ремонта принимаю"
+        ],
+        [
+          "вернут ли"
+        ],
+        [
+          "снятую деталь"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "retail_stock_alternative_not_refund",
+      "group": "topic_change",
+      "text": "О возврате денег пока не речь; есть ли тот же товар в другой комплектации?",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "о возврате денег"
+        ],
+        [
+          "пока не речь"
+        ],
+        [
+          "в другой комплектации"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hotel_cancellation_fee_unanswered",
+      "group": "topic_change",
+      "text": "Адрес отеля я услышал; вернемся к штрафу за отмену, его размер вы не назвали.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "штрафу за отмену"
+        ],
+        [
+          "размер"
+        ],
+        [
+          "не назвали"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_care_plan_after_treatment",
+      "group": "topic_change",
+      "text": "С лечением определились; теперь скажите, выдадут ли письменный план ухода.",
+      "complete": true,
+      "prefixes": [
+        "С лечением определились; теперь скажите, выдадут ли"
+      ],
+      "critical": [
+        [
+          "письменный план ухода"
+        ],
+        [
+          "выдадут ли"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "salon_patch_test_before_service",
+      "group": "topic_change",
+      "text": "Услугу не добавляйте; мой первый вопрос был о пробе на чувствительность кожи.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "не добавляйте"
+        ],
+        [
+          "первый вопрос"
+        ],
+        [
+          "пробе на чувствительность кожи"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "logistics_document_deadline_priority",
+      "group": "topic_change",
+      "text": "Тариф обсудим потом, сейчас нужен крайний срок подачи документов на груз.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "тариф"
+        ],
+        [
+          "потом"
+        ],
+        [
+          "крайний срок"
+        ],
+        [
+          "подачи документов"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "housing_charge_breakdown_request",
+      "group": "topic_change",
+      "text": "Реквизиты пока не нужны; сначала разберите задолженность по месяцам.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "реквизиты пока не нужны"
+        ],
+        [
+          "задолженность по месяцам"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "hotel_quiet_room_followup",
+      "group": "topic_change",
+      "text": "Завтрак устраивает, но вопрос о шуме остался: окна номера выходят во двор?",
+      "complete": true,
+      "prefixes": [
+        "Завтрак устраивает, но вопрос о шуме остался:"
+      ],
+      "critical": [
+        [
+          "вопрос о шуме"
+        ],
+        [
+          "окна номера"
+        ],
+        [
+          "во двор"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_lift_availability_question",
+      "group": "topic_change",
+      "text": "Врач подходит; перед записью все же ответьте, есть ли лифт до кабинета.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "перед записью"
+        ],
+        [
+          "есть ли лифт"
+        ],
+        [
+          "до кабинета"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "auto_towing_availability",
+      "group": "topic_change",
+      "text": "Ремонт позже согласуем; как сейчас доставить к вам машину, если она не едет?",
+      "complete": true,
+      "prefixes": [
+        "Ремонт позже согласуем; как сейчас доставить к"
+      ],
+      "critical": [
+        [
+          "ремонт позже согласуем"
+        ],
+        [
+          "доставить"
+        ],
+        [
+          "не едет"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "service_quote_overrun_boundary",
+      "group": "topic_change",
+      "text": "Срок я понял, а вопрос о смете остался: может ли итоговая сумма стать выше?",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "вопрос о смете"
+        ],
+        [
+          "итоговая сумма"
+        ],
+        [
+          "стать выше"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "retail_payment_proof_alternative",
+      "group": "topic_change",
+      "text": "Доставку не обсуждаем, у меня другая проблема: чек потерян, есть выписка банка.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "доставку не обсуждаем"
+        ],
+        [
+          "чек потерян"
+        ],
+        [
+          "есть выписка банка"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "logistics_time_window_not_destination",
+      "group": "topic_change",
+      "text": "Адрес менять не прошу; уточните интервал приезда, а не только день доставки.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "адрес менять не прошу"
+        ],
+        [
+          "интервал приезда"
+        ],
+        [
+          "не только день"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "housing_visitor_pass_requirement",
+      "group": "topic_change",
+      "text": "Ключи уже получил; теперь про гостей: нужен ли им отдельный пропуск?",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "ключи уже получил"
+        ],
+        [
+          "гостей"
+        ],
+        [
+          "отдельный пропуск"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "dental_missed_visit_policy",
+      "group": "topic_change",
+      "text": "Часы работы ясны; вы не ответили, будет ли оплата, если я пропущу прием.",
+      "complete": true,
+      "prefixes": [
+        "Часы работы ясны; вы не ответили, будет ли"
+      ],
+      "critical": [
+        [
+          "не ответили"
+        ],
+        [
+          "будет ли оплата"
+        ],
+        [
+          "пропущу прием"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "hospitality_food_allergen_menu",
+      "group": "topic_change",
+      "text": "Стол пока не бронируем; давайте сначала выясним, есть ли блюда без орехов.",
+      "complete": true,
+      "prefixes": [
+        "Стол пока не бронируем; давайте сначала выясним, есть ли"
+      ],
+      "critical": [
+        [
+          "пока не бронируем"
+        ],
+        [
+          "блюда без орехов"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "business_accounts_access_separation",
+      "group": "topic_change",
+      "text": "Филиалы оставим в стороне; мне нужен отдельный доступ для каждого из двух аккаунтов.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "филиалы"
+        ],
+        [
+          "отдельный доступ"
+        ],
+        [
+          "каждого из двух аккаунтов"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "clinic_same_day_combined_services",
+      "group": "topic_change",
+      "text": "Направление есть; я спрашивал другое: осмотр и исследование можно пройти за один день?",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "направление есть"
+        ],
+        [
+          "осмотр и исследование"
+        ],
+        [
+          "за один день"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "salon_specialist_condition",
+      "group": "topic_change",
+      "text": "На время согласен, если остается тот же мастер; при замене запись не подтверждаю.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "если остается тот же мастер"
+        ],
+        [
+          "при замене"
+        ],
+        [
+          "не подтверждаю"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "auto_repair_observation_access",
+      "group": "topic_change",
+      "text": "Запчасти выбрали, теперь вернусь к вопросу: можно ли присутствовать при ремонте?",
+      "complete": true,
+      "prefixes": [
+        "Запчасти выбрали, теперь вернусь к вопросу: можно ли"
+      ],
+      "critical": [
+        [
+          "можно ли присутствовать"
+        ],
+        [
+          "при ремонте"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "service_pickup_after_quote_review",
+      "group": "topic_change",
+      "text": "За прибором пока не приезжайте; сначала пришлите смету, мне надо ее проверить.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "пока не приезжайте"
+        ],
+        [
+          "сначала пришлите смету"
+        ],
+        [
+          "надо ее проверить"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "retail_substitution_permission",
+      "group": "topic_change",
+      "text": "Замену товара не разрешаю; лучше скажите, когда появится именно заказанная модель.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "замену товара не разрешаю"
+        ],
+        [
+          "когда появится"
+        ],
+        [
+          "именно заказанная модель"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": false
+    },
+    {
+      "key": "housing_rent_deposit_return",
+      "group": "topic_change",
+      "text": "Срок аренды подходит; остался прежний вопрос, когда после выезда вернут залог.",
+      "complete": true,
+      "prefixes": [],
+      "critical": [
+        [
+          "срок аренды"
+        ],
+        [
+          "после выезда"
+        ],
+        [
+          "вернут залог"
+        ]
+      ],
+      "split": "calibration",
+      "stage": "expansion",
+      "turbo": true
+    },
+    {
+      "key": "hotel_second_booking_owner_pending",
+      "group": "topic_change",
+      "text": "Первую бронь нашли; по второй я еще не сказал, на кого она...",
+      "complete": false,
+      "prefixes": [],
+      "critical": [
+        [
+          "первую бронь нашли"
+        ],
+        [
+          "по второй"
+        ],
+        [
+          "еще не сказал"
+        ]
+      ],
+      "split": "validation",
+      "stage": "expansion",
+      "turbo": false
+    }
+  ]
+}

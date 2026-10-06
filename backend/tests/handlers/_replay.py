@@ -45,7 +45,7 @@ class _Tape:
 
 
 _PCM24 = base64.b64encode(b"\x00\x01" * 240).decode()
-_EMPTY_RESPONSE = {"type": "response.done", "response": {"output": []}}
+_EMPTY_RESPONSE = {"type": "response.done", "response": {"status": "completed", "output": []}}
 
 
 def _replay_config() -> AssistantConfig:
@@ -111,7 +111,10 @@ def _telephony_handler() -> CallWebSocketHandler:
 def _spoken(text: str) -> dict:
     return {
         "type": "response.done",
-        "response": {"output": [{"type": "message", "content": [{"type": "output_audio", "transcript": text}]}]},
+        "response": {
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_audio", "transcript": text}]}],
+        },
     }
 
 

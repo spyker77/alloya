@@ -3,8 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy import select
 
 from src.enums.assistant import EndpointReasonEnum
+from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import cascade
 from src.handlers.call_helpers.caller_turn_engine import (
     CommitCallerTurn,
@@ -18,6 +20,7 @@ from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.control_plane import WORDS_WAIT_MS
 from src.handlers.call_helpers.provider import provider_event
 from src.infrastructure.transcription import TranscriptUpdate
+from src.models.message import Message
 from src.services.cost_tracking import CostService
 from tests.handlers._factories import (
     DrivenClock,
@@ -26,6 +29,7 @@ from tests.handlers._factories import (
     make_web_handler,
     native_response_created,
 )
+from tests.handlers._parity import ParityLeg
 
 QUESTION = "сколько бесплатных минут я получу после регистрации"
 
@@ -255,6 +259,42 @@ async def test_a_wordless_transcript_no_commit_of_ours_awaited_leaves_the_owed_a
     assert retractions(handler) == []
     assert handler.debt.owed
     assert handler.debt.answered_turn != handler._cp_caller_turns
+
+
+@LEGS
+async def test_restored_debt_after_wordless_input_retains_its_bounded_recovery(factory, lifecycle_leg, db_session):
+    name = "telephony" if factory is make_call_handler else "web"
+    leg = await lifecycle_leg(lambda clock: ParityLeg(name, quiet(factory(clock=clock))))
+    handler = leg.h
+    input_id = await commit(handler)
+    await request(handler)
+    await transcribe(handler, QUESTION, input_id)
+    await handler._cp_drain_history()
+    await reply_created(handler, "resp_question")
+
+    await spoke(handler)
+    input_id = await commit(handler)
+    await request(handler)
+    await transcribe(handler, "", input_id)
+    await asyncio.gather(*handler._caller_side_tasks)
+    await handler._cp_drain_history()
+
+    assert handler._cp_last_caller_text() == QUESTION
+    if name == "telephony":
+        assert (
+            await db_session.execute(
+                select(Message.content)
+                .where(Message.call_id == handler.call.id, Message.speaker == SpeakerEnum.CALLER)
+                .order_by(Message.sequence)
+            )
+        ).scalars().all() == [QUESTION]
+    assert retractions(handler)
+    assert handler.debt.owed
+    assert handler.debt.answered_turn != handler._cp_caller_turns
+    requests_before = sum(frame["type"] == "response.create" for frame in sent(handler))
+    await handler._cp_redrive_answer(handler.provider_ws, {"type": "response.create"})
+    assert sum(frame["type"] == "response.create" for frame in sent(handler)) == requests_before + 1
+    assert "invariant_remedy_on_answered" not in (handler._cp_compensations or {})
 
 
 @LEGS

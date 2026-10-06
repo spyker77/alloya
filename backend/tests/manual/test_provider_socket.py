@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 import websockets
 
+from src.config import CONFIG
 from tests.manual import _provider_socket as provider_module
 from tests.manual._provider_socket import REALTIME_WS, connect_realtime_ws, yandex_connection_params
 
@@ -11,8 +12,12 @@ from tests.manual._provider_socket import REALTIME_WS, connect_realtime_ws, yand
 def test_yandex_realtime_url_honors_manual_base(monkeypatch):
     monkeypatch.setattr(provider_module, "YANDEX_REALTIME_BASE_URL", "ws://127.0.0.1:9101")
     url, headers = yandex_connection_params("speech-realtime-max-tts-live")
-    assert url.startswith("ws://127.0.0.1:9101/v1/realtime?model=gpt://")
+    assert (
+        url
+        == f"ws://127.0.0.1:9101/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/speech-realtime-max-tts-live/latest"
+    )
     assert headers["Authorization"].startswith("Api-Key ")
+    assert headers["x-data-logging-enabled"] == "false"
 
 
 async def test_connect_retries_transient_failures_then_succeeds(monkeypatch):

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import replace
@@ -12,9 +13,11 @@ from src.enums.telephony import CallDirectionEnum
 from src.infrastructure.db import db_context
 from src.integrations import registry
 from src.integrations.base import (
+    VENDOR_TIMEOUT_SECONDS,
     IntegrationAuthError,
     IntegrationBusinessError,
     IntegrationConfigError,
+    IntegrationContext,
     IntegrationError,
     IntegrationNotFoundError,
     IntegrationOutcome,
@@ -28,6 +31,8 @@ from src.services.integration_state import set_connection_status
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
+INTEGRATION_EXECUTION_TIMEOUT_SECONDS = VENDOR_TIMEOUT_SECONDS
 
 
 async def resolve_connection_for_tool(
@@ -56,14 +61,13 @@ async def resolve_connection_for_tool(
     return connections[0] if connections else None
 
 
-async def dispatch_integration_tool(
+async def prepare_integration_tool(
     workspace_id: UUID,
     tool_name: str,
-    arguments: dict[str, Any],
     enabled_connection_ids: list[UUID] | None,
     direction: CallDirectionEnum | None,
     is_current: Callable[[], bool],
-) -> IntegrationOutcome | None:
+) -> IntegrationContext | IntegrationOutcome | None:
     spec = registry.find_by_tool_name(tool_name)
     if spec is None:
         return None
@@ -103,10 +107,54 @@ async def dispatch_integration_tool(
                 "Эта возможность сейчас недоступна. Скажи собеседнику, что запишешь просьбу и её передадут сотруднику."
             )
 
+    return replace(context, direction=direction) if is_current() else None
+
+
+async def refresh_integration_context(
+    context: IntegrationContext,
+    is_current: Callable[[], bool],
+) -> IntegrationContext | None:
+    if not is_current():
+        return None
+    try:
+        async with db_context() as db:
+            refreshed = await load_integration_context(db, context.workspace_id, context.connection_id)
+    except Exception:
+        logger.warning(f"integration_target_unavailable: connection={context.connection_id}")
+        return None
+    if (
+        not is_current()
+        or refreshed.provider != context.provider
+        or refreshed.config != context.config
+        or refreshed.credentials != context.credentials
+    ):
+        return None
+    return replace(refreshed, direction=context.direction)
+
+
+async def dispatch_integration_tool(
+    context: IntegrationContext,
+    tool_name: str,
+    arguments: dict[str, Any],
+    is_current: Callable[[], bool],
+) -> IntegrationOutcome | None:
+    spec = registry.find_by_tool_name(tool_name)
+    if spec is None or spec.provider != context.provider:
+        return None
+    connection_id = context.connection_id
+    writes_external = any(tool.name == tool_name and tool.writes_external for tool in spec.tools)
     try:
         if not is_current():
             return None
-        return await spec.executor(replace(context, direction=direction), tool_name, arguments)
+        async with asyncio.timeout(INTEGRATION_EXECUTION_TIMEOUT_SECONDS):
+            return await spec.executor(context, tool_name, arguments)
+    except TimeoutError as e:
+        logger.warning(f"integration_executor_timeout: provider={spec.provider.value} tool={tool_name}")
+        if writes_external:
+            raise IntegrationOutcomeUnknownError("Integration write deadline expired; outcome unknown") from e
+        return IntegrationOutcome.declined(
+            "Сейчас проверить не получилось. Скажи собеседнику прямо и предложи помощь сотрудника"
+        )
     except IntegrationAuthError as e:
         await _flip_connection_status(connection_id, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
         return IntegrationOutcome.declined(_stale_credentials_message(spec.provider.value))
@@ -134,7 +182,7 @@ async def dispatch_integration_tool(
         logger.warning(f"integration_transient_failure: provider={spec.provider.value} tool={tool_name}: {e}")
         raise
     except IntegrationError as e:
-        if any(tool.name == tool_name and tool.writes_external for tool in spec.tools):
+        if writes_external:
             raise IntegrationOutcomeUnknownError("Integration write outcome could not be determined") from e
         await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, str(e))
         logger.exception(
@@ -144,7 +192,7 @@ async def dispatch_integration_tool(
             "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
         )
     except Exception as e:
-        if any(tool.name == tool_name and tool.writes_external for tool in spec.tools):
+        if writes_external:
             raise IntegrationOutcomeUnknownError("Integration write outcome could not be determined") from e
         await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, repr(e))
         logger.exception(

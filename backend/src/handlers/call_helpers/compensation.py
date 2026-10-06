@@ -35,7 +35,6 @@ class CompensationEnum(StrEnum):
     TOOL_LEAK_NARRATED = "tool_leak_narrated"
     TOOL_LEAK_JSON_SPEECH = "tool_leak_json_speech"
     TOOL_RESULT_FABRICATED = "tool_result_fabricated"
-    PROVIDER_MIDSTREAM_STALL = "provider_midstream_stall"
     PROVIDER_TRUNCATED_DONE = "provider_truncated_done"
     RESPONSE_OWED = "response_owed"
     OWED_REPLY_REDRIVEN = "owed_reply_redriven"
@@ -47,17 +46,13 @@ class CompensationEnum(StrEnum):
     CALLER_AUDIO_REPLAYED = "caller_audio_replayed"
     IDLE_REENGAGE = "idle_reengage"
     IDLE_OWED_TURN = "idle_owed_turn"
-    POST_SWAP_REPLY_FALLBACK = "post_swap_reply_fallback"
-    SESSION_ACK_FALLBACK = "session_ack_fallback"
     INVARIANT_MACHINERY_COMMITTED = "invariant_machinery_committed"
-    INVARIANT_OVERLAPPING_INJECTION = "invariant_overlapping_injection"
     INVARIANT_REMEDY_ON_ANSWERED = "invariant_remedy_on_answered"
 
 
 INVARIANT_KINDS = frozenset(
     {
         CompensationEnum.INVARIANT_MACHINERY_COMMITTED,
-        CompensationEnum.INVARIANT_OVERLAPPING_INJECTION,
         CompensationEnum.INVARIANT_REMEDY_ON_ANSWERED,
     }
 )

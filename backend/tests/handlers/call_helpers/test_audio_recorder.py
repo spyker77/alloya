@@ -3,10 +3,12 @@ import threading
 import time
 from dataclasses import dataclass
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
 from src.enums.telephony import AudioSourceEnum
+from src.handlers.call_helpers import audio as audio_module
 from src.handlers.call_helpers.audio import FRAME_SECONDS, CallRecorder
 from src.handlers.call_helpers.constants import AUDIO
 from tests.handlers.call_helpers._recording_audio import (
@@ -98,6 +100,54 @@ def test_recorder_records_the_silence_it_lived_through():
     assert len(recording.peaks) == AUDIO.WAVEFORM_PEAKS
 
 
+@pytest.mark.parametrize("during_clock", [False, True])
+def test_finishing_media_excludes_later_drain_time_and_audio(monkeypatch, during_clock):
+    recorder = CallRecorder()
+    entered, release = threading.Event(), threading.Event()
+    now = [0.0]
+    drain = recorder._drain_queues
+    started = threading.Event()
+
+    def clock():
+        if threading.current_thread().name == "CallRecorder":
+            if not started.is_set():
+                started.set()
+            elif during_clock:
+                entered.set()
+                assert release.wait(2)
+        return now[0]
+
+    def held_drain():
+        if not during_clock:
+            entered.set()
+            assert release.wait(2)
+        return drain()
+
+    monkeypatch.setattr(audio_module, "time", SimpleNamespace(monotonic=clock, sleep=time.sleep))
+    monkeypatch.setattr(recorder, "_drain_queues", held_drain)
+    if during_clock:
+        recorder.enqueue(AudioSourceEnum.CALLER, _tone(1.0))
+        recorder.enqueue(AudioSourceEnum.OPERATOR, _tone(1.0))
+    recorder.start()
+    try:
+        assert entered.wait(2)
+        if not during_clock:
+            recorder.enqueue(AudioSourceEnum.CALLER, _tone(1.0))
+        now[0] = 1.0
+        recorder.finish()
+        if not during_clock:
+            recorder.enqueue(AudioSourceEnum.OPERATOR, _tone(1.0))
+        now[0] = 6.0
+        recorder.finish()
+    finally:
+        release.set()
+        recording = recorder.stop()
+    assert recording.duration == pytest.approx(1.0, abs=FRAME_SECONDS)
+    left, right = decode_channels(recording.mp3)
+    assert rms(left) > 1000
+    assert rms(right) > 1000
+
+
 def test_no_received_audio_is_ever_dropped():
     recorder = CallRecorder()
     recorder.start()
@@ -130,16 +180,14 @@ def test_recording_is_a_real_mp3_with_a_waveform():
 
 def test_offset_tracks_the_call_timeline():
     recorder = CallRecorder()
-    recorder.start()
     recorder.enqueue(AudioSourceEnum.CALLER, _tone(1.0))
-
-    deadline = time.monotonic() + 5.0
-    while recorder.get_offset_ms() < 1000 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    offset_ms = recorder.get_offset_ms()
-    recorder.stop()
-
-    assert offset_ms == pytest.approx(1000, abs=60)
+    recorder._drain_queues()
+    assert recorder.get_offset_ms() == 0
+    for frame in range(1, int(1.0 / FRAME_SECONDS) + 1):
+        recorder._advance_timeline((frame + 0.5) * FRAME_SECONDS)
+        assert recorder.get_offset_ms() == frame * round(FRAME_SECONDS * 1000)
+    recorder._advance_timeline(2.0)
+    assert recorder.get_offset_ms() == 2000
 
 
 @pytest.mark.parametrize("ours", [AudioSourceEnum.ASSISTANT, AudioSourceEnum.OPERATOR])

@@ -36,6 +36,19 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
+ANSWER_SPEAKERS = (SpeakerEnum.ASSISTANT, SpeakerEnum.OPERATOR)
+ANSWER_SPEAKER_LABELS = {
+    SpeakerEnum.ASSISTANT: "Ассистент",
+    SpeakerEnum.OPERATOR: "Человек",
+}
+EXTRACTED_FIELD_SPEAKERS = {
+    "callback_time": (SpeakerEnum.CALLER,),
+    "appointment_time": (SpeakerEnum.CALLER, *ANSWER_SPEAKERS),
+    "appointment_type": (SpeakerEnum.CALLER, *ANSWER_SPEAKERS),
+    "email": (SpeakerEnum.CALLER, *ANSWER_SPEAKERS),
+    "promised_payment_amount": (SpeakerEnum.CALLER,),
+}
+
 
 @dataclass(frozen=True)
 class PostCallResult:
@@ -53,7 +66,7 @@ def _format_transcript(messages: list[MessageInput]) -> str:
     lines = []
     caller_turn = 0
     action = 0
-    assistant_turn = 0
+    answer_turn = 0
     for message in messages:
         if message.kind is MessageKindEnum.ACTION and message.speaker is SpeakerEnum.SYSTEM:
             if (receipt := recorded_outcome(message)) is not None:
@@ -74,18 +87,17 @@ def _format_transcript(messages: list[MessageInput]) -> str:
             case SpeakerEnum.CALLER:
                 lines.append(f"Собеседник #{caller_turn}: {orjson.dumps(message.content).decode()}")
                 caller_turn += 1
-            case SpeakerEnum.ASSISTANT:
+            case SpeakerEnum.ASSISTANT | SpeakerEnum.OPERATOR:
+                label = ANSWER_SPEAKER_LABELS[message.speaker]
                 qualifier = " (реплика прервана)" if message.interrupted else ""
-                lines.append(f"Ассистент #{assistant_turn}{qualifier}: {orjson.dumps(message.content).decode()}")
-                assistant_turn += 1
+                lines.append(f"{label} #{answer_turn}{qualifier}: {orjson.dumps(message.content).decode()}")
+                answer_turn += 1
     return "\n".join(lines) if lines else "Разговор не зафиксирован."
 
 
 def _get_conversation_messages(messages: list[MessageInput]) -> list[MessageInput]:
     return [
-        m
-        for m in messages
-        if m.kind is MessageKindEnum.SPEECH and m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)
+        m for m in messages if m.kind is MessageKindEnum.SPEECH and m.speaker in (SpeakerEnum.CALLER, *ANSWER_SPEAKERS)
     ]
 
 
@@ -163,13 +175,13 @@ def reconcile_mood_curve(curve: list[MoodPoint], conversation: list[MessageInput
 def reconcile_extracted_data(extracted: ExtractedData | None, conversation: list[MessageInput]) -> dict | None:
     if extracted is None:
         return None
-    spoken = [m.content for m in conversation]
     grounded = {}
     for name, value in extracted.model_dump(exclude_none=True).items():
+        spoken = [m.content for m in conversation if m.speaker in EXTRACTED_FIELD_SPEAKERS[name]]
         if said_in_one_turn(value, spoken):
             grounded[name] = value
         else:
-            logger.warning(f"Post-call extracted {name}={value!r}, which nobody said — dropping it")
+            logger.warning(f"Post-call extracted {name}={value!r} without attributed speech — dropping it")
     return grounded or None
 
 
@@ -186,6 +198,7 @@ NONFINAL_ACTION_OUTCOMES = {
 OUTCOME_SUMMARY_LIMIT = 280
 REPORT_QUOTE_LIMIT = 500
 NO_ACTION_CONFIRMATION = "Подтверждений выполнения нет"
+UNANSWERED_QUESTIONS = "Остались вопросы без ответа"
 REPORT_DETAIL_POINTER = "Подробности — в резюме"
 REPORT_ACTION_SUMMARIES = {
     IntegrationOutcomeStatusEnum.READ: "Получены сведения",
@@ -201,14 +214,14 @@ REPORT_ACTION_SUMMARIES = {
 def _quote_event(
     turn_index: int | None,
     messages: list[MessageInput],
-    speaker: SpeakerEnum,
+    speakers: tuple[SpeakerEnum, ...],
 ) -> tuple[int, MessageInput] | None:
     if turn_index is None:
         return None
     turns = [
         (index, row)
         for index, row in enumerate(messages)
-        if row.speaker is speaker and row.kind is MessageKindEnum.SPEECH
+        if row.speaker in speakers and row.kind is MessageKindEnum.SPEECH
     ]
     if not 0 <= turn_index < len(turns):
         return None
@@ -243,8 +256,9 @@ def reconcile_conclusions(
     answered_questions: set[tuple[int, str]] = set()
     reported_data_at = -1
     terminal_disposition_at = -1
+    has_goal_evidence = False
     for conclusion in analysis.conclusions:
-        request = _quote_event(conclusion.caller_turn, messages, SpeakerEnum.CALLER)
+        request = _quote_event(conclusion.caller_turn, messages, (SpeakerEnum.CALLER,))
         if request is None:
             invalid = True
             continue
@@ -254,6 +268,19 @@ def reconcile_conclusions(
         ):
             invalid = True
             continue
+        collection_request = None
+        if conclusion.collection_request_turn is not None:
+            collection_request = _quote_event(conclusion.collection_request_turn, messages, ANSWER_SPEAKERS)
+            if (
+                conclusion.kind is not ConclusionKindEnum.CALLER_INFORMATION
+                or collection_request is None
+                or collection_request[0] >= request[0]
+            ):
+                invalid = True
+                continue
+        if conclusion.kind is ConclusionKindEnum.CALLER_INFORMATION and conclusion.answer_turn is not None:
+            invalid = True
+            continue
         statements = statement_groups.setdefault(
             request[0],
             [(request[0], f"Собеседник: {_literal(request[1].content)}")],
@@ -261,9 +288,12 @@ def reconcile_conclusions(
         events.append(statements[0])
         match conclusion.kind:
             case ConclusionKindEnum.INFORMATION:
-                answer = _quote_event(conclusion.answer_turn, messages, SpeakerEnum.ASSISTANT)
+                answer = _quote_event(conclusion.answer_turn, messages, ANSWER_SPEAKERS)
                 if answer is not None and answer[0] > request[0]:
-                    label = "Ассистент (реплика прервана)" if answer[1].interrupted else "Ассистент ответил"
+                    speaker_label = ANSWER_SPEAKER_LABELS[answer[1].speaker]
+                    label = (
+                        f"{speaker_label} (реплика прервана)" if answer[1].interrupted else f"{speaker_label} ответил"
+                    )
                     event = (answer[0], f"{label}: {_literal(answer[1].content)}")
                     if event not in statements:
                         statements.append(event)
@@ -273,7 +303,9 @@ def reconcile_conclusions(
                 else:
                     unanswered_questions.add((request[0], conclusion.caller_excerpt))
             case ConclusionKindEnum.CALLER_INFORMATION:
-                reported_data_at = max(reported_data_at, request[0])
+                if collection_request is not None and conclusion.caller_excerpt is not None:
+                    reported_data_at = max(reported_data_at, request[0])
+                    has_goal_evidence = True
             case ConclusionKindEnum.ACTION:
                 action_requests.append(request[0])
             case ConclusionKindEnum.SCHEDULE_CALLBACK | ConclusionKindEnum.CANCEL_CALLBACK | ConclusionKindEnum.OPT_OUT:
@@ -285,6 +317,8 @@ def reconcile_conclusions(
                 pass
             case _:
                 raise ValueError(f"Unsupported post-call conclusion kind: {conclusion.kind}")
+        if conclusion.kind is not ConclusionKindEnum.CALLER_INFORMATION:
+            has_goal_evidence = True
     if statement_groups:
         opening = next(
             (
@@ -302,13 +336,20 @@ def reconcile_conclusions(
             events.append(event)
     results = []
     statuses = []
+    prior_statuses = []
     for index, row in enumerate(messages):
         if row.speaker is SpeakerEnum.SYSTEM and row.kind is MessageKindEnum.ACTION:
             receipt = recorded_outcome(row)
             if receipt is not None:
-                results.append(f"Действие {len(results) + 1}: {REPORT_ACTION_SUMMARIES[receipt.outcome].lower()}")
+                earlier = bool(action_requests) and index < min(action_requests)
+                prefix = "Ранее, до этой просьбы: " if earlier else ""
+                results.append(
+                    f"{prefix}Действие {len(results) + 1}: {REPORT_ACTION_SUMMARIES[receipt.outcome].lower()}"
+                )
                 events.append((index, results[-1]))
                 statuses.append((index, receipt.outcome))
+                if earlier:
+                    prior_statuses.append(receipt.outcome)
     phone_results = [PHONE_ACTION_SUMMARIES[action] for action in completed_actions]
     confirmed_progress = any(
         index > request and status is IntegrationOutcomeStatusEnum.CONFIRMED
@@ -355,11 +396,22 @@ def reconcile_conclusions(
         and any(not any(index > request for index, _ in statuses) for request in action_requests)
         else []
     )
+    if unanswered_questions - answered_questions:
+        caveats.append(UNANSWERED_QUESTIONS)
     summary = ". ".join([*(text for _, text in sorted(set(events))), *phone_results, *caveats]) or (
         "Итог не определён, подробности — в расшифровке"
     )
     if invalid or (
-        not events
+        not has_goal_evidence
+        and not any(
+            status
+            in (
+                IntegrationOutcomeStatusEnum.ACCEPTED,
+                IntegrationOutcomeStatusEnum.UNKNOWN,
+                IntegrationOutcomeStatusEnum.CONFIRMED,
+            )
+            for _, status in statuses
+        )
         and not phone_results
         and _get_conversation_messages(messages)
         and outcome not in (CallOutcomeEnum.NO_CONNECTION, CallOutcomeEnum.ERROR)
@@ -370,8 +422,16 @@ def reconcile_conclusions(
         compact = [*phone_results]
         compact.extend(caveats)
         if statuses:
-            counts = Counter(status for _, status in statuses)
-            detail = ". ".join(f"{REPORT_ACTION_SUMMARIES[status]}: {count}" for status, count in counts.items())
+            counts = Counter(status for _, status in statuses) - Counter(prior_statuses)
+            detail = ". ".join(
+                [
+                    *(
+                        f"Ранее, до этой просьбы: {REPORT_ACTION_SUMMARIES[status].lower()}: {count}"
+                        for status, count in Counter(prior_statuses).items()
+                    ),
+                    *(f"{REPORT_ACTION_SUMMARIES[status]}: {count}" for status, count in counts.items()),
+                ]
+            )
             if len(". ".join([*compact, detail, REPORT_DETAIL_POINTER])) > OUTCOME_SUMMARY_LIMIT:
                 detail = f"Результаты {len(statuses)} действий — в резюме"
                 if any(status in NONFINAL_ACTION_OUTCOMES for _, status in statuses):

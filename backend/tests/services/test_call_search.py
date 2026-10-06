@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import text
 
 from src.enums.common import CurrencyEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
 from src.models.call import Call
 from src.models.message import Message
 from src.services import call as call_service
@@ -37,14 +37,26 @@ async def test_summary_match_returns_highlighted_snippet(db_session, test_user, 
     assert "<em>" in calls[0].match.snippet and "возврат" in calls[0].match.snippet.lower()
 
 
-async def test_transcript_match_carries_audio_offset(db_session, test_user, create_call):
+async def test_transcript_match_carries_audio_offset(db_session, test_user, create_call, create_message):
     call = await create_call(summary=None, outcome_summary=None)
     await _add_message(db_session, call.id, "Я хочу оформить возврат денег за заказ", offset=84210, seq=1)
+    await create_message(
+        call.id,
+        kind=MessageKindEnum.INTERNAL,
+        speaker=SpeakerEnum.SYSTEM,
+        content="возврат возврат возврат секретныйкрокодил",
+        sequence=0,
+        audio_offset_ms=0,
+    )
+    await db_session.commit()
     calls, total = await _search(db_session, test_user.workspace_id, "возврат")
     assert total == 1
     assert calls[0].match.field == "transcript"
     assert calls[0].match.audio_offset_ms == 84210
     assert "<em>" in calls[0].match.snippet
+    assert "секретныйкрокодил" not in calls[0].match.snippet
+    hidden, total = await _search(db_session, test_user.workspace_id, "секретныйкрокодил")
+    assert hidden == [] and total == 0
 
 
 async def test_phone_match_has_no_snippet(db_session, test_user, create_call):

@@ -29,7 +29,7 @@ class NativeHost:
         return True
 
     async def _cp_admit_composed_reply(self, response_id, settled_at_request):
-        return True
+        return self.origin
 
     async def _cp_composed_route(self, response_id):
         return None

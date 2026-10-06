@@ -511,9 +511,6 @@
 				{/snippet}
 
 				<AssistantForm
-					hasUnsavedChanges={unsavedTracker.dirty}
-					assistantId={assistant?.id ?? null}
-					savedRevision={assistant?.updated_at ?? null}
 					bind:this={assistantFormRef}
 					bind:showAdvanced
 					bind:name

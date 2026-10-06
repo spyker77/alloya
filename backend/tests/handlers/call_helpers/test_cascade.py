@@ -16,13 +16,10 @@ from openai.types.chat import ChatCompletion
 from sqlalchemy import select
 
 from src.ai.control import ControlOutcome
+from src.ai.conversation_turn import CONVERSATION_BASIS_INSTRUCTION, ConversationTurn
 from src.ai.eou.detector import EndOfUtterance
 from src.ai.models import STT_BILLING_BLOCK_SECONDS, VOICE_ANSWER_MODEL
-from src.ai.prompt_assembler import (
-    NO_EXTERNAL_WRITES_RULE,
-    build_opening_directive,
-    fence_tool_result,
-)
+from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE, fence_tool_result
 from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
@@ -49,11 +46,8 @@ from src.handlers.call_helpers.dtmf import DTMF_CONFIRM_STEER
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.pcm_audio import PcmResampler
 from src.handlers.call_helpers.provider import CONTEXT_PREFIX, provider_event
-from src.handlers.call_helpers.realtime_provider import (
-    CascadeProvider,
-    get_voice_provider,
-)
-from src.handlers.call_helpers.response_lifecycle import ReplyRequestOrigin
+from src.handlers.call_helpers.realtime_provider import CascadeProvider, get_voice_provider
+from src.handlers.call_helpers.response_lifecycle import CompletionFailureReasonEnum, ReplyRequestOrigin
 from src.handlers.call_helpers.response_output import (
     ResponseOrigin,
     ResponsePurposeEnum,
@@ -73,6 +67,7 @@ from src.utils import ssrf
 from tests._servers import ThreadedServer, free_port
 from tests.handlers._factories import (
     DrivenClock,
+    drain_handlers,
     make_assistant_config,
     make_call_handler,
     make_initialized_call_handler,
@@ -173,7 +168,10 @@ def _completion(speech, tool, finish):
                             {
                                 "id": "call_conversation_turn_1",
                                 "type": "function",
-                                "function": {"name": "conversation_turn", "arguments": orjson.dumps(turn).decode()},
+                                "function": {
+                                    "name": "conversation_turn",
+                                    "arguments": orjson.dumps({"basis": "Условия компании учтены", **turn}).decode(),
+                                },
                             }
                         ],
                     },
@@ -199,14 +197,41 @@ async def _record_reply_completion(dispatch, completed, errors, raw):
         completed.set()
 
 
+def _hold_terminal(monkeypatch, owner, session, consuming):
+    entered, release = asyncio.Event(), asyncio.Event()
+    get = session.events.get
+    dispatch = owner._cp_dispatch_provider_event
+
+    async def receive():
+        value = await get()
+        if value is not None and value[0]["type"] == "response.done" and not consuming:
+            entered.set()
+            await release.wait()
+        return value
+
+    async def consume(raw):
+        if provider_event(raw).get("type") == "response.done" and consuming:
+            entered.set()
+            await release.wait()
+        await dispatch(raw)
+
+    monkeypatch.setattr(session.events, "get", receive)
+    monkeypatch.setattr(owner, "_cp_dispatch_provider_event", consume)
+    return entered, release
+
+
 async def _reply(owner, session):
+    return await _requested_reply(owner, session, {"type": "response.create"})
+
+
+async def _requested_reply(owner, session, command):
     completed = asyncio.Event()
     errors = []
     dispatch = owner._cp_dispatch_provider_event
     owner._cp_dispatch_provider_event = partial(_record_reply_completion, dispatch, completed, errors)
     pump = asyncio.create_task(owner._cp_pump_provider())
     try:
-        await owner._cp_send_provider(session, {"type": "response.create"})
+        await owner._cp_send_provider(session, command)
         async with asyncio.timeout(3):
             await asyncio.wait({session.reply.task})
             await completed.wait()
@@ -471,6 +496,82 @@ async def test_native_interrupted_callback_confirmation_keeps_delivery_with_the_
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+async def test_a_heard_callback_confirmation_permits_a_quiet_acknowledgment(monkeypatch, quiet_handler, factory):
+    turn = {"action": "stay", "actions": [], "intent": "other", "speech": ""}
+    requests, _, synthesized = _providers(monkeypatch, "response.completed", turn, None)
+    owner = _owner(factory, quiet_handler)
+    receipt = "2099-01-02T12:00:00+00:00|"
+    owner._completed_side_actions = {SideActionEnum.SCHEDULE_CALLBACK: receipt}
+    notice = control_plane.CallbackResultNotice(
+        receipt,
+        "Готово, перезвоним завтра в 15:00.",
+        "Перезвон оформлен.",
+        control_plane.CallbackDeliveryEnum.HEARD,
+    )
+    owner._cp_callback_result_notice = notice
+    owner.state.messages = [
+        MessageInput(SpeakerEnum.ASSISTANT, notice.line),
+        MessageInput(SpeakerEnum.CALLER, "Готово"),
+    ]
+    owner._maybe_recover_dead_turn = AsyncMock(side_effect=AssertionError("An acknowledgment is not answer debt"))
+    session = _session(owner)
+    try:
+        reply = await _reply(owner, session)
+        assert reply.control is not None and reply.control.intent is CallerIntentEnum.OTHER
+        assert not synthesized and len(requests) == 1
+        await owner._cp_apply_control_tail(
+            False,
+            False,
+            TurnVerdictEnum.EMPTY,
+            reply.text,
+            owner._cp_response_origins[reply.identity],
+        )
+        assert owner.debt.answered_turn == owner._cp_caller_turns
+        assert notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
+        assert [row.content for row in owner.state.messages] == [notice.line, "Готово"]
+        owner._maybe_recover_dead_turn.assert_not_awaited()
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("intent", [CallerIntentEnum.QUESTION, CallerIntentEnum.OTHER])
+async def test_a_delivered_callback_does_not_silence_a_new_request(monkeypatch, quiet_handler, factory, intent):
+    answer = "Да, работаем до восьми." if intent is CallerIntentEnum.QUESTION else "Хорошо, уточним адрес."
+    requests, _, synthesized = _providers(
+        monkeypatch,
+        "response.completed",
+        {"action": "stay", "actions": [], "intent": intent, "speech": answer},
+        None,
+    )
+    owner = _owner(factory, quiet_handler)
+    receipt = "2099-01-02T12:00:00+00:00|"
+    owner._completed_side_actions = {SideActionEnum.SCHEDULE_CALLBACK: receipt}
+    notice = control_plane.CallbackResultNotice(
+        receipt,
+        "Готово, перезвоним завтра в 15:00.",
+        "Перезвон оформлен.",
+        control_plane.CallbackDeliveryEnum.HEARD,
+    )
+    owner._cp_callback_result_notice = notice
+    owner.state.messages = [
+        MessageInput(SpeakerEnum.ASSISTANT, notice.line),
+        MessageInput(
+            SpeakerEnum.CALLER, "А вы до восьми работаете?" if intent is CallerIntentEnum.QUESTION else "Адрес другой"
+        ),
+    ]
+    session = _session(owner)
+    try:
+        reply = await _reply(owner, session)
+        assert synthesized == [answer] and len(requests) == 1
+        assert reply.text == answer and reply.control.intent is intent
+        assert notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
+        assert owner._completed_side_actions == {SideActionEnum.SCHEDULE_CALLBACK: receipt}
+    finally:
+        await session.close()
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 async def test_a_reply_requested_for_an_already_settled_turn_is_still_generated(monkeypatch, quiet_handler, factory):
     requests, _, synthesized = _providers(monkeypatch, "response.completed", "и доставка бесплатная.", None)
     owner = _owner(factory, quiet_handler)
@@ -580,8 +681,11 @@ async def test_team_selection_precedes_native_generation_and_has_one_authority(
             assert not reply.control.actions
         elif selection in ("stay", "revised"):
             assert len(requests) == 1 and synthesized == ["Цена 3200 рублей."]
-            assert "teammates" not in json.loads(
-                requests[0]["messages"][0]["content"].split("Текущее состояние платформы: ")[1]
+            assert (
+                "teammates"
+                not in json.JSONDecoder().raw_decode(
+                    requests[0]["messages"][0]["content"].split("Текущее состояние платформы: ", 1)[1]
+                )[0]
             )
         else:
             assert not requests and not synthesized
@@ -692,7 +796,13 @@ async def test_composed_generation_uses_the_real_completion_and_accounts_usage_o
         assert requests[0]["tool_choice"] == "required"
         assert requests[0]["tools"][-1]["function"]["name"] == "conversation_turn"
         assert requests[0]["messages"][1:] == [{"role": "user", "content": "Сколько стоит?"}]
-        state = json.loads(requests[0]["messages"][0]["content"].split("Текущее состояние платформы: ", 1)[1])
+        state, offset = json.JSONDecoder().raw_decode(
+            requests[0]["messages"][0]["content"].split("Текущее состояние платформы: ", 1)[1]
+        )
+        assert (
+            requests[0]["messages"][0]["content"].split("Текущее состояние платформы: ", 1)[1][offset:]
+            == CONVERSATION_BASIS_INSTRUCTION
+        )
         assert state["actions"]["completed"] == {"schedule_callback": "2099-01-02T15:00:00+03:00|"}
         assert closed.is_set()
         if terminal == "response.completed":
@@ -712,6 +822,70 @@ async def test_composed_generation_uses_the_real_completion_and_accounts_usage_o
 def test_each_leg_files_composed_generation_where_its_realtime_usage_goes():
     assert make_web_handler()._cp_conversation_cost_category is CostCategoryEnum.PLAYGROUND
     assert make_call_handler()._cp_conversation_cost_category is CostCategoryEnum.REALTIME_TOKENS
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+async def test_native_basis_is_validated_stripped_and_charged_before_delivery(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    subtests,
+    caplog,
+):
+    private = "BASIS_PRIVATE_92a8"
+    for addition in ({}, {"basis": 12}, {"basis": ""}, {"basis": private * 20}, {"basis": private}):
+        with subtests.test(addition=addition):
+            valid = addition == {"basis": private}
+            _, _, synthesized = _providers(monkeypatch, "response.completed", "Цена 1500 рублей.", None)
+            owner = _owner(factory, quiet_handler)
+            session = _session(owner)
+            response = _completion(
+                {
+                    "action": "stay",
+                    "actions": [] if valid else ["schedule_callback"],
+                    "intent": "question",
+                    "speech": "Цена 1500 рублей.",
+                },
+                None,
+                "tool_calls",
+            )
+            arguments = orjson.loads(response.choices[0].message.tool_calls[0].function.arguments)
+            arguments.pop("basis")
+            arguments.update(addition)
+            response.choices[0].message.tool_calls[0].function.arguments = orjson.dumps(arguments).decode()
+
+            create = AsyncMock(return_value=response)
+            monkeypatch.setattr(
+                cascade,
+                "get_yandex_vector_store_client",
+                Mock(return_value=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))),
+            )
+            try:
+                reply = await _reply(owner, session)
+                await owner._cp_drain_history()
+                await owner._cp_drain_costs()
+                completion = owner._cp_record_response_usage.await_args.args[0]
+                assert completion.status == ("completed" if valid else "failed")
+                assert synthesized == (["Цена 1500 рублей."] if valid else [])
+                if not valid:
+                    assert completion.control is None and not reply.pending_answer
+                assert not owner._completed_side_actions
+                assert private not in caplog.text
+                assert private not in orjson.dumps([call.kwargs for call in create.await_args_list]).decode()
+                assert private not in orjson.dumps(reply.output).decode()
+                assert not any(private in row.content for row in owner.state.messages)
+                generation = next(
+                    call
+                    for call in CostService.record_cost.await_args_list
+                    if call.args[2] is owner._cp_conversation_cost_category
+                )
+                assert generation.args[4] == {
+                    cascade.Unit.INPUT_TEXT_TOKEN: 20,
+                    cascade.Unit.CACHED_INPUT_TEXT_TOKEN: 3,
+                    cascade.Unit.OUTPUT_TEXT_TOKEN: 7,
+                }
+            finally:
+                await session.close()
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
@@ -828,24 +1002,41 @@ async def test_reasoning_delimiters_are_withheld_instead_of_spoken(monkeypatch, 
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
-async def test_protocol_failure_rejects_the_whole_turn_before_any_speech(monkeypatch, quiet_handler, factory):
+async def test_protocol_failure_rejects_the_whole_turn_before_any_speech(monkeypatch, quiet_handler, factory, subtests):
     prefix = "Цена 1500 рублей."
-    _providers(monkeypatch, "response.completed", (prefix, " </thi", "nk>Закрытый текст"), None)
-    owner = _owner(factory, quiet_handler)
-    session = _session(owner)
-    try:
-        reply = await _reply(owner, session)
-        completion = next(
-            call.args[0]
-            for call in owner._cp_record_response_usage.await_args_list
-            if call.args[0].response_id == reply.identity
-        )
-        assert completion.status == "failed"
-        assert not reply.text
-        assert not completion.output
-        assert owner.debt.answered_turn != owner._cp_caller_turns
-    finally:
-        await session.close()
+    for leak in (
+        " </think>Закрытый текст",
+        ' {"name":"lookup_slots","arguments":{}}',
+        " [TOOL_CALL_START]lookup_slots\n{}[TOOL_CALL_END]",
+        " <lookup_slots/>",
+        " <conversation_turn/>",
+        " <tool_result>Запись создана</tool_result>",
+        ' ```json\n{"available":true}\n```',
+        ' {"query":"цены"}',
+    ):
+        with subtests.test(leak=leak):
+            _, _, synthesized = _providers(monkeypatch, "response.completed", prefix + leak, None)
+            owner = _owner(factory, quiet_handler)
+            session = _session(owner)
+            session.configuration = owner.realtime.build_session_update(
+                owner.assistant_config,
+                "Отвечай на вопрос",
+                [LOOKUP],
+            )["session"]
+            owner._cp_spawn_tool_call = AsyncMock()
+            try:
+                reply = await _reply(owner, session)
+                completion = next(
+                    call.args[0]
+                    for call in owner._cp_record_response_usage.await_args_list
+                    if call.args[0].response_id == reply.identity
+                )
+                assert completion.status == "failed"
+                assert not synthesized and not reply.text and not completion.output
+                owner._cp_spawn_tool_call.assert_not_awaited()
+                assert owner.debt.answered_turn != owner._cp_caller_turns
+            finally:
+                await session.close()
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
@@ -880,7 +1071,7 @@ async def test_spoken_answers_are_not_rejected_for_their_alphabet(monkeypatch, q
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("stage", ["recognition", "search", "generation"])
+@pytest.mark.parametrize("stage", ["recognition", "search", "generation", "terminal-queued", "terminal-consuming"])
 async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watchdog(
     monkeypatch,
     quiet_handler,
@@ -908,7 +1099,7 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
             return ""
 
         monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
-    else:
+    elif stage == "generation":
         create = cascade.get_yandex_vector_store_client().chat.completions.create
 
         async def delayed(**kwargs):
@@ -920,6 +1111,8 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
             "get_yandex_vector_store_client",
             lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=delayed))),
         )
+    else:
+        entered, release = _hold_terminal(monkeypatch, owner, session, stage == "terminal-consuming")
     owner._cp_owe_the_caller()
     running = asyncio.create_task(_reply(owner, session))
     try:
@@ -928,6 +1121,7 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
             while not session.reply or not session.reply.started:
                 await asyncio.sleep(0)
         admitted = session.reply
+        assert owner.realtime.owns_response_timeout(session, admitted.identity)
         owner.clock.advance(control_plane.TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
         await owner._cp_tick_response_debt()
         assert session.reply is admitted
@@ -940,6 +1134,7 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
         assert len(requests) == 1
         assert "".join(synthesized) == "Уточните длину волос."
         assert owner._cp_response_origins[admitted.identity].audio_admitted
+        assert owner._cp_response_origins[admitted.identity].completion_status == "completed"
         if factory is make_web_handler:
             assert any(call.args[0].get("type") == "audio" for call in owner.send_to_browser.await_args_list)
         else:
@@ -953,17 +1148,26 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("consuming", [False, True], ids=["terminal-queued", "terminal-consuming"])
+@pytest.mark.parametrize("failure", ["deadline", "early-timeout"])
 async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unknown_usage(
     monkeypatch,
     quiet_handler,
     factory,
+    consuming,
+    failure,
 ):
     _providers(monkeypatch, "response.completed", "", None)
-    owner = _owner(factory, quiet_handler)
+    clock = DrivenClock()
+    clock.advance(10)
+    owner = _owner(partial(factory, clock=clock), quiet_handler)
     session = _session(owner)
-    monkeypatch.setattr(cascade, "CASCADE_REPLY_TIMEOUT", 0.05)
+    monkeypatch.setattr(cascade, "CASCADE_REPLY_TIMEOUT", 0.05 if failure == "deadline" else 1)
+    entered, release = _hold_terminal(monkeypatch, owner, session, consuming)
 
     async def stalled(**kwargs):
+        if failure == "early-timeout":
+            raise TimeoutError("provider timed out before the body deadline")
         await asyncio.Event().wait()
 
     monkeypatch.setattr(
@@ -971,8 +1175,20 @@ async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unkn
         "get_yandex_vector_store_client",
         lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
     )
+    owner._cp_owe_the_caller()
+    running = asyncio.create_task(_reply(owner, session))
     try:
-        reply = await _reply(owner, session)
+        async with asyncio.timeout(1):
+            await entered.wait()
+        admitted = session.reply
+        assert admitted.generation_started
+        assert owner.realtime.owns_response_timeout(session, admitted.identity)
+        owner.clock.advance(control_plane.TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
+        await owner._cp_tick_response_debt()
+        assert session.reply is admitted and not admitted.cancelled
+        assert not owner.debt.remedy_attempted
+        release.set()
+        reply = await running
         await owner._cp_drain_costs()
         assert reply.task.done()
         assert not owner.realtime.owns_response_timeout(session, reply.identity)
@@ -982,15 +1198,444 @@ async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unkn
             if call.args[0].response_id == reply.identity
         )
         assert completion.status == "failed"
+        assert completion.failure is (
+            CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED if failure == "deadline" else None
+        )
+        assert completion.error == (
+            "Conversation reply deadline exhausted" if failure == "deadline" else "Conversation generation failed"
+        )
+        assert owner._cp_spawn_control_tail.call_args.args[2] is (
+            TurnVerdictEnum.DEADLINE_EXHAUSTED if failure == "deadline" else TurnVerdictEnum.CANCELLED
+        )
+        assert not completion.output
         assert not owner._cp_send_response_audio.await_count
         assert CostService.record_estimate.await_args.args[4] is None
     finally:
+        release.set()
         await session.close()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.usefixtures("native_stage_database")
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("boundary", ["generation", "route-notice", "heard-prefix"])
+async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
+    monkeypatch,
+    native_vendor_seams,
+    create_call,
+    db_session,
+    factory,
+    boundary,
+):
+    requests, _, _ = _providers(monkeypatch, "response.completed", "Цена 1500 рублей. Доставка бесплатно.", None)
+    clock = DrivenClock()
+    clock.advance(2)
+    owner = factory(clock=clock)
+    owner._cp_on_accepted_caller_turn()
+    if factory is make_call_handler:
+        owner.call = await create_call(call_sid="CA" + uuid4().hex)
+        owner.call_id = str(owner.call.id)
+        owner.telephony_control.terminate_call.return_value = True
+        monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
+    await owner._cp_commit_caller_turn("Сколько стоит?", TurnPlacementEnum.NEW_TURN)
+    owner._cp_conversation_context().participants[0] = ConversationParticipant(None, "Тест")
+    session = _session(owner)
+    send = AsyncMock(wraps=session.send)
+    monkeypatch.setattr(session, "send", send)
+    reconnect = AsyncMock(side_effect=AssertionError("An exhausted native reply must not reconnect"))
+    monkeypatch.setattr(CascadeProvider, "open_session", reconnect)
+    monkeypatch.setattr(cascade, "CASCADE_REPLY_TIMEOUT", 0.2)
+
+    async def stalled(**kwargs):
+        requests.append(kwargs)
+        await asyncio.Event().wait()
+
+    async def speech(fragments, voice, role, rate, timeout, usage):
+        async for text in fragments:
+            usage.submitted_characters += len(text)
+        pcm = b"\x01\x00" * (CASCADE_RATE // 2)
+        usage.received_bytes += len(pcm)
+        yield pcm
+        await asyncio.Event().wait()
+
+    async def recognize(pcm, rate, usage):
+        assert pcm and rate == owner._cp_audio_rate
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
+        yield (SpeechWord("Цена", 0, 50),)
+        usage.completed = True
+
+    if boundary == "heard-prefix":
+        monkeypatch.setattr(cascade, "stream_speech", speech)
+        monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+    else:
+        monkeypatch.setattr(
+            cascade,
+            "get_yandex_vector_store_client",
+            lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
+        )
+    command = {"type": "response.create"}
+    if boundary == "route-notice":
+        owner._cp_route_repaired_turn = owner._cp_caller_turns
+        command = control_plane.route_recovery_command()
+    try:
+        reply = await _requested_reply(owner, session, command)
+        await asyncio.wait_for(owner._cp_await_tail(), 2)
+        if factory is make_call_handler:
+            assert owner.hangup_state.requested and owner.tasks.hangup_playback is not None
+            await asyncio.wait_for(owner.tasks.hangup_playback, 2)
+            owner.telephony_control.terminate_call.assert_awaited_once_with(owner.call.call_sid)
+            assert owner.provider_ws is None and session.state.name == "CLOSED"
+            assert owner.telephony.send_audio.await_count > 0
+        else:
+            assert owner.state.finalized
+            frames = [call.args[0] for call in owner.send_to_browser.await_args_list]
+            assert [frame["reason"] for frame in frames if frame["type"] == "call_ended"] == ["assistant_request"]
+            assert any(frame["type"] == "audio" for frame in frames)
+        await owner._cp_drain_history()
+        await owner._cp_drain_costs()
+        origin = owner._cp_response_origins[reply.identity]
+        assert origin.failure is CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
+        assert origin.completion_status == "failed" and reply.task.done()
+        assert origin.audio_admitted is (boundary == "heard-prefix")
+        expected = (["Цена"] if boundary == "heard-prefix" else []) + [control_plane.PROVIDER_STALLED_LINE]
+        heard = [row for row in owner.state.messages if row.speaker == SpeakerEnum.ASSISTANT]
+        assert [row.content for row in heard] == expected
+        assert [row.interrupted for row in heard] == ([True] if boundary == "heard-prefix" else []) + [False]
+        if factory is make_call_handler:
+            persisted = (
+                (
+                    await db_session.execute(
+                        select(Message)
+                        .where(Message.call_id == owner.call.id, Message.speaker == SpeakerEnum.ASSISTANT)
+                        .order_by(Message.sequence)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert [(row.content, row.interrupted) for row in persisted] == [
+                (row.content, row.interrupted) for row in heard
+            ]
+        unknown = [
+            call.args
+            for call in CostService.record_estimate.await_args_list
+            if call.args[6].get("response_id") == reply.identity
+        ]
+        assert [(args[2], args[4]) for args in unknown] == [
+            (
+                CostCategoryEnum.SPEECH_SYNTHESIS
+                if boundary == "heard-prefix"
+                else owner._cp_conversation_cost_category,
+                None,
+            )
+        ]
+        assert session.reply is reply and len(requests) == 1
+        assert len(directed_requests(wire_frames(session))) == 1
+        assert owner.debt.reconnects == owner.debt.cancelled_redrives == 0
+        assert not owner.debt.owed and not owner.debt.remedy_attempted and not owner._reconnect_requested
+        reconnect.assert_not_awaited()
+    finally:
+        await session.close()
+        await drain_handlers([owner])
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+async def test_receive_loop_can_join_a_cancelled_native_reply_before_consuming_its_terminal(
+    monkeypatch,
+    quiet_handler,
+    factory,
+):
+    _providers(monkeypatch, "response.completed", "", None)
+    generating, joined, consumed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def stalled(**kwargs):
+        generating.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        cascade,
+        "get_yandex_vector_store_client",
+        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
+    )
+    owner = _owner(factory, quiet_handler)
+    session = _session(owner)
+    dispatch = owner._cp_dispatch_provider_event
+
+    async def receive(raw):
+        if provider_event(raw).get("type") == "session.updated":
+            current = session.reply
+            session.cancel_reply()
+            await asyncio.wait({current.task})
+            joined.set()
+            return
+        await dispatch(raw)
+        if provider_event(raw).get("type") == "response.done":
+            consumed.set()
+
+    monkeypatch.setattr(owner, "_cp_dispatch_provider_event", receive)
+    pump = asyncio.create_task(owner._cp_pump_provider())
+    try:
+        await owner._cp_send_provider(session, {"type": "response.create"})
+        async with asyncio.timeout(1):
+            await generating.wait()
+        await session.send({"type": "session.update", "session": session.configuration})
+        async with asyncio.timeout(0.25):
+            await joined.wait()
+            await consumed.wait()
+        reply = session.reply
+        assert reply.task.cancelled()
+        completion = owner._cp_record_response_usage.await_args.args[0]
+        assert completion.response_id == reply.identity
+        assert completion.status == "cancelled"
+        assert completion.failure is None
+        assert not completion.output
+        assert not owner.realtime.owns_response_timeout(session, reply.identity)
+        assert not owner._cp_send_response_audio.await_count
+    finally:
+        await session.close()
+        pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
+        await owner._cp_drain_costs()
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("acknowledge", [False, True], ids=["unconsumed", "consumed"])
+@pytest.mark.parametrize("prefix", [False, True], ids=["silent", "heard-prefix"])
+async def test_local_reply_cancellation_finishes_its_terminal_without_swallowing_cancellation(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    acknowledge,
+    prefix,
+):
+    requests, _, _ = _providers(monkeypatch, "response.completed", "Уточню стоимость.", None)
+    monkeypatch.setattr(cascade, "CASCADE_TERMINAL_TIMEOUT", 0.05)
+    generating = asyncio.Event()
+
+    async def stalled(**kwargs):
+        generating.set()
+        await asyncio.Event().wait()
+
+    if prefix:
+
+        async def synthesis(fragments, voice, role, rate, timeout, usage):
+            async for text in fragments:
+                usage.submitted_characters += len(text)
+                pcm = b"\x01\x00" * 480
+                usage.received_bytes += len(pcm)
+                yield pcm
+                generating.set()
+                await asyncio.Event().wait()
+
+        monkeypatch.setattr(cascade, "stream_speech", synthesis)
+    else:
+        monkeypatch.setattr(
+            cascade,
+            "get_yandex_vector_store_client",
+            lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
+        )
+    clock = DrivenClock()
+    clock.advance(10)
+    owner = _owner(partial(factory, clock=clock), quiet_handler)
+    session = _session(owner)
+    entered, release = _hold_terminal(monkeypatch, owner, session, True)
+    running = asyncio.create_task(_reply(owner, session))
+    try:
+        async with asyncio.timeout(1):
+            await generating.wait()
+            if prefix:
+                clock.advance(2)
+                await owner._cp_release_patience_now()
+                assert owner.turn.audio_forwarded
+                if factory is make_web_handler:
+                    assert any(call.args[0].get("type") == "audio" for call in owner.send_to_browser.await_args_list)
+                else:
+                    assert owner.telephony.send_audio.await_count > 0
+            session.cancel_reply()
+            await entered.wait()
+            if acknowledge:
+                release.set()
+            await asyncio.wait({session.reply.task})
+        reply = session.reply
+        assert session.reply.task.cancelled()
+        assert not owner.realtime.owns_response_timeout(session, session.reply.identity)
+        if acknowledge:
+            await running
+        if prefix:
+            clock.advance(control_plane.TIMEOUTS.PROVIDER_QUIET_DEADLINE * 3)
+            await owner._cp_tick_response_debt()
+            assert session.reply is reply
+            assert len(requests) == 1
+        release.set()
+        reply = await running
+        completion = owner._cp_record_response_usage.await_args.args[0]
+        assert completion.response_id == reply.identity
+        assert completion.status == "cancelled"
+        if not prefix:
+            assert not completion.output
+            assert not owner._cp_send_response_audio.await_count
+        await owner._cp_drain_costs()
+        assert CostService.record_estimate.await_args.args[4] is None
+    finally:
+        release.set()
+        await session.close()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "queued",
+        "consuming",
+        "full",
+        "failed-put",
+        "failed-consumer",
+        "close",
+        "consumer-close",
+        "cancel",
+        "replacement",
+        "reply-deadline",
+    ],
+)
+async def test_local_terminal_delivery_is_bounded_when_the_consumer_cannot_acknowledge(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    failure,
+):
+    monkeypatch.setattr(cascade, "CASCADE_TERMINAL_TIMEOUT", 0.05)
+    if failure == "reply-deadline":
+        monkeypatch.setattr(cascade, "CASCADE_REPLY_TIMEOUT", 0.1)
+        monkeypatch.setattr(cascade, "CASCADE_TERMINAL_TIMEOUT", 0.5)
+    turn = {"action": "stay", "actions": [], "intent": "hold", "speech": ""}
+    tool = {"type": "function_call", "call_id": "call_expired_terminal_1", "name": "lookup_slots", "arguments": "{}"}
+    requests, _, synthesized = _providers(
+        monkeypatch, "response.completed", "" if failure == "queued" else turn, tool if failure == "queued" else None
+    )
+    owner = _owner(factory, quiet_handler)
+    owner._cp_spawn_tool_call = AsyncMock()
+    session = _session(owner)
+    if failure == "queued":
+        session.configuration = owner.realtime.build_session_update(
+            owner.assistant_config,
+            "Отвечай на вопрос",
+            [LOOKUP],
+        )["session"]
+    terminal, release = asyncio.Event(), asyncio.Event()
+    iterator = session.__aiter__()
+    pending = None
+    put = session.events.put
+
+    async def queue(value):
+        if value[0]["type"] == "response.done":
+            terminal.set()
+            if failure == "full":
+                for _ in range(CASCADE_EVENT_QUEUE):
+                    session.events.put_nowait(({"type": "noop"}, None))
+            elif failure == "failed-put":
+                raise ConnectionError("terminal queue failed")
+        await put(value)
+
+    get = session.events.get
+
+    async def receive():
+        await release.wait()
+        return await get()
+
+    monkeypatch.setattr(session.events, "put", queue)
+    try:
+        await owner._cp_send_provider(session, {"type": "response.create"})
+        reply = session.reply
+        created = await anext(iterator)
+        await owner._cp_dispatch_provider_event(created)
+        monkeypatch.setattr(session.events, "get", receive)
+        pending = asyncio.create_task(anext(iterator))
+        async with asyncio.timeout(1):
+            await terminal.wait()
+        assert requests and not synthesized
+        if failure == "failed-put":
+            with pytest.raises(ConnectionError, match="terminal delivery failed"):
+                await reply.task
+        else:
+            assert owner.realtime.owns_response_timeout(session, reply.identity)
+            if failure in ("consuming", "failed-consumer", "consumer-close"):
+                release.set()
+                completed = await pending
+                assert completed["type"] == "response.done"
+                assert completed["response"]["status"] == "completed"
+                assert not completed["response"]["output"]
+                if failure == "failed-consumer":
+                    with pytest.raises(ConnectionError, match="terminal consumer failed"):
+                        await iterator.athrow(ConnectionError("terminal consumer failed"))
+                elif failure == "consumer-close":
+                    async with asyncio.timeout(1):
+                        await session.close()
+            elif failure == "close":
+                async with asyncio.timeout(1):
+                    await session.close()
+            elif failure == "cancel":
+                reply.task.cancel()
+            elif failure == "replacement":
+                owner._cp_tool_dispatcher.generation += 1
+                await session.send({"type": "session.update", "session": session.configuration})
+                assert reply.cancelled
+            async with asyncio.timeout(0.25 if failure == "reply-deadline" else 1):
+                await asyncio.wait({reply.task})
+            if failure in ("close", "consumer-close", "cancel", "replacement"):
+                assert reply.task.cancelled()
+            elif failure in ("queued", "consuming", "full", "reply-deadline"):
+                with pytest.raises(ConnectionError, match="terminal delivery failed"):
+                    reply.task.result()
+            else:
+                reply.task.result()
+        assert not owner.realtime.owns_response_timeout(session, reply.identity)
+        assert not owner.turn.audio_forwarded
+        assert not owner._cp_record_response_usage.await_count
+        owner._cp_spawn_tool_call.assert_not_awaited()
+        if failure in ("queued", "consuming", "full", "failed-put", "reply-deadline"):
+            assert session.failure is not None
+            if failure == "queued":
+                assert reply.output == [tool]
+            with pytest.raises(ConnectionError, match="terminal delivery failed"):
+                await session.send({"type": "response.create"})
+            with pytest.raises(ConnectionError, match="terminal delivery failed"):
+                await session.append(b"\x01\x00")
+            release.set()
+            with pytest.raises(ConnectionError, match="terminal delivery failed"):
+                if failure == "consuming":
+                    await anext(iterator)
+                else:
+                    await pending
+            assert session.reply is reply
+            assert len(requests) == 1
+            assert not owner._cp_record_response_usage.await_count
+            owner._cp_spawn_tool_call.assert_not_awaited()
+        elif failure == "replacement":
+            release.set()
+            completed = await pending
+            assert completed["response"]["id"] == reply.identity
+            await owner._cp_dispatch_provider_event(completed)
+            assert owner._cp_response_origins[reply.identity].completion_status == "completed"
+            owner._cp_record_response_usage.assert_awaited_once()
+            assert not owner._cp_send_response_audio.await_count
+        else:
+            assert session.failure is None
+    finally:
+        await session.close()
+        release.set()
+        if pending is not None:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+        await iterator.aclose()
+        await owner._cp_drain_costs()
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 async def test_delayed_native_recognition_preserves_correction_evidence_and_delivers_its_answer(
-    monkeypatch, quiet_handler, factory
+    monkeypatch,
+    quiet_handler,
+    factory,
 ):
     correction = "фамилия не лукина а лунева"
     requests, _, synthesized = _providers(monkeypatch, "response.completed", "Поняла, фамилия Лунёва.", None)
@@ -1009,7 +1654,11 @@ async def test_delayed_native_recognition_preserves_correction_evidence_and_deli
         entered.set()
         await release.wait()
         await owner._cp_ingest_caller_transcript(
-            {"item_id": "input_correction_1", "content_index": 0, "transcript": correction}
+            {
+                "item_id": "input_correction_1",
+                "content_index": 0,
+                "transcript": correction,
+            }
         )
 
     session.recognized = asyncio.create_task(recognize())
@@ -1035,6 +1684,7 @@ async def test_delayed_native_recognition_preserves_correction_evidence_and_deli
         assert correction in str(requests[0]["messages"])
         assert "".join(synthesized) == "Поняла, фамилия Лунёва."
         assert owner._cp_response_origins[session.reply.identity].audio_admitted
+        assert owner._cp_response_origins[session.reply.identity].caller_turn == owner._cp_caller_turns
         if factory is make_web_handler:
             assert any(call.args[0].get("type") == "audio" for call in owner.send_to_browser.await_args_list)
         else:
@@ -1593,7 +2243,8 @@ async def test_native_retry_keeps_the_structured_contract_and_captured_tools(
         if callback:
             await owner._cp_send_provider(session, {"type": "response.create"})
             for _ in range(3 if question else 2):
-                await asyncio.wait_for(session.reply.task, 2)
+                async with asyncio.timeout(2):
+                    await asyncio.wait({session.reply.task})
                 await asyncio.wait_for(completed.wait(), 2)
                 completed.clear()
                 await owner._cp_await_tail()
@@ -1648,6 +2299,327 @@ async def test_native_retry_keeps_the_structured_contract_and_captured_tools(
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "boundary",
+    ["heard", "adopted-input", "interrupted", "changed-caller", "changed-assistant", "readback-recovery", "supervisor"],
+)
+async def test_native_compound_answer_waits_for_control_and_is_not_generated_twice(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    boundary,
+):
+    answer = "Женская стрижка стоит 1500 рублей."
+    turn = {"action": "stay", "actions": ["schedule_callback"], "intent": "question", "speech": answer}
+    requests, _, synthesized = _providers(monkeypatch, "response.completed", turn, None)
+    owner = _owner(factory, quiet_handler)
+    owner.state.waiting_for_initial_greeting = False
+    del owner._cp_spawn_control_tail
+    session = _session(owner)
+    entered, release, completed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    owner._cp_dispatch_provider_event = partial(
+        _record_reply_completion,
+        owner._cp_dispatch_provider_event,
+        completed,
+        [],
+    )
+    receipt = "2099-01-02T12:00:00+00:00|"
+    notice = control_plane.CallbackResultNotice(
+        receipt,
+        "Готово, перезвоним вам завтра в 15:00.",
+        "Перезвон оформлен.",
+        control_plane.CallbackDeliveryEnum.PENDING,
+    )
+
+    async def action(answer_pending):
+        assert answer_pending
+        assert not synthesized
+        assert not owner._cp_commit_assistant_turn.await_count
+        assert all(row.content != answer for row in owner.state.messages)
+        owner._completed_side_actions = {SideActionEnum.SCHEDULE_CALLBACK: receipt}
+        owner._cp_callback_result_notice = notice
+        entered.set()
+        await release.wait()
+        if boundary == "changed-caller":
+            owner._cp_caller_turns += 1
+        elif boundary == "changed-assistant":
+            owner.dispatcher.generation += 1
+        elif boundary == "supervisor":
+            await owner._cp_inject_context(session, "[УКАЗАНИЕ СУПЕРВАЙЗЕРА]: сначала уточни услугу")
+        return await owner._cp_deliver_callback_result(notice, answer_pending)
+
+    owner._cp_schedule_callback = AsyncMock(side_effect=action)
+    owner._cp_synthesize_reengagement = AsyncMock(return_value=control_plane.SynthesizedSpeech(bytes(960), ()))
+    owner._apply_end_decision = AsyncMock(return_value=False)
+    if boundary == "interrupted":
+        owner._cp_play_reengagement = AsyncMock(return_value=False)
+    if boundary == "supervisor":
+        client = cascade.get_yandex_vector_store_client()
+        create = client.chat.completions.create
+
+        async def fresh_answer(**request):
+            response = await create(**request)
+            if len(requests) > 1:
+                return _completion(
+                    {"action": "stay", "actions": [], "intent": "question", "speech": answer},
+                    None,
+                    "tool_calls",
+                )
+            return response
+
+        monkeypatch.setattr(client.chat.completions, "create", fresh_answer)
+        monkeypatch.setattr(cascade, "get_yandex_vector_store_client", lambda: client)
+    if boundary == "adopted-input":
+        owner.state.messages.clear()
+        owner.update_call_messages.side_effect = owner.state.messages.append
+        owner._cp_replay.forwarded((bytes(CASCADE_RATE * 2 * 2),), CASCADE_RATE, 1)
+        owner._cp_replay.committed()
+        owner._cp_replay.requested()
+        owner._cp_words_owed = owner._cp_reply_awaits_words = True
+        owner._cp_owe_the_caller()
+
+        async def recognize():
+            while session.reply is None or not session.reply.started:
+                await asyncio.sleep(0)
+            await owner._cp_ingest_caller_transcript(
+                {"item_id": "input_callback_1", "content_index": 0, "transcript": "Да, и сколько стоит стрижка?"}
+            )
+
+        session.recognized = asyncio.create_task(recognize())
+    pump = asyncio.create_task(owner._cp_pump_provider())
+    try:
+        await owner._cp_send_provider(session, {"type": "response.create"})
+        await asyncio.wait_for(entered.wait(), 2)
+        assert not synthesized
+        first = session.reply
+        assert first.pending_answer.origin == owner._cp_reply_request_origin()
+        assert type(first.pending_answer.turn) is ConversationTurn
+        assert "basis" not in first.pending_answer.turn.model_dump()
+        if boundary == "readback-recovery":
+            await owner._cp_send_provider(session, control_plane.control_reply_command(False))
+            assert session.reply.pending_answer is None
+            return
+        release.set()
+        await asyncio.wait_for(owner._cp_await_tail(), 2)
+        if boundary in ("heard", "adopted-input", "supervisor"):
+            assert session.reply is not first
+            await asyncio.wait_for(session.reply.task, 2)
+            await asyncio.wait_for(owner._cp_await_tail(), 2)
+            assert synthesized == [answer]
+            assert notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
+            owner._cp_commit_assistant_turn.assert_awaited_once_with(answer, None, False)
+            assert owner.debt.answered_turn == owner._cp_caller_turns
+        else:
+            assert not synthesized
+            owner._cp_commit_assistant_turn.assert_not_awaited()
+        assert len(requests) == (2 if boundary == "supervisor" else 1)
+        if boundary == "supervisor":
+            assert "сначала уточни услугу" in str(requests[1]["messages"])
+        owner._cp_schedule_callback.assert_awaited_once()
+    finally:
+        release.set()
+        await session.close()
+        pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
+        await owner._cp_await_tail()
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        "receipt",
+        "supervisor",
+        "configuration",
+        "failure",
+        "empty",
+        "timeout",
+        "cancelled",
+        "queued-receipt",
+        "queued-supervisor",
+        "queued-configuration",
+    ],
+)
+async def test_prepared_compound_answer_survives_confirmation_arriving_before_first_audio(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    boundary,
+):
+    answer = "Стрижка стоит 1500 рублей."
+    requests, _, synthesized = _providers(
+        monkeypatch,
+        "response.completed",
+        {"action": "stay", "actions": ["schedule_callback"], "intent": "question", "speech": answer},
+        None,
+    )
+    owner = _owner(factory, quiet_handler)
+    session = _session(owner)
+    receipt = "2099-01-02T12:00:00+00:00|"
+    notice = control_plane.CallbackResultNotice(
+        receipt,
+        "Готово, перезвоним завтра в 15:00.",
+        "Перезвон оформлен.",
+        control_plane.CallbackDeliveryEnum.HEARD,
+    )
+    original = cascade.stream_speech
+    dispatch = owner._cp_dispatch_provider_event
+    events = []
+    queued, release = asyncio.Event(), asyncio.Event()
+    get = session.events.get
+    running = None
+
+    async def record(raw):
+        events.append(provider_event(raw))
+        await dispatch(raw)
+
+    monkeypatch.setattr(owner, "_cp_dispatch_provider_event", record)
+
+    async def receive():
+        value = await get()
+        if value is not None and isinstance(value[0], cascade.PreparedAudio):
+            queued.set()
+            await release.wait()
+        return value
+
+    async def change():
+        if boundary.endswith("receipt"):
+            notice.delivery = control_plane.CallbackDeliveryEnum.PENDING
+        elif boundary.endswith("supervisor"):
+            await owner._cp_inject_context(session, "[УКАЗАНИЕ СУПЕРВАЙЗЕРА]: сначала уточни услугу")
+        elif boundary.endswith("configuration"):
+            session.configuration = {**session.configuration, "voice": "denis"}
+
+    async def receipt_before_audio(*args):
+        async with contextlib.aclosing(original(*args)) as stream:
+            async for pcm in stream:
+                if boundary == "failure":
+                    raise ValueError("Synthesis failed")
+                elif boundary == "empty":
+                    return
+                elif boundary == "timeout":
+                    await asyncio.Event().wait()
+                elif boundary == "cancelled":
+                    session.cancel_reply()
+                    await asyncio.Event().wait()
+                elif not boundary.startswith("queued-"):
+                    await change()
+                yield pcm
+
+    try:
+        prepared = await _reply(owner, session)
+        assert prepared.pending_answer is not None and not synthesized
+        owner._completed_side_actions = {SideActionEnum.SCHEDULE_CALLBACK: receipt}
+        owner._cp_callback_result_notice = notice
+        monkeypatch.setattr(cascade, "stream_speech", receipt_before_audio)
+        if boundary == "timeout":
+            monkeypatch.setattr(cascade, "CASCADE_REPLY_TIMEOUT", 0.05)
+        if boundary.startswith("queued-"):
+            monkeypatch.setattr(session.events, "get", receive)
+            running = asyncio.create_task(_requested_reply(owner, session, control_plane.control_reply_command(True)))
+            await asyncio.wait_for(queued.wait(), 1)
+            await change()
+            release.set()
+            deferred = await running
+            monkeypatch.setattr(session.events, "get", get)
+        else:
+            deferred = await _requested_reply(owner, session, control_plane.control_reply_command(True))
+        assert not any(event["type"] in ("response.audio.delta", "response.output_text.delta") for event in events)
+        assert all(not event["response"]["output"] for event in events if event["type"] == "response.done")
+        assert not owner._cp_response_origins[deferred.identity].audio_admitted
+        owner._cp_commit_assistant_turn.assert_not_awaited()
+        if boundary in (
+            "supervisor",
+            "configuration",
+            "failure",
+            "timeout",
+            "cancelled",
+            "queued-supervisor",
+            "queued-configuration",
+        ):
+            assert deferred.pending_answer is None
+            return
+        assert deferred.pending_answer is not None and not deferred.text
+        notice.delivery = control_plane.CallbackDeliveryEnum.HEARD
+        monkeypatch.setattr(cascade, "stream_speech", original)
+        delivered = await _requested_reply(owner, session, control_plane.control_reply_command(True))
+        assert delivered.pending_answer is None
+        assert owner._cp_response_origins[delivered.identity].audio_admitted
+        owner._cp_commit_assistant_turn.assert_awaited_once_with(answer, None, False)
+        assert len(requests) == 1
+    finally:
+        release.set()
+        await session.close()
+        if running is not None:
+            await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("invalid", ["object-action", "empty-answer"])
+async def test_invalid_native_decisions_supply_only_current_origin_correction(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    invalid,
+):
+    requests, _, synthesized = _providers(monkeypatch, "response.completed", "Цена — 1500 рублей.", None)
+    owner = _owner(factory, quiet_handler)
+    owner.state.waiting_for_initial_greeting = False
+    session = _session(owner)
+    completed = asyncio.Event()
+    owner._cp_dispatch_provider_event = partial(
+        _record_reply_completion,
+        owner._cp_dispatch_provider_event,
+        completed,
+        [],
+    )
+    pump = asyncio.create_task(owner._cp_pump_provider())
+
+    async def invalid_until_corrected(**request):
+        requests.append(request)
+        corrected = any("Исправь формат" in item.get("content", "") for item in request["messages"])
+        return _completion(
+            {"action": "stay", "actions": [], "intent": "question", "speech": "Цена — 1500 рублей."}
+            if corrected
+            else {
+                "action": "stay",
+                "actions": [{"schedule_callback": {"phone": "PRIVATE"}}] if invalid == "object-action" else [],
+                "intent": "other" if invalid == "object-action" else "question",
+                "speech": "",
+            },
+            None,
+            "tool_calls",
+        )
+
+    monkeypatch.setattr(
+        cascade,
+        "get_yandex_vector_store_client",
+        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=invalid_until_corrected))),
+    )
+    try:
+        for _ in range(2):
+            completed.clear()
+            await owner._cp_send_provider(session, {"type": "response.create"})
+            await asyncio.wait_for(session.reply.task, 2)
+            await asyncio.wait_for(completed.wait(), 2)
+            assert owner._cp_record_response_usage.await_args.args[0].failure is None
+        assert synthesized == ["Цена — 1500 рублей."]
+        await owner._cp_drain_history()
+        assert not any("PRIVATE" in row.content for row in owner.state.messages)
+        assert "PRIVATE" not in orjson.dumps(requests[1]).decode()
+        assert owner._cp_response_origins[session.reply.identity].audio_admitted
+        owner._cp_caller_turns += 1
+        await owner._cp_send_provider(session, {"type": "response.create"})
+        await asyncio.wait_for(session.reply.task, 2)
+        assert not any("Исправь формат" in item.get("content", "") for item in requests[-1]["messages"])
+        assert synthesized == ["Цена — 1500 рублей."]
+    finally:
+        await session.close()
+        pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 async def test_the_outcome_rule_reaches_only_the_reply_it_governs(monkeypatch, quiet_handler, factory):
     requests, _, _ = _providers(monkeypatch, "response.completed", "Результат не подтверждён.", None)
     owner = _owner(factory, quiet_handler)
@@ -1681,7 +2653,8 @@ async def test_the_outcome_rule_reaches_only_the_reply_it_governs(monkeypatch, q
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 async def test_a_tool_exchange_keeps_its_place_and_the_next_question_stays_last(monkeypatch, quiet_handler, factory):
-    call = {"type": "function_call", "call_id": "call_1", "name": "lookup_slots", "arguments": "{}"}
+    arguments = orjson.dumps({"service_id": 42, "date": "2026-10-14"}).decode()
+    call = {"type": "function_call", "call_id": "call_1", "name": "lookup_slots", "arguments": arguments}
     requests, _, _ = _providers(monkeypatch, "response.completed", "", call)
     owner = _owner(factory, quiet_handler)
     session = _session(owner)
@@ -1691,7 +2664,7 @@ async def test_a_tool_exchange_keeps_its_place_and_the_next_question_stays_last(
     owner._cp_spawn_tool_call = AsyncMock()
     try:
         await _reply(owner, session)
-        owner.state.messages.append(MessageBuilder.tool_call_message("lookup_slots", "{}"))
+        owner.state.messages.append(MessageBuilder.tool_call_message("lookup_slots", arguments))
         owner.state.messages.append(
             MessageBuilder.tool_action_message(
                 "lookup_slots",
@@ -1707,13 +2680,21 @@ async def test_a_tool_exchange_keeps_its_place_and_the_next_question_stays_last(
         owner._cp_caller_turns += 1
         await _reply(owner, session)
         later = requests[-1]["messages"][1:]
-        assert later[-1] == {"role": "user", "content": "А сколько стоит стрижка?"}
-        assert (
-            next(i for i, item in enumerate(later) if item.get("tool_calls")) + 1
-            == next(i for i, item in enumerate(later) if item.get("tool_call_id") == "call_1")
-            < len(later) - 1
-        )
-        assert not any(str(item.get("call_id", "")).startswith("receipt_") for item in later)
+        assert later == [
+            {"role": "user", "content": "Сколько стоит?"},
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "lookup_slots", "arguments": arguments},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": fence_tool_result("нет слотов")},
+            {"role": "user", "content": "А сколько стоит стрижка?"},
+        ]
     finally:
         await session.close()
 
@@ -2463,19 +3444,27 @@ async def test_reconnect_replay_reaches_a_healthy_recognizer_without_queue_loss(
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("seconds", [0.1, 0.5])
 @pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("consuming", [False, True], ids=["terminal-queued", "terminal-consuming"])
+@pytest.mark.parametrize("failure", ["provider", "deadline"])
 async def test_failed_synthesis_keeps_only_heard_history_and_leaves_the_answer_owed(
     monkeypatch,
     quiet_handler,
     factory,
     seconds,
     held,
+    consuming,
+    failure,
 ):
     _providers(monkeypatch, "response.completed", "Цена 1500 рублей. Доставка бесплатно.", None)
+    if failure == "deadline":
+        monkeypatch.setattr(cascade, "CASCADE_REPLY_TIMEOUT", 0.1)
 
     async def speech(fragments, voice, role, rate, timeout, usage):
         async for text in fragments:
             usage.submitted_characters += len(text)
         yield b"\x01\x00" * int(CASCADE_RATE * seconds)
+        if failure == "deadline":
+            await asyncio.Event().wait()
         raise ConnectionError("synthesis failed after first audio")
 
     async def recognize(pcm, rate, usage):
@@ -2487,9 +3476,19 @@ async def test_failed_synthesis_keeps_only_heard_history_and_leaves_the_answer_o
     monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
     owner = _owner(factory, quiet_handler)
     session = _session(owner)
+    entered, release = _hold_terminal(monkeypatch, owner, session, consuming)
     owner.turn.routing_pending = held
+    running = asyncio.create_task(_reply(owner, session))
     try:
-        reply = await _reply(owner, session)
+        async with asyncio.timeout(1):
+            await entered.wait()
+        assert owner.realtime.owns_response_timeout(session, session.reply.identity)
+        release.set()
+        reply = await running
+        completion = owner._cp_record_response_usage.await_args.args[0]
+        assert completion.failure is (
+            CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED if failure == "deadline" else None
+        )
         if held:
             assert not owner._cp_response_origins[reply.identity].audio_admitted
             owner.turn.routing_pending = False
@@ -2500,8 +3499,16 @@ async def test_failed_synthesis_keeps_only_heard_history_and_leaves_the_answer_o
         assert owner.debt.answered_turn < owner._cp_caller_turns
         assert origin.history.content == ("Цена" if seconds >= 0.3 else "")
         assert origin.history.interrupted
+        await owner._cp_drain_costs()
+        assert CostService.record_cost.await_args_list[0].args[4] == {
+            "input_text_token": 20,
+            "cached_input_text_token": 3,
+            "output_text_token": 7,
+        }
     finally:
+        release.set()
         await session.close()
+        await asyncio.gather(running, return_exceptions=True)
 
 
 async def test_updating_greeting_instructions_does_not_cancel_its_speech(quiet_handler):
@@ -2525,16 +3532,23 @@ async def test_updating_greeting_instructions_does_not_cancel_its_speech(quiet_h
 @pytest.mark.parametrize("opening_started", [True, False], ids=["old-opening", "current-input"])
 async def test_native_opening_takeover_preserves_only_the_current_inputs_answer(monkeypatch, make_leg, opening_started):
     question, answer = "Сколько стоит услуга?", "Услуга стоит 1500 рублей."
+    greeting = "Здравствуйте! Чем могу помочь?"
     requests, _, synthesized = _providers(monkeypatch, "response.completed", answer, None)
-    create = cascade.get_yandex_vector_store_client().chat.completions.create
+    synthesize = cascade.stream_speech
     entered, generation_release = asyncio.Event(), asyncio.Event()
     confirming, confirmation_release = asyncio.Event(), asyncio.Event()
 
-    async def generate(**kwargs):
-        if opening_started and not requests:
-            entered.set()
-            await generation_release.wait()
-        return await create(**kwargs)
+    async def prepared_speech(fragments, voice, role, rate, timeout, usage):
+        async for text in fragments:
+            if text == greeting:
+                entered.set()
+                await generation_release.wait()
+
+            async def current_text(value):
+                yield value
+
+            async for pcm in synthesize(current_text(text), voice, role, rate, timeout, usage):
+                yield pcm
 
     class Recognizer:
         def __init__(self):
@@ -2551,13 +3565,13 @@ async def test_native_opening_takeover_preserves_only_the_current_inputs_answer(
             yield TranscriptUpdate(question, True)
 
     _recognizer(monkeypatch, Recognizer)
-    monkeypatch.setattr(
-        cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=generate))),
-    )
+    monkeypatch.setattr(cascade, "stream_speech", prepared_speech)
     leg = _wire_reconnect(make_leg())
     owner = leg.h
+    owner.assistant_config = make_assistant_config(
+        first_message=greeting,
+        first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
+    )
     owner._cp_spawn_control_tail = Mock()
     owner.state.waiting_for_initial_greeting = True
     owner._cp_caller_turns = 0
@@ -2601,7 +3615,8 @@ async def test_native_opening_takeover_preserves_only_the_current_inputs_answer(
             if opening_started:
                 generation_release.set()
                 await asyncio.wait({captured.task})
-                assert not synthesized and not leg.audio_emitted()
+                assert synthesized == [greeting]
+                assert not leg.audio_emitted()
             else:
                 assert captured.recognized is session.recognized
                 assert "instructions" not in captured.request
@@ -2620,7 +3635,9 @@ async def test_native_opening_takeover_preserves_only_the_current_inputs_answer(
         assert owner._cp_caller_turns == 1
         assert leg.caller_lines() == [question]
         assert await leg.assistant_lines() == [answer]
-        assert leg.audio_emitted() and synthesized == [answer]
+        assert leg.audio_emitted()
+        assert synthesized == ([greeting, answer] if opening_started else [answer])
+        assert len(requests) == 1
         assert "instructions" not in reply.request
         assert any(row.get("content") == question for row in requests[-1]["messages"])
     finally:
@@ -2680,7 +3697,8 @@ async def test_a_rejected_input_cannot_release_a_directive_less_opening_reply(mo
         assert owner.debt.owed and owner.debt.remedy_attempted and owner.debt.cancelled_redrives == 1
         assert leg.caller_lines() == []
         reply = await _reply(owner, session)
-        assert reply.request["instructions"] == build_opening_directive(greeting)
+        assert reply.request["opening_line"] == greeting
+        assert not requests and not reply.generation_started
         assert synthesized == [greeting]
         assert await leg.assistant_lines() == [greeting]
     finally:
@@ -2690,12 +3708,18 @@ async def test_a_rejected_input_cannot_release_a_directive_less_opening_reply(mo
 @pytest.mark.usefixtures("parity_boundaries", "silent_line_synthesis")
 @pytest.mark.parametrize("make_leg", PARITY_LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("empty_input_consumed", [False, True], ids=["no-input", "consumed-empty-input"])
+@pytest.mark.parametrize("invalid", [None, "length", "protocol"])
 async def test_an_empty_conversation_requests_its_greeting_without_inventing_caller_history(
     monkeypatch,
     make_leg,
     empty_input_consumed,
+    invalid,
 ):
     greeting = "Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+    if invalid == "length":
+        greeting *= 100
+    elif invalid == "protocol":
+        greeting = "<think>Здравствуйте!"
     requests, _, synthesized = _providers(monkeypatch, "response.completed", greeting, None)
     leg = _wire_reconnect(make_leg())
     owner = leg.h
@@ -2715,11 +3739,14 @@ async def test_an_empty_conversation_requests_its_greeting_without_inventing_cal
             await session.recognized
         reply = await _reply(owner, session)
         await owner._cp_drain_history()
-        assert requests[0]["messages"][1:] == [
-            {"role": "user", "content": "Начни разговор с заданной первой реплики."},
-            {"role": "system", "content": build_opening_directive(greeting)},
-        ]
+        assert not requests
+        assert not reply.generation_started
         assert greeting not in session.configuration["instructions"]
+        if invalid is not None:
+            assert not synthesized and not leg.audio_emitted()
+            assert not owner.state.messages
+            assert reply.control is None
+            return
         assert "".join(synthesized) == greeting
         assert reply.text == greeting
         assert not any(row.speaker is SpeakerEnum.CALLER for row in owner.state.messages)

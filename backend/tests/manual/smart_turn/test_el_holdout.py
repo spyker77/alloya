@@ -1,6 +1,7 @@
 import asyncio
 import json
 from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -10,9 +11,120 @@ import pytest
 from src.config import CONFIG
 from tests.manual.noise_bank import _mixer as mixer
 from tests.manual.smart_turn import _corpus as corpus
+from tests.manual.smart_turn import _corpus_assets as assets
 from tests.manual.smart_turn import _el_holdout as holdout
 from tests.manual.smart_turn import _holdout_diagnostics as diagnostics
 from tests.manual.smart_turn.tune import policy_latency_shape
+
+
+def test_durable_bank_preserves_splits_matched_seeds_and_paid_bounds():
+    plan = json.loads((Path(__file__).parent / "fixtures/russian-caller-bank.json").read_bytes())
+    stages = {
+        stage: holdout.bank_attempts(plan, stage, {"eleven_v4": 1.0, "eleven_v4_turbo": 0.5})
+        for stage in holdout.CorpusStageEnum
+    }
+    assert [len(stages[stage]) for stage in holdout.CorpusStageEnum] == [120, 600]
+    rows = [row for stage in stages.values() for row in stage]
+    assert len({row["id"] for row in rows}) == 720
+    assert sum(row["reserved_credits"] for row in rows) <= holdout.BANK_MAX_CREDITS
+    assert sum(row["split"] == "validation" for row in plan["cases"]) == 60
+    for case in plan["cases"]:
+        voiced = [row for row in rows if row["case"]["key"] == case["key"]]
+        assert len(voiced) == (8 if case["turbo"] else 4)
+        for voice in plan["voices"]:
+            matched = [row for row in voiced if row["voice"] == voice]
+            assert len({row["request"]["seed"] for row in matched}) == 1
+    for change in ({"critical": []}, {"key": "../outside"}, {"complete": "yes"}, {"prefixes": ["not a prefix"]}):
+        invalid = {**plan, "cases": [{**plan["cases"][0], **change}, *plan["cases"][1:]]}
+        with pytest.raises(ValueError):
+            holdout.bank_attempts(invalid, holdout.CorpusStageEnum.PILOT, dict.fromkeys(holdout.BANK_MODELS, 1.0))
+
+
+def test_corpus_evidence_rejects_missing_facts_and_bad_timestamps():
+    assert assets.critical_words("Нет, не шесть, а семь коробок", [["не шесть"], ["семь"]])
+    assert not assets.critical_words("Шесть коробок", [["не шесть"], ["семь"]])
+    assert not assets.critical_words("семнадцать", [["семь"]])
+    assert assets.valid_timings([("семь", 500), ("коробок", 900)], 1000)
+    for words in ([], [("семь", float("nan"))], [("семь", 1001)], [("семь", 500), ("коробок", 400)]):
+        assert not assets.valid_timings(words, 1000)
+
+
+def test_expansion_rejects_stale_pilot_verdict_before_provider_access(tmp_path, monkeypatch):
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"retained model")
+    plan = Path(__file__).parent / "fixtures/russian-caller-bank.json"
+    pilot = tmp_path / "pilot"
+    pilot.mkdir()
+    _manifest(pilot, [])
+    manifest = {
+        **holdout.load_frozen(pilot),
+        "stage": "pilot",
+        "eou": {"sha256": holdout.digest(model.read_bytes())},
+        "plan_sha256": holdout.digest(plan.read_bytes()),
+    }
+    (pilot / "frozen.json").write_text(json.dumps(manifest))
+    (pilot / "frozen.sha256").write_text(holdout.digest((pilot / "frozen.json").read_bytes()))
+    verification = pilot / "verification"
+    verification.mkdir()
+    holdout.write_json(verification / "summary-1.json", {"pilot_passed": True, "frozen_sha256": "old manifest"})
+    fresh = tmp_path / "expansion"
+    fresh.mkdir()
+    monkeypatch.setattr(holdout, "SOURCE_FILES", ())
+    with pytest.raises(ValueError, match="exact plan"):
+        holdout.freeze(fresh, model, plan, holdout.CorpusStageEnum.EXPANSION, pilot)
+    (fresh / "verification").mkdir()
+    with pytest.raises(ValueError, match="empty run"):
+        holdout.freeze(fresh, model, plan, holdout.CorpusStageEnum.PILOT, None)
+
+
+def test_corpus_archive_checks_every_restored_byte_and_keeps_originals(tmp_path, monkeypatch):
+    root = tmp_path / "corpus"
+    root.mkdir()
+    (root / "master.pcm").write_bytes(b"\x12\x34" * 100)
+    holdout.write_json(root / "metadata.json", {"split": "validation"})
+    backup = tmp_path / "backup.tar.gz"
+    assets.archive(root, backup)
+    result = json.loads(backup.with_suffix(".gz.json").read_bytes())
+    assert result["restore_verified"] and result["files"] == 2
+    assert not result["off_device"]
+    assert (root / "master.pcm").read_bytes() == b"\x12\x34" * 100
+    with pytest.raises(FileExistsError):
+        assets.archive(root, backup)
+    monkeypatch.setattr(assets.holdout, "ROOT", root)
+    with pytest.raises(ValueError, match="outside"):
+        assets.archive(root, root / "nested.tar.gz")
+
+
+def test_bank_preserves_lossless_master_before_analysis_resampling(tmp_path, monkeypatch):
+    attempt = holdout.planned_attempts(1.0)[0]
+    manifest = {"source": {}, "output_format": "pcm_24000", "attempts": [attempt], "budget": {"max_credits": 4000}}
+    holdout.write_json(tmp_path / "frozen.json", manifest)
+    (tmp_path / "frozen.sha256").write_text(holdout.digest((tmp_path / "frozen.json").read_bytes()))
+    raw = np.arange(24000, dtype=np.int16).tobytes()
+
+    def reply(request):
+        if request.method == "GET":
+            return httpx.Response(200, json=_quota(474))
+        return httpx.Response(200, content=raw, headers={"content-type": "audio/pcm", "character-cost": "1"})
+
+    monkeypatch.setattr(holdout, "client", lambda: httpx.Client(transport=httpx.MockTransport(reply)))
+    holdout.generate(tmp_path)
+    row = holdout.attempt_results(tmp_path, manifest)[0]
+    directory = tmp_path / "attempts" / row["id"]
+    assert (directory / "response.bin").read_bytes() == raw
+    assert row["response_sha256"] == holdout.digest(raw)
+    assert len(assets.source_audio(tmp_path, row)) == 32000
+    fresh = tmp_path / "reused"
+    fresh.mkdir()
+    holdout.write_json(fresh / "frozen.json", manifest)
+    (fresh / "frozen.sha256").write_text(holdout.digest((fresh / "frozen.json").read_bytes()))
+    assets.reuse(fresh, tmp_path)
+    reused = holdout.attempt_results(fresh, manifest)[0]
+    assert reused["cache_origin"]["root"] == str(tmp_path.resolve())
+    assert assets.source_audio(fresh, reused) == assets.source_audio(tmp_path, row)
+    (directory / "response.bin").write_bytes(raw[:-2])
+    with pytest.raises(ValueError, match="master changed"):
+        assets.source_audio(tmp_path, row)
 
 
 def _quota(count):

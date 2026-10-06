@@ -9,7 +9,7 @@ from fastapi import Depends
 from sqlalchemy import Float, and_, case, func, literal, null, or_, select, text, true, tuple_, union_all, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from src.ai.prompt_assembler import assemble_system_prompt
 from src.enums.campaign import ScheduleTypeEnum
@@ -21,8 +21,10 @@ from src.enums.telephony import (
     CallStatusEnum,
     EndCallReasonEnum,
     InboundCallErrorEnum,
+    MessageKindEnum,
     PhoneNumberStatusEnum,
     SentimentEnum,
+    SpeakerEnum,
 )
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_call_id
 from src.infrastructure.db import get_db
@@ -34,6 +36,7 @@ from src.schemas.call import (
     AssistantConfig,
     AssistantConfigSnapshot,
     CallMatch,
+    CallSummaryResponse,
     HangupResponse,
     QueueStatus,
     TeammateRef,
@@ -85,6 +88,11 @@ def _search_tsquery(search: str):
     return func.to_tsquery("russian", " & ".join([*head, f"{last}:*"]))
 
 
+def _call_list_load():
+    fields = [getattr(Call, name) for name in CallSummaryResponse.model_fields if hasattr(Call, name)]
+    return load_only(*fields, Call.summary, raiseload=True)
+
+
 @dataclass(frozen=True)
 class InboundCallResult:
     success: bool
@@ -102,7 +110,8 @@ class CallService:
     async def get_call_for_workspace(self, call_id: UUID, workspace_id: UUID) -> Call | None:
         result = await self.db.execute(
             select(Call)
-            .options(selectinload(Call.messages))
+            .options(selectinload(Call.messages.and_(Message.kind != MessageKindEnum.INTERNAL)))
+            .execution_options(populate_existing=True)
             .where(
                 Call.id == call_id,
                 Call.workspace_id == workspace_id,
@@ -455,20 +464,23 @@ class CallService:
             filters.append(Call.assistant_id == assistant_id)
         if sentiment:
             filters.append(Call.sentiment == sentiment)
-
         if updated_after is not None:
             if updated_after_id is not None:
                 filters.append(tuple_(Call.updated_at, Call.id) > tuple_(updated_after, updated_after_id))
             else:
                 filters.append(Call.updated_at > updated_after)
-            query = select(Call).where(*filters).order_by(Call.updated_at.asc(), Call.id.asc())
+            query = (
+                select(Call).options(_call_list_load()).where(*filters).order_by(Call.updated_at.asc(), Call.id.asc())
+            )
             calls, total = await paginate(self.db, query, page=page, page_size=page_size)
             for c in calls:
                 c.match = None
             return calls, total
 
         if not search or not search.strip():
-            query = select(Call).where(*filters).order_by(Call.created_at.desc())
+            query = (
+                select(Call).options(_call_list_load()).where(*filters).order_by(Call.created_at.desc(), Call.id.desc())
+            )
             calls, total = await paginate(self.db, query, page=page, page_size=page_size)
             for c in calls:
                 c.match = None
@@ -476,7 +488,8 @@ class CallService:
 
         started = monotonic()
         try:
-            return await self._search_calls(filters, search.strip(), page, page_size)
+            calls, total = await self._search_calls(filters, search.strip(), page, page_size)
+            return calls, total
         except DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) != QUERY_CANCELED_SQLSTATE:
                 raise
@@ -502,6 +515,10 @@ class CallService:
         assistant_match = Call.assistant_config["name"].astext.ilike(like_pat)
         summary_match = Call.search_vector.bool_op("@@")(ts_q)
         msg_match = Message.search_vector.bool_op("@@")(ts_q)
+        public_speech = and_(
+            Message.kind == MessageKindEnum.SPEECH,
+            Message.speaker.in_([SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT, SpeakerEnum.OPERATOR]),
+        )
 
         summary_rank = func.ts_rank(Call.search_vector, ts_q)
         msg_rank = func.ts_rank(Message.search_vector, ts_q)
@@ -519,7 +536,7 @@ class CallService:
                 func.max(msg_rank).label("rank"),
             )
             .join(Call, Call.id == Message.call_id)
-            .where(*filters, msg_match)
+            .where(*filters, msg_match, public_speech)
             .group_by(Message.call_id, Call.created_at),
             select(
                 Call.id.label("id"),
@@ -553,7 +570,7 @@ class CallService:
 
         best_msg = (
             select(Message.content.label("t_content"), Message.audio_offset_ms.label("t_offset"))
-            .where(Message.call_id == Call.id, msg_match)
+            .where(Message.call_id == Call.id, msg_match, public_speech)
             .order_by(msg_rank.desc(), Message.sequence.asc())
             .limit(1)
             .lateral("best_msg")
@@ -586,6 +603,7 @@ class CallService:
                 match_offset.label("m_offset"),
                 ranked.c.total.label("total"),
             )
+            .options(_call_list_load())
             .join(ranked, ranked.c.id == Call.id)
             .outerjoin(best_msg, true())
             .where(*filters)

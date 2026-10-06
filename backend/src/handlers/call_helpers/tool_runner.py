@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 logger = logging.getLogger(__name__)
 
 
-TOOL_DRAIN_SECONDS = 25.0
+TOOL_DRAIN_WARNING_SECONDS = 25.0
 MAX_PENDING_TOOL_CALLS = 8
 
 
@@ -48,14 +48,18 @@ class ToolCallRunner:
         except Exception:
             logger.exception(f"{self._log_id} - tool call '{call.get('name')}' failed off-loop")
 
-    async def drain(self, timeout: float = TOOL_DRAIN_SECONDS) -> None:
+    async def drain(self) -> None:
         pending = list(self._in_flight)
         if not pending:
             return
         logger.info(f"{self._log_id} - waiting for {len(pending)} in-flight tool call(s)")
-        done, still_running = await asyncio.wait(pending, timeout=timeout)
+        done, still_running = await asyncio.wait(pending, timeout=TOOL_DRAIN_WARNING_SECONDS)
         if still_running:
-            logger.warning(f"{self._log_id} - {len(still_running)} tool call(s) still running after {timeout}s")
+            logger.warning(
+                f"{self._log_id} - {len(still_running)} tool call(s) still running after {TOOL_DRAIN_WARNING_SECONDS}s"
+            )
+            remaining_done, _ = await asyncio.wait(still_running)
+            done.update(remaining_done)
         for task in done:
             if not task.cancelled() and (exc := task.exception()) is not None:
                 logger.warning(f"{self._log_id} - in-flight tool call ended with {exc!r}")

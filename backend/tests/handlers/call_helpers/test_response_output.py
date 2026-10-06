@@ -6,9 +6,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
+from src.handlers.call_helpers.response_lifecycle import (
+    CompletionFailureReasonEnum,
+    CompletionStatusEnum,
+    parse_completion,
+)
 from src.handlers.call_helpers.response_output import (
-    TOOL_GROUNDED_RECOVERY_INSTRUCTIONS,
     ResponseOutput,
     TurnVerdictEnum,
     dead_turn_recovery_command,
@@ -36,12 +39,12 @@ def unclassified(*tool_names: str) -> ToolClassification:
 
 
 def test_produced_real_turn():
-    heard = ResponseOutput("Здравствуйте", [], False, narrated_search=False)
+    heard = ResponseOutput("Здравствуйте", [], False)
     assert heard.produced_real_turn(heard=True) is True
     assert heard.produced_real_turn(heard=False) is False
-    assert ResponseOutput("", [], True, narrated_search=False).produced_real_turn(False) is True
-    assert ResponseOutput("Секунду.", [], False, narrated_search=True).produced_real_turn(True) is False
-    assert ResponseOutput("", [], False, narrated_search=False).produced_real_turn(False) is False
+    assert ResponseOutput("", [], True).produced_real_turn(False) is True
+    assert ResponseOutput("Секунду.", [], False, fabricated_result=True).produced_real_turn(True) is False
+    assert ResponseOutput("", [], False).produced_real_turn(False) is False
 
 
 @pytest.mark.parametrize("text", ["", "Первый тариф стоит"])
@@ -50,7 +53,7 @@ def test_produced_real_turn():
     "status", [CompletionStatusEnum.CANCELLED, CompletionStatusEnum.FAILED, CompletionStatusEnum.UNKNOWN]
 )
 def test_provider_cancelled_speech_is_not_a_complete_answer(text, heard, status):
-    out = ResponseOutput(text, [], False, narrated_search=False, status=status)
+    out = ResponseOutput(text, [], False, status=status)
 
     assert out.verdict(heard, False) is TurnVerdictEnum.CANCELLED
     assert out.produced_real_turn(heard) is False
@@ -58,10 +61,34 @@ def test_provider_cancelled_speech_is_not_a_complete_answer(text, heard, status)
 
 
 def test_provider_cancelled_speech_does_not_undo_a_dispatched_tool():
-    out = ResponseOutput("", [], True, narrated_search=False, status=CompletionStatusEnum.CANCELLED)
+    out = ResponseOutput("", [], True, status=CompletionStatusEnum.CANCELLED)
 
     assert out.produced_real_turn(True) is True
     assert out.answered_the_caller(True) is False
+
+
+@pytest.mark.parametrize("heard", [False, True])
+async def test_native_deadline_exhaustion_survives_output_without_becoming_a_complete_answer(heard):
+    dispatch = AsyncMock()
+    completion = parse_completion(
+        {
+            "response": {
+                "id": "resp_native_deadline_1",
+                "status": "failed",
+                "status_details": {"reason": "native_reply_deadline_exhausted"},
+                "output": [{"content": [{"type": "output_audio", "transcript": "Первый тариф стоит"}]}],
+            }
+        }
+    )
+
+    out = await process_response_output(completion, names(), dispatch)
+
+    assert out.failure is CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
+    assert out.verdict(heard, False) is TurnVerdictEnum.DEADLINE_EXHAUSTED
+    assert out.text == "Первый тариф стоит"
+    assert out.speech_cut and not out.answered_the_caller(heard)
+    assert not out.produced_real_turn(heard)
+    dispatch.assert_not_awaited()
 
 
 @pytest.mark.parametrize("status", list(CompletionStatusEnum))
@@ -79,15 +106,6 @@ async def test_only_a_completed_generation_can_dispatch_a_new_tool(status, neste
 
 def test_dead_turn_recovery_requests_the_same_native_generator():
     assert dead_turn_recovery_command() == {"type": "response.create"}
-
-
-def test_the_tool_recovery_arm_carries_a_length_cap():
-    assert "Одно-три" in TOOL_GROUNDED_RECOVERY_INSTRUCTIONS
-
-
-def test_the_tool_arm_bans_mechanical_result_openers():
-    assert "«Результат:»" in TOOL_GROUNDED_RECOVERY_INSTRUCTIONS
-    assert "«Система вернула»" in TOOL_GROUNDED_RECOVERY_INSTRUCTIONS
 
 
 @pytest.mark.parametrize(
@@ -192,14 +210,14 @@ async def test_process_joins_text_and_dispatches_nothing():
     dispatch.assert_not_called()
 
 
-async def test_process_recovers_leaked_tool_call_from_text():
+async def test_process_refuses_leaked_tool_call_from_text():
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": '{"name":"end_call","arguments":{}}'}]}]
 
     out = await process_response_output(_completed(output), names("end_call"), dispatch)
 
-    dispatch.assert_awaited_once()
-    assert dispatch.await_args.args[0]["name"] == "end_call"
+    dispatch.assert_not_awaited()
+    assert out.status is CompletionStatusEnum.FAILED
     assert "end_call" not in out.text
 
 
@@ -212,7 +230,7 @@ async def test_process_strips_leaked_file_search_without_dispatch():
     assert out.text == ""
     dispatch.assert_not_called()
     assert out.dispatched_tool is False
-    assert out.narrated_search is True
+    assert out.status is CompletionStatusEnum.FAILED
 
 
 async def test_narrated_file_search_after_filler_flags_narrated():
@@ -228,7 +246,7 @@ async def test_narrated_file_search_after_filler_flags_narrated():
     out = await process_response_output(_completed(output), names("file_search"), dispatch)
 
     assert out.text == "Секунду, уточню."
-    assert out.narrated_search is True
+    assert out.status is CompletionStatusEnum.FAILED
     dispatch.assert_not_called()
 
 
@@ -285,12 +303,12 @@ async def test_canary_silent_on_clean_text(caplog):
     assert "leaked into transcript" not in caplog.text
 
 
-async def test_canary_silent_when_leak_recovered(caplog):
+async def test_canary_silent_when_leak_withheld(caplog):
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": '{"name":"end_call","arguments":{}}'}]}]
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
         out = await process_response_output(_completed(output), names("end_call"), dispatch)
-    dispatch.assert_awaited_once()
+    dispatch.assert_not_awaited()
     assert "leaked into transcript" not in caplog.text
     assert "end_call" not in out.text
 
@@ -396,7 +414,7 @@ async def test_a_narrated_external_write_is_refused():
     assert out.produced_real_turn(heard=True) is False
 
 
-async def test_a_narrated_external_READ_is_still_recovered():
+async def test_a_narrated_external_read_is_not_executed():
     dispatched: list[dict] = []
 
     async def dispatch(call: dict) -> None:
@@ -420,7 +438,7 @@ async def test_a_narrated_external_READ_is_still_recovered():
         dispatch,
     )
 
-    assert [c["name"] for c in dispatched] == ["yclients_search_services"]
+    assert dispatched == []
 
 
 def test_interruption_does_not_leak_into_the_next_turn():
@@ -435,31 +453,29 @@ def test_interruption_does_not_leak_into_the_next_turn():
 
 
 @pytest.mark.parametrize(
-    ("narrated", "fabricated", "status_incomplete", "text", "heard", "interrupted", "want"),
+    ("fabricated", "status_incomplete", "text", "heard", "interrupted", "want"),
     [
-        (True, False, False, "ищу", True, False, TurnVerdictEnum.NARRATED_SEARCH),
-        (False, True, False, "сейчас проверю", True, False, TurnVerdictEnum.FABRICATED),
-        (False, False, True, "Первый — «Росток» за", True, False, TurnVerdictEnum.TRUNCATED),
-        (False, False, False, "Третий — «Оазис» за", True, False, TurnVerdictEnum.TRUNCATED),
-        (False, False, False, "Третий — «Оазис» за", True, True, TurnVerdictEnum.COMPLETE),
-        (False, False, False, "Стрижка стоит 2 500 рублей.", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, False, "да", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, False, "Нет", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, False, "Москва", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, False, "Работаем до 21:00", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, False, "У нас", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, False, "Стрижка стоит 2 500 рублей", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, False, "Слово «за»", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, True, "да", True, False, TurnVerdictEnum.TRUNCATED),
-        (False, False, False, "", False, False, TurnVerdictEnum.EMPTY),
+        (True, False, "сейчас проверю", True, False, TurnVerdictEnum.FABRICATED),
+        (False, True, "Первый — «Росток» за", True, False, TurnVerdictEnum.TRUNCATED),
+        (False, False, "Третий — «Оазис» за", True, False, TurnVerdictEnum.TRUNCATED),
+        (False, False, "Третий — «Оазис» за", True, True, TurnVerdictEnum.COMPLETE),
+        (False, False, "Стрижка стоит 2 500 рублей.", True, False, TurnVerdictEnum.COMPLETE),
+        (False, False, "да", True, False, TurnVerdictEnum.COMPLETE),
+        (False, False, "Нет", True, False, TurnVerdictEnum.COMPLETE),
+        (False, False, "Москва", True, False, TurnVerdictEnum.COMPLETE),
+        (False, False, "Работаем до 21:00", True, False, TurnVerdictEnum.COMPLETE),
+        (False, False, "У нас", True, False, TurnVerdictEnum.COMPLETE),
+        (False, False, "Стрижка стоит 2 500 рублей", True, False, TurnVerdictEnum.COMPLETE),
+        (False, False, "Слово «за»", True, False, TurnVerdictEnum.COMPLETE),
+        (False, True, "да", True, False, TurnVerdictEnum.TRUNCATED),
+        (False, False, "", False, False, TurnVerdictEnum.EMPTY),
     ],
 )
-def test_the_turn_verdict_table(narrated, fabricated, status_incomplete, text, heard, interrupted, want):
+def test_the_turn_verdict_table(fabricated, status_incomplete, text, heard, interrupted, want):
     out = ResponseOutput(
         text=text,
         citations=[],
         dispatched_tool=False,
-        narrated_search=narrated,
         fabricated_result=fabricated,
         status=CompletionStatusEnum.INCOMPLETE if status_incomplete else CompletionStatusEnum.COMPLETED,
     )

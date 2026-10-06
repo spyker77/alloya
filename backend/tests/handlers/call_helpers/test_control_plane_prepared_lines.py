@@ -61,7 +61,6 @@ async def test_a_session_ack_prepares_the_lines_a_call_can_reach_once_per_config
     calls, _ = _counting_synth(monkeypatch)
     teammate = TeammateRef(assistant_id=uuid4(), name="Марина", specialty="записи")
     h.assistant_config.teammates = [teammate]
-    h._cp_fire_pending_post_swap_reply = AsyncMock()
 
     await h._cp_on_session_updated()
     await h._cp_on_session_updated()

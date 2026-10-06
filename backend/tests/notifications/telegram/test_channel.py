@@ -1,4 +1,7 @@
+from html.parser import HTMLParser
+
 import httpx2
+import orjson
 import pytest
 
 from src.enums.notification import NotificationEventEnum
@@ -28,6 +31,51 @@ def test_telegram_render_html_includes_subject_body_and_link():
     assert "<b>Новый звонок</b>" in html
     assert "Длительность: 1 мин" in html
     assert 'href="https://alloya.ru/dashboard/calls/abc"' in html
+
+
+@pytest.mark.parametrize("word", ["Длинный результат ", "<script>&консультация</script>", "😀🦷"])
+async def test_long_reports_preserve_valid_markup_and_the_details_link(monkeypatch, word):
+    payload = NotificationPayload(
+        event=NotificationEventEnum.NEW_CALL,
+        subject="Новый звонок " + word * 500,
+        body_text=word * 5000,
+        link="https://alloya.ru/dashboard/calls/abc?one=1&two=2",
+    )
+    seen = []
+
+    def receive(request):
+        seen.append(orjson.loads(request.content))
+        return httpx2.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    client = TelegramBotClient("test-token", "", transport=httpx2.MockTransport(receive))
+    monkeypatch.setattr(telegram_channel, "TelegramBotClient", lambda **kwargs: client)
+    monkeypatch.setattr("src.config.CONFIG.TELEGRAM_BOT_TOKEN", "test-token")
+    assert await telegram_channel.send("999", payload)
+
+    tags, text, links = [], [], []
+    parser = HTMLParser(convert_charrefs=True)
+
+    def start(tag, attrs):
+        assert tag in {"b", "a"}
+        tags.append(tag)
+        if tag == "a":
+            links.append(dict(attrs)["href"])
+
+    def end(tag):
+        assert tags.pop() == tag
+
+    parser.handle_starttag = start
+    parser.handle_endtag = end
+    parser.handle_data = text.append
+    parser.feed(seen[0]["text"])
+    parser.close()
+    assert tags == []
+    displayed = "".join(text)
+    assert len(displayed.encode("utf-16-le")) // 2 <= 4096
+    assert "Полный итог — по ссылке" in displayed
+    assert displayed.endswith("Открыть в аллоя")
+    assert links == [payload.link]
+    assert seen[0]["parse_mode"] == "HTML"
 
 
 async def test_telegram_send_raises_when_destination_blank():

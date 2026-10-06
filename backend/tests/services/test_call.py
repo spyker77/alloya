@@ -1,7 +1,8 @@
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
@@ -10,11 +11,14 @@ from src.enums.telephony import (
     CallStatusEnum,
     EndCallReasonEnum,
     InboundCallErrorEnum,
+    MessageKindEnum,
     PhoneNumberStatusEnum,
     SentimentEnum,
+    SpeakerEnum,
 )
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
 from src.models.call import Call
+from src.schemas.call import CallSummaryResponse
 from src.services.call import CallService
 
 
@@ -85,6 +89,57 @@ async def test_list_calls_for_workspace_pagination(test_user, create_call, db_se
     assert len(calls) == 2
     assert total == 5
     assert len(calls_page2) == 2
+
+
+async def test_list_calls_keeps_read_work_page_bounded_without_loading_call_evidence(
+    test_user,
+    create_test_user,
+    create_call,
+    create_message,
+    db_session,
+):
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    expected = []
+    for index in range(5):
+        call = await create_call(summary="возврат предоплаты", created_at=start + timedelta(minutes=index))
+        expected.append(call.id)
+        for sequence in range(12):
+            await create_message(
+                call.id,
+                speaker=SpeakerEnum.SYSTEM,
+                kind=MessageKindEnum.ACTION,
+                sequence=sequence,
+                content="provider result",
+            )
+    await create_call(owner=await create_test_user())
+    await db_session.commit()
+    db_session.expunge_all()
+    service = CallService(db_session)
+    statements = []
+
+    def capture(connection, cursor, statement, parameters, context, executemany):
+        if not statement.startswith("SAVEPOINT "):
+            statements.append(statement)
+
+    engine = db_session.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        for size in (1, 5):
+            statements.clear()
+            calls, total = await service.list_calls_for_workspace(test_user.workspace_id, page_size=size)
+            assert total == 5
+            assert [call.id for call in calls] == list(reversed(expected))[:size]
+            assert len(statements) == 2
+            assert all("messages" not in statement for statement in statements)
+            for call in calls:
+                projected = CallSummaryResponse.model_validate(call)
+                assert projected.assistant_name == "Test Assistant"
+                assert "assistant_config" not in projected.model_dump()
+                assert call.summary == "возврат предоплаты"
+                for heavy in ("messages", "recording_peaks", "cost_details", "turn_tape", "assistant_config_history"):
+                    assert heavy not in call.__dict__
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
 
 
 async def test_list_calls_filter_by_search(test_user, create_call, db_session):
@@ -258,6 +313,7 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
         role_type="sales_agent",
         transcript_email_recipients=["admin@example.com"],
     )
+    assistant.enhanced_system_prompt = assistant.system_prompt + "\nУсвоенная рекомендация"
     await db_session.commit()
 
     config = await call_service.load_assistant_config(assistant.id, test_user.workspace_id)
@@ -265,6 +321,7 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
     assert config is not None
     assert config.workspace_id == test_user.workspace_id
     assert config.name == assistant.name
+    assert config.raw_system_prompt == assistant.enhanced_system_prompt
     assert config.voice == "vera"
     assert config.first_message == "Hello!"
     assert config.first_message_mode == "assistant-speaks-first"

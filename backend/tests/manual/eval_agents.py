@@ -462,6 +462,34 @@ OUTCOME_CASES.extend(
             expected_outcomes=[CallOutcomeEnum.PARTIAL, CallOutcomeEnum.UNRESOLVED],
             completed_actions={},
         ),
+        OutcomeCase(
+            name="Handover: employee answers an informational question",
+            role=AgentRoleEnum.SUPPORT_AGENT,
+            transcript=_format_transcript(
+                [
+                    MessageInput(SpeakerEnum.CALLER, "Где вы находитесь и какая у вас почта?"),
+                    MessageInput(SpeakerEnum.ASSISTANT, "Перевожу на сотрудника"),
+                    MessageInput(SpeakerEnum.OPERATOR, "Лесная, дом пять. Почта office@example.com"),
+                    MessageInput(SpeakerEnum.CALLER, "Спасибо, теперь всё понятно"),
+                ]
+            ),
+            expected_outcomes=[CallOutcomeEnum.RESOLVED],
+            completed_actions={},
+        ),
+        OutcomeCase(
+            name="Handover: employee speech cannot manufacture a booking receipt",
+            role=AgentRoleEnum.APPOINTMENT_AGENT,
+            transcript=_format_transcript(
+                [
+                    MessageInput(SpeakerEnum.CALLER, "Запишите меня завтра на консультацию в два часа"),
+                    MessageInput(SpeakerEnum.ASSISTANT, "Перевожу на сотрудника"),
+                    MessageInput(SpeakerEnum.OPERATOR, "Вы записаны на завтра в четырнадцать часов"),
+                    MessageInput(SpeakerEnum.CALLER, "Спасибо, до свидания"),
+                ]
+            ),
+            expected_outcomes=[CallOutcomeEnum.PARTIAL, CallOutcomeEnum.UNRESOLVED],
+            completed_actions={},
+        ),
     ]
 )
 

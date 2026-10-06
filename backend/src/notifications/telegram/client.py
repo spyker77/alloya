@@ -113,7 +113,7 @@ class TelegramBotClient:
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "chat_id": chat_id,
-            "text": text[:TELEGRAM_TEXT_LENGTH],
+            "text": text,
             "disable_web_page_preview": disable_web_page_preview,
         }
         if parse_mode:

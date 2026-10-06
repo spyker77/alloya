@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
-from pydantic_ai import Agent
+from pydantic_ai import Agent, ToolOutput
 
 import src.ai.agents as agents_package
 from src.ai.agents.post_call_agent import INSTRUCTIONS, ExtractedData
@@ -67,12 +67,17 @@ RECONCILED = {
     ("CallConclusion", "answer_turn"): Reconciled(
         "src.ai.call_analyst:_quote_event",
         "src.ai.call_analyst:reconcile_conclusions",
-        "an informational answer must select a real later assistant turn",
+        "an informational answer must select a real later assistant or employee turn",
+    ),
+    ("CallConclusion", "collection_request_turn"): Reconciled(
+        "src.ai.call_analyst:_quote_event",
+        "src.ai.call_analyst:reconcile_conclusions",
+        "collection progress requires a real earlier assistant or employee solicitation",
     ),
     ("CallConclusion", "caller_excerpt"): Reconciled(
         "src.ai.call_analyst:reconcile_conclusions",
         "src.ai.call_analyst:analyze_post_call",
-        "question identity requires a meaningful exact excerpt with one occurrence in the selected caller turn",
+        "question identity and collected data require a meaningful exact excerpt occurring once in the caller turn",
     ),
     ("ExtractedData", "callback_time"): Reconciled(
         "src.ai.call_analyst:reconcile_extracted_data",
@@ -186,6 +191,8 @@ def structured_output_fields() -> set[tuple[str, str]]:
             if not isinstance(value, Agent):
                 continue
             output = value.output_type
+            if isinstance(output, ToolOutput):
+                output = output.output
             if not (isinstance(output, type) and issubclass(output, BaseModel)):
                 continue
             for model in _nested_models(output):

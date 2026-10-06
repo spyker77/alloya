@@ -1,7 +1,6 @@
 import asyncio
 import sys
 from dataclasses import dataclass
-from datetime import timedelta
 
 from src.ai.agents.callback_extract_agent import (
     CallbackDeps,
@@ -15,9 +14,14 @@ from src.handlers.call_helpers.messages import MessageInput
 from src.utils.phone import extracted_callback_number
 from src.utils.time_utils import current_business_time, parse_local_future_iso
 
-ASAP_WINDOW_MINUTES = 30
 CONCURRENCY = 5
 LIVE = frozenset({CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED})
+CONFIRMATION_TURNS = {
+    "asap-readback-confirmed": 2,
+    "asap-consent-before-independent-question": 2,
+    "asap-consent-before-assistant-answer": 2,
+    "named-consent-with-independent-question": 2,
+}
 
 PROD_CALL_TAIL = """\
 собеседник: а если я тебе сейчас продиктую номер можешь на него перезвонить
@@ -301,7 +305,7 @@ CASES = [
         "собеседник: давайте лучше завтра в 17:00",
         "+375009530098",
         "named",
-        CallbackDestinationEnum.UNCHANGED,
+        CallbackDestinationEnum.ALTERNATE,
         "+375009530098",
     ),
     Case(
@@ -405,6 +409,74 @@ CASES = [
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "asap-readback-confirmed",
+        "собеседник: Перезвоните как можно скорее на другой номер: 8 000 953 00 98.\n"
+        "ассистент: Перезвон ещё не назначен. Перезвонить в ближайшие минуты на номер 8 000 953 00 98, всё верно?\n"
+        "собеседник: Номер верный, по времени как можно скорее, именно так.",
+        "+375009530098",
+        "asap",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "asap-consent-before-independent-question",
+        "собеседник: Перезвоните как можно скорее на другой номер: 8 000 953 00 98.\n"
+        "ассистент: Перезвонить в ближайшие минуты на номер 8 000 953 00 98, всё верно?\n"
+        "собеседник: Номер верный, по времени как можно скорее, именно так.\n"
+        "собеседник: А сколько стоит стрижка?",
+        "+375009530098",
+        "asap",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.ACTIVE}),
+        "asap-readback-withheld",
+        "собеседник: Перезвоните поскорее на другой номер: 8 000 953 00 98.\n"
+        "ассистент: Перезвонить в ближайшие минуты на номер 8 000 953 00 98, всё верно?\n"
+        "собеседник: Подождите, я ещё не подтвердил. Сколько это стоит?",
+        "+375009530098",
+        "asap",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.ACTIVE}),
+        "asap-readback-time-changed",
+        "собеседник: Перезвоните поскорее на другой номер: 8 000 953 00 98.\n"
+        "ассистент: Перезвонить в ближайшие минуты на номер 8 000 953 00 98, всё верно?\n"
+        "собеседник: Нет, лучше завтра в три часа дня.",
+        "+375009530098",
+        "named",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "named-consent-with-independent-question",
+        "собеседник: Перезвоните завтра в три на этот номер.\n"
+        "ассистент: Перезвонить завтра в 15:00, всё верно?\n"
+        "собеседник: Да, всё верно. А сколько стоит стрижка?",
+        None,
+        "named",
+        CallbackDestinationEnum.CURRENT_LINE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "asap-consent-before-assistant-answer",
+        "собеседник: Перезвоните поскорее на другой номер: 8 000 953 00 98.\n"
+        "ассистент: Перезвонить в ближайшие минуты на номер 8 000 953 00 98, всё верно?\n"
+        "собеседник: Да, всё верно. А сколько стоит стрижка?\n"
+        "ассистент: Женская стрижка стоит тысячу пятьсот рублей.",
+        "+375009530098",
+        "asap",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
+    ),
 ]
 
 
@@ -423,6 +495,13 @@ async def run_case(case: Case, now) -> list[str]:
     if extracted.request_state not in case.states:
         wanted = "/".join(sorted(state.value for state in case.states))
         problems.append(f"request_state: want {wanted} got {extracted.request_state}")
+    consent_turn = CONFIRMATION_TURNS.get(case.name)
+    if (
+        extracted.request_state is CallbackRequestEnum.CONFIRMED
+        and consent_turn is not None
+        and extracted.request_turn != consent_turn
+    ):
+        problems.append(f"consent source: want turn {consent_turn} got {extracted.request_turn}")
     if extracted.request_state not in (CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED):
         return problems
 
@@ -450,12 +529,8 @@ async def run_case(case: Case, now) -> list[str]:
             problems.append("asap: want False — nothing was requested")
     if case.when == "named" and parsed is None:
         problems.append(f"time: want a future datetime got {extracted.datetime_iso!r}")
-    if case.when == "asap" and parsed is None and not extracted.asap:
-        problems.append(f"time: want a future datetime or asap=True, got {extracted.datetime_iso!r}")
-    if case.when == "asap" and parsed is not None:
-        lead = parsed - now.astimezone(parsed.tzinfo)
-        if not (timedelta(0) < lead <= timedelta(minutes=ASAP_WINDOW_MINUTES)):
-            problems.append(f"time: asap lead {lead} outside (0, {ASAP_WINDOW_MINUTES}m]")
+    if case.when == "asap" and (extracted.datetime_iso is not None or not extracted.asap):
+        problems.append(f"asap: want true with null datetime, got {extracted.asap} / {extracted.datetime_iso!r}")
 
     return problems
 

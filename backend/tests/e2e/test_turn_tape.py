@@ -44,11 +44,18 @@ def _audio_frames(start: float, seconds: float, tone: int) -> list[tuple[float, 
     ]
 
 
-def test_a_clip_that_plays_to_the_end_is_one_long_run():
-    heard = _frames(0.0, 3.0, 0.0) + _frames(3.0, 12.0, 3000.0) + _frames(15.0, 2.0, 0.0)
+@pytest.mark.parametrize("codec", [False, True], ids=["uniform", "codec-envelope"])
+def test_a_clip_that_plays_to_the_end_is_one_long_run(codec):
+    voice = (
+        tone_levels(_audio_frames(3.0, 12.0, INJECTED_VOICE_HZ), INJECTED_VOICE_HZ)
+        if codec
+        else _frames(3.0, 12.0, 3000.0)
+    )
+    heard = _frames(0.0, 3.0, 0.0) + voice + _frames(15.0, 2.0, 0.0)
 
-    assert [(round(s, 2), round(e, 2)) for s, e in audio_runs(heard)] == [(3.0, 14.98)]
-    assert longest_run_from(heard, since=2.0) > 11.9
+    runs = audio_runs(heard, floor=MARKER_RMS_FLOOR)
+    assert len(runs) == 1 and runs[0] == pytest.approx((3.0, 14.98), abs=0.04)
+    assert runs[0][1] - runs[0][0] > 11.9
     assert first_audible_at(heard, since=0.0) == 3.0
 
 

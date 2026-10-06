@@ -3,11 +3,27 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 
 from src.ai.control import ControlOutcome
-from src.ai.tool_call_parsing import has_speakable_content
-from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum
+from src.ai.tool_call_parsing import (
+    contains_code_fence,
+    contains_inline_tool_call,
+    contains_realtime_tool_leak,
+    contains_spoken_json_object,
+    contains_tool_result_tag,
+    has_speakable_content,
+)
+from src.enums.telephony import CallerIntentEnum, ControlAction, ConversationSpeechEnum, SideActionEnum
 
 REASONING_MARKERS = ("<think>", "</think>", "<｜", "<ds_safety>")
 CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
+CONVERSATION_BASIS_MAX_CHARACTERS = 180
+CONVERSATION_BASIS_INSTRUCTION = (
+    "\nСначала заполни basis: краткое основание текущего ответа — обязательное условие "
+    "компании и фактически сообщённые собеседником данные либо их отсутствие. Это поле "
+    "не озвучивается. Затем выбери speech, выполняющую условие: если нужных данных "
+    "ещё нет, задай только уточняющий вопрос без условно запрещённого ответа. "
+    "Не выдумывай выполненное условие. "
+    f"basis — не более {CONVERSATION_BASIS_MAX_CHARACTERS} символов"
+)
 
 CONVERSATION_TURN_POLICY = """\
 ## Следующий шаг разговора
@@ -19,11 +35,11 @@ CONVERSATION_TURN_POLICY = """\
 - Телефонные actions не зависят от специальности. schedule_callback — прямая просьба о перезвоне, уточнение его условий или согласие с прочитанными платформой условиями. Передавай запрос и при неполных данных: платформа сама проверит их и спросит подтверждение. Время визита, встречи или доставки не разрешает перезвон. Не предлагай перезвон сам.
 - cancel_callback — собеседник явно отозвал просьбу о перезвоне или отменяет назначенный телефонный звонок, не заказ или запись на приём. Платформа различит открытую просьбу и назначенный звонок. Если собеседник одновременно прощается, action=end. opt_out — явный запрет будущих звонков, не обычное прощание. Перечисли обе операции только если собеседник просил обе; не сочетай запрет звонков с новым перезвоном.
 - Только серверные результаты подтверждают действия. Обещание или отказ ассистента не создают результат. Выполненное не повторяй; исправление условий — новый запрос, а благодарность или согласие после подтверждённого результата — нет. Не теряй неподтверждённую просьбу при прощании и не открывай отозванную заново.
-- callback_request_open и callback_read_back в состоянии платформы — открытая просьба и действительно произнесённый вопрос об условиях. Это ещё не назначенный звонок. При согласии с ним выбирай schedule_callback, даже если собеседник добавил самостоятельный вопрос; тогда intent=question и speech="". Сначала платформа подтвердит результат, затем ты ответишь на оставшийся вопрос. Благодарность после completed.schedule_callback не требует нового действия или повторного подтверждения.
-- callback_confirmation хранит точный результат и факт доставки его подтверждения. Если delivered=false, платформа ещё должна произнести line; не заменяй её обещанием передать номер, уведомить сотрудников или сообщить о результате. Пока подтверждение не доставлено, обычный ответ допустим только на самостоятельный вопрос: intent=question. Если вопроса нет, верни action=stay, actions=[], intent=other, speech="" — подтверждение произнесёт платформа. После доставки не повторяй подтверждение без просьбы; ответь на самостоятельный вопрос или попрощайся.
+- callback_request_open и callback_read_back в состоянии платформы — открытая просьба и действительно произнесённый вопрос об условиях. Это ещё не назначенный звонок. При согласии с ним выбирай schedule_callback, даже если собеседник добавил самостоятельный вопрос. Благодарность после completed.schedule_callback не требует нового действия или повторного подтверждения.
+- callback_confirmation хранит точный результат и факт доставки его подтверждения. Если delivered=false, платформа ещё должна произнести line; не заменяй её обещанием передать номер, уведомить сотрудников или сообщить о результате. Пока подтверждение не доставлено, обычный ответ допустим только на самостоятельный вопрос: intent=question. Если вопроса нет, верни action=stay, actions=[], intent=other, speech="" — подтверждение произнесёт платформа. После доставки простое подтверждение собеседника не требует ещё одной реплики: верни action=stay, actions=[], intent=other, speech="" и слушай. Если собеседник задал вопрос, попросил повторить условия или завершает разговор, ответь на его текущую просьбу, не подтверждай перезвон заново без неё.
 - intent=question: после действия остаётся самостоятельный вопрос, на который ещё нужно ответить. Вопрос о самом действии не является второй задачей.
 Если callback_awaiting_caller=true, платформа уже спросила подтверждение и собеседник ещё не ответил. Не повторяй действие или вопрос. Ответь только на отдельный оставшийся вопрос; если его нет, верни action=stay, actions=[], intent=other, speech="" и слушай.
-При end/escalate или непустом actions поле speech всегда пустое. Платформа выполнит запрос и сообщит результат. Не дублируй её подтверждение: после результата ответь только на оставшийся вопрос.
+При end/escalate поле speech всегда пустое. Телефонное действие выполнит платформа и сообщит результат. Если вместе с schedule_callback или cancel_callback задан самостоятельный вопрос, не зависящий от результата действия, выбери action=stay, intent=question и подготовь в speech только ответ на этот вопрос. Платформа удержит его до своего сообщения. Не включай в speech подтверждение или отказ по действию. Если ответ зависит от ещё неизвестного результата или данных недостаточно, оставь speech пустым: после действия получишь его результат. При других actions поле speech пустое.
 Прежние реплики сохраняют историю, но не заменяют исходные факты для нового расчёта. Исправленные условия требуют актуальных данных. Прежнюю сумму можно повторить по просьбе вспомнить прежний ответ, не выдавая её за результат нового расчёта.
 """
 
@@ -38,7 +54,17 @@ class ConversationTurn(BaseModel):
 
     @model_validator(mode="after")
     def validate_turn(self, info: ValidationInfo):
-        if any(marker in self.speech for marker in REASONING_MARKERS):
+        permission = (info.context or {}).get("speech_permission", ConversationSpeechEnum.REQUIRED)
+        if (
+            any(marker in self.speech for marker in REASONING_MARKERS)
+            or contains_inline_tool_call(self.speech)
+            or contains_code_fence(self.speech)
+            or contains_tool_result_tag(self.speech)
+            or contains_spoken_json_object(self.speech)
+            or contains_realtime_tool_leak(
+                self.speech, (info.context or {}).get("tool_names", frozenset()) | {CONVERSATION_TURN_TOOL_NAME}
+            )
+        ):
             raise ValueError("Speech contains a protocol marker")
         if len(self.actions) != len(set(self.actions)):
             raise ValueError("Duplicate telephone actions")
@@ -48,12 +74,22 @@ class ConversationTurn(BaseModel):
             if self.action is not ControlAction.STAY or self.actions or self.speech.strip():
                 raise ValueError("Waiting does not speak or execute actions")
         elif self.action is not ControlAction.STAY or self.actions:
-            if self.speech.strip():
+            if self.speech and not (
+                self.action is ControlAction.STAY
+                and self.intent is CallerIntentEnum.QUESTION
+                and len(self.actions) == 1
+                and self.actions[0] in (SideActionEnum.SCHEDULE_CALLBACK, SideActionEnum.CANCEL_CALLBACK)
+                and has_speakable_content(self.speech)
+            ):
                 raise ValueError("Control and speech are separate outcomes")
-        elif self.speech and (info.context or {}).get("allow_silence") and self.intent is not CallerIntentEnum.QUESTION:
+        elif (
+            self.speech
+            and permission is ConversationSpeechEnum.ANSWER_ONLY
+            and self.intent is not CallerIntentEnum.QUESTION
+        ):
             raise ValueError("Platform-owned confirmation permits only an independent spoken answer")
         elif not has_speakable_content(self.speech) and (
-            self.speech or self.intent is not CallerIntentEnum.OTHER or not (info.context or {}).get("allow_silence")
+            self.speech or self.intent is not CallerIntentEnum.OTHER or permission is ConversationSpeechEnum.REQUIRED
         ):
             raise ValueError("An answer must contain speech")
         if self.action is ControlAction.END and self.intent is CallerIntentEnum.QUESTION:
@@ -64,7 +100,20 @@ class ConversationTurn(BaseModel):
         return ControlOutcome(self.action, None, None, actions=self.actions, intent=self.intent)
 
 
-def conversation_turn_schema(allow_silence: bool) -> dict:
+class ConversationDecision(ConversationTurn):
+    basis: str = Field(
+        strict=True,
+        min_length=1,
+        max_length=CONVERSATION_BASIS_MAX_CHARACTERS,
+        description=(
+            "До speech кратко укажи обязательное условие текущего ответа из инструкций компании "
+            "и уже полученные слова собеседника, которыми оно выполнено; если данных нет — что "
+            "сначала спросить. Найденная цена и просьба клиента не выполняют условие"
+        ),
+    )
+
+
+def conversation_turn_schema(permission: ConversationSpeechEnum) -> dict:
     schema = ConversationTurn.model_json_schema()
     waiting = [CallerIntentEnum.HOLD.value, CallerIntentEnum.ASIDE.value]
     responding = [intent.value for intent in CallerIntentEnum if intent.value not in waiting]
@@ -86,7 +135,11 @@ def conversation_turn_schema(allow_silence: bool) -> dict:
             "properties": {
                 "action": {"const": ControlAction.STAY.value},
                 "actions": {"maxItems": 0},
-                "intent": {"enum": [CallerIntentEnum.QUESTION.value] if allow_silence else responding},
+                "intent": {
+                    "enum": [CallerIntentEnum.QUESTION.value]
+                    if permission is ConversationSpeechEnum.ANSWER_ONLY
+                    else responding
+                },
                 "speech": {"minLength": 1},
             }
         },
@@ -94,7 +147,10 @@ def conversation_turn_schema(allow_silence: bool) -> dict:
             "properties": {
                 "action": {"const": ControlAction.STAY.value},
                 "actions": {"maxItems": 0},
-                "intent": {"enum": waiting + ([CallerIntentEnum.OTHER.value] if allow_silence else [])},
+                "intent": {
+                    "enum": waiting
+                    + ([CallerIntentEnum.OTHER.value] if permission is not ConversationSpeechEnum.REQUIRED else [])
+                },
                 "speech": {"maxLength": 0},
             }
         },
@@ -105,5 +161,28 @@ def conversation_turn_schema(allow_silence: bool) -> dict:
                 {"properties": {"actions": {"minItems": 1}}},
             ],
         },
+        {
+            "properties": {
+                "action": {"const": ControlAction.STAY.value},
+                "actions": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "items": {"enum": [SideActionEnum.SCHEDULE_CALLBACK.value, SideActionEnum.CANCEL_CALLBACK.value]},
+                },
+                "intent": {"const": CallerIntentEnum.QUESTION.value},
+                "speech": {"minLength": 1},
+            },
+        },
     ]
+    return schema
+
+
+def conversation_decision_schema(permission: ConversationSpeechEnum) -> dict:
+    schema = conversation_turn_schema(permission)
+    basis = ConversationDecision.model_json_schema()["properties"]["basis"]
+    schema["properties"] = {
+        "basis": {key: value for key, value in basis.items() if key != "title"},
+        **schema["properties"],
+    }
+    schema["required"] = ["basis", *schema["required"]]
     return schema

@@ -12,6 +12,7 @@ import httpx2
 import websockets
 
 from src.config import CONFIG
+from src.handlers.web_call import WebCallHandler
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 
 from ._caller_stream import AudioBuffer
@@ -36,6 +37,25 @@ POLL_S = 0.05
 TERMINAL_TYPES = frozenset({"call_ended", "error"})
 
 FrameHook = Callable[[dict, dict], None]
+
+
+def handler_reply_settled(handler: WebCallHandler) -> bool:
+    origin = (handler._cp_response_origins or {}).get(handler._cp_active_response_id)
+    reply = handler.provider_ws.reply if handler.provider_ws is not None else None
+    native_pending = (
+        reply is not None
+        and not reply.cancelled
+        and reply.origin == handler._cp_reply_request_origin()
+        and reply.task is not None
+        and not reply.task.done()
+    )
+    return (
+        handler._cp_turn_settled()
+        and (origin is None or origin.completion_status is not None)
+        and not native_pending
+        and not handler.tool_runner.has_in_flight
+        and all(task is None or task.done() for task in (handler._control_task, handler._cp_tail_task))
+    )
 
 
 def synth(text: str, speed: float = CALLER_SPEED, voice: str = CALLER_VOICE) -> bytes:

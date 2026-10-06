@@ -159,7 +159,7 @@ async def _drive(leg: str, events: list[tuple]) -> None:
                     clock.advance(1.0)
                     await h._cp_tick_response_debt()
                 case "tick_stalled":
-                    clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE + 1.0)
+                    clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE * 3)
                     await h._cp_tick_response_debt()
                 case "patience_release":
                     clock.advance(2.0)
@@ -208,11 +208,10 @@ async def _drive(leg: str, events: list[tuple]) -> None:
     compensations = dict(h._cp_compensations or {})
     assert [k for k in compensations if k.startswith("invariant_")] == []
     continuations = compensations.get("provider_truncated_done", 0)
-    stalls = compensations.get("provider_midstream_stall", 0)
     reprompts = compensations.get("dead_turn_reprompt", 0)
     remedies = compensations.get("response_owed", 0)
     redrives = sum(1 for m in tape.sent if m.get("type") == "response.create")
-    assert redrives <= caller_inputs + keypad_commits + continuations + stalls + reprompts + remedies + 1
+    assert redrives <= caller_inputs + keypad_commits + continuations + reprompts + remedies + 1
 
     assert h.turn.played_ms() >= 0
     assert h.turn.heard_ms is None or h.turn.heard_ms >= 0

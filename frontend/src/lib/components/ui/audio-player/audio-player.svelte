@@ -182,9 +182,11 @@
 				if (currentTime > 0) seekTo(currentTime);
 			});
 			ws.on('decode', () => {
+				if (wavesurfer !== ws) return;
 				audioDuration = ws.getDuration();
 			});
-			ws.on('audioprocess', (t: number) => {
+			ws.on('timeupdate', (t: number) => {
+				if (wavesurfer !== ws) return;
 				if (Math.abs(t - currentTime) >= 0.15) {
 					currentTime = t;
 				}
@@ -193,10 +195,19 @@
 					audioDuration = d;
 				}
 			});
-			ws.on('seeking', () => (currentTime = ws.getCurrentTime()));
-			ws.on('play', () => (isPlaying = true));
-			ws.on('pause', () => (isPlaying = false));
+			ws.on('seeking', () => {
+				if (wavesurfer === ws) currentTime = ws.getCurrentTime();
+			});
+			ws.on('play', () => {
+				if (wavesurfer === ws) isPlaying = true;
+			});
+			ws.on('pause', () => {
+				if (wavesurfer !== ws) return;
+				isPlaying = false;
+				currentTime = ws.getCurrentTime();
+			});
 			ws.on('finish', () => {
+				if (wavesurfer !== ws) return;
 				isPlaying = false;
 				currentTime = duration;
 			});
@@ -274,22 +285,23 @@
 				</button>
 			{/if}
 
-			<div class="flex items-center gap-2 sm:gap-3">
-				<button
-					type="button"
+			<div class="flex flex-wrap items-center gap-2 sm:gap-3">
+				<Button
+					variant="ghost"
+					size="icon"
 					onclick={skipBack}
 					disabled={!isLoaded}
-					class="text-muted-foreground hover:text-foreground flex h-10 w-10 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40 sm:h-9 sm:w-9"
+					class="text-muted-foreground shrink-0"
 					aria-label={m.audioplayer_skipback()}
 				>
 					<Rewind class="h-5 w-5" />
-				</button>
+				</Button>
 
-				<button
-					type="button"
+				<Button
+					size="icon"
 					onclick={isLoaded ? playPause : loadAudio}
 					disabled={isLoading}
-					class="bg-primary text-primary-foreground hover:bg-primary/90 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full transition-colors disabled:opacity-50 sm:h-10 sm:w-10"
+					class="shrink-0"
 					aria-label={isPlaying ? m.audioplayer_pause() : m.audioplayer_play()}
 				>
 					{#if isLoading}
@@ -299,33 +311,34 @@
 					{:else}
 						<Play class="ml-0.5 h-5 w-5" fill="currentColor" />
 					{/if}
-				</button>
+				</Button>
 
-				<button
-					type="button"
+				<Button
+					variant="ghost"
+					size="icon"
 					onclick={skipForward}
 					disabled={!isLoaded}
-					class="text-muted-foreground hover:text-foreground flex h-10 w-10 cursor-pointer items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-40 sm:h-9 sm:w-9"
+					class="text-muted-foreground shrink-0"
 					aria-label={m.audioplayer_skipforward()}
 				>
 					<FastForward class="h-5 w-5" />
-				</button>
+				</Button>
 
-				<div class="ml-auto flex items-center gap-2 sm:gap-3">
-					<button
-						type="button"
+				<div class="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+					<Button
+						variant="ghost"
+						size="sm"
 						onclick={cycleSpeed}
 						disabled={!isLoaded}
-						class="flex h-8 min-w-[3rem] cursor-pointer items-center justify-center rounded-full px-2.5 font-mono text-xs font-medium tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-40 {playbackRate !==
-						1
+						class="min-w-[3rem] shrink-0 px-2.5 font-mono text-xs tabular-nums {playbackRate !== 1
 							? 'bg-primary/10 text-primary'
 							: 'text-muted-foreground hover:text-foreground hover:bg-muted'}"
 						aria-label={m.audioplayer_playbackspeed()}
 					>
 						{playbackRate}×
-					</button>
+					</Button>
 
-					<div class="text-muted-foreground font-mono text-sm tabular-nums">
+					<div class="text-muted-foreground font-mono text-sm whitespace-nowrap tabular-nums">
 						<span class="text-foreground">{formatTime(currentTime)}</span>
 						<span class="mx-0.5">/</span>
 						<span>{formatTime(duration)}</span>

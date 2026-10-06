@@ -9,10 +9,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
+from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum, MessageKindEnum
 from src.infrastructure.db import get_db, lock_and_refresh
 from src.models.call import Call
 from src.models.call_session import CallSession
+from src.models.message import Message
+from src.schemas.call import MessageResponse
 from src.services.call_state import terminalize_call
 from src.utils.time_utils import utcnow
 
@@ -207,7 +209,8 @@ class CallSessionService:
         result = await self.db.execute(
             select(CallSession, Call)
             .join(Call, CallSession.call_id == Call.id)
-            .options(selectinload(Call.messages))
+            .options(selectinload(Call.messages.and_(Message.kind != MessageKindEnum.INTERNAL)))
+            .execution_options(populate_existing=True)
             .where(
                 CallSession.workspace_id == workspace_id,
                 CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
@@ -222,7 +225,7 @@ class CallSessionService:
 
         sessions = []
         for session, call in result.all():
-            db_messages = sorted(call.messages, key=lambda m: m.sequence)
+            db_messages = [MessageResponse.model_validate(m) for m in sorted(call.messages, key=lambda m: m.sequence)]
             sessions.append(
                 {
                     "call_id": str(call.id),
@@ -235,15 +238,8 @@ class CallSessionService:
                     "status": session.status.value,
                     "messages": [
                         {
-                            "speaker": m.speaker.value,
-                            "kind": m.kind,
                             "message": m.content,
-                            "sequence": m.sequence,
-                            "created_at": m.created_at,
-                            "updated_at": m.updated_at,
-                            "audio_offset_ms": m.audio_offset_ms,
-                            "action_outcome": m.action_outcome,
-                            "interrupted": m.interrupted,
+                            **m.model_dump(exclude={"content"}),
                         }
                         for m in db_messages
                     ],

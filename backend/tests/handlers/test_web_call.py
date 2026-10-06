@@ -94,7 +94,7 @@ def _open_ws():
 
 
 async def _run_response_done(handler, output: list[dict]) -> None:
-    await handler._handle_response_done({"response": {"output": output}})
+    await handler._handle_response_done({"response": {"status": "completed", "output": output}})
     await handler._cp_await_tail()
 
 
@@ -203,7 +203,7 @@ async def test_a_second_empty_completion_waits_while_a_newer_response_streams():
     handler.debt.remedy_attempted = True
     handler._cp_escalate_unresponsive_session = AsyncMock()
 
-    await handler._handle_response_done({"response": {"output": []}})
+    await handler._handle_response_done({"response": {"status": "completed", "output": []}})
     handler.turn.response_in_flight = True
     await handler._cp_await_tail()
 
@@ -244,7 +244,7 @@ async def test_an_empty_done_never_reprompts_while_a_newer_response_streams():
     handler = make_openai_web_handler()
     handler._cp_owe_the_caller()
 
-    await handler._handle_response_done({"response": {"output": []}})
+    await handler._handle_response_done({"response": {"status": "completed", "output": []}})
     handler.turn.response_in_flight = True
     await handler._cp_await_tail()
 
@@ -723,40 +723,6 @@ async def test_narrated_file_search_reprompts_for_real_answer():
     assert handler.state.messages == []
 
 
-async def test_narrated_filler_committed_when_actually_spoken():
-    handler = make_openai_web_handler()
-    handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
-    await handler._handle_provider_message(
-        {
-            "type": "response.output_audio.delta",
-            "delta": _AUDIO_CHUNK,
-            "item_id": "r1",
-        }
-    )
-    assert handler.turn.audio_forwarded is True
-    await _run_response_done(
-        handler,
-        [
-            {
-                "content": [
-                    {"type": "output_text", "text": 'Минутку, уточню.\n\n<file_search>{"query":"x"}</file_search>'}
-                ]
-            }
-        ],
-    )
-    handler.send_to_browser.assert_any_call(
-        {
-            "type": "transcript",
-            "speaker": "assistant",
-            "text": "Минутку, уточню.",
-            "interrupted": False,
-            "sequence": 0,
-            "replaces_open_turn": False,
-        }
-    )
-    assert len(directed_requests(wire_frames(handler.provider_ws))) == 1
-
-
 async def test_narrated_query_tag_under_invented_name_is_dead_turn():
     handler = make_openai_web_handler()
     handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
@@ -1072,6 +1038,7 @@ async def test_response_done_handles_function_call_with_null_content():
     response = {
         "response": {
             "id": response_id,
+            "status": "completed",
             "output": [
                 {
                     "type": "function_call",
@@ -1367,11 +1334,33 @@ async def test_end_does_not_wait_when_goodbye_already_played(monkeypatch):
 async def test_a_session_that_answers_again_earns_back_its_reconnect_budget():
     handler = make_openai_web_handler()
     handler.debt.reconnects = LIMITS.MAX_CONSECUTIVE_RECONNECTS
+    response_id = "8e672e69-8f68-4253-b320-7a8f59c25f43"
+    await handler._handle_provider_message(native_response_created(handler, response_id))
     delta = base64.b64encode(b"\x00" * 960).decode()
-    await handler._handle_provider_message({"type": "response.output_audio.delta", "item_id": "A", "delta": delta})
+    await handler._handle_provider_message(
+        {
+            "type": "response.output_audio.delta",
+            "response_id": response_id,
+            "item_id": "A",
+            "delta": delta,
+        }
+    )
 
-    await _run_response_done(handler, [{"type": "message", "content": [{"type": "audio", "transcript": "Готово."}]}])
+    await handler._handle_response_done(
+        {
+            "response": {
+                "id": response_id,
+                "status": "completed",
+                "output": [
+                    {"type": "message", "id": "A", "content": [{"type": "output_audio", "transcript": "Готово."}]}
+                ],
+            }
+        }
+    )
+    await handler._cp_await_tail()
 
+    assert any(call.args[0].get("type") == "audio" for call in handler.send_to_browser.call_args_list)
+    assert [message.content for message in handler.state.messages] == ["Готово."]
     assert handler.debt.reconnects == 0
 
 
@@ -1633,7 +1622,6 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
-    handler._pending_post_swap_reply = (handler.provider_ws, handler._cp_reply_request_origin())
     handler._routed_this_utterance = True
     cancelled = asyncio.Event()
 
@@ -1658,7 +1646,6 @@ async def test_web_reconnect_drops_stale_control_state(monkeypatch):
 
     assert cancelled.is_set()
     assert handler._control_task is None
-    assert handler._pending_post_swap_reply is None
     assert handler._routed_this_utterance is False
 
 

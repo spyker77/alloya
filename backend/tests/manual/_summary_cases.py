@@ -7,6 +7,12 @@ from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.schemas.call import ActionOutcome
 
+SUMMARY_SPEAKERS = {
+    "Собеседник": SpeakerEnum.CALLER,
+    "Ассистент": SpeakerEnum.ASSISTANT,
+    "Человек": SpeakerEnum.OPERATOR,
+}
+
 
 def summary_messages(transcript: str) -> list[MessageInput]:
     messages = []
@@ -28,8 +34,7 @@ def summary_messages(transcript: str) -> list[MessageInput]:
                     None,
                 )
             )
-        elif tag.startswith("Собеседник") or tag.startswith("Ассистент"):
-            speaker = SpeakerEnum.CALLER if tag.startswith("Собеседник") else SpeakerEnum.ASSISTANT
+        elif (speaker := SUMMARY_SPEAKERS.get(tag.partition(" ")[0])) is not None:
             text = orjson.loads(content) if content.startswith('"') else content
             messages.append(MessageInput(speaker, text, interrupted=tag.endswith("(реплика прервана)")))
         else:

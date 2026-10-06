@@ -11,13 +11,16 @@ from typing import Protocol
 from uuid import uuid4
 
 import orjson
+from pydantic import ValidationError
 
 from src.ai.control import ControlOutcome
 from src.ai.conversation_turn import (
+    CONVERSATION_BASIS_INSTRUCTION,
     CONVERSATION_TURN_POLICY,
     CONVERSATION_TURN_TOOL_NAME,
+    ConversationDecision,
     ConversationTurn,
-    conversation_turn_schema,
+    conversation_decision_schema,
 )
 from src.ai.models import (
     STREAMING_STT_MODEL,
@@ -30,12 +33,16 @@ from src.ai.models import (
 from src.ai.prompt_assembler import fence_tool_result
 from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import CallerIntentEnum
+from src.enums.telephony import CallerIntentEnum, ControlAction, ConversationSpeechEnum
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import MANUAL_RESUME_AFTER_COMMIT_MS
 from src.handlers.call_helpers.conversation_context import AnchoredItems, chat_messages
 from src.handlers.call_helpers.provider import CONTEXT_PREFIX
-from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, ReplyRequestOrigin
+from src.handlers.call_helpers.response_lifecycle import (
+    CompletionFailureReasonEnum,
+    CompletionStatusEnum,
+    ReplyRequestOrigin,
+)
 from src.handlers.call_helpers.session import wire_tools
 from src.infrastructure.speechkit import StreamingSynthesisUsage, stream_speech
 from src.infrastructure.transcription import get_speech_transcriber
@@ -45,6 +52,7 @@ logger = logging.getLogger(__name__)
 
 CASCADE_RATE = 24000
 CASCADE_REPLY_TIMEOUT = 30.0
+CASCADE_TERMINAL_TIMEOUT = 5.0
 CASCADE_RECOGNITION_DRAIN = 5.0
 CASCADE_STREAM_SECONDS = 180
 CASCADE_QUEUED_AUDIO_BYTES = CASCADE_RATE * 2 * 5
@@ -76,7 +84,11 @@ class CascadeHost(Protocol):
     def _cp_reply_request_origin(self) -> ReplyRequestOrigin: ...
     def _cp_turn_settled(self) -> bool: ...
     def _cp_composed_reply_is_current(self, response_id: str) -> bool: ...
-    async def _cp_admit_composed_reply(self, response_id: str, settled_at_request: bool) -> bool: ...
+    async def _cp_admit_composed_reply(
+        self,
+        response_id: str,
+        settled_at_request: bool,
+    ) -> ReplyRequestOrigin | None: ...
     async def _cp_composed_route(self, response_id: str) -> ControlOutcome | None: ...
     def _cp_composed_context(self, generation: int, anchored: Sequence[AnchoredItems]) -> list[dict]: ...
     async def _cp_composed_evidence(self) -> tuple[str, str] | None: ...
@@ -106,6 +118,12 @@ class CallerInput:
     committed: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+@dataclass(frozen=True)
+class PreparedAnswer:
+    turn: ConversationTurn
+    origin: ReplyRequestOrigin
+
+
 @dataclass
 class ComposedReply:
     origin: ReplyRequestOrigin
@@ -126,18 +144,26 @@ class ComposedReply:
     generation_started: bool = False
     incomplete: bool = False
     control: ControlOutcome | None = None
+    validation_feedback: str | None = None
+    pending_answer: PreparedAnswer | None = None
+
+
+@dataclass
+class PreparedAudio:
+    event: dict
+    reply: ComposedReply
+    admitted: bool = False
+    error: Exception | None = None
 
 
 def bounded_inputs(inputs: list[dict]) -> list[dict]:
     kept = list(inputs)
     if len(orjson.dumps(kept)) > CASCADE_CONTEXT_LIMIT:
         for index, item in enumerate(kept):
-            if item.get("type") == "function_call_output" and str(item.get("call_id", "")).startswith("receipt_"):
-                receipt = orjson.loads(item["output"])
-                if receipt.get("result") is not None:
-                    kept[index] = {**item, "output": orjson.dumps({**receipt, "result": None}).decode()}
-                    if len(orjson.dumps(kept)) <= CASCADE_CONTEXT_LIMIT:
-                        break
+            if item.get("type") == "tool_receipt" and item["result"] is not None:
+                kept[index] = {**item, "result": None}
+                if len(orjson.dumps(kept)) <= CASCADE_CONTEXT_LIMIT:
+                    break
     while kept and len(orjson.dumps(kept)) > CASCADE_CONTEXT_LIMIT:
         kept.pop(0)
         while kept and kept[0].get("type") == "function_call_output":
@@ -149,9 +175,12 @@ class CascadeSession:
     def __init__(self, host: CascadeHost) -> None:
         self.host = host
         self.state = ConversationStateEnum.OPEN
+        self.failure: ConnectionError | None = None
         self.configuration: dict = {}
         self.configuration_generation = host._cp_reply_request_origin().generation
-        self.events: asyncio.Queue = asyncio.Queue(CASCADE_EVENT_QUEUE)
+        self.events: asyncio.Queue[tuple[dict | PreparedAudio, asyncio.Event | None] | None] = asyncio.Queue(
+            CASCADE_EVENT_QUEUE
+        )
         self.input: CallerInput | None = None
         self.input_close_task: asyncio.Task | None = None
         self.recognized: asyncio.Task | None = None
@@ -165,12 +194,24 @@ class CascadeSession:
 
     async def __aiter__(self):
         while self.state is ConversationStateEnum.OPEN:
+            if self.failure is not None:
+                raise self.failure
             value = await self.events.get()
+            if self.failure is not None:
+                raise self.failure
             if value is None:
                 return
             event, consumed = value
             try:
-                yield event
+                if isinstance(event, PreparedAudio):
+                    try:
+                        event.admitted = self.admit_prepared(event.reply)
+                    except Exception as exc:
+                        event.error = exc
+                    if event.admitted:
+                        yield event.event
+                else:
+                    yield event
             finally:
                 if consumed is not None:
                     consumed.set()
@@ -182,6 +223,26 @@ class CascadeSession:
         await self.events.put((event, consumed))
         if consumed is not None:
             await consumed.wait()
+
+    def admit_prepared(self, reply: ComposedReply) -> bool:
+        if (
+            not self.current(reply)
+            or reply.pending_answer is None
+            or reply.configuration != self.configuration
+            or reply.anchored != tuple(self.anchored)
+        ):
+            raise StaleReply()
+        _, deferred = self.admit_turn(reply.pending_answer.turn.model_dump_json())
+        return not deferred
+
+    async def emit_prepared(self, reply: ComposedReply, event: dict) -> bool:
+        frame = PreparedAudio(event, reply)
+        consumed = asyncio.Event()
+        await self.events.put((frame, consumed))
+        await consumed.wait()
+        if frame.error is not None:
+            raise frame.error
+        return frame.admitted
 
     def publish(self, event: dict) -> None:
         if self.state is not ConversationStateEnum.OPEN:
@@ -196,6 +257,8 @@ class CascadeSession:
     async def send(self, event: dict) -> None:
         if self.state is not ConversationStateEnum.OPEN:
             raise ConnectionError("Conversation session is closed")
+        if self.failure is not None:
+            raise self.failure
         match event["type"]:
             case "session.update":
                 generation = self.host._cp_reply_request_origin().generation
@@ -213,7 +276,7 @@ class CascadeSession:
                     self.recognized = current.task
                     self.input_close_task = asyncio.create_task(self.finish_input(current))
             case "response.create":
-                self.cancel_reply()
+                previous = self.reply
                 reply = ComposedReply(
                     self.host._cp_reply_request_origin(),
                     self.host._cp_turn_settled(),
@@ -222,10 +285,31 @@ class CascadeSession:
                     self.recognized,
                     tuple(self.anchored),
                 )
+                if (
+                    previous is not None
+                    and previous.pending_answer is not None
+                    and self.current(previous)
+                    and previous.pending_answer.origin == reply.origin
+                    and previous.configuration == reply.configuration
+                    and previous.anchored == reply.anchored
+                    and reply.request == {"tool_choice": "none", "continue_answer": True}
+                ):
+                    confirmation = self.host._cp_composed_action_state()["callback_confirmation"]
+                    if confirmation is None or confirmation["delivered"]:
+                        reply.pending_answer, previous.pending_answer = previous.pending_answer, None
+                self.cancel_reply()
+                if previous is not None and previous.origin == reply.origin and previous.validation_feedback:
+                    reply.request["instructions"] = (
+                        reply.request.get("instructions", "")
+                        + "\nИсправь формат предыдущей отклонённой попытки по схеме conversation_turn. "
+                        "Она не была произнесена и не выполнила действий. "
+                        "Сохрани текущую просьбу собеседника и состояние платформы. Ошибки проверки: "
+                        + previous.validation_feedback
+                    ).strip()
                 self.reply = reply
                 reply.task = asyncio.create_task(self.respond(reply))
                 self.replies.add(reply.task)
-                reply.task.add_done_callback(self.replies.discard)
+                reply.task.add_done_callback(self.reply_finished)
             case "conversation.item.truncate":
                 if self.reply is not None and self.reply.item_id == event["item_id"]:
                     self.cancel_reply()
@@ -264,6 +348,8 @@ class CascadeSession:
     async def append(self, pcm: bytes) -> None:
         if self.state is not ConversationStateEnum.OPEN:
             raise ConnectionError("Conversation session is closed")
+        if self.failure is not None:
+            raise self.failure
         if not pcm:
             return
         if len(pcm) % 2 or len(pcm) > CASCADE_FRAME_BYTES:
@@ -327,6 +413,11 @@ class CascadeSession:
             self.reply.cancelled = True
             if self.reply.started:
                 self.reply.task.cancel()
+
+    def reply_finished(self, task: asyncio.Task) -> None:
+        self.replies.discard(task)
+        if not task.cancelled():
+            task.exception()
 
     async def recognize(self, current: CallerInput) -> None:
         finished = False
@@ -403,6 +494,7 @@ class CascadeSession:
     def current(self, reply: ComposedReply) -> bool:
         return (
             self.state is ConversationStateEnum.OPEN
+            and self.failure is None
             and self.host.provider_ws is self
             and self.reply is reply
             and not reply.cancelled
@@ -411,8 +503,12 @@ class CascadeSession:
 
     async def respond(self, reply: ComposedReply) -> None:
         status, error = CompletionStatusEnum.FAILED, None
+        failure = None
+        loop = asyncio.get_running_loop()
+        reply_deadline = loop.time() + CASCADE_REPLY_TIMEOUT
+        body_timeout = asyncio.timeout_at(reply_deadline)
         try:
-            async with asyncio.timeout(CASCADE_REPLY_TIMEOUT):
+            async with body_timeout:
                 await self.emit(
                     {
                         "type": "response.created",
@@ -428,26 +524,44 @@ class CascadeSession:
                     raise StaleReply()
                 if reply.recognized is not None:
                     await asyncio.wait({reply.recognized})
-                if not self.current(reply) or not await self.host._cp_admit_composed_reply(
-                    reply.identity,
-                    reply.settled_at_request,
-                ):
+                if not self.current(reply):
                     raise StaleReply()
                 reply.control = await self.host._cp_composed_route(reply.identity)
                 if not self.current(reply):
                     raise StaleReply()
+                origin = await self.host._cp_admit_composed_reply(reply.identity, reply.settled_at_request)
+                if origin is None:
+                    raise StaleReply()
                 if reply.control is None:
-                    await self.generate(reply)
+                    await self.generate(reply, origin)
                 status = CompletionStatusEnum.INCOMPLETE if reply.incomplete else CompletionStatusEnum.COMPLETED
         except StaleReply:
             status = CompletionStatusEnum.CANCELLED
         except asyncio.CancelledError:
             status = CompletionStatusEnum.CANCELLED
             raise
+        except ValidationError as exc:
+            reply.validation_feedback = orjson.dumps(
+                [
+                    {
+                        "field": issue["loc"][0]
+                        if issue["loc"] and issue["loc"][0] in ConversationDecision.model_fields
+                        else "arguments",
+                        "error": issue["msg"],
+                    }
+                    for issue in exc.errors(include_input=False, include_context=False, include_url=False)
+                ]
+            ).decode()
+            error = "Invalid conversation decision"
+            logger.error(f"{self.host._cp_label} - invalid conversation decision: {reply.validation_feedback}")
         except Exception:
-            error = "Conversation generation failed"
+            if body_timeout.expired():
+                failure = CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
+            error = "Conversation reply deadline exhausted" if failure is not None else "Conversation generation failed"
             logger.exception(f"{self.host._cp_label} - composed reply failed")
         finally:
+            if status is not CompletionStatusEnum.COMPLETED:
+                reply.pending_answer = None
             self.record_reply(reply)
             output = list(reply.output)
             if reply.text:
@@ -459,30 +573,41 @@ class CascadeSession:
                         "content": [{"type": "output_audio", "transcript": reply.text}],
                     }
                 )
-            await self.emit(
-                {
-                    "type": "response.done",
-                    "control": {
-                        "action": reply.control.action,
-                        "target": reply.control.target.model_dump(mode="json") if reply.control.target else None,
-                        "actions": reply.control.actions,
-                        "intent": reply.control.intent,
-                    }
-                    if status is CompletionStatusEnum.COMPLETED and reply.control is not None
-                    else None,
-                    "response": {
-                        "id": reply.identity,
-                        "status": status.value,
-                        "output": output,
-                        "usage": {},
-                        "status_details": {
-                            "reason": "client_cancelled" if status is CompletionStatusEnum.CANCELLED else None,
-                            "error": error,
-                        },
+            completion = {
+                "type": "response.done",
+                "control": {
+                    "action": reply.control.action,
+                    "target": reply.control.target.model_dump(mode="json") if reply.control.target else None,
+                    "actions": reply.control.actions,
+                    "intent": reply.control.intent,
+                }
+                if status is CompletionStatusEnum.COMPLETED and reply.control is not None
+                else None,
+                "response": {
+                    "id": reply.identity,
+                    "status": status.value,
+                    "output": output,
+                    "usage": {},
+                    "status_details": {
+                        "reason": "client_cancelled" if status is CompletionStatusEnum.CANCELLED else failure,
+                        "error": error,
                     },
                 },
-                False,
-            )
+            }
+            now = loop.time()
+            terminal_deadline = now + CASCADE_TERMINAL_TIMEOUT
+            if reply_deadline > now:
+                terminal_deadline = min(reply_deadline, terminal_deadline)
+            try:
+                async with asyncio.timeout_at(terminal_deadline):
+                    await self.emit(completion, status is not CompletionStatusEnum.CANCELLED)
+            except Exception as exc:
+                self.failure = ConnectionError("Conversation terminal delivery failed")
+                logger.exception(f"{self.host._cp_label} - composed reply terminal delivery failed")
+                with contextlib.suppress(asyncio.QueueFull):
+                    self.events.put_nowait(None)
+                if status is not CompletionStatusEnum.CANCELLED:
+                    raise self.failure from exc
 
     def record_reply(self, reply: ComposedReply) -> None:
         if reply.generation_started:
@@ -517,7 +642,28 @@ class CascadeSession:
                 reply.synthesis.completed,
             )
 
-    async def generate(self, reply: ComposedReply) -> None:
+    async def generate(self, reply: ComposedReply, origin: ReplyRequestOrigin) -> None:
+        if reply.pending_answer is not None:
+            turn, deferred = self.admit_turn(reply.pending_answer.turn.model_dump_json())
+            reply.control = turn.outcome()
+            if deferred:
+                return
+            reply.text = turn.speech
+            await self.synthesize(reply, turn.model_dump_json())
+            return
+        if opening := reply.request.get("opening_line"):
+            if reply.origin.caller_turn != 0:
+                raise ValueError("An opening cannot replace a caller request")
+            turn = ConversationTurn(
+                action=ControlAction.STAY,
+                actions=[],
+                intent=CallerIntentEnum.OTHER,
+                speech=opening,
+            )
+            reply.text = turn.speech
+            reply.control = turn.outcome()
+            await self.synthesize(reply, None)
+            return
         inputs = self.host._cp_composed_context(reply.origin.generation, reply.anchored)
         evidence = await self.host._cp_composed_evidence()
         if not self.current(reply):
@@ -557,10 +703,6 @@ class CascadeSession:
             "assistant": reply.configuration["assistant"],
             "actions": self.host._cp_composed_action_state(),
         }
-        confirmation = state["actions"]["callback_confirmation"]
-        allow_silence = state["actions"]["callback_awaiting_caller"] or (
-            confirmation is not None and not confirmation["delivered"]
-        )
         messages = [
             {
                 "role": "system",
@@ -568,7 +710,8 @@ class CascadeSession:
                 + "\n\n"
                 + CONVERSATION_TURN_POLICY
                 + "\n\nТекущее состояние платформы: "
-                + orjson.dumps(state).decode(),
+                + orjson.dumps(state).decode()
+                + CONVERSATION_BASIS_INSTRUCTION,
             },
             *chat_messages(inputs),
         ]
@@ -586,7 +729,7 @@ class CascadeSession:
                     "function": {
                         "name": CONVERSATION_TURN_TOOL_NAME,
                         "description": "Следующий шаг разговора: реплика, управление или ожидание собеседника",
-                        "parameters": conversation_turn_schema(allow_silence),
+                        "parameters": conversation_decision_schema(self.speech_permission(state["actions"])),
                     },
                 },
             ],
@@ -626,57 +769,78 @@ class CascadeSession:
             self.calls[tool.id] = call
             reply.output.append(call)
             return
-        turn, defer_speech = self.admit_turn(tool.function.arguments)
+        decision = ConversationDecision.model_validate_json(
+            tool.function.arguments,
+            context=self.turn_validation_context(self.host._cp_composed_action_state()),
+        )
+        arguments = decision.model_dump_json(exclude={"basis"})
+        turn, defer_speech = self.admit_turn(arguments)
         reply.control = turn.outcome()
+        if turn.actions and turn.speech:
+            reply.pending_answer = PreparedAnswer(turn.model_copy(update={"actions": []}), origin)
+            return
         reply.text = turn.speech
         if defer_speech:
             return
+        await self.synthesize(reply, arguments)
+
+    async def synthesize(self, reply: ComposedReply, arguments: str | None) -> None:
         text = reply.text
         if not text:
             return
-        await self.emit(
-            {
-                "type": "response.output_text.delta",
-                "response_id": reply.identity,
-                "item_id": reply.item_id,
-                "delta": text,
-            },
-            False,
-        )
+        prepared = reply.pending_answer is not None
+        text_event = {
+            "type": "response.output_text.delta",
+            "response_id": reply.identity,
+            "item_id": reply.item_id,
+            "delta": text,
+        }
+        if not prepared:
+            await self.emit(text_event, False)
 
         async def text_stream():
             yield text
 
         first_chunk = True
-        async with contextlib.aclosing(
-            stream_speech(
-                text_stream(),
-                reply.configuration["voice"],
-                reply.configuration["amplua"],
-                CASCADE_RATE,
-                CASCADE_REPLY_TIMEOUT,
-                reply.synthesis,
-            )
-        ) as speech:
-            async for pcm in speech:
-                if not self.current(reply):
-                    raise StaleReply()
-                if first_chunk:
-                    _, defer_speech = self.admit_turn(tool.function.arguments)
-                    if defer_speech:
-                        return
-                    first_chunk = False
-                await self.emit(
-                    {
+        try:
+            async with contextlib.aclosing(
+                stream_speech(
+                    text_stream(),
+                    reply.configuration["voice"],
+                    reply.configuration["amplua"],
+                    CASCADE_RATE,
+                    CASCADE_REPLY_TIMEOUT,
+                    reply.synthesis,
+                )
+            ) as speech:
+                async for pcm in speech:
+                    if not self.current(reply):
+                        raise StaleReply()
+                    audio_event = {
                         "type": "response.audio.delta",
                         "response_id": reply.identity,
                         "item_id": reply.item_id,
                         "delta": base64.b64encode(pcm).decode(),
-                    },
-                    False,
-                )
-        if not self.current(reply):
-            raise StaleReply()
+                    }
+                    if first_chunk and prepared:
+                        if not await self.emit_prepared(reply, audio_event):
+                            return
+                        first_chunk = False
+                        reply.pending_answer = None
+                        await self.emit(text_event, False)
+                        continue
+                    if first_chunk:
+                        if arguments is not None:
+                            _, defer_speech = self.admit_turn(arguments)
+                            if defer_speech:
+                                return
+                        first_chunk = False
+                    await self.emit(audio_event, False)
+            if not self.current(reply):
+                raise StaleReply()
+        finally:
+            if first_chunk and prepared:
+                reply.text = ""
 
     def admit_turn(self, arguments: str) -> tuple[ConversationTurn, bool]:
         actions = self.host._cp_composed_action_state()
@@ -684,9 +848,23 @@ class CascadeSession:
         confirmation_pending = confirmation is not None and not confirmation["delivered"]
         turn = ConversationTurn.model_validate_json(
             arguments,
-            context={"allow_silence": actions["callback_awaiting_caller"] or confirmation_pending},
+            context=self.turn_validation_context(actions),
         )
         return turn, confirmation_pending and turn.intent not in (CallerIntentEnum.HOLD, CallerIntentEnum.ASIDE)
+
+    def turn_validation_context(self, actions: dict) -> dict:
+        return {
+            "speech_permission": self.speech_permission(actions),
+            "tool_names": frozenset(tool["name"] for tool in self.configuration["tools"]),
+        }
+
+    def speech_permission(self, actions: dict) -> ConversationSpeechEnum:
+        confirmation = actions["callback_confirmation"]
+        if actions["callback_awaiting_caller"] or (confirmation is not None and not confirmation["delivered"]):
+            return ConversationSpeechEnum.ANSWER_ONLY
+        if confirmation is not None:
+            return ConversationSpeechEnum.OPTIONAL
+        return ConversationSpeechEnum.REQUIRED
 
     async def close(self) -> None:
         if self.state is ConversationStateEnum.CLOSED:

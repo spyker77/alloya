@@ -1027,6 +1027,9 @@
 							<Table.Cell><StatusBadge kind="call" status="error" /></Table.Cell>
 							<Table.Cell class="tabular-nums">00:07</Table.Cell>
 						</Table.Row>
+						<Table.Row>
+							<Table.Cell colspan={3}>Связанные действия — под звонком, без дополнительного столбца</Table.Cell>
+						</Table.Row>
 					</Table.Body>
 				</Table.Root>
 			</CardContent>
@@ -1111,6 +1114,9 @@
 				<CardHeader><CardTitle>Плеер, отдельно</CardTitle></CardHeader>
 				<CardContent>
 					<AudioPlayer callId="fixture" peaks={PEAKS} recordingDuration={RECORDING_DURATION} {audioUrl} />
+					<div class="mt-4" data-long-recording-example>
+						<AudioPlayer recordingDuration={36_065} />
+					</div>
 				</CardContent>
 			</Card>
 		</div>

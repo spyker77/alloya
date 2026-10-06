@@ -20,14 +20,13 @@ from src.handlers.call_helpers.response_output import (
     endpoint_uncertain_command,
     midstream_continue_command,
     route_recovery_command,
-    tool_grounded_recovery_command,
 )
 from src.handlers.call_helpers.test_mode import DESTRUCTIVE_REFUSED_MESSAGE
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.integrations import registry as integration_registry
-from src.integrations.base import IntegrationOutcome
+from src.integrations.base import IntegrationContext, IntegrationOutcome
 from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
 from tests.handlers._wire import directed_requests
 
@@ -80,7 +79,6 @@ async def test_recovery_directives_leave_the_session_policy_in_charge_and_the_co
         endpoint_uncertain_command(),
         midstream_continue_command("Адрес:"),
         route_recovery_command(),
-        tool_grounded_recovery_command("Свободно: 15:00", ""),
     )
     handler._cp_push_session_update = AsyncMock()
     for count in (0, LIMITS.MAX_TRANSFERS_PER_CALL):
@@ -212,6 +210,20 @@ async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistan
         patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx,
         patch.object(dispatcher, "check_knowledge", AsyncMock(return_value=False)),
         patch.object(dispatcher, "_load_mcp_connections", AsyncMock(return_value=[])),
+        patch(
+            f"{DISPATCH_MODULE}.prepare_integration_tool",
+            AsyncMock(
+                return_value=IntegrationContext(
+                    ctx.assistant_config.workspace_id,
+                    uuid4(),
+                    IntegrationProviderEnum.YCLIENTS,
+                    "Test",
+                    {},
+                    {},
+                    None,
+                )
+            ),
+        ),
     ):
         mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)

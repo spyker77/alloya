@@ -1,18 +1,34 @@
+import asyncio
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import Select, func, select, update
 
-from src.enums.assistant import BuiltinToolEnum, FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.ai.agents.reflection_agent import Guideline, ReflectionResult
+from src.ai.self_improve import build_enhanced_prompt, normalize_guideline
+from src.enums.assistant import (
+    AssistantGuidelineStatusEnum,
+    BuiltinToolEnum,
+    FirstMessageModeEnum,
+    YandexAmpluaEnum,
+    YandexVoiceEnum,
+)
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import db_context
 from src.models.assistant import Assistant, assistant_knowledge_documents
+from src.models.assistant_guideline import AssistantGuideline
+from src.models.call import Call
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.assistant import AssistantCreate, AssistantUpdate
 from src.services.assistant import AssistantService
+from src.services.call import CallService
+from src.services.compliance import ComplianceService
 from src.services.knowledge import KnowledgeService
 from src.services.knowledge_backends import FakeKnowledgeBackend
+from src.services.retention import RetentionService
+from src.utils.time_utils import utcnow
 
 
 async def test_get_assistant_by_id(db_session, create_assistant, test_user):
@@ -1001,3 +1017,168 @@ async def test_an_update_cannot_smuggle_a_voice_the_deployed_model_does_not_serv
 
     refreshed = await assistant_service.get_assistant_by_id(assistant.id, test_user.workspace_id)
     assert refreshed.voice == "sofia"
+
+
+@pytest.mark.parametrize("phone_erasure", [False, True])
+@pytest.mark.parametrize("learning_first", [False, True])
+async def test_source_erasure_serializes_learning_and_removes_complete_guidelines(
+    committed_learning_calls,
+    monkeypatch,
+    phone_erasure,
+    learning_first,
+):
+    calls, transcript = committed_learning_calls
+    source, kept_source, old_source = calls[:3]
+    phone = "+79991230000"
+    private_text = "Паспорт собеседника 1234 567890"
+    candidate_text = "Не повторяй паспорт собеседника 1234 567890"
+    kept_text = "Объясняй непонятный вопрос иначе"
+    legacy_text = "Дождись ответа на вопрос"
+    assert normalize_guideline(candidate_text) not in {
+        normalize_guideline(text) for text in (private_text, kept_text, legacy_text)
+    }
+    async with db_context() as db:
+        await db.execute(
+            update(Call)
+            .where(Call.id.in_([source.id, old_source.id]))
+            .values(
+                called_number=phone,
+                status=CallStatusEnum.COMPLETED,
+                created_at=utcnow() - timedelta(days=400),
+            )
+        )
+        assistant = await db.get(Assistant, source.assistant_id)
+        other = Assistant(
+            workspace_id=source.workspace_id,
+            name="Другой получатель рекомендации",
+            system_prompt="Помоги собеседнику",
+            voice=assistant.voice,
+            first_message_mode=assistant.first_message_mode,
+            recording_enabled=False,
+            enhanced_system_prompt=build_enhanced_prompt("Помоги собеседнику", [private_text]),
+        )
+        db.add(other)
+        await db.flush()
+        for assistant_id, status in (
+            (assistant.id, AssistantGuidelineStatusEnum.ACTIVE),
+            (assistant.id, AssistantGuidelineStatusEnum.REVERTED),
+            (other.id, AssistantGuidelineStatusEnum.ACTIVE),
+        ):
+            db.add(
+                AssistantGuideline(
+                    workspace_id=source.workspace_id,
+                    assistant_id=assistant_id,
+                    source_call_id=old_source.id,
+                    guideline=private_text,
+                    reason=private_text,
+                    excerpt_turns=[{"speaker": "caller", "text": private_text}],
+                    status=status,
+                )
+            )
+        for call_id, text in ((kept_source.id, kept_text), (None, legacy_text)):
+            db.add(
+                AssistantGuideline(
+                    workspace_id=source.workspace_id,
+                    assistant_id=assistant.id,
+                    source_call_id=call_id,
+                    guideline=text,
+                    reason="Сохранённый урок",
+                    excerpt_turns=[],
+                    status=AssistantGuidelineStatusEnum.ACTIVE,
+                )
+            )
+        assistant.enhanced_system_prompt = build_enhanced_prompt(
+            assistant.system_prompt, [private_text, kept_text, legacy_text]
+        )
+        await db.commit()
+        other_id = other.id
+
+    reflection = ReflectionResult(
+        lapse_turn=2,
+        guidelines=[Guideline(guideline=candidate_text, reason=private_text, excerpt_turn_indices=[1, 2])],
+    )
+    held, release, waiting = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    pids = {}
+
+    async def run(learning):
+        async with db_context() as db:
+            if learning:
+                await db.get(Assistant, source.assistant_id)
+            execute = db.execute
+            intercepted = False
+
+            async def workspace_barrier(statement, *args, **kwargs):
+                nonlocal intercepted
+                is_lock = (
+                    not intercepted
+                    and isinstance(statement, Select)
+                    and statement._for_update_arg is not None
+                    and any(column.table.name == "workspaces" for column in statement.selected_columns)
+                )
+                if is_lock:
+                    intercepted = True
+                    pids[learning] = (await execute(select(func.pg_backend_pid()))).scalar_one()
+                    if learning != learning_first:
+                        waiting.set()
+                result = await execute(statement, *args, **kwargs)
+                if is_lock and learning == learning_first:
+                    held.set()
+                    await release.wait()
+                return result
+
+            monkeypatch.setattr(db, "execute", workspace_barrier)
+            if learning:
+                return await AssistantService(db).apply_guidelines(
+                    source.assistant_id,
+                    source.workspace_id,
+                    source.id,
+                    reflection,
+                    transcript,
+                )
+            if phone_erasure:
+                return (await ComplianceService(db).erase_by_phone(phone, source.workspace_id)).calls_deleted
+            return await RetentionService(db).purge_calls_before(utcnow() - timedelta(days=365), source.workspace_id)
+
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        first = tasks.create_task(run(learning_first))
+        try:
+            await held.wait()
+            second = tasks.create_task(run(not learning_first))
+            await waiting.wait()
+            assert pids[True] != pids[False]
+            async with db_context() as observer:
+                while pids[learning_first] not in await observer.scalar(
+                    select(func.pg_blocking_pids(pids[not learning_first]))
+                ):
+                    await asyncio.sleep(0.01)
+            assert not second.done()
+        finally:
+            release.set()
+    learned = first.result() if learning_first else second.result()
+    erased = second.result() if learning_first else first.result()
+    assert learned == (1 if learning_first else 0)
+    assert erased == 2
+    async with db_context() as db:
+        assert await db.scalar(select(Call.id).where(Call.id.in_([source.id, old_source.id]))) is None
+        assert await db.get(Call, kept_source.id) is not None
+        remaining = list(
+            await db.scalars(select(AssistantGuideline).where(AssistantGuideline.workspace_id == source.workspace_id))
+        )
+        assert {(row.source_call_id, row.guideline) for row in remaining} == {
+            (kept_source.id, kept_text),
+            (None, legacy_text),
+        }
+        assert len(remaining) == 2
+        assistant = await db.get(Assistant, source.assistant_id)
+        expected = build_enhanced_prompt(
+            assistant.system_prompt,
+            [row.guideline for row in sorted(remaining, key=lambda row: (row.created_at, row.id))],
+        )
+        assert assistant.enhanced_system_prompt == expected
+        assert private_text not in expected
+        config = await CallService(db).load_assistant_config(assistant.id, assistant.workspace_id)
+        assert config.raw_system_prompt == expected
+        other = await db.get(Assistant, other_id)
+        assert other.enhanced_system_prompt is None
+        config = await CallService(db).load_assistant_config(other.id, other.workspace_id)
+        assert config.raw_system_prompt == other.system_prompt

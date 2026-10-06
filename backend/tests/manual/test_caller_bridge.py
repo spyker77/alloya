@@ -4,6 +4,7 @@ import inspect
 import json
 import time
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from types import SimpleNamespace
@@ -579,6 +580,115 @@ def test_capture_accepts_callback_with_normal_hangup_and_cleanup():
         assert asyncio.run(capture.score_case(case, run, now)) == []
 
 
+def test_capture_rejects_abandoned_journeys_after_complete_confirmation():
+    case, successful, now = _callback_capture()
+    for reason in ("assistant_request", "client_end"):
+        for source in ("first", "later", "termination_only", "later_clean_terminal", "termination_after_clean"):
+            run = deepcopy(successful)
+            terminal = run.events[-1]
+            terminal["reason"] = terminal["frame"]["reason"] = reason
+            terminal["frame"]["compensations"] = {
+                "idle_reengage": 1,
+                "dead_turn_reprompt": 3,
+                "dead_turn_escalated": 2,
+                "response_owed_reconnect": 1,
+                "session_abandoned": 1,
+            }
+            run.transcript_events[-1]["text"] = "Извините, связь прерывается. Пожалуйста, перезвоните чуть позже."
+            run.conv.assistant_text = " ".join(
+                event["text"] for event in run.transcript_events if event["speaker"] == "assistant"
+            )
+            run.conv.dialogue = "\n".join(f"{event['speaker']}: {event['text']}" for event in run.transcript_events)
+            if source in {"first", "termination_only"}:
+                run.termination = terminal
+                run.events = [terminal, *run.events[:-1]] if source == "first" else []
+            elif source in {"later_clean_terminal", "termination_after_clean"}:
+                clean_terminal = deepcopy(terminal)
+                clean_terminal["frame"]["compensations"] = {}
+                if source == "later_clean_terminal":
+                    run.events.append(clean_terminal)
+                else:
+                    run.termination = terminal
+                    run.events[-1] = clean_terminal
+            before = deepcopy(run)
+            assert run.error is None
+            assert (
+                capture.score_callback_result(
+                    run.conv.notices,
+                    run.transcript_events,
+                    now,
+                    case.expect_phone,
+                    case.expect_at,
+                    case.expect_asap_minutes,
+                )
+                == []
+            )
+            assert asyncio.run(capture.score_case(case, run, now)) == ["session abandoned"], (reason, source)
+            assert run == before
+
+
+def test_capture_accepts_recovered_journeys_that_close_normally():
+    phone, successful, now = _callback_capture()
+    dated = next(case for case in capture.CASES if case.name == "time-tomorrow-afternoon")
+    for case in (phone, dated):
+        for reason in ("assistant_request", "client_end"):
+            run = deepcopy(successful)
+            terminal = run.events[-1]
+            terminal["reason"] = terminal["frame"]["reason"] = reason
+            terminal["frame"]["compensations"] = {
+                "provider_cancelled_response": 2,
+                "endpoint_uncertain": 1,
+                "idle_reengage": 1,
+                "dead_turn_reprompt": 3,
+                "dead_turn_escalated": 2,
+                "response_owed_reconnect": 1,
+                "session_abandoned": 0,
+            }
+            run.transcript_events[-2]["sequence"] = 8
+            run.transcript_events[-1]["sequence"] = 9
+            run.transcript_events[3:3] = [
+                {
+                    "type": "transcript",
+                    "speaker": "assistant",
+                    "sequence": 6,
+                    "text": "Вы ещё на связи? Я вас слушаю.",
+                },
+                {"type": "transcript", "speaker": "user", "sequence": 7, "text": "Да, я на линии, жду"},
+            ]
+            run.transcript_events[-1]["text"] = "Спасибо за звонок, всего доброго!"
+            if case is dated:
+                run.conv.notices = ["Перезвон 11.09 в 15:00 — в тестовом звонке не создаётся."]
+                run.transcript_events[2]["text"] = "Готово, перезвоним вам завтра в 15:00."
+            run.conv.assistant_text = " ".join(
+                event["text"] for event in run.transcript_events if event["speaker"] == "assistant"
+            )
+            run.conv.dialogue = "\n".join(f"{event['speaker']}: {event['text']}" for event in run.transcript_events)
+            before = deepcopy(run)
+            assert asyncio.run(capture.score_case(case, run, now)) == [], (case.name, reason)
+            assert run == before
+
+
+def test_capture_fault_expectations_require_the_fault_and_keep_confirmation_and_receipt_guards():
+    case, run, now = _callback_capture()
+    fault = replace(case, expect_end_reasons=("reconnect_failed",), expect_session_abandoned=True)
+    terminal = run.events[-1]["frame"]
+    terminal["reason"] = "reconnect_failed"
+    terminal["compensations"] = {"session_abandoned": 1}
+    assert asyncio.run(capture.score_case(case, run, now)) == ["call ended: reconnect_failed", "session abandoned"]
+    assert asyncio.run(capture.score_case(fault, run, now)) == []
+    terminal["compensations"] = {"response_owed_reconnect": 1}
+    assert asyncio.run(capture.score_case(fault, run, now)) == ["expected session abandonment was not observed"]
+    terminal["compensations"] = {"session_abandoned": 1}
+    for action in ("opt_out", "callback_cancelled"):
+        terminal["compensations"][action] = 1
+        assert asyncio.run(capture.score_case(fault, run, now)) == [f"unexpected action: {action}"]
+        del terminal["compensations"][action]
+    run.transcript_events.append({**run.transcript_events[2], "text": "готово", "interrupted": True})
+    assert asyncio.run(capture.score_case(fault, run, now)) == ["callback confirmation was not heard completely"]
+    run.conv.notices = []
+    assert asyncio.run(capture.score_case(fault, run, now)) == ["no callback was scheduled (notices=[])"]
+
+
 def test_capture_requires_a_complete_callback_confirmation_after_transcript_revisions():
     case, successful, now = _callback_capture()
     for failure in ("missing", "interrupted", "late_revision", "promise"):
@@ -672,16 +782,18 @@ def test_capture_still_requires_callback_destination_time_and_readback(monkeypat
     judge.assert_awaited_once_with(judged.judge_goal, run.conv.dialogue)
 
 
-def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeypatch, capsys):
+def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeypatch, capsys, tmp_path):
     callback_capture = _callback_capture()
     now = datetime(2026, 9, 9, 12, 0, tzinfo=ZoneInfo("Europe/Minsk"))
     case, captured, _ = callback_capture
-    for costs, expected in [
-        ([0.0, 0.0], "$0.000"),
-        ([0.1, 0.2], "$0.300"),
-        ([None, 0.2], "unknown"),
-        ([0.1, None], "unknown"),
-    ]:
+    for index, (costs, expected) in enumerate(
+        [
+            ([0.0, 0.0], "$0.000"),
+            ([0.1, 0.2], "$0.300"),
+            ([None, 0.2], "unknown"),
+            ([0.1, None], "unknown"),
+        ]
+    ):
         runs = [
             bridge.BridgeRun(
                 conv=bridge.ConvResult(
@@ -716,8 +828,66 @@ def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeyp
             patch.setattr(capture.CONFIG, "GOOGLE_API_KEY", "fixture")
             patch.setattr(capture, "datetime", Clock)
             patch.setattr(capture, "run_bridge_for", AsyncMock(side_effect=runs))
-            assert asyncio.run(capture.main_async([case.name], 2, "medium", False, "gemini", "test", False, None)) == 0
+            output = tmp_path / str(index)
+            assert (
+                asyncio.run(capture.main_async([case.name], 2, "medium", False, "gemini", "test", False, None, output))
+                == 0
+            )
+        assert len(list(output.glob("*/run.json"))) == 2
         assert f"caller-side total: {expected}" in capsys.readouterr().out
+
+
+def test_capture_retains_separate_journey_verdicts_and_requires_every_attempt(monkeypatch, tmp_path):
+    case, successful, now = _callback_capture()
+    failed = deepcopy(successful)
+    failed.events[-1]["frame"]["compensations"] = {"session_abandoned": 1}
+    interrupted = deepcopy(successful)
+    interrupted.transcript_events.append({**interrupted.transcript_events[2], "text": "готово", "interrupted": True})
+    missing = deepcopy(successful)
+    missing.conv.notices = []
+    broken = bridge.BridgeRun(error="recorded playback did not drain within QA budget")
+
+    class Auth:
+        def refresh_if_needed(self):
+            pass
+
+    class Clock:
+        @staticmethod
+        def now(_tz):
+            return now
+
+    monkeypatch.setattr(capture, "check_server", lambda *_args: None)
+    monkeypatch.setattr(capture, "get_auth_headers", lambda *_args: Auth())
+    monkeypatch.setattr(capture, "_setup_assistant", AsyncMock(return_value="fixture"))
+    monkeypatch.setattr(capture.CONFIG, "GOOGLE_API_KEY", "fixture")
+    monkeypatch.setattr(capture, "datetime", Clock)
+    for index, (failure, expected) in enumerate(
+        [
+            (failed, {"capture": True, "confirmation": True, "closure": False}),
+            (interrupted, {"capture": True, "confirmation": False, "closure": True}),
+            (missing, {"capture": False, "confirmation": None, "closure": True}),
+            (broken, {"capture": None, "confirmation": None, "closure": False}),
+        ]
+    ):
+        attempts = [deepcopy(successful) for _ in range(4)] + [failure]
+        runner = AsyncMock(side_effect=attempts)
+        monkeypatch.setattr(capture, "run_bridge_for", runner)
+        output = tmp_path / str(index)
+        assert (
+            asyncio.run(capture.main_async([case.name], 5, "medium", False, "gemini", "test", False, None, output)) == 1
+        )
+        assert runner.await_count == 5
+        reports = [json.loads((output / f"{case.name}-{attempt}/run.json").read_text()) for attempt in range(1, 6)]
+        assert [report["metadata"]["score"]["passed"] for report in reports] == [True] * 4 + [False]
+        score = reports[-1]["metadata"]["score"]
+        assert {name: verdict["passed"] for name, verdict in score["checks"].items()} == expected
+        assert score["expect_session_abandoned"] is False
+        assert score["expect_end_reasons"] == ["assistant_request", "client_end"]
+        assert reports[-1]["result"]["transcript_events"] == failure.transcript_events
+        if failure is failed:
+            assert score["checks"]["closure"]["problems"] == ["session abandoned"]
+        if failure is missing:
+            assert score["checks"]["confirmation"]["problems"] is None
 
 
 async def observed_openai_bridge(monkeypatch, assistant_messages, caller_messages, on_send):
@@ -1200,6 +1370,8 @@ async def test_capture_caller_leaves_callback_completion_to_the_assistant(monkey
             no_hangup = provider == "live" or name != "surname-plain"
             assert bool(tools) is not no_hangup
             assert (bridge.FREE_PREAMBLE_NO_HANGUP in instructions) is no_hangup
+            if no_hangup:
+                assert "Достигнув своей цели — попрощайся." in instructions
             assert (beats, telephony, snr_db) == ([], False, None)
 
 

@@ -338,6 +338,27 @@ def test_the_streaming_resampler_is_exact_deterministic_and_resettable():
     assert framed.push(tone[: 960 * 2]) == PcmResampler(24000, 16000).push(tone[: 960 * 2])
     assert PcmResampler(8000, 8000).push(tone[:100]) == tone[:100]
     assert PcmResampler(8000, 16000).push(b"") == b""
+    for from_rate, to_rate in ((24000, 8000), (8000, 8000)):
+        fragmented = PcmResampler(from_rate, to_rate)
+        chunks = [tone[offset : offset + 321] for offset in range(0, len(tone), 321)]
+        result = b"".join(fragmented.push(chunk) for chunk in chunks)
+        fragmented.finish()
+        expected = PcmResampler(from_rate, to_rate).push(tone)
+        assert (
+            np.max(
+                np.abs(
+                    np.frombuffer(result, dtype=np.int16).astype(np.int32)
+                    - np.frombuffer(expected, dtype=np.int16).astype(np.int32)
+                )
+            )
+            <= 1
+        )
+        assert fragmented.push(b"\x01") == b""
+        with pytest.raises(ValueError, match="Incomplete PCM16"):
+            fragmented.finish()
+        fragmented.reset()
+        fragmented.finish()
+        assert fragmented.push(tone[:100]) == PcmResampler(from_rate, to_rate).push(tone[:100])
 
 
 def _spectrum_db(pcm: bytes, rate: int) -> tuple[np.ndarray, np.ndarray]:

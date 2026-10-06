@@ -4,6 +4,8 @@ The compact working guide is [AGENTS.md](../AGENTS.md). Read the relevant contra
 
 ## Settled decisions — DO NOT re-propose
 
+The separate external-write authorization agent was retired by founder decision on 2026-10-07. Its retained latency, timeouts and full-handler outcomes did not justify another serial inference. Keep native generation and the existing deterministic dispatcher/ledger boundary; do not replace the checker with a permissive stub or claim that schemas prove business consent. Further safety experiments must report actual writes and audible outcomes separately from latency/cost, without silently restoring a second serving inference.
+
 The point of this section: stop re-litigating decisions that were already made and rejected. *(Being finalized from a standing adversarial audit of the architecture claims — treat entries below as verified; more will be added from the audit ledger.)*
 
 - **Optimize caller effort, not imitation of a human** (adopted 2026-09-19). Invest in corrected context, truthful outcomes, safe authority changes and outcome-based evaluation: a better voice model does not own our business state or prove delivery. Keep provider compensation removable and require matched full-handler evidence before adding, tuning or retiring it. Do not build artificial hesitation/backchannels, a second conversation-memory system or speculative full-duplex orchestration for an unreleased provider. The [voice boundary](voice.md#natural-conversation-and-model-upgrades) and [existing scenario acceptance](../backend/tests/BEHAVIOUR_MATRIX.md#natural-conversation-acceptance) define the scope. This decision is not evidence that current handoff, grounding or interruption failures are resolved.

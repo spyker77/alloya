@@ -30,8 +30,11 @@ UNCONFIRMED_WRITE_MESSAGE = (
 )
 
 
-def write_key(tool_name: str, arguments: dict[str, Any]) -> str:
-    payload = orjson.dumps({"tool": tool_name, "args": arguments}, option=orjson.OPT_SORT_KEYS)
+def write_key(tool_name: str, arguments: dict[str, Any], destination: str) -> str:
+    payload = orjson.dumps(
+        {"tool": tool_name, "args": arguments, "destination": destination},
+        option=orjson.OPT_SORT_KEYS,
+    )
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -67,6 +70,8 @@ class WriteLedger:
         return CAP_REACHED_MESSAGE if declared_write else UNKNOWN_CAP_REACHED_MESSAGE
 
     def reserve(self, key: str, declared_write: bool) -> None:
+        if key in self.pending or key in self.replays:
+            raise ValueError("Write request is already reserved or settled")
         self.charged_as_write[key] = declared_write
         if declared_write:
             self.writes += 1

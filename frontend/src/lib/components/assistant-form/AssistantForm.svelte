@@ -46,7 +46,6 @@
 	import { EmailListInput } from '$lib/components/ui/email-list-input';
 	import { DEFAULT_VOICE, type VoiceType } from '$lib/constants';
 	import { toggleBuiltinTool } from './helpers';
-	import AssistantCapabilities from './AssistantCapabilities.svelte';
 	import { isValidE164 } from '$lib/utils';
 	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
 	import { Plus, FileText, Plug, Server } from '@lucide/svelte';
@@ -73,10 +72,7 @@
 		selectedRoleKey = undefined,
 		disabled = false,
 		profileSlot = undefined,
-		hiredAtLabel = undefined,
-		assistantId = null,
-		savedRevision = null,
-		hasUnsavedChanges
+		hiredAtLabel = undefined
 	}: {
 		name: string;
 		description: string;
@@ -100,9 +96,6 @@
 		disabled?: boolean;
 		profileSlot?: Snippet;
 		hiredAtLabel?: string;
-		assistantId?: string | null;
-		savedRevision?: string | null;
-		hasUnsavedChanges: boolean;
 	} = $props();
 
 	let isLoadingKnowledge = $state(false);
@@ -731,13 +724,6 @@
 				<Plus class="h-4 w-4" />
 				{m.assistants_form_integrationsmanage()}
 			</Button>
-			{#if assistantId}
-				<div class="border-t pt-3">
-					{#key `${assistantId}:${savedRevision}`}
-						<AssistantCapabilities {assistantId} {disabled} {hasUnsavedChanges} />
-					{/key}
-				</div>
-			{/if}
 		</CardContent>
 	</Card>
 {/if}

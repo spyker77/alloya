@@ -42,25 +42,44 @@ def _read_back_transcript() -> list[MessageInput]:
     ]
 
 
-async def _dispatcher(assistant_config_factory) -> ToolDispatcher:
+async def _dispatcher(assistant_config_factory, monkeypatch) -> ToolDispatcher:
     ctx = ToolContext(
         caller_direction=None, assistant_config=assistant_config_factory(), assistant_id=uuid4(), session_id="test"
     )
     dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
-    await offer_integrations(dispatcher, yclients_provider.SPEC.tools)
+    await offer_integrations(dispatcher, yclients_provider.SPEC.tools, monkeypatch)
     return dispatcher
 
 
+def _offer_unannotated_mcp_tool(dispatcher: ToolDispatcher, name: str, argument: str) -> None:
+    dispatcher.offered_tools[name] = {
+        "type": "function",
+        "name": name,
+        "description": "Инструмент MCP без аннотации записи",
+        "parameters": {
+            "type": "object",
+            "properties": {argument: {"type": "integer"}},
+            "required": [argument],
+            "additionalProperties": False,
+        },
+    }
+    classification = classify_tools(list(dispatcher.offered_tools.values()))
+    dispatcher.write_tools = classification.writes
+    dispatcher.unknown_tools = classification.unknown
+    assert name in classification.writes
+    assert name in classification.unknown
+
+
 def test_argument_order_does_not_fork_the_identity_of_one_request():
-    assert write_key(BOOK, {"a": 1, "b": 2}) == write_key(BOOK, {"b": 2, "a": 1})
-    assert write_key(BOOK, {"a": 1}) != write_key(BOOK, {"a": 2})
-    assert write_key("other_tool", {"a": 1}) != write_key(BOOK, {"a": 1})
+    assert write_key(BOOK, {"a": 1, "b": 2}, "account-a") == write_key(BOOK, {"b": 2, "a": 1}, "account-a")
+    assert write_key(BOOK, {"a": 1}, "account-a") != write_key(BOOK, {"a": 2}, "account-a")
+    assert write_key("other_tool", {"a": 1}, "account-a") != write_key(BOOK, {"a": 1}, "account-a")
 
 
 async def test_a_write_that_did_not_happen_gives_its_budget_back():
     ledger = WriteLedger()
     for _ in range(10):
-        key = write_key("yclients_book_appointment", {"n": 1})
+        key = write_key("yclients_book_appointment", {"n": 1}, "account-a")
         ledger.reserve(key, True)
         ledger.settle(key, IntegrationOutcome.declined("Это время уже заняли."))
     assert ledger.writes == 0
@@ -69,11 +88,12 @@ async def test_a_write_that_did_not_happen_gives_its_budget_back():
 
 async def test_an_identical_repeat_does_not_reach_the_vendor_twice(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     booked = IntegrationOutcome.written("Запись подтверждена. Номер брони: 9999.", "9999")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
@@ -92,11 +112,12 @@ async def test_an_identical_repeat_does_not_reach_the_vendor_twice(
 
 async def test_a_different_request_is_not_treated_as_a_repeat(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     booked = IntegrationOutcome.written("Запись подтверждена.", "1")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
@@ -119,11 +140,12 @@ async def test_a_different_request_is_not_treated_as_a_repeat(
 
 async def test_a_failed_write_can_be_retried(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     results = [IntegrationOutcome.declined("Сервис временно недоступен."), IntegrationOutcome.written("Готово.", "7")]
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=results)) as vendor:
@@ -136,11 +158,12 @@ async def test_a_failed_write_can_be_retried(
 
 async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     outcomes = [IntegrationOutcome.written(f"Готово {i}.", str(i)) for i in range(10)]
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=outcomes)) as vendor:
@@ -163,11 +186,12 @@ async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
 
 async def test_the_cap_does_not_block_reads(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     dispatcher.ledger.writes = MAX_WRITES_PER_CALL
     looked_up = IntegrationOutcome.read("Свободные слоты: 11:00, 12:00")
 
@@ -194,11 +218,12 @@ def test_an_mcp_tool_without_a_write_annotation_counts_against_the_cap(unannotat
 
 async def test_two_concurrent_identical_calls_write_once(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     release = asyncio.Event()
 
     async def slow_book(**_kwargs):
@@ -221,11 +246,12 @@ async def test_two_concurrent_identical_calls_write_once(
 
 async def test_a_concurrent_duplicate_of_a_failed_write_is_not_left_hanging(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     release = asyncio.Event()
 
     async def slow_boom(**_kwargs):
@@ -248,7 +274,7 @@ async def test_a_concurrent_duplicate_of_a_failed_write_is_not_left_hanging(
 LOOKUP = "yclients_find_my_appointment"
 
 
-async def _dispatcher_with_caller(assistant_config_factory, caller_phone: str | None) -> ToolDispatcher:
+async def _dispatcher_with_caller(assistant_config_factory, caller_phone: str | None, monkeypatch) -> ToolDispatcher:
     ctx = ToolContext(
         caller_direction=None,
         assistant_config=assistant_config_factory(),
@@ -257,16 +283,17 @@ async def _dispatcher_with_caller(assistant_config_factory, caller_phone: str | 
         caller_phone=caller_phone,
     )
     dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
-    await offer_integrations(dispatcher, yclients_provider.SPEC.tools)
+    await offer_integrations(dispatcher, yclients_provider.SPEC.tools, monkeypatch)
     return dispatcher
 
 
 async def test_the_caller_number_is_filled_in_when_the_model_omits_it(
     assistant_config_factory,
+    monkeypatch,
     clean_integration_registry,
 ):
     registry.register(yclients_provider.SPEC)
-    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567", monkeypatch)
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -279,9 +306,13 @@ async def test_the_caller_number_is_filled_in_when_the_model_omits_it(
     assert seen["arguments"]["phone"] == "+79991234567"
 
 
-async def test_a_number_the_model_supplied_is_never_overridden(assistant_config_factory, clean_integration_registry):
+async def test_a_number_the_model_supplied_is_never_overridden(
+    assistant_config_factory,
+    clean_integration_registry,
+    monkeypatch,
+):
     registry.register(yclients_provider.SPEC)
-    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567", monkeypatch)
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -299,9 +330,13 @@ async def test_a_number_the_model_supplied_is_never_overridden(assistant_config_
     assert seen["arguments"]["phone"] == "+79990000000"
 
 
-async def test_a_tool_without_a_phone_parameter_is_left_alone(assistant_config_factory, clean_integration_registry):
+async def test_a_tool_without_a_phone_parameter_is_left_alone(
+    assistant_config_factory,
+    clean_integration_registry,
+    monkeypatch,
+):
     registry.register(yclients_provider.SPEC)
-    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567", monkeypatch)
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -319,9 +354,13 @@ async def test_a_tool_without_a_phone_parameter_is_left_alone(assistant_config_f
     assert "phone" not in seen["arguments"]
 
 
-async def test_the_browser_leg_has_no_number_to_inject(assistant_config_factory, clean_integration_registry):
+async def test_the_browser_leg_has_no_number_to_inject(
+    assistant_config_factory,
+    clean_integration_registry,
+    monkeypatch,
+):
     registry.register(yclients_provider.SPEC)
-    dispatcher = await _dispatcher_with_caller(assistant_config_factory, None)
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, None, monkeypatch)
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -336,7 +375,7 @@ async def test_the_browser_leg_has_no_number_to_inject(assistant_config_factory,
     assert seen == {}
 
 
-async def _playground_dispatcher(assistant_config_factory) -> ToolDispatcher:
+async def _playground_dispatcher(assistant_config_factory, monkeypatch) -> ToolDispatcher:
     ctx = ToolContext(
         caller_direction=None,
         assistant_config=assistant_config_factory(),
@@ -346,13 +385,15 @@ async def _playground_dispatcher(assistant_config_factory) -> ToolDispatcher:
         test_mode=True,
     )
     dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
-    await offer_integrations(dispatcher, [tool for spec in registry.PROVIDERS.values() for tool in spec.tools])
+    await offer_integrations(
+        dispatcher, [tool for spec in registry.PROVIDERS.values() for tool in spec.tools], monkeypatch
+    )
     return dispatcher
 
 
-async def test_a_playground_write_is_real_but_marked(assistant_config_factory, clean_integration_registry):
+async def test_a_playground_write_is_real_but_marked(assistant_config_factory, clean_integration_registry, monkeypatch):
     registry.register(bitrix24_provider.SPEC)
-    dispatcher = await _playground_dispatcher(assistant_config_factory)
+    dispatcher = await _playground_dispatcher(assistant_config_factory, monkeypatch)
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -376,9 +417,13 @@ async def test_a_playground_write_is_real_but_marked(assistant_config_factory, c
     assert out.wrote is True
 
 
-async def test_a_playground_call_cannot_cancel_a_real_appointment(assistant_config_factory, clean_integration_registry):
+async def test_a_playground_call_cannot_cancel_a_real_appointment(
+    assistant_config_factory,
+    clean_integration_registry,
+    monkeypatch,
+):
     registry.register(yclients_provider.SPEC)
-    dispatcher = await _playground_dispatcher(assistant_config_factory)
+    dispatcher = await _playground_dispatcher(assistant_config_factory, monkeypatch)
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
         out = await dispatcher.execute_integration_tool(
@@ -393,9 +438,9 @@ async def test_a_playground_call_cannot_cancel_a_real_appointment(assistant_conf
     assert "тестовый" in out.text.lower()
 
 
-async def test_a_real_call_still_cancels(assistant_config_factory, clean_integration_registry):
+async def test_a_real_call_still_cancels(assistant_config_factory, clean_integration_registry, monkeypatch):
     registry.register(yclients_provider.SPEC)
-    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567", monkeypatch)
 
     with patch(
         f"{DISPATCH_MODULE}.dispatch_integration_tool",
@@ -412,9 +457,9 @@ async def test_a_real_call_still_cancels(assistant_config_factory, clean_integra
     assert out.wrote is True
 
 
-async def test_a_playground_read_is_untouched(assistant_config_factory, clean_integration_registry):
+async def test_a_playground_read_is_untouched(assistant_config_factory, clean_integration_registry, monkeypatch):
     registry.register(yclients_provider.SPEC)
-    dispatcher = await _playground_dispatcher(assistant_config_factory)
+    dispatcher = await _playground_dispatcher(assistant_config_factory, monkeypatch)
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -434,11 +479,12 @@ async def test_a_playground_read_is_untouched(assistant_config_factory, clean_in
 
 async def test_a_transient_integration_write_is_not_retried_into_a_double_write(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
 
     with patch(
         f"{DISPATCH_MODULE}.dispatch_integration_tool",
@@ -455,11 +501,12 @@ async def test_a_transient_integration_write_is_not_retried_into_a_double_write(
 
 async def test_a_transient_integration_read_may_still_be_retried(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
 
     with patch(
         f"{DISPATCH_MODULE}.dispatch_integration_tool",
@@ -483,11 +530,12 @@ async def test_a_transient_integration_read_may_still_be_retried(
 
 async def test_the_ledger_survives_a_handoff(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     booked = IntegrationOutcome.written("Запись подтверждена.", "9999")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
@@ -500,7 +548,7 @@ async def test_the_ledger_survives_a_handoff(
                 session_id="test",
             )
         )
-        await offer_integrations(dispatcher, yclients_provider.SPEC.tools)
+        await offer_integrations(dispatcher, yclients_provider.SPEC.tools, monkeypatch)
         second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
 
     assert vendor.await_count == 1
@@ -508,8 +556,8 @@ async def test_the_ledger_survives_a_handoff(
     assert dispatcher.ledger.writes == 1
 
 
-async def test_a_handoff_drops_the_previous_assistants_knowledge(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)
+async def test_a_handoff_drops_the_previous_assistants_knowledge(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     dispatcher.knowledge_checked = True
     dispatcher.has_knowledge = True
     dispatcher.vector_store_id = "vs_previous"
@@ -530,8 +578,8 @@ async def test_a_handoff_drops_the_previous_assistants_knowledge(assistant_confi
     assert dispatcher.ctx.assistant_config is target
 
 
-async def test_a_handoff_revokes_previous_tools_until_the_new_catalogue_is_built(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)
+async def test_a_handoff_revokes_previous_tools_until_the_new_catalogue_is_built(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     assert BOOK in dispatcher.offered_tools
 
     dispatcher.retarget(
@@ -551,90 +599,109 @@ async def test_a_handoff_revokes_previous_tools_until_the_new_catalogue_is_built
     assert not dispatcher.write_tools
 
 
-async def test_an_unannotated_mcp_read_does_not_spend_the_write_budget(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)
+async def test_an_unannotated_mcp_read_does_not_spend_the_write_budget(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     unknown = "mcp_abcd1234_search"
-    dispatcher.write_tools = frozenset({BOOK, unknown})
-    dispatcher.unknown_tools = frozenset({unknown})
+    _offer_unannotated_mcp_tool(dispatcher, unknown, "q")
 
     for n in range(MAX_WRITES_PER_CALL + 2):
-        _key, blocked, _reserved = await dispatcher._guard_write(unknown, {"q": n}, frozenset())
+        _key, blocked, reserved = await dispatcher._guard_write(unknown, {"q": n}, frozenset(), "account-a")
         assert blocked is None
+        assert reserved is True
         dispatcher.ledger.settle(_key, IntegrationOutcome.written("ok"))
+        dispatcher.active_tool_calls -= 1
 
     assert dispatcher.ledger.writes == 0
     assert dispatcher.ledger.at_cap(True) is False
+    assert dispatcher.ledger.unknown_calls == MAX_WRITES_PER_CALL + 2
+    assert dispatcher.active_tool_calls == 0
 
 
-async def test_an_unannotated_tool_is_still_bounded(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)
+async def test_an_unannotated_tool_is_still_bounded(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     unknown = "mcp_abcd1234_do_something"
-    dispatcher.write_tools = frozenset({unknown})
-    dispatcher.unknown_tools = frozenset({unknown})
+    _offer_unannotated_mcp_tool(dispatcher, unknown, "n")
 
     refused = 0
     for n in range(MAX_UNKNOWN_CALLS_PER_CALL + 3):
-        key, blocked, reserved = await dispatcher._guard_write(unknown, {"n": n}, frozenset())
+        key, blocked, reserved = await dispatcher._guard_write(unknown, {"n": n}, frozenset(), "account-a")
         if blocked is not None:
             refused += 1
         elif reserved:
             dispatcher.ledger.settle(key, IntegrationOutcome.written("ok"))
+            dispatcher.active_tool_calls -= 1
 
     assert refused == 3
     assert dispatcher.ledger.unknown_calls == MAX_UNKNOWN_CALLS_PER_CALL
+    assert dispatcher.active_tool_calls == 0
 
 
-async def test_a_declared_write_still_caps_at_three(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)
+async def test_a_declared_write_still_caps_at_three(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
 
     refused = 0
     for n in range(MAX_WRITES_PER_CALL + 2):
-        key, blocked, reserved = await dispatcher._guard_write(BOOK, {"n": n}, frozenset())
+        key, blocked, reserved = await dispatcher._guard_write(BOOK, {"n": n}, frozenset(), "account-a")
         if blocked is not None:
             refused += 1
         elif reserved:
             dispatcher.ledger.settle(key, IntegrationOutcome.written("ok"))
+            dispatcher.active_tool_calls -= 1
 
     assert refused == 2
     assert dispatcher.ledger.writes == MAX_WRITES_PER_CALL
+    assert dispatcher.active_tool_calls == 0
 
 
-async def test_an_unannotated_tool_still_gets_idempotency(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)
+async def test_an_unannotated_tool_still_gets_idempotency(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     unknown = "mcp_abcd1234_maybe_writes"
-    dispatcher.write_tools = frozenset({unknown})
-    dispatcher.unknown_tools = frozenset({unknown})
+    _offer_unannotated_mcp_tool(dispatcher, unknown, "a")
 
-    key, _blocked, reserved = await dispatcher._guard_write(unknown, {"a": 1}, frozenset())
+    key, _blocked, reserved = await dispatcher._guard_write(unknown, {"a": 1}, frozenset(), "account-a")
     assert reserved is True
     dispatcher.ledger.settle(key, IntegrationOutcome.written("Готово."))
+    dispatcher.active_tool_calls -= 1
 
-    _key, replay, _reserved = await dispatcher._guard_write(unknown, {"a": 1}, frozenset())
+    _key, replay, _reserved = await dispatcher._guard_write(unknown, {"a": 1}, frozenset(), "account-a")
     assert replay.text == "Готово."
+    assert _reserved is False
+    assert dispatcher.tool_attempts == 1
+    assert dispatcher.active_tool_calls == 0
 
 
-async def test_the_cap_message_for_a_read_does_not_promise_an_operator(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)
+async def test_the_cap_message_for_a_read_does_not_promise_an_operator(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     unknown = "mcp_abcd1234_search"
-    dispatcher.write_tools = frozenset({unknown})
-    dispatcher.unknown_tools = frozenset({unknown})
+    _offer_unannotated_mcp_tool(dispatcher, unknown, "n")
 
     for n in range(MAX_UNKNOWN_CALLS_PER_CALL):
-        key, _blocked, _r = await dispatcher._guard_write(unknown, {"n": n}, frozenset())
+        key, blocked, reserved = await dispatcher._guard_write(unknown, {"n": n}, frozenset(), "account-a")
+        assert blocked is None
+        assert reserved is True
         dispatcher.ledger.settle(key, IntegrationOutcome.written("ok"))
-    _key, blocked, _r = await dispatcher._guard_write(unknown, {"n": "over"}, frozenset())
+        dispatcher.active_tool_calls -= 1
+    _key, blocked, _r = await dispatcher._guard_write(
+        unknown,
+        {"n": MAX_UNKNOWN_CALLS_PER_CALL},
+        frozenset(),
+        "account-a",
+    )
 
     assert blocked is not None
     assert "оператор" not in blocked.text.lower()
+    assert dispatcher.ledger.unknown_calls == MAX_UNKNOWN_CALLS_PER_CALL
+    assert dispatcher.active_tool_calls == 0
 
 
 async def test_a_write_is_refused_until_the_number_has_been_said_out_loud(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     dispatcher.transcript.clear()
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
@@ -647,11 +714,12 @@ async def test_a_write_is_refused_until_the_number_has_been_said_out_loud(
 
 async def test_refusing_for_a_missing_read_back_costs_no_budget(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     dispatcher.transcript.clear()
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
@@ -670,11 +738,12 @@ async def test_refusing_for_a_missing_read_back_costs_no_budget(
 
 async def test_a_read_only_tool_is_never_gated_on_read_back(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     dispatcher.transcript.clear()
     looked_up = IntegrationOutcome.read("Свободно: 11:00")
 
@@ -692,11 +761,12 @@ async def test_a_read_only_tool_is_never_gated_on_read_back(
 
 async def test_the_read_back_gate_nudges_once_and_then_gets_out_of_the_way(
     assistant_config_factory,
+    monkeypatch,
     yclients_spec_factory,
     clean_integration_registry,
 ):
     integration_registry.register(yclients_spec_factory())
-    dispatcher = await _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
     dispatcher.transcript.clear()
     booked = IntegrationOutcome.written("Готово.", "1")
 
@@ -739,13 +809,13 @@ async def test_a_declared_write_survives_build_tools_as_a_declared_write(assista
     assert declared_read.name not in dispatcher.write_tools
 
 
-async def test_a_duplicate_joining_an_unconfirmed_write_is_not_told_it_succeeded(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)
-    key = write_key(BOOK, BOOK_ARGS)
+async def test_a_duplicate_joining_an_unconfirmed_write_is_not_told_it_succeeded(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
+    destination = str(dispatcher.integration_targets[BOOK].connection_id)
+    key = write_key(BOOK, BOOK_ARGS, destination)
     dispatcher.ledger.reserve(key, True)
-    dispatcher.ledger.pending[key] = asyncio.get_running_loop().create_future()
 
-    joined = asyncio.create_task(dispatcher._guard_write(BOOK, BOOK_ARGS, frozenset()))
+    joined = asyncio.create_task(dispatcher._guard_write(BOOK, BOOK_ARGS, frozenset(), destination))
     await asyncio.sleep(0)
     dispatcher.ledger.settle_unknown(key, UNCONFIRMED_WRITE_MESSAGE)
     _key, outcome, _reserved = await joined
@@ -757,8 +827,8 @@ async def test_a_duplicate_joining_an_unconfirmed_write_is_not_told_it_succeeded
 
 async def test_unknown_cap_message_is_per_call_not_per_tool():
     ledger = WriteLedger(max_unknown=2)
-    ledger.reserve("a", declared_write=False)
-    ledger.reserve("a2", declared_write=False)
+    ledger.reserve(write_key("search", {"q": "a"}, "account-a"), declared_write=False)
+    ledger.reserve(write_key("search", {"q": "a2"}, "account-a"), declared_write=False)
 
     assert ledger.at_cap(False) is True
     message = ledger.cap_message(False)

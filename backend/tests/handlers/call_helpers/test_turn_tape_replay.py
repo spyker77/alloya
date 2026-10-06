@@ -208,8 +208,10 @@ async def test_the_live_breath_that_outran_its_words_is_never_asked_to_repeat():
     assert replay.said(SpeakerEnum.CALLER) == [CALLBACK_REQUEST, ANY_TIME]
 
 
-async def test_a_live_call_replays_to_the_decisions_it_made():
+async def test_a_live_call_replays_to_the_decisions_it_made(monkeypatch):
     tape = native_baseline_tape(load_tape(LIVE_TAPES / "live-9369efdf.json"))
+    captured_lines = [entry for entry in tape if entry["kind"] == TapeEventEnum.LINE.value]
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.PROVIDER_STALLED_LINE", captured_lines[-1]["text"])
 
     replay = await replay_tape(tape, "web")
 

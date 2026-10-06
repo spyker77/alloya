@@ -7,7 +7,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-PYDANTIC_AI_OUTPUT_TOOL = "final_result"
 MARKER = "e2e-fake"
 
 
@@ -152,9 +151,7 @@ def build_app(
     async def chat_completions(request: Request) -> JSONResponse:
         body = await request.json()
         tools = body.get("tools") or []
-        output_tool = next(
-            (t["function"] for t in tools if t.get("function", {}).get("name") == PYDANTIC_AI_OUTPUT_TOOL), None
-        )
+        output_tool = next((tool["function"] for tool in tools if isinstance(tool.get("function"), dict)), None)
         if output_tool is None:
             return JSONResponse(_completion(None, MARKER))
         parameters = output_tool.get("parameters", {})
@@ -164,7 +161,7 @@ def build_app(
             position = min(state["consumed"], len(shape.target_sequence) - 1)
             call_overrides["target_index"] = shape.target_sequence[position]
             state["consumed"] += 1
-        return JSONResponse(_completion(PYDANTIC_AI_OUTPUT_TOOL, _arguments(parameters, call_overrides)))
+        return JSONResponse(_completion(output_tool["name"], _arguments(parameters, call_overrides)))
 
     async def shape(request: Request) -> JSONResponse:
         if request.method == "POST":

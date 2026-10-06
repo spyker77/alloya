@@ -28,7 +28,6 @@ from src.services.knowledge import KnowledgeService
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.utils.time_utils import utcnow
 from tests._kb import require_attached_kb
-from tests.e2e._benchmark_bank import BENCHMARK_KB
 from tests.e2e.fake_vendor import VENDOR_HOST
 
 COORDINATOR_NAME = "Координатор"
@@ -37,6 +36,7 @@ SPECIALIST_DESCRIPTION = "технические проблемы, ошибки,
 COORDINATOR_SPECIALTY = "приём обращений, общие вопросы, маршрутизация к профильному специалисту"
 SPECIALIST_SPECIALTY = "технические проблемы, ошибки входа в приложение, диагностика сбоев"
 WEB_CALLER_PASSWORD = "E2eWebCall0+"
+OPENING_LINE = "Здравствуйте!"
 
 
 async def _seed_workspace_with_billing(db: AsyncSession) -> Workspace:
@@ -84,7 +84,7 @@ def _assistant(workspace_id: UUID, name: str, **overrides) -> Assistant:
         "specialty": "общие вопросы",
         "voice": YandexVoiceEnum.SOFIA.value,
         "first_message_mode": FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        "first_message": "Здравствуйте!",
+        "first_message": OPENING_LINE,
         "recording_enabled": False,
     }
     return Assistant(**{**defaults, **overrides})
@@ -130,10 +130,10 @@ async def seed_dashboard_user(workspace_id: UUID) -> str:
         return email
 
 
-async def seed_inbound_assistant(number: str) -> UUID:
+async def seed_inbound_assistant(number: str, voice: YandexVoiceEnum) -> UUID:
     async with AsyncSession(engine, expire_on_commit=False) as db:
         workspace = await _seed_workspace_with_billing(db)
-        assistant = _assistant(workspace.id, "e2e assistant")
+        assistant = _assistant(workspace.id, "e2e assistant", voice=voice)
         db.add(assistant)
         await db.flush()
         await _claim_number(db, workspace.id, assistant.id, number)
@@ -172,26 +172,7 @@ async def seed_kb_assistant(number: str, recording_enabled: bool) -> tuple[UUID,
         await _claim_number(db, workspace.id, assistant.id, number)
         await db.commit()
 
-        await _attach_price_list(db, workspace.id, assistant, KB_ASSISTANT_KB)
         return workspace.id, assistant.id
-
-
-async def seed_benchmark_assistant(number: str) -> UUID:
-    async with AsyncSession(engine, expire_on_commit=False) as db:
-        workspace = await _seed_workspace_with_billing(db)
-        assistant = _assistant(
-            workspace.id,
-            "e2e benchmark assistant",
-            system_prompt=KB_ASSISTANT_PROMPT,
-            recording_enabled=True,
-        )
-        db.add(assistant)
-        await db.flush()
-        await _claim_number(db, workspace.id, assistant.id, number)
-        await db.commit()
-
-        await _attach_price_list(db, workspace.id, assistant, BENCHMARK_KB)
-        return workspace.id
 
 
 async def seed_recording_assistant(number: str) -> UUID:
@@ -306,7 +287,7 @@ async def seed_web_kb_caller() -> tuple[UUID, UUID, str]:
         db.add(assistant)
         email = await _owner_user(db, workspace.id, "e2e-web-kb")
         await db.commit()
-        await _attach_price_list(db, workspace.id, assistant, KB_ASSISTANT_KB)
+        await attach_price_list(db, workspace.id, assistant, KB_ASSISTANT_KB)
         return workspace.id, assistant.id, email
 
 
@@ -326,7 +307,7 @@ async def _owner_user(db: AsyncSession, workspace_id: UUID, prefix: str) -> str:
     return email
 
 
-async def _attach_price_list(db: AsyncSession, workspace_id: UUID, assistant: Assistant, price_list: str) -> None:
+async def attach_price_list(db: AsyncSession, workspace_id: UUID, assistant: Assistant, price_list: str) -> None:
     payload = price_list.encode()
     service = KnowledgeService(db)
     doc = await service.upload_document(

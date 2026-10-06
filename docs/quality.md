@@ -22,9 +22,15 @@ For focused Ruff use the repository root and `--config backend/pyproject.toml`. 
 
 E2E and paid/model evaluation remain local and risk-based, never scheduled, per-PR or CI gates. See the [E2E guide](../backend/tests/e2e/README.md) and [manual harness guide](../backend/tests/manual/README.md) for commands and artifact contracts. Paid harnesses require spending authority. Fake-stack, live browser-provider, synthetic codec degradation and physical PSTN evidence are different.
 
-`make vitals` runs callback extraction, the native handler-chain outcome bank and two live capture calls. Restart the development backend after source/prompt changes and record its served identity. Fake-stack E2E and request replay do not establish native model quality or physical PSTN delivery. Preserve measured repeated confirmations and old-topic speech even when an action receipt is correct.
+`make vitals` runs callback extraction, the native handler-chain outcome bank and two live capture calls. Capture receipts, complete heard confirmations and normal journey closure must all pass; every planned core attempt gates. Restart the development backend after source/prompt changes and record its served identity. Fake-stack E2E and request replay do not establish native model quality or physical PSTN delivery. Preserve measured repeated confirmations and old-topic speech even when an action receipt is correct.
 
 Desktop audio comparisons require an awake host throughout capture and playback. On macOS, use a run-scoped `caffeinate -is <command>`, not permanent power-setting changes. Retain sleep/clock-discontinuity and transport failures as invalid attempts, stop before spending on further calls, and do not pool their latency with awake runs. Record effective EOU/speech-gate model paths and hashes: a fallback path is not the production acoustic configuration.
+
+### Reading the behaviour matrix
+
+Use the [matrix navigation](../backend/tests/BEHAVIOUR_MATRIX.md#navigation) to choose affected IDs/topics, then read complete rows, current notes/status and cross-boundary journeys. An ID is a contract, not a passing score; guarded/closed rows and their proof remain regression obligations. Check current priorities before relying on an older green cohort.
+
+Dated run narratives are linked individually into the [behaviour archive through 2026-10-06](history/behaviour-2026-10-06.md); load only the required blocks. Keep current contracts, scenarios and open risks in the matrix. Relocation preserves original checkpoint bodies, denominators, citations and failed/unstarted attempts verbatim, with a link for every block. Validate local files/anchors, use the existing citation checker explicitly on the archive as well as maintained docs, and compare original scenario rows and moved bodies byte-for-byte. Report original/new UTF-8 byte sizes separately from the archive; these measurements do not establish token or elapsed-time savings.
 
 ### Test startup isolation
 
@@ -40,7 +46,8 @@ Prefer a thick behavioral middle: real services/database, dual-handler `ParityLe
 - Frontend tests mirror `frontend/src` the same way: `tests/lib/<path>/<module>[-<facet>].test.ts` names the module, component (kebab or PascalCase) or folder it tests; `tests/routes/<route>/<page|layout|server|error>[-<facet>].test.ts` sits beside the mirrored route file; repo-wide coherence guards and `src`-root mirrors live at the `tests/` root; shared helpers are `*-fake.ts` or `*-harness[.svelte].ts`; no test imports another. `frontend/tests/suite-layout.test.ts` enforces it. Every live transcript surface merges rows through `conversation.ts:mergeTranscriptRow` (placement by revision, insertion by `sequence`), and spoken turns are `isConversationTurn` everywhere: the rendered bubbles, audio and mood sync, deep links and the downloaded transcript.
 - Message/wire lifecycle tests use `tests/conftest.py:lifecycle_leg`: close admission, stop producers and drain admitted work before rollback. Its serialized single connection is not concurrency evidence; database races need committed fixtures and independent connections.
 - Long-running money worlds explicitly request `tests/conftest.py:committed_money_simulation`, which seeds through the shared user/plan helpers and binds service/API work to one committed session in the existing per-worker schema. Service commits release transaction locks; the existing committed-database fixture truncates its owned schema on success or failure. Both session types use the same money-specification checker and explicit deliberate-violation exemptions. Ordinary database fixtures never switch transaction behavior by marker. `test_money_simulation.py:test_a_seeded_money_world_keeps_every_money_invariant` verifies visibility from an independent connection. Independent concurrent writers still use `committed_billing_database` rather than sharing this session.
-- Assert heard answers, persisted rows and wire/external outcomes. Instruction strings, mock calls and flags are diagnostics, not sufficient customer-outcome evidence.
+- Assert heard answers, persisted rows and wire/external outcomes. Instruction strings, mock calls and flags are diagnostics, not sufficient customer-outcome evidence. A tripwire needs both a real prohibited outcome and a valid counterexample; setting its predicate and checking its own counter proves only logging. Distinguish preparation, queued work, admitted delivery and revocation across awaited boundaries.
+- Derive provider-facing expectations from the verified contract, not the serializer under test. A catalog entry does not prove that its advertised identifier can invoke the selected API; retain a minimal live protocol check alongside the offline wire keeper.
 - Prove a fixture reaches the intended branch using a positive control; prefer real ORM objects when properties, identity or lazy loading matter. Await transcript publication for history assertions without making audio wait for it.
 - Mutate a guard/scorer at its real entry point: reproduce red, repair green, retain failing controls and both arrival orders. Validate the measuring instrument before trusting zero failures.
 - When a prototype moves into the runtime, move its behavioral checks to the runtime owner too. Rescore retained failures without changing their artifacts or denominator; a weakened scorer is not a repaired outcome. Include valid counterexamples to every new rejection heuristic.
@@ -58,6 +65,8 @@ Before adding or changing a test, answer:
 
 Each contract has one primary test owner at its strongest useful boundary. Another layer needs a distinct risk, such as transport, persistence or lifecycle behavior the owner cannot exercise. Prompt assembly tests protect supplied instructions, not model compliance.
 
+Batch/job changes need a bounded workload comparison: rows and child cardinality, queries, commits, transferred columns, and lock wait from an independent session. Test growth across several batch boundaries and both concentrated/distributed ownership where relevant, not a universal query/time ceiling. A safety repair that adds per-row transactions must justify or remove that cost before handoff. For retention, the primary keeper lives in `tests/services/test_retention.py`: SQL/commit work scales with batches, storage failures retain retry handles, and independent recording-adoption races remain mandatory. Keep wall-clock/EXPLAIN/load measurements in ignored results; no production instrumentation or new performance framework solely for the test.
+
 Audit one bounded subsystem at a time. Record a stable baseline, then read each candidate, its production owner, callers, history and overlapping proof. Before deleting or consolidating, name the exact remaining keeper and the assertions it absorbs, or explain why no contract exists. Retain independent security, protocol, migration, billing and architecture guards; static or slow alone is not a deletion reason. Baseline failures remain defects to investigate, not cleanup candidates.
 
 For important boundaries, deliberately break the owner in an isolated snapshot or test process and verify that the keeper fails for the intended reason. Never mutate the shared development runtime for this check. Retain baseline, candidate and mutation verdicts in ignored output artifacts; add no permanent audit framework. Compare maintenance cost, actual test time and regression detection. Coverage is a per-owner loss check, not proof of assertion strength or a deletion target. Reconcile matrix citations and removed test-only support, and run the affected gates on the final candidate.
@@ -74,11 +83,24 @@ For important boundaries, deliberately break the owner in an isolated snapshot o
 8. Obtain an independent adversarial review for shared/live-call changes through an authorized review workflow; do not silently start agents. Triage against code, report incomplete review, and rerun affected gates after review fixes. Self-review is not independent review.
 9. Handoff source/configuration identity, results, untested boundaries, remaining risks and environment hygiene. Passing suites alone are not production clearance.
 
+For cross-cutting refactors, review each changed owner with its unchanged consumers. Keep one bounded review journal in the existing ignored run output; distinguish current defects, stale evidence, untested boundaries and experimental work. Use these six lenses, selecting affected boundaries rather than rerunning the whole product for every edit:
+
+| Area | Outcomes to reconcile |
+| --- | --- |
+| Call lifecycle | Admission, heard conversation/actions/handoffs, termination, drained transcript/recording and financial settlement |
+| Post-call consequences | Reports, learning, email, notifications, webhooks and dashboard claims agree with receipts and committed state |
+| Commercial correctness | Captured old/new terms, costs, payments/refunds, rentals and partner obligations across time and concurrency |
+| Authority and privacy | Workspace/person/key scope, captured tool destination, injection/withdrawal, uncertain writes and erasure |
+| Customer experience | Onboarding/configuration, live evidence/playback/mobile recovery and website/demo capability promises |
+| Operations | Dependencies, migration/cutover compatibility, queued snapshots, restarts, storage failures and resource growth |
+
+Reconcile matrix claims before treating them as defects. Name the protected outcome and its primary keeper; challenge important guards with a selected defect mutation and scorer controls. Repair in bounded batches using cheap owner regressions, then run expensive complete journeys on the frozen candidate. A green code gate or narrower live cohort cannot clear an unexamined area.
+
 ## UI verification
 
 Before testing, enumerate off/empty/loading/error/one/many/long-content states and meaningful combinations with adjacent controls. Inspect 390/768/1440, light/dark, keyboard focus and accessible names. Use stress values: long Russian names, large minute counts, negative balances and reopened pickers.
 
-Iterate against current Vite :5173. Authentication, payment-return and media/CSP journeys require a freshly rebuilt same-origin Compose frontend and its served source identity; that build has no source mount. Emulated widths or desktop background transitions do not certify physical iOS/Android behavior.
+Iterate against the configured Vite development server. Authentication, payment-return and media/CSP journeys require a freshly rebuilt same-origin Compose frontend and its served source identity; that build has no source mount. Emulated widths or desktop background transitions do not certify physical iOS/Android behavior.
 
 Prove fixture data reached the DOM before accepting assertions. Inspect below-the-fold controls and full-page captures; check horizontal overflow, wrapping and truncation, not just screenshot counts. Read the finished screen for repeated facts, conflicting numbers, obsolete controls, hierarchy, native copy and clear next actions.
 
@@ -139,4 +161,4 @@ Provider claims need a dated row in [PROVIDER_FACTS.md](../backend/tests/manual/
 
 ## Historical checkpoints
 
-Reports, original denominators, rejected experiments and limitations remain in the [archive through 2026-10-03](history/quality-2026-10-03.md#checkpoint-log) and its preceding archive. Do not preload these logs for unrelated work. Current procedures are above; historical symbols refer to their recorded Git source.
+Reports, original denominators, rejected experiments and limitations remain in the [behaviour archive through 2026-10-06](history/behaviour-2026-10-06.md), the [quality archive through 2026-10-03](history/quality-2026-10-03.md#checkpoint-log) and its preceding archive. Follow a specific matrix checkpoint link instead of preloading these logs for unrelated work. Current procedures are above; historical symbols refer to their recorded Git source.

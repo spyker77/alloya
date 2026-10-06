@@ -7,8 +7,6 @@ from src.config import CONFIG
 class CallTimeouts:
     PROVIDER_QUIET_DEADLINE: float = 2.5
     DEAD_AIR_BUDGET: float = 1.2
-    MIDSTREAM_STALL_DEADLINE: float = 6.0
-    SESSION_UPDATED_ACK: float = 1.5
     PROVIDER_DRAIN_TIMEOUT: float = 5.0
 
     TELEPHONY_HANGUP_GRACE: float = 5.0

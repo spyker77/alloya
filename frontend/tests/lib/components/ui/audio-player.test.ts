@@ -108,6 +108,19 @@ it('keeps normal playback and seeking functional without autoplay', async () => 
 	expect(target.querySelector(`[aria-label="${m.audioplayer_play()}"]`)).not.toBeNull();
 });
 
+it('tracks media time and the final pause position without animation frames', async () => {
+	const player = await show();
+	ready(player);
+	player.position = 31;
+	player.emit('timeupdate', 31);
+	flushSync();
+	expect(target.textContent).toContain('0:31');
+	player.position = 32;
+	player.emit('pause');
+	flushSync();
+	expect(target.textContent).toContain('0:32');
+});
+
 it('does not let an old play rejection poison a replacement call', async () => {
 	const first = await show();
 	ready(first);

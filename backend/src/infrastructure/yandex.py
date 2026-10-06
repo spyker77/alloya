@@ -26,7 +26,7 @@ TIMEWEB_PROVIDER = "timeweb"
 
 
 def yandex_model_uri(model: str) -> str:
-    return f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest"
+    return f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}"
 
 
 def unwrapped_arguments(arguments: str, schema: dict[str, Any]) -> str:

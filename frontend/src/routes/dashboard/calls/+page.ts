@@ -1,5 +1,7 @@
 import { listCalls } from '$lib/api/generated';
-import type { CallDirectionEnum, CallStatusEnum, SentimentEnum } from '$lib/api/generated';
+import type { CallDirectionEnum, CallListResponse, CallStatusEnum, SentimentEnum } from '$lib/api/generated';
+import * as m from '$lib/i18n/messages-shared';
+import { getErrorMessage } from '$lib/utils';
 import { DEFAULT_PAGE_SIZE } from '$lib/utils/paginate';
 import type { PageLoad } from './$types';
 
@@ -18,16 +20,23 @@ export const load = (async ({ url, depends }) => {
 	const sentiment = (url.searchParams.get('sentiment') as SentimentEnum | null) || undefined;
 	const assistant_id = url.searchParams.get('assistant_id') || undefined;
 
-	const callsResponse = await listCalls({
-		query: { page, page_size, search, status, direction, sentiment, assistant_id },
-		throwOnError: true
-	});
+	let callsResponse: CallListResponse | undefined;
+	let callsError = '';
+	try {
+		callsResponse = await listCalls({
+			query: { page, page_size, search, status, direction, sentiment, assistant_id },
+			throwOnError: true
+		});
+	} catch (err) {
+		callsError = getErrorMessage(err, m.errors_failedtoloadcalls());
+	}
 
 	return {
-		calls: callsResponse.items,
-		totalCalls: callsResponse.total,
-		currentPage: callsResponse.page,
-		pageSize: callsResponse.page_size,
+		calls: callsResponse?.items ?? [],
+		totalCalls: callsResponse?.total ?? 0,
+		currentPage: callsResponse?.page ?? page,
+		pageSize: callsResponse?.page_size ?? page_size,
+		callsError,
 		filters: { search, status, direction, sentiment }
 	};
 }) satisfies PageLoad;

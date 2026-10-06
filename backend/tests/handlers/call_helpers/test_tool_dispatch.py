@@ -1,3 +1,5 @@
+import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,11 +14,12 @@ from src.ai.tool_definitions import (
     TRANSFER_TO_HUMAN,
 )
 from src.enums.assistant import BuiltinToolEnum, CapabilityIssueEnum
-from src.enums.integration import IntegrationProviderEnum
+from src.enums.integration import IntegrationOutcomeStatusEnum, IntegrationProviderEnum
 from src.enums.mcp import McpTransportEnum
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher, retain_read_tool_defs
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.integrations import registry as integration_registry
-from src.integrations.base import IntegrationOutcome
+from src.integrations.base import IntegrationContext, IntegrationOutcome
+from src.integrations.crypto import IntegrationCryptoError
 from src.models.mcp import McpConnection
 from src.services.mcp_client import McpToolResult
 from tests.handlers._tool_catalog import offer_integrations
@@ -259,30 +262,41 @@ async def test_check_knowledge_handles_exception(tool_dispatcher):
     assert tool_dispatcher.has_knowledge is False
 
 
+@pytest.mark.parametrize("preparation_fails", [False, True])
 async def test_build_tools_includes_integration_tools_when_workspace_has_active_connection(
     tool_dispatcher,
     fake_integration_spec_factory,
+    preparation_fails,
 ):
     integration_registry.register(fake_integration_spec_factory())
 
     mock_db = AsyncMock()
     mock_result = MagicMock()
-    mock_result.all.return_value = [(IntegrationProviderEnum.YCLIENTS,)]
+    mock_result.all.return_value = [(IntegrationProviderEnum.YCLIENTS,), (IntegrationProviderEnum.BITRIX24,)]
     mock_result.scalar.return_value = False
     mock_result.scalars.return_value.all.return_value = []
     mock_db.execute = AsyncMock(return_value=mock_result)
+
+    async def prepare(workspace_id, tool_name, allowlist, direction, is_current):
+        provider = integration_registry.find_by_tool_name(tool_name).provider
+        if preparation_fails and provider is IntegrationProviderEnum.YCLIENTS:
+            raise IntegrationCryptoError("key unavailable")
+        return IntegrationContext(workspace_id, uuid4(), provider, "Test connection", {}, {}, direction)
 
     with (
         patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx,
         patch.object(tool_dispatcher, "check_knowledge", AsyncMock(return_value=False)),
         patch.object(tool_dispatcher, "_load_mcp_connections", AsyncMock(return_value=[])),
+        patch(f"{DISPATCH_MODULE}.prepare_integration_tool", side_effect=prepare),
     ):
         mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
         tools = await tool_dispatcher.build_tools()
 
     tool_names = [t.get("name") for t in tools]
-    assert "yclients_book_appointment" in tool_names
+    assert ("yclients_book_appointment" in tool_names) is not preparation_fails
+    assert "bitrix24_create_lead" in tool_names
+    assert any(issue.source == "yclients" for issue in tool_dispatcher.catalog_issues) is preparation_fails
     assert "file_search" not in tool_names
 
 
@@ -351,11 +365,12 @@ async def test_execute_integration_tool_returns_none_for_unknown_tool(
 
 async def test_execute_integration_tool_dispatches_to_provider(
     tool_dispatcher,
+    monkeypatch,
     fake_integration_spec_factory,
 ):
     spec = fake_integration_spec_factory()
     integration_registry.register(spec)
-    await offer_integrations(tool_dispatcher, spec.tools)
+    await offer_integrations(tool_dispatcher, spec.tools, monkeypatch)
 
     with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
         mock_db = AsyncMock()
@@ -380,16 +395,17 @@ async def test_execute_integration_tool_dispatches_to_provider(
     kwargs = mock_dispatch.await_args.kwargs
     assert kwargs["tool_name"] == "yclients_book_appointment"
     assert kwargs["arguments"] == {"service_id": 1}
-    assert kwargs["workspace_id"] == tool_dispatcher.ctx.assistant_config.workspace_id
+    assert kwargs["context"].workspace_id == tool_dispatcher.ctx.assistant_config.workspace_id
 
 
 async def test_execute_integration_tool_returns_friendly_message_on_crash(
     tool_dispatcher,
+    monkeypatch,
     fake_integration_spec_factory,
 ):
     spec = fake_integration_spec_factory()
     integration_registry.register(spec)
-    await offer_integrations(tool_dispatcher, spec.tools)
+    await offer_integrations(tool_dispatcher, spec.tools, monkeypatch)
 
     with patch(
         f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=Exception("kaboom"))
@@ -406,6 +422,56 @@ async def test_execute_integration_tool_returns_friendly_message_on_crash(
     assert "не получается" in output.text
     assert "внешн" not in output.text.lower()
     assert output.wrote is False
+
+
+async def test_integration_executor_timeout_retains_unknown_and_replays_without_redispatch(
+    tool_dispatcher,
+    monkeypatch,
+    fake_integration_spec_factory,
+    clean_integration_registry,
+):
+    attempts = []
+    receipts = []
+    cancelled = []
+
+    async def execute(context, name, arguments):
+        attempts.append((context.connection_id, name, dict(arguments)))
+        try:
+            await asyncio.Event().wait()
+            receipts.append("8419207")
+            return IntegrationOutcome.written("Запись подтверждена", receipts[-1])
+        finally:
+            cancelled.append(name)
+
+    spec = replace(fake_integration_spec_factory(), executor=execute)
+    integration_registry.register(spec)
+    assert integration_registry.find_by_tool_name(spec.tools[0].name) is spec
+    await offer_integrations(tool_dispatcher, spec.tools, monkeypatch)
+    monkeypatch.setattr("src.integrations.dispatch.INTEGRATION_EXECUTION_TIMEOUT_SECONDS", 0.01)
+    name = spec.tools[0].name
+    arguments = {"service_id": 1}
+    async with asyncio.timeout(2):
+        outcome = await tool_dispatcher.execute_integration_tool(
+            name,
+            arguments,
+            tool_dispatcher.generation,
+            lambda: True,
+        )
+    assert outcome.status is IntegrationOutcomeStatusEnum.UNKNOWN
+    assert outcome.external_ref is None
+    assert receipts == []
+    assert len(attempts) == 1
+    assert cancelled == [name]
+    assert tool_dispatcher.ledger.writes == 1
+    assert tool_dispatcher.ledger.pending == {}
+    assert list(tool_dispatcher.ledger.replays.values()) == [outcome]
+    assert tool_dispatcher.active_tool_calls == 0
+    replay = await tool_dispatcher.execute_integration_tool(name, arguments, tool_dispatcher.generation, lambda: True)
+    assert replay == outcome
+    assert replay.status is IntegrationOutcomeStatusEnum.UNKNOWN
+    assert len(attempts) == 1
+    assert receipts == []
+    assert tool_dispatcher.tool_attempts == 1
 
 
 async def test_knowledge_check_does_not_cache_a_store_that_is_still_provisioning(tool_dispatcher, monkeypatch):
@@ -443,16 +509,3 @@ def test_tool_metrics_classify_write_blocked_failed_and_ok(assistant_config_fact
         "yclients_search_services:ok": 1,
     }
     assert dispatcher.drain_tool_metrics() == {}
-
-
-def test_read_tool_defs_hold_only_executable_reads():
-    tools = [
-        {"name": "file_search", "description": "kb"},
-        {"name": "yclients_search_services", "description": "услуги"},
-        {"name": "yclients_book_appointment", "description": "запись"},
-        {"name": "mcp_ab12cd34_lookup", "description": "mcp read"},
-        {"name": "mcp_ab12cd34_create", "description": "mcp unknown"},
-    ]
-    kept = retain_read_tool_defs(tools, frozenset({"yclients_book_appointment"}), frozenset({"mcp_ab12cd34_create"}))
-
-    assert [t["name"] for t in kept] == ["yclients_search_services", "mcp_ab12cd34_lookup"]

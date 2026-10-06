@@ -32,7 +32,6 @@ def _real_handler(
     )
     handler.call = make_call_row(called_number=None, outgoing_number=None)
     handler._cp_push_session_update = AsyncMock()
-    handler._cp_await_session_ack = AsyncMock()
     return handler
 
 
@@ -232,7 +231,7 @@ async def test_initialize_session_scopes_the_opening_line_to_its_reply():
     assert pushes == [{"instructions": "BASE PROMPT"}]
     triggers = [m for m in sent if m.get("type") == "response.create"]
     assert len(triggers) == 1
-    assert "Звонок записывается. Здравствуйте!" in triggers[0]["response"]["instructions"]
+    assert triggers[0]["response"] == {"opening_line": "Звонок записывается. Здравствуйте!"}
     assert handler._cp_sent_reply[1].caller_turn == 0
     assert handler.system_message == "BASE PROMPT"
 

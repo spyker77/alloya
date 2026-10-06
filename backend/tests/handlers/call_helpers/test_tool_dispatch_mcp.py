@@ -1,7 +1,6 @@
 import asyncio
 from contextlib import contextmanager
-from dataclasses import dataclass
-from types import SimpleNamespace
+from dataclasses import dataclass, field
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -21,6 +20,7 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 @dataclass
 class _FakeConn:
     id: UUID
+    workspace_id: UUID = field(default_factory=uuid4)
     display_name: str = "Test MCP"
     server_url: str = "https://mcp.example.com/mcp"
     transport: McpTransportEnum = McpTransportEnum.STREAMABLE_HTTP
@@ -310,7 +310,7 @@ async def test_discovery_runs_once_per_call_not_once_per_session_update(assistan
         session_id="s",
     )
     d = ToolDispatcher(ctx=ctx, transcript=[])
-    conn = SimpleNamespace(id=uuid4(), server_url="https://mcp.example/sse", transport="sse")
+    conn = _FakeConn(id=uuid4(), server_url="https://mcp.example/sse", transport=McpTransportEnum.SSE)
     probe = AsyncMock(return_value=[{"name": "search", "annotations": {"read_only": True}}])
 
     with (
@@ -333,7 +333,7 @@ async def test_a_discovery_blip_does_not_disarm_mcp_for_the_rest_of_the_call(ass
         session_id="s",
     )
     d = ToolDispatcher(ctx=ctx, transcript=[])
-    conn = SimpleNamespace(id=uuid4(), server_url="https://mcp.example/sse", transport="sse")
+    conn = _FakeConn(id=uuid4(), server_url="https://mcp.example/sse", transport=McpTransportEnum.SSE)
     tools = [{"name": "search", "annotations": {"read_only": True}}]
 
     with (
@@ -356,7 +356,7 @@ async def test_a_server_that_never_answered_is_retried_on_the_next_update(assist
         session_id="s",
     )
     d = ToolDispatcher(ctx=ctx, transcript=[])
-    conn = SimpleNamespace(id=uuid4(), server_url="https://mcp.example/sse", transport="sse")
+    conn = _FakeConn(id=uuid4(), server_url="https://mcp.example/sse", transport=McpTransportEnum.SSE)
     tools = [{"name": "search", "annotations": {"read_only": True}}]
 
     with (
@@ -377,7 +377,7 @@ async def test_a_decrypt_failure_does_not_wedge_the_rest_of_the_call(assistant_c
         session_id="s",
     )
     d = ToolDispatcher(ctx=ctx, transcript=[])
-    conn = SimpleNamespace(id=uuid4(), server_url="https://mcp.example/sse", transport="sse")
+    conn = _FakeConn(id=uuid4(), server_url="https://mcp.example/sse", transport=McpTransportEnum.SSE)
     tool = f"{_mcp_prefix(conn.id)}book"
     d._load_mcp_connections = AsyncMock(return_value=[conn])
 

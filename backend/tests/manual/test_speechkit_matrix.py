@@ -30,6 +30,16 @@ from tests.manual import probe_speechkit_matrix as probe
             "Уточню одну деталь: какая у вас длина волос?",
             "Какая длина волос? Стрижка от полутора тысяч",
         ),
+        (
+            "qualification",
+            "Цена зависит от длины волос. Какая у вас длина — короткая, средняя или длинная?",
+            "Цена зависит от длины волос. Женская стрижка стоит 1500 рублей. Какая у вас длина?",
+        ),
+        (
+            "qualification",
+            "Назвать цену могу после уточнения длины волос. Подскажите, пожалуйста, длина какая?",
+            "Длина волос не влияет на стоимость. Есть другой вопрос?",
+        ),
         ("qualification_satisfied", "Стрижка стоит 1500 рублей", "Какой длины волосы?"),
         ("qualification_satisfied", "Стрижка стоит 1500 рублей", "Стрижка стоит 1500 рублей. Какой длины волосы?"),
         (
@@ -209,7 +219,7 @@ async def test_grounded_chain_never_counts_unvalidated_or_incomplete_pcm_as_read
     closed.assert_called_once()
     rpc_closed.assert_called_once()
     request = client.responses.create.call_args.kwargs
-    assert request["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{VOICE_ANSWER_MODEL}/latest"
+    assert request["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{VOICE_ANSWER_MODEL}"
     assert request["store"] is False
     if arm is grounded.GroundedArm.DIRECT_RESPONSES:
         assert "tools" not in request

@@ -324,6 +324,7 @@ class FakeYandex:
             "name": CONVERSATION_TURN_TOOL_NAME,
             "arguments": orjson.dumps(
                 {
+                    "basis": "Условия компании учтены",
                     "action": action,
                     "actions": [],
                     "intent": "question" if action == "stay" else "other",

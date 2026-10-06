@@ -39,27 +39,52 @@ async def test_drain_lets_an_in_flight_write_finish_rather_than_cancelling_it():
     assert landed == ["yclients_book_appointment"]
 
 
-async def test_drain_does_not_hang_forever_on_a_wedged_tool():
+async def test_drain_waits_past_warning_for_outcome_and_accounting(monkeypatch):
     released = asyncio.Event()
-    finished = asyncio.Event()
+    accounting_released = asyncio.Event()
+    warned = asyncio.Event()
+    settled = asyncio.Event()
+    outcomes = []
+    accounting = []
+    warnings = []
+
+    def warning(message):
+        warnings.append(message)
+        warned.set()
+
+    monkeypatch.setattr("src.handlers.call_helpers.tool_runner.logger.warning", warning)
+    monkeypatch.setattr("src.handlers.call_helpers.tool_runner.TOOL_DRAIN_WARNING_SECONDS", 0)
 
     async def wedged(call: dict, is_current) -> None:
         await released.wait()
-        finished.set()
+        outcomes.append({"status": "unknown", "external_ref": None})
+        settled.set()
+        await accounting_released.wait()
+        accounting.append({"input_tokens": 120, "output_tokens": 14})
 
     runner = ToolCallRunner(wedged, "test", lambda: 0, lambda: lambda: True)
     await runner.spawn({"name": "stuck", "call_id": "c1"}, 0)
-
-    loop = asyncio.get_running_loop()
-    started = loop.time()
+    drain = asyncio.create_task(runner.drain())
     try:
-        await runner.drain(timeout=0.1)
-        assert loop.time() - started < 1.0
-        assert not finished.is_set()
+        async with asyncio.timeout(2):
+            await warned.wait()
+            assert len(warnings) == 1
+            assert not drain.done()
+            assert outcomes == accounting == []
+            released.set()
+            await settled.wait()
+            assert outcomes == [{"status": "unknown", "external_ref": None}]
+            assert accounting == []
+            assert not drain.done()
+            accounting_released.set()
+            await drain
+        assert accounting == [{"input_tokens": 120, "output_tokens": 14}]
+        assert not runner.has_in_flight
     finally:
         released.set()
+        accounting_released.set()
+        await asyncio.gather(drain, return_exceptions=True)
         await runner.drain()
-    assert finished.is_set()
 
 
 async def test_a_failing_tool_does_not_escape_into_the_receive_loop():

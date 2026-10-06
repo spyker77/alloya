@@ -8,11 +8,12 @@ from sqlalchemy.exc import DBAPIError
 
 from src.api.live import _send_processing_calls_from_db
 from src.config import CONFIG
-from src.enums.telephony import CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum
+from src.enums.telephony import CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.infrastructure.db import db_context
 from src.main import app
 from src.models.call import Call
 from src.models.call_session import CallSession
+from src.models.message import Message
 from src.services import call as call_service
 from src.services import call_session as call_session_service
 from src.services.api_key import APIKeyService
@@ -24,11 +25,27 @@ from src.services.demo import (
 )
 
 
-async def test_get_live_calls(test_client, auth_headers, create_call, create_call_session, create_message, db_session):
+async def test_get_live_calls(
+    test_client,
+    auth_headers,
+    test_user,
+    create_call,
+    create_call_session,
+    create_message,
+    mock_websocket,
+    db_session,
+):
     call = await create_call(status=CallStatusEnum.PROCESSING)
     await create_call_session(call.id, call.phone_number_id, call.workspace_id)
     revision = datetime(2026, 9, 12, 10, 0, 1, 200, tzinfo=UTC)
     await create_message(call.id, content="Исправленный ответ", sequence=4, updated_at=revision)
+    await create_message(
+        call.id,
+        speaker=SpeakerEnum.SYSTEM,
+        kind=MessageKindEnum.INTERNAL,
+        content="private vendor data",
+        sequence=5,
+    )
     await db_session.commit()
 
     response = await test_client.get("/calls/live", headers=auth_headers)
@@ -38,6 +55,13 @@ async def test_get_live_calls(test_client, auth_headers, create_call, create_cal
     assert snapshot["messages"][0]["sequence"] == 4
     assert snapshot["messages"][0]["message"] == "Исправленный ответ"
     assert datetime.fromisoformat(snapshot["messages"][0]["updated_at"]) == revision
+    assert [row["sequence"] for row in snapshot["messages"]] == [4]
+    assert "private vendor data" not in response.text
+    await _send_processing_calls_from_db(mock_websocket, test_user.workspace_id)
+    frame = next(
+        args[0] for args, _kwargs in mock_websocket.send_json.call_args_list if args[0]["call_id"] == str(call.id)
+    )
+    assert [row["sequence"] for row in frame["data"]["messages"]] == [4]
 
 
 async def test_live_snapshots_exclude_terminal_and_abandoned_calls(
@@ -498,6 +522,81 @@ async def test_list_calls_is_lean(test_client, auth_headers, create_call, db_ses
     assert "assistant_name" in item
     for heavy in ("messages", "assistant_config", "assistant_config_history", "latency"):
         assert heavy not in item
+
+
+async def test_call_details_preserve_safe_recorded_actions_without_exposing_private_evidence(
+    test_client,
+    auth_headers,
+    create_call,
+    create_message,
+    assistant_config_factory,
+    db_session,
+):
+    config = assistant_config_factory(name="Продажи", system_prompt="private prompt").model_dump(mode="json")
+    call = await create_call(assistant_config=config)
+    plain = await create_call()
+    receipt = {
+        "assistant_id": None,
+        "assistant_name": "Продажи до передачи",
+        "tool_name": "crm_create_booking",
+        "outcome": "accepted",
+        "summary": "Запрос принят",
+    }
+    for sequence, kind, outcome in (
+        (2, MessageKindEnum.INTERNAL, "unknown"),
+        (4, MessageKindEnum.ACTION, "accepted"),
+        (7, MessageKindEnum.ACTION, "unknown"),
+        (9, MessageKindEnum.ACTION, "confirmed"),
+    ):
+        await create_message(
+            call.id,
+            sequence=sequence,
+            speaker=SpeakerEnum.SYSTEM,
+            kind=kind,
+            content="private provider result",
+            action_outcome={**receipt, "outcome": outcome, "legacy_ref": "private provider result"},
+        )
+    await create_message(
+        call.id,
+        sequence=6,
+        speaker=SpeakerEnum.SYSTEM,
+        kind=MessageKindEnum.ACTION,
+        action_outcome={**receipt, "summary": "x" * 501},
+    )
+    await db_session.commit()
+    response = await test_client.get("/calls", headers=auth_headers)
+    assert response.status_code == 200
+    assert {item["id"] for item in response.json()["items"]} == {str(call.id), str(plain.id)}
+    assert "private" not in response.text
+    persisted = (
+        select(Message.sequence, Message.content, Message.action_outcome)
+        .where(Message.call_id == call.id)
+        .order_by(Message.sequence)
+    )
+    before = (await db_session.execute(persisted)).all()
+    for endpoint in (f"/calls/{call.id}", f"/calls/{call.id}/status"):
+        detail = await test_client.get(endpoint, headers=auth_headers)
+        assert detail.status_code == 200
+        messages = detail.json()["messages"]
+        assert [message["sequence"] for message in messages] == [4, 6, 7, 9]
+        assert messages[0]["action_outcome"] == receipt
+        assert messages[1]["action_outcome"] is None
+        assert messages[2]["action_outcome"] == {**receipt, "outcome": "unknown"}
+        assert messages[3]["action_outcome"] == {**receipt, "outcome": "confirmed"}
+        assert "private" not in detail.text
+    assert (await db_session.execute(persisted)).all() == before
+    await create_message(
+        call.id,
+        sequence=11,
+        speaker=SpeakerEnum.SYSTEM,
+        kind=MessageKindEnum.INTERNAL,
+        content="секретныйкрокодил",
+    )
+    await db_session.commit()
+    hidden = await test_client.get("/calls?search=секретныйкрокодил", headers=auth_headers)
+    assert hidden.status_code == 200
+    assert hidden.json()["total"] == 0
+    assert "секретныйкрокодил" not in hidden.text
 
 
 async def test_get_call_status(test_client, auth_headers, test_call, db_session):

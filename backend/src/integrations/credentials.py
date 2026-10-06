@@ -29,6 +29,8 @@ async def load_integration_context(
         raise IntegrationAuthError("connection_needs_reauth")
     if connection.status == IntegrationStatusEnum.DISABLED:
         raise IntegrationAuthError("connection_disabled")
+    if connection.status != IntegrationStatusEnum.ACTIVE:
+        raise IntegrationAuthError("connection_inactive")
 
     crypto_inst = crypto or get_default_crypto()
     plaintext = crypto_inst.decrypt(

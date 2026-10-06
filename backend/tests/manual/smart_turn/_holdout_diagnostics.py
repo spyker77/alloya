@@ -878,7 +878,7 @@ async def diagnose(root: Path, mode: DiagnosticMode) -> None:
         raise ValueError("Recognition cache unavailable")
     cache_instrument = None
     if mode == DiagnosticMode.CACHE_ONLY:
-        if manifest["output_format"] != f"pcm_{corpus.SAMPLE_RATE}":
+        if manifest.get("analysis_format", manifest["output_format"]) != f"pcm_{corpus.SAMPLE_RATE}":
             raise ValueError("Cached sample rate changed")
         cache_instrument = (cache / "instrument.json").read_bytes()
         recorded = json.loads(cache_instrument)

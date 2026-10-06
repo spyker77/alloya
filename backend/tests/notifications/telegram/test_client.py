@@ -102,7 +102,7 @@ async def test_send_message_posts_html_body():
     assert result["message_id"] == 42
 
 
-async def test_send_message_truncates_to_4096_chars():
+async def test_send_message_preserves_the_renderers_html_and_entities():
     seen: dict = {}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -110,11 +110,10 @@ async def test_send_message_truncates_to_4096_chars():
         return _ok({"message_id": 1, "chat": {"id": 7}})
 
     client = TelegramBotClient("123:abc", "", transport=httpx2.MockTransport(handler))
-    long_text = "x" * 5000
+    long_text = "<b>" + "&amp;" * 1000 + "</b>"
     await client.send_message(chat_id="7", text=long_text)
     body = orjson.loads(seen["body"])
-    assert len(body["text"]) == 4096
-    assert body["text"] == "x" * 4096
+    assert body["text"] == long_text
 
 
 async def test_get_me_returns_dict():

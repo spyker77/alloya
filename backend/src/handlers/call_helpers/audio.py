@@ -81,6 +81,7 @@ class CallRecorder:
         self._caller_track = bytearray()
         self._ours_track = bytearray()
         self._stop_event = threading.Event()
+        self._ended_at: float | None = None
         self._thread: threading.Thread | None = None
 
     def _drain_queues(self) -> bool:
@@ -116,12 +117,16 @@ class CallRecorder:
 
             while not self._stop_event.is_set():
                 drained = self._drain_queues()
-                self._advance_timeline(time.monotonic() - started)
+                now = time.monotonic()
+                ended_at = self._ended_at
+                self._advance_timeline((now if ended_at is None else ended_at) - started)
                 if not drained:
                     time.sleep(AUDIO.RECORDER_POLL_INTERVAL)
 
             self._drain_queues()
-            self._advance_timeline(time.monotonic() - started)
+            now = time.monotonic()
+            ended_at = self._ended_at
+            self._advance_timeline((now if ended_at is None else ended_at) - started)
             while self._in_buf or self._out_buf:
                 self._write_frame()
 
@@ -132,14 +137,19 @@ class CallRecorder:
         return len(self._caller_track) // 16
 
     def enqueue(self, source: AudioSourceEnum, pcm16_bytes: bytes) -> None:
-        if not pcm16_bytes:
+        if not pcm16_bytes or self._stop_event.is_set():
             return
         if source is AudioSourceEnum.CALLER:
             self.in_queue.put(pcm16_bytes)
             return
         self.out_queue.put(pcm16_bytes)
 
+    def finish(self) -> None:
+        if self._ended_at is None:
+            self._ended_at = time.monotonic()
+
     def stop(self) -> CallRecording:
+        self.finish()
         self._stop_event.set()
 
         if self._thread:

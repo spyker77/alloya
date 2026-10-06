@@ -85,8 +85,13 @@ class PcmResampler:
         self._kernel = _lowpass_taps(self.taps, cutoff_hz / (from_rate * self.up), float(self.up))
         self._tail = np.zeros(self.taps - 1, dtype=np.float64)
         self._next = 0
+        self._pending = b""
 
     def push(self, pcm: bytes) -> bytes:
+        pcm = self._pending + pcm
+        complete = len(pcm) - len(pcm) % 2
+        self._pending = pcm[complete:]
+        pcm = pcm[:complete]
         if self.from_rate == self.to_rate or not pcm:
             return pcm
         samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float64)
@@ -105,6 +110,11 @@ class PcmResampler:
     def reset(self) -> None:
         self._tail = np.zeros(self.taps - 1, dtype=np.float64)
         self._next = 0
+        self._pending = b""
+
+    def finish(self) -> None:
+        if self._pending:
+            raise ValueError("Incomplete PCM16 sample")
 
 
 def pcm16_mix(a: bytes, b: bytes) -> bytes:

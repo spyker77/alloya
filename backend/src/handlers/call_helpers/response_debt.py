@@ -33,6 +33,7 @@ class CompletionActionEnum(StrEnum):
     ESCALATE = "escalate"
     ESCALATE_FABRICATED = "escalate_fabricated"
     REPROMPT = "reprompt"
+    TERMINATE = "terminate"
 
 
 REMEDY_ACTIONS = frozenset(
@@ -180,6 +181,11 @@ class ResponseDebt:
         if ctx.suppressed:
             return CompletionActionEnum.NONE
         answered = self.answered_turn == ctx.caller_turn
+        if ctx.verdict is TurnVerdictEnum.DEADLINE_EXHAUSTED:
+            if ctx.caller_engaged or (answered and not self.continuation_expected):
+                return CompletionActionEnum.NONE
+            self.settle()
+            return CompletionActionEnum.TERMINATE
         if ctx.route_repaired:
             if answered or ctx.produced or self.remedy_attempted:
                 return CompletionActionEnum.NONE
@@ -221,4 +227,5 @@ class ResponseDebt:
             return TruncationActionEnum.ESCALATE
         self.truncation_remedied = True
         self.continuation_expected = True
+        self.answered_turn = -1
         return TruncationActionEnum.CONTINUE

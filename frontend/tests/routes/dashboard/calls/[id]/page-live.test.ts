@@ -682,6 +682,58 @@ it('renders structured actions and a truthful failed handover, including late li
 	expect(target.querySelector('input')).not.toBeNull();
 });
 
+it('opens the exact action sequence without selecting adjacent caller words or requiring audio', async () => {
+	route.set({ params: { id: 'call' }, url: new URL('http://localhost/dashboard/calls/call?sequence=7') });
+	const receipt = {
+		assistant_id: null,
+		assistant_name: 'Продажи',
+		tool_name: 'create_booking',
+		outcome: 'unknown' as const,
+		summary: 'Результат не подтверждён'
+	};
+	await show(
+		fixture({
+			messages: [
+				{ ...message(4, 'Да'), speaker: 'caller' },
+				{
+					...message(5, 'unused raw result', 'action'),
+					speaker: 'system',
+					audio_offset_ms: null,
+					action_outcome: { ...receipt, outcome: 'accepted', summary: 'Запрос принят' }
+				},
+				{ ...message(6, 'Нет'), speaker: 'caller' },
+				{
+					...message(7, 'unused raw result', 'action'),
+					speaker: 'system',
+					audio_offset_ms: null,
+					action_outcome: receipt
+				},
+				{
+					...message(9, 'private invalid receipt', 'action'),
+					speaker: 'system',
+					audio_offset_ms: null,
+					action_outcome: null
+				}
+			]
+		})
+	);
+	await vi.waitFor(() => expect(document.activeElement?.id).toBe('call-action-call-7'));
+	const selected = target.querySelector<HTMLElement>('#call-action-call-7')!;
+	expect(selected.textContent).toContain('create_booking');
+	expect(selected.textContent).toContain('Результат не подтверждён');
+	expect(selected.textContent).not.toContain('Нет');
+	expect(selected.scrollIntoView).toHaveBeenCalled();
+	const accepted = target.querySelector('#call-action-call-5')!;
+	expect(accepted.textContent).toContain('Запрос принят');
+	expect(accepted.textContent).not.toContain('Действие выполнено');
+	expect(target.textContent).not.toContain('unused raw result');
+	expect(AudioPlayerFake.instances).toHaveLength(0);
+	route.update((value) => ({ ...value, url: new URL('http://localhost/dashboard/calls/call?sequence=9') }));
+	await vi.waitFor(() => expect(document.activeElement?.id).toBe('call-action-call-9'));
+	expect(document.activeElement?.textContent).toBe(m.calls_action_result_unavailable());
+	expect(target.textContent).not.toContain('private invalid receipt');
+});
+
 it('keeps a late action attributed to its captured origin after another specialist takes over', async () => {
 	await show(
 		fixture({

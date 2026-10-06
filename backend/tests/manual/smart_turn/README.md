@@ -113,6 +113,14 @@ scores materially worse than this table implies.
 
 ## Frozen ElevenLabs v4 caller extension
 
+**Use qualification pending (2026-10-06).** ElevenLabs' [Prohibited Use Policy](https://elevenlabs.io/use-policy),
+section 9(l), restricts output datasets used to develop, test or improve AI; the
+[API terms](https://elevenlabs.io/elevenapi-terms) retain that policy. No applicable exception has been
+established for this corpus. Preserve captures and metadata, but do not generate further corpus audio,
+run recognition/evaluation over it or redistribute it until explicit permission or applicable negotiated
+terms resolve this boundary. Construction checks are not contractual permission. Commands below describe
+the retained instrument, not authorization to use the recordings for QA.
+
 `voice_corpus --engine elevenlabs --phase freeze|generate|diagnose|settle` extends this corpus owner with
 fresh Russian caller texts. Freeze into an empty `mktemp -d backend/output/el-v4-holdout.XXXXXX` directory
 before generation. Each text has an intended complete/unfinished label and optional explicit unfinished
@@ -185,6 +193,65 @@ full-conversation success or release clearance. No tuning, training, filter prom
 Retain post-run analysis separately from raw capture; fixes to analysis never replace failed attempts.
 
 ## Cached audio through the caller engine and complete conversations
+
+### Durable Russian caller bank
+
+`fixtures/russian-caller-bank.json` extends the same builder with 150 distinct texts,
+four existing stock voices and 30 matched v4 Turbo texts. It freezes 90 calibration
+and 60 validation texts before inspection. The 20-text pilot contains both splits;
+inspected pilot validation is no longer unseen. Keep the remaining validation
+recordings uninspected until a policy/candidate is frozen. Stock voice labels are
+English, not evidence of native-Russian accent or human speech.
+
+Use `voice_corpus --engine elevenlabs --phase freeze --plan <bank.json> --stage pilot
+--eou-model <retained-model> --root <empty-durable-directory>`, then `--phase generate`
+and `--phase verify` on that root. The 120 pilot slots include 80 v4 and 40 Turbo
+sources. Verification independently recognizes critical phrases and word-end times;
+it exits unsuccessfully on the predeclared construction gate (all recognition/timing
+available, at least 90% critical-phrase agreement overall and per voice). That gate
+is not a production accuracy target. Exact transcript/timing agreement is required
+for automatic cut labels; forced alignment alone cannot certify supplied words.
+
+Only a passing pilot of the same plan, source and EOU configuration permits
+`--phase freeze --stage expansion --pilot <pilot-root>`, followed by generation
+and verification. The remaining 600 slots include 520 v4 and 80 Turbo sources.
+The combined conservative reservation cannot exceed 75,000 credits; actual charge
+headers and account settlement remain authoritative. Overage must be disabled.
+Quota reads are refreshed at most once per minute during generation, after a fresh
+remaining-budget preflight. Failed/uncertain synthesis is never retried.
+
+`--phase reuse --cache <earlier-root>` adopts only hash-checked successful masters
+with identical frozen requests/cases/voices. It retains origin and historical
+charges; reused charges do not become current account spend. A code repair requires
+a new frozen instrument, not rewriting the earlier run or replacing its failures.
+
+The wire master is lossless mono PCM16 at 24 kHz in `response.bin`; `source.pcm`
+is its explicitly resampled 16-kHz analysis projection. Verification saves actual
+recognition, word-end times, hashes and clean/G.711/quiet/street/café recipes, not
+five duplicate audio banks. Materialize a hash-checked WAV with `--phase variant
+--attempt <id> --condition <name> --output <new.wav>` and feed it to the existing
+conversation/EOU runners. Recipe creation is not an acoustic or conversation pass.
+Exact recipe hashes bind the processing platform as well as the locked libraries;
+the macOS/Linux restore probe found small codec/noise PCM differences with identical
+versions. Keep the mismatch guard. For cross-platform comparisons, materialize only
+the selected WAVs on the capture platform and reuse their fixed, hash-checked bytes
+in both arms. A re-derived waveform needs its own instrument and input identity.
+
+Keep reusable corpora in ignored `backend/output/corpora/`, with masters, settings,
+hashes, verification and source identity together. The retained Russian caller bank
+is `russian-caller-20261006/`; its frozen results and admission failures remain
+unchanged. Preserve referenced noise/model assets and generate derivatives on demand.
+Do not treat all of `output/` as disposable or copy it into source snapshots.
+
+Ordinary backups are optional; no separate archive hierarchy or machine-specific
+configuration is required. If an external archive is useful, `--phase archive
+--backup <outside-repository.tar.gz>` verifies its members and records its hash.
+Variant rendering prefers bundled dependencies after restoration. No production
+audio or customer data belongs in this externally synthesized bank.
+
+Retain source attribution with backups and derived mixtures. The [DEMAND source
+description](https://doi.org/10.5281/zenodo.1227121) names Thiemann, Ito and Vincent
+and CC BY-SA 3.0; hashes alone do not preserve redistribution obligations.
 
 `voice_corpus --engine elevenlabs --phase screen` extends the existing diagnostic owner with a bounded
 `CallerTurnEngine` comparison. It verifies the frozen source/recognition, labels, clip/variant hashes and

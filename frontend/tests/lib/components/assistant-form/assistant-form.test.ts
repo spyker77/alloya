@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import * as api from '$lib/api/generated';
-import AssistantCapabilities from '$lib/components/assistant-form/AssistantCapabilities.svelte';
 import AssistantForm from '$lib/components/assistant-form/AssistantForm.svelte';
 import * as m from '$lib/i18n/messages-dashboard';
 import * as shared from '$lib/i18n/messages-shared';
+import { integrationStatusLabel } from '$lib/i18n/lookups-dashboard';
 
 vi.mock('$lib/stores/auth.svelte', () => ({ auth: { activeRole: 'viewer' } }));
 vi.mock('$lib/api/generated', async (original) => ({
@@ -14,27 +14,57 @@ vi.mock('$lib/api/generated', async (original) => ({
 	listDocuments: vi.fn().mockResolvedValue({ items: [] }),
 	listConnections: vi.fn().mockResolvedValue({ items: [] }),
 	listProviders: vi.fn().mockResolvedValue({ items: [] }),
+	listVoices: vi.fn().mockResolvedValue(['sofia', 'vera', 'denis']),
 	listMcpConnections: vi.fn().mockResolvedValue({ items: [] })
 }));
-const result: api.AssistantCapabilities = {
-	tools: [],
-	issues: [],
-	catalog_bytes: 100,
-	max_catalog_bytes: 65536,
-	max_tools: 64,
-	max_concurrent_calls: 4,
-	max_attempts_per_call: 32,
-	max_writes_per_call: 3,
-	max_unclassified_calls_per_call: 12
-};
 const nativeScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
 let target: HTMLDivElement;
 let component: ReturnType<typeof mount> | undefined;
 function button(label: string) {
 	return [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === label)!;
 }
+function formProps(): ComponentProps<typeof AssistantForm> {
+	return {
+		name: 'Saved name',
+		description: '',
+		systemPrompt: '',
+		voice: api.YandexVoiceEnum.DENIS,
+		amplua: api.YandexAmpluaEnum.NEUTRAL,
+		sendFirstMessage: false,
+		firstMessage: '',
+		enabledBuiltinTools: [],
+		recordingEnabled: false,
+		recordingConsentMessage: '',
+		transcriptEmails: [],
+		forwardPhoneNumber: '',
+		selectedKnowledgeDocIds: [],
+		selfImproveEnabled: false,
+		showAdvanced: true,
+		selectedIntegrationConnectionIds: null,
+		selectedMcpConnectionIds: null
+	};
+}
+function connection(status: api.IntegrationStatusEnum): api.IntegrationConnectionResponse {
+	return {
+		id: status,
+		workspace_id: 'workspace',
+		provider: api.IntegrationProviderEnum.BITRIX24,
+		display_name: `CRM ${status}`,
+		external_account_id: status,
+		external_account_name: null,
+		auth_type: api.IntegrationAuthTypeEnum.STATIC_TOKEN,
+		config: {},
+		status,
+		last_error: null,
+		last_health_check_at: null,
+		created_at: '2026-10-07T00:00:00Z',
+		updated_at: '2026-10-07T00:00:00Z'
+	};
+}
 beforeEach(() => {
 	vi.clearAllMocks();
+	vi.mocked(api.listConnections).mockResolvedValue({ items: [] });
+	vi.mocked(api.listMcpConnections).mockResolvedValue({ items: [] });
 	Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 	vi.stubGlobal(
@@ -53,7 +83,6 @@ beforeEach(() => {
 	);
 	target = document.createElement('div');
 	document.body.append(target);
-	vi.mocked(api.getAssistantCapabilities).mockResolvedValue(result);
 });
 afterEach(async () => {
 	if (component) await unmount(component);
@@ -65,103 +94,19 @@ afterEach(async () => {
 	else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });
 
-it('checks only on demand and preserves reads, writes, unclassified actions and every issue', async () => {
-	vi.mocked(api.getAssistantCapabilities).mockResolvedValue({
-		...result,
-		tools: [false, true, null].map((writes_external, index) => ({
-			name: `tool_${index}`,
-			description: '<img src=x onerror=alert(1)>',
-			writes_external
-		})),
-		issues: Object.values(api.CapabilityIssueEnum).map((reason) => ({ source: 'MCP <b>remote</b>', reason }))
-	});
-	component = mount(AssistantCapabilities, {
-		target,
-		props: { assistantId: 'saved-id', disabled: false, hasUnsavedChanges: false }
-	});
-	flushSync();
-	expect(api.getAssistantCapabilities).not.toHaveBeenCalled();
-	button(m.assistants_capabilities_inventory()).click();
-	await vi.waitFor(() => expect(target.textContent).toContain('tool_2'));
-	for (const label of [
-		m.assistants_capabilities_reads(),
-		m.assistants_capabilities_writes(),
-		m.assistants_capabilities_may_write(),
-		m.assistants_capabilities_unavailable(),
-		m.assistants_capabilities_unsupported(),
-		m.assistants_capabilities_ambiguous(),
-		m.assistants_capabilities_connection_limit(),
-		m.assistants_capabilities_catalog_limit()
-	])
-		expect(target.textContent).toContain(label);
-	expect(target.querySelectorAll('img, b')).toHaveLength(0);
-	expect(target.textContent).toContain('<img src=x onerror=alert(1)>');
-	expect(target.textContent).toContain(m.assistants_capabilities_write_limits({ writes: 3, unclassified: 12 }));
-	const limits = button(m.assistants_capabilities_limits());
-	expect(limits.getAttribute('aria-expanded')).toBe('false');
-	const panel = document.getElementById(limits.getAttribute('aria-controls')!)!;
-	expect(panel.hidden).toBe(true);
-	limits.click();
-	flushSync();
-	expect(panel.hidden).toBe(false);
-	expect(api.getAssistantCapabilities).toHaveBeenCalledWith(
-		expect.objectContaining({ path: { assistant_id: 'saved-id' }, throwOnError: true })
-	);
-});
-
-it('shows a retryable failure and an honest empty inventory without an automatic replacement request', async () => {
-	vi.mocked(api.getAssistantCapabilities).mockRejectedValueOnce(new Error('Проверка недоступна'));
-	component = mount(AssistantCapabilities, {
-		target,
-		props: { assistantId: 'saved-id', disabled: false, hasUnsavedChanges: false }
-	});
-	flushSync();
-	button(m.assistants_capabilities_inventory()).click();
-	await vi.waitFor(() => expect(target.textContent).toContain('Проверка недоступна'));
-	expect(api.getAssistantCapabilities).toHaveBeenCalledOnce();
-	expect(target.textContent).not.toContain(m.assistants_capabilities_empty());
-	button(shared.common_retry()).click();
-	await vi.waitFor(() => expect(target.textContent).toContain(m.assistants_capabilities_empty()));
-	expect(api.getAssistantCapabilities).toHaveBeenCalledTimes(2);
-	expect(button(m.assistants_capabilities_limits())).toBeUndefined();
-});
-
-it('the form previews saved identity only, retains draft separation and invalidates after a new saved revision', async () => {
-	const id = fromStore(writable<string | null>(null));
-	const revision = fromStore(writable('first'));
+it('keeps advanced settings and integration setup free of action diagnostics', async () => {
 	const draft = fromStore(writable('Saved name'));
-	const dirty = fromStore(writable(false));
 	const disabled = fromStore(writable(false));
 	const props: ComponentProps<typeof AssistantForm> = {
+		...formProps(),
 		get disabled() {
 			return disabled.current;
 		},
-		get hasUnsavedChanges() {
-			return dirty.current;
-		},
 		showAdvanced: false,
-		get assistantId() {
-			return id.current;
-		},
-		get savedRevision() {
-			return revision.current;
-		},
 		get name() {
 			return draft.current;
 		},
-		description: '',
-		systemPrompt: '',
-		voice: 'denis',
-		amplua: 'neutral',
-		sendFirstMessage: false,
-		firstMessage: '',
-		enabledBuiltinTools: [],
-		recordingEnabled: false,
-		recordingConsentMessage: '',
 		transcriptEmails: ['reports@example.com'],
-		forwardPhoneNumber: '',
-		selectedKnowledgeDocIds: [],
-		selfImproveEnabled: false,
 		selectedIntegrationConnectionIds: [],
 		selectedMcpConnectionIds: []
 	};
@@ -246,23 +191,115 @@ it('the form previews saved identity only, retains draft separation and invalida
 	);
 	expect(target.querySelector('#assistant-integrations-heading')?.textContent).toBe(m.integrations_catalog_title());
 	expect(target.textContent).toContain(m.integrations_title());
-	expect(button(m.assistants_capabilities_inventory())).toBeUndefined();
-	id.current = 'saved-id';
-	flushSync();
-	button(m.assistants_capabilities_inventory()).click();
-	await vi.waitFor(() => expect(target.textContent).toContain(m.assistants_capabilities_empty()));
+	expect(target.textContent).not.toContain('Доступные действия');
 	draft.current = 'Unsaved name';
-	dirty.current = true;
 	flushSync();
-	expect(target.textContent).toContain(m.assistants_capabilities_save_first());
-	expect(target.textContent).not.toContain(m.assistants_capabilities_empty());
-	expect(api.getAssistantCapabilities).toHaveBeenCalledOnce();
-	expect(vi.mocked(api.getAssistantCapabilities).mock.calls[0][0]).not.toHaveProperty('body');
-	revision.current = 'second';
-	dirty.current = false;
-	flushSync();
-	expect(target.textContent).not.toContain(m.assistants_capabilities_empty());
-	expect(api.getAssistantCapabilities).toHaveBeenCalledOnce();
-	button(m.assistants_capabilities_inventory()).click();
-	await vi.waitFor(() => expect(api.getAssistantCapabilities).toHaveBeenCalledTimes(2));
+	expect(target.textContent).not.toContain('Доступные действия');
+	expect(api.getAssistantCapabilities).not.toHaveBeenCalled();
+});
+
+it('preserves all, selected and empty connection scopes without exposing tool diagnostics', async () => {
+	vi.mocked(api.listConnections).mockResolvedValue({ items: Object.values(api.IntegrationStatusEnum).map(connection) });
+	vi.mocked(api.listMcpConnections).mockResolvedValue({
+		items: [
+			{
+				id: 'mcp',
+				workspace_id: 'workspace',
+				display_name: 'Запись клиентов',
+				server_url: 'https://example.test/mcp',
+				transport: api.McpTransportEnum.STREAMABLE_HTTP,
+				auth_type: api.McpAuthTypeEnum.NONE,
+				created_at: '2026-10-07T00:00:00Z',
+				updated_at: '2026-10-07T00:00:00Z'
+			}
+		]
+	});
+	const integrations = fromStore(writable<string[] | null>(null));
+	const mcp = fromStore(writable<string[] | null>(null));
+	component = mount(AssistantForm, {
+		target,
+		props: {
+			...formProps(),
+			get selectedIntegrationConnectionIds() {
+				return integrations.current;
+			},
+			set selectedIntegrationConnectionIds(value) {
+				integrations.current = value;
+			},
+			get selectedMcpConnectionIds() {
+				return mcp.current;
+			},
+			set selectedMcpConnectionIds(value) {
+				mcp.current = value;
+			}
+		}
+	});
+	await vi.waitFor(() => expect(target.querySelector('#useAllIntegrations')).not.toBeNull());
+	await vi.waitFor(() => expect(target.querySelector('#useAllMcp')).not.toBeNull());
+	const toggle = (id: string) => {
+		target.querySelector<HTMLButtonElement>(`#${id}`)!.click();
+		flushSync();
+	};
+	toggle('useAllIntegrations');
+	toggle('useAllMcp');
+	expect(integrations.current).toEqual([api.IntegrationStatusEnum.ACTIVE]);
+	expect(mcp.current).toEqual(['mcp']);
+	for (const status of Object.values(api.IntegrationStatusEnum)) {
+		const control = target.querySelector<HTMLButtonElement>(`#integration-toggle-${status}`)!;
+		expect(control.disabled).toBe(status !== api.IntegrationStatusEnum.ACTIVE);
+		expect(target.textContent).toContain(integrationStatusLabel(status));
+	}
+	toggle('integration-toggle-active');
+	toggle('mcp-toggle-mcp');
+	expect(integrations.current).toEqual([]);
+	expect(mcp.current).toEqual([]);
+	toggle('useAllIntegrations');
+	toggle('useAllMcp');
+	expect(integrations.current).toBeNull();
+	expect(mcp.current).toBeNull();
+	expect(target.textContent).not.toMatch(/Доступные действия|Технические ограничения/);
+	expect(api.getAssistantCapabilities).not.toHaveBeenCalled();
+});
+
+it('retains retryable connection failures without clearing existing access selections', async () => {
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	vi.mocked(api.listConnections).mockRejectedValueOnce(new Error('Connections unavailable'));
+	vi.mocked(api.listMcpConnections).mockRejectedValueOnce(new Error('MCP unavailable'));
+	const integrations = fromStore(writable<string[] | null>(['saved-crm']));
+	const mcp = fromStore(writable<string[] | null>(['saved-mcp']));
+	component = mount(AssistantForm, {
+		target,
+		props: {
+			...formProps(),
+			get selectedIntegrationConnectionIds() {
+				return integrations.current;
+			},
+			set selectedIntegrationConnectionIds(value) {
+				integrations.current = value;
+			},
+			get selectedMcpConnectionIds() {
+				return mcp.current;
+			},
+			set selectedMcpConnectionIds(value) {
+				mcp.current = value;
+			}
+		}
+	});
+	await vi.waitFor(() => expect(target.querySelectorAll('section button[disabled][role="switch"]')).toHaveLength(2));
+	for (const id of ['assistant-integrations-heading', 'assistant-mcp-heading']) {
+		const section = target.querySelector(`#${id}`)!.closest('section')!;
+		expect(section.textContent).toContain(shared.errors_loadingdata());
+		expect(section.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(true);
+		const retry = [...section.querySelectorAll('button')].find(
+			(control) => control.textContent?.trim() === shared.common_retry()
+		)!;
+		retry.click();
+	}
+	await vi.waitFor(() => expect(target.textContent).toContain(m.assistants_form_integrationsnone()));
+	await vi.waitFor(() => expect(target.textContent).toContain(m.assistants_form_mcpserversnone()));
+	expect(api.listConnections).toHaveBeenCalledTimes(2);
+	expect(api.listMcpConnections).toHaveBeenCalledTimes(2);
+	expect(integrations.current).toEqual(['saved-crm']);
+	expect(mcp.current).toEqual(['saved-mcp']);
+	expect(api.getAssistantCapabilities).not.toHaveBeenCalled();
 });

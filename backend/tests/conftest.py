@@ -97,6 +97,7 @@ from src.enums.telephony import (
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import cascade as cascade_module
 from src.handlers.call_helpers import control_plane as control_plane_module
+from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import EventDispatcher
@@ -2550,6 +2551,7 @@ def native_vendor_seams(monkeypatch):
                 "name": "conversation_turn",
                 "arguments": orjson.dumps(
                     {
+                        "basis": "Условия компании учтены",
                         "action": "stay",
                         "actions": reply["actions"],
                         "intent": reply["intent"],
@@ -2856,7 +2858,8 @@ async def lifecycle_leg(create_call, db_session, monkeypatch):
             db_session.expunge(h.call)
             h.update_call_messages = CallWebSocketHandler.update_call_messages.__get__(h)
             h._persist_reserved_call_message = CallWebSocketHandler._persist_reserved_call_message.__get__(h)
-            h.recorder = SimpleNamespace(get_offset_ms=lambda: int(h.clock.now() * 1000))
+            h.recorder = CallRecorder()
+            h.recorder.get_offset_ms = Mock(side_effect=lambda: int(h.clock.now() * 1000))
             h._mirror_pcm = AsyncMock()
             monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
         else:

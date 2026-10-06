@@ -7,6 +7,9 @@ from enum import StrEnum
 from src.ai.control import ControlOutcome
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
+    contains_code_fence,
+    contains_inline_tool_call,
+    contains_realtime_tool_leak,
     contains_spoken_json_object,
     contains_tool_result_tag,
     extract_realtime_tool_leak,
@@ -19,7 +22,11 @@ from src.ai.tool_call_parsing import (
 )
 from src.handlers.call_helpers.lines import ROUTE_UNAVAILABLE_LINE
 from src.handlers.call_helpers.messages import MessageInput
-from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, ResponseCompletion
+from src.handlers.call_helpers.response_lifecycle import (
+    CompletionFailureReasonEnum,
+    CompletionStatusEnum,
+    ResponseCompletion,
+)
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.turn_patience import RU_UNFINISHED_CONJUNCTIONS, RU_UNFINISHED_PREPOSITIONS
@@ -43,6 +50,7 @@ class ResponseOrigin:
     history_sequence: int | None = None
     history_task: asyncio.Task[None] | None = None
     completion_status: CompletionStatusEnum | None = None
+    failure: CompletionFailureReasonEnum | None = None
     contaminated: bool = False
     playback: SpeechPlayback | None = None
     audio_admitted: bool = False
@@ -56,10 +64,10 @@ class ResponseOrigin:
 class TurnVerdictEnum(StrEnum):
     COMPLETE = "complete"
     EMPTY = "empty"
-    NARRATED_SEARCH = "narrated_search"
     FABRICATED = "fabricated"
     TRUNCATED = "truncated"
     CANCELLED = "cancelled"
+    DEADLINE_EXHAUSTED = "deadline_exhausted"
 
 
 def ends_mid_sentence(text: str) -> bool:
@@ -72,10 +80,9 @@ class ResponseOutput:
     text: str
     citations: list[dict]
     dispatched_tool: bool
-    narrated_search: bool
-    refused_write: bool = False
     fabricated_result: bool = False
     status: CompletionStatusEnum = CompletionStatusEnum.COMPLETED
+    failure: CompletionFailureReasonEnum | None = None
 
     @property
     def speech_cut(self) -> bool:
@@ -86,8 +93,11 @@ class ResponseOutput:
         )
 
     def verdict(self, heard: bool, interrupted: bool) -> TurnVerdictEnum:
-        if self.narrated_search:
-            return TurnVerdictEnum.NARRATED_SEARCH
+        if (
+            self.status is CompletionStatusEnum.FAILED
+            and self.failure is CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
+        ):
+            return TurnVerdictEnum.DEADLINE_EXHAUSTED
         if self.fabricated_result:
             return TurnVerdictEnum.FABRICATED
         if self.speech_cut:
@@ -103,20 +113,13 @@ class ResponseOutput:
         return TurnVerdictEnum.EMPTY
 
     def produced_real_turn(self, heard: bool) -> bool:
-        return (
-            ((heard and not self.speech_cut) or self.dispatched_tool)
-            and not self.narrated_search
-            and not self.refused_write
-            and not self.fabricated_result
-        )
+        return ((heard and not self.speech_cut) or self.dispatched_tool) and not self.fabricated_result
 
     def answered_the_caller(self, heard: bool) -> bool:
         return (
             heard
             and self.status is CompletionStatusEnum.COMPLETED
             and not self.dispatched_tool
-            and not self.narrated_search
-            and not self.refused_write
             and not self.fabricated_result
         )
 
@@ -138,8 +141,8 @@ def route_recovery_command() -> dict:
     }
 
 
-def control_reply_command() -> dict:
-    return {"type": "response.create", "response": {"tool_choice": "none"}}
+def control_reply_command(continue_answer: bool) -> dict:
+    return {"type": "response.create", "response": {"tool_choice": "none", "continue_answer": continue_answer}}
 
 
 ENDPOINT_UNCERTAIN_INSTRUCTIONS = (
@@ -158,41 +161,6 @@ def endpoint_uncertain_command() -> dict:
 
 
 KB_ALREADY_HEARD_HEADING = "СОБЕСЕДНИК УЖЕ УСЛЫШАЛ ОТ ТЕБЯ:"
-KB_CONTINUE_RULE = (
-    "Собеседник уже услышал текст ниже — он мог оборваться на полуслове. НЕ повторяй его: продолжи "
-    "с того места, где он оборвался, и договори ответ до конца. Если он уже полный — просто коротко "
-    "предложи помощь дальше."
-)
-
-
-TOOL_RESULT_HEADING = "РЕЗУЛЬТАТ ИНСТРУМЕНТА (уже выполнен, вызывать заново не нужно):"
-TOOL_GROUNDED_RECOVERY_INSTRUCTIONS = (
-    "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на результат инструмента выше — "
-    "он уже выполнен по-настоящему. Одно-три предложения, живой речью, с конкретными цифрами и названиями "
-    "из результата. Не проговаривай вызовы, не пиши теги, JSON или названия инструментов. Не начинай с "
-    "«Результат:», «По данным запроса», «Система вернула» — говори как человек, который только что "
-    "посмотрел: естественно и сразу по сути."
-)
-
-
-def _grounded_recovery_command(instructions: str, evidence: str, already_heard: str) -> dict:
-    parts = [instructions]
-    if already_heard.strip():
-        parts.append(f"{KB_CONTINUE_RULE}\n\n{KB_ALREADY_HEARD_HEADING}\n{already_heard.strip()}")
-    return {
-        "type": "response.create",
-        "response": {"tool_choice": "none", "evidence": evidence, "instructions": "\n\n".join(parts)},
-    }
-
-
-def tool_grounded_recovery_command(result_text: str, already_heard: str) -> dict:
-    return _grounded_recovery_command(
-        TOOL_GROUNDED_RECOVERY_INSTRUCTIONS,
-        f"{TOOL_RESULT_HEADING}\n{result_text}",
-        already_heard,
-    )
-
-
 MIDSTREAM_CONTINUE_INSTRUCTIONS = (
     "Твой ответ оборвался на полуслове — собеседник услышал только начало. Договори ответ до конца "
     "СВОИМИ словами: продолжи ровно с того места, где оборвалось, НЕ повторяя уже сказанное и не "
@@ -275,29 +243,16 @@ async def process_response_output(
     citations = extract_file_citations(output_items)
     full_text = extract_response_text(output_items)
 
-    narrated_server_tool = False
-    refused_write = False
-    if not had_structured_call:
-        visible, leaked = extract_realtime_tool_leak(full_text, tools.names)
-        if leaked is not None:
-            full_text = visible
-            if (leaked.name or "") == FILE_SEARCH_TOOL_NAME:
-                narrated_server_tool = True
-                logger.info(f"{log_id} - Narrated file_search (not executed) → re-driving the model to search")
-            elif (leaked.name or "") in tools.writes:
-                refused_write = True
-                if (leaked.name or "") in tools.unknown:
-                    logger.warning(f"{log_id} - refused NARRATED unclassified tool: {leaked.name}")
-                else:
-                    logger.error(f"{log_id} - refused NARRATED external write: {leaked.name}")
-            else:
-                logger.info(f"{log_id} - Recovered leaked tool call: {leaked.name}")
-                await dispatch_unless_server_side(
-                    {"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id}
-                )
-
-    machinery_spoken = contains_tool_result_tag(full_text) or contains_spoken_json_object(full_text)
-    fabricated = machinery_spoken and not had_structured_call and not dispatched_real_tool and not narrated_server_tool
+    invalid_speech = (
+        contains_inline_tool_call(full_text)
+        or contains_code_fence(full_text)
+        or contains_realtime_tool_leak(full_text, tools.names)
+    )
+    fabricated = (
+        (contains_tool_result_tag(full_text) or contains_spoken_json_object(full_text))
+        and not had_structured_call
+        and not invalid_speech
+    )
     if fabricated:
         logger.warning(f"{log_id} - fabricated tool result in speech (no tool was called)")
     visible = visible_response_text(full_text, tools.names)
@@ -308,8 +263,7 @@ async def process_response_output(
         visible,
         citations,
         dispatched_real_tool,
-        narrated_server_tool,
-        refused_write,
         fabricated,
-        completion.status,
+        CompletionStatusEnum.FAILED if invalid_speech and not had_structured_call else completion.status,
+        completion.failure,
     )

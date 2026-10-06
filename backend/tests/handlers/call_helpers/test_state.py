@@ -35,22 +35,27 @@ def test_call_state_mutation():
 
 def test_task_state_cancel_all_with_no_tasks():
     state = TaskState()
-    state.cancel_all()
+    state.cancel_all(False)
 
 
-async def test_task_state_cancel_all_with_active_tasks():
+@pytest.mark.parametrize("keep_session_heartbeat", [False, True])
+async def test_task_state_cancel_all_with_active_tasks(keep_session_heartbeat):
     async def dummy_task():
         await asyncio.sleep(100)
 
     state = TaskState()
     state.master_failsafe = asyncio.create_task(dummy_task())
     state.call_timeout = asyncio.create_task(dummy_task())
+    state.session_heartbeat = asyncio.create_task(dummy_task())
 
-    state.cancel_all()
+    state.cancel_all(keep_session_heartbeat)
     await asyncio.sleep(0.01)
 
     assert state.master_failsafe.cancelled() or state.master_failsafe.done()
     assert state.call_timeout.cancelled() or state.call_timeout.done()
+    assert state.session_heartbeat.done() is not keep_session_heartbeat
+    state.cancel_all(False)
+    await asyncio.gather(state.session_heartbeat, return_exceptions=True)
 
 
 async def test_task_state_cancel_all_skips_current_task():
@@ -64,7 +69,7 @@ async def test_task_state_cancel_all_skips_current_task():
     async def runs_cancel_all():
         state.call_timeout = asyncio.current_task()
         state.master_failsafe = other
-        state.cancel_all()
+        state.cancel_all(False)
         await asyncio.sleep(0.01)
         return "completed"
 

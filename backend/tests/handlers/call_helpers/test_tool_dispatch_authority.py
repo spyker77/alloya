@@ -9,8 +9,9 @@ import pytest
 from sqlalchemy import select
 
 from src.ai.prompt_assembler import fence_tool_result
-from src.enums.integration import IntegrationProviderEnum
-from src.enums.telephony import MessageKindEnum, SpeakerEnum
+from src.enums.integration import IntegrationProviderEnum, IntegrationStatusEnum
+from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
+from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.tool_classification import classify_tools
@@ -20,8 +21,12 @@ from src.infrastructure.db import db_context
 from src.infrastructure.speechkit import SynthesizedSpeech
 from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
+from src.integrations.crypto import get_default_crypto
+from src.models.integration import IntegrationConnection
+from src.models.mcp import McpConnection
 from src.models.message import Message
 from src.schemas.call import AssistantConfig
+from src.services.integration_state import set_connection_status
 from tests.handlers._factories import make_call_handler, make_web_handler, native_response_created
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
@@ -31,11 +36,356 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 READ = "yclients_search_services"
 WRITE = "yclients_book_appointment"
 WRITE_ARGS = {"service_id": 42, "datetime": "2026-05-01T11:00:00", "phone": "+79991234567", "fullname": "Иван Иванов"}
+WRITE_REQUEST = "Запишите Ивана Иванова на первое мая в 11:00, телефон +79991234567"
 
 
-async def _offer(dispatcher):
+async def _offer(dispatcher, monkeypatch):
     spec = registry.get(IntegrationProviderEnum.YCLIENTS)
-    await offer_integrations(dispatcher, [tool for tool in spec.tools if tool.name in {READ, WRITE}])
+    return await offer_integrations(
+        dispatcher,
+        [tool for tool in spec.tools if tool.name in {READ, WRITE}],
+        monkeypatch,
+    )
+
+
+async def test_catalog_binds_real_accounts_and_same_account_retries_share_one_receipt(
+    db_session,
+    test_user,
+    assistant_config_factory,
+    integration_crypto_keys,
+    monkeypatch,
+):
+    encrypted, version = get_default_crypto().encrypt({"user_token": "fixture"})
+    connections = [
+        IntegrationConnection(
+            workspace_id=test_user.workspace_id,
+            provider=IntegrationProviderEnum.YCLIENTS,
+            display_name=label,
+            external_account_id=label,
+            auth_type="static_token",
+            encrypted_credentials=encrypted,
+            encryption_key_version=version,
+            config={"company_id": label},
+            status=IntegrationStatusEnum.ACTIVE,
+        )
+        for label in ("account-a", "account-b")
+    ]
+    db_session.add_all(connections)
+    await db_session.flush()
+    config = assistant_config_factory(
+        workspace_id=test_user.workspace_id,
+        enabled_integration_connection_ids=[connections[0].id],
+        enabled_mcp_connection_ids=[],
+    )
+    dispatcher = ToolDispatcher(
+        ToolContext(config, config.assistant_id, "account-binding", None),
+        [
+            MessageInput(SpeakerEnum.CALLER, WRITE_REQUEST),
+            MessageInput(
+                speaker=SpeakerEnum.ASSISTANT,
+                content="Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?",
+            ),
+        ],
+    )
+    effects = []
+
+    async def execute(context, name, arguments):
+        effects.append((context.connection_id, dict(context.config), dict(arguments)))
+        return IntegrationOutcome.written("Запись сохранена", f"appointment-{context.config['company_id']}")
+
+    spec = registry.get(IntegrationProviderEnum.YCLIENTS)
+    monkeypatch.setitem(registry.PROVIDERS, IntegrationProviderEnum.YCLIENTS, replace(spec, executor=execute))
+    monkeypatch.setattr(dispatcher, "check_knowledge", AsyncMock(return_value=False))
+    results = []
+    for connection in (connections[0], connections[1], connections[0]):
+        config = config.model_copy(update={"enabled_integration_connection_ids": [connection.id]})
+        dispatcher.retarget(replace(dispatcher.ctx, assistant_config=config))
+        assert WRITE in {tool["name"] for tool in await dispatcher.build_tools()}
+        results.append(
+            await dispatcher.execute_integration_tool(WRITE, WRITE_ARGS, dispatcher.generation, lambda: True)
+        )
+    assert [result.external_ref for result in results] == [
+        "appointment-account-a",
+        "appointment-account-b",
+        "appointment-account-a",
+    ]
+    assert [(identifier, config["company_id"]) for identifier, config, _ in effects] == [
+        (connections[0].id, "account-a"),
+        (connections[1].id, "account-b"),
+    ]
+    assert dispatcher.ledger.writes == 2
+    connections[0].config = {"company_id": "changed-branch"}
+    await db_session.flush()
+    dispatcher.retarget(dispatcher.ctx)
+    assert WRITE not in {tool["name"] for tool in await dispatcher.build_tools()}
+    assert await dispatcher.execute_integration_tool(WRITE, WRITE_ARGS, dispatcher.generation, lambda: True) is None
+    assert len(effects) == 2
+
+
+@pytest.mark.parametrize("tool_name", [READ, WRITE])
+@pytest.mark.parametrize("after_admission", [False, True], ids=["before-vendor", "after-vendor"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        IntegrationStatusEnum.DISABLED,
+        IntegrationStatusEnum.NEEDS_REAUTH,
+        IntegrationStatusEnum.ERROR,
+        "delete",
+        "config",
+        "credentials",
+    ],
+)
+async def test_catalog_revocation_rejects_new_work_but_drains_admitted_writes(
+    committed_billing_world,
+    assistant_config_factory,
+    integration_crypto_keys,
+    monkeypatch,
+    tool_name,
+    after_admission,
+    change,
+):
+    workspace_id = committed_billing_world.workspace_id
+    credentials = {"user_token": "scope-a"}
+    crypto = get_default_crypto()
+    encrypted, version = crypto.encrypt(credentials)
+    async with db_context() as db:
+        connections = [
+            IntegrationConnection(
+                workspace_id=workspace_id,
+                provider=IntegrationProviderEnum.YCLIENTS,
+                display_name=f"Account {company_id}",
+                external_account_id=str(company_id),
+                auth_type="static_token",
+                encrypted_credentials=encrypted,
+                encryption_key_version=version,
+                config={"company_id": company_id},
+                status=IntegrationStatusEnum.ACTIVE,
+            )
+            for company_id in (7301, 7302)
+        ]
+        db.add_all(connections)
+        await db.commit()
+        connection_id, other_id = [connection.id for connection in connections]
+
+    config = assistant_config_factory(
+        workspace_id=workspace_id,
+        enabled_integration_connection_ids=[connection_id],
+        enabled_mcp_connection_ids=[],
+    )
+    dispatcher = ToolDispatcher(
+        ToolContext(config, config.assistant_id, "committed-revocation", CallDirectionEnum.INCOMING),
+        [
+            MessageInput(
+                speaker=SpeakerEnum.ASSISTANT,
+                content="Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?",
+            )
+        ],
+    )
+    entered, release = asyncio.Event(), asyncio.Event()
+    requests, effects = [], []
+    writes = tool_name == WRITE
+    arguments = dict(WRITE_ARGS) if writes else {"query": "стрижка"}
+    new_arguments = {**arguments, "service_id": 43} if writes else {"query": "маникюр"}
+    outcome = (
+        IntegrationOutcome.written("Запись сохранена", "87301")
+        if writes
+        else IntegrationOutcome.read("Стрижка в филиале 7301")
+    )
+
+    async def execute(context, name, args):
+        requests.append((context.connection_id, name, dict(args)))
+        entered.set()
+        await release.wait()
+        effects.append(
+            (
+                context.workspace_id,
+                context.connection_id,
+                context.provider,
+                dict(context.config),
+                dict(context.credentials),
+                context.direction,
+            )
+        )
+        return outcome
+
+    spec = registry.get(IntegrationProviderEnum.YCLIENTS)
+    monkeypatch.setitem(registry.PROVIDERS, IntegrationProviderEnum.YCLIENTS, replace(spec, executor=execute))
+    monkeypatch.setattr(dispatcher, "check_knowledge", AsyncMock(return_value=False))
+    assert tool_name in {tool["name"] for tool in await dispatcher.build_tools()}
+    captured = dispatcher.integration_targets[tool_name]
+    assert captured.connection_id == connection_id
+    assert captured.config == {"company_id": 7301}
+    assert captured.credentials == credentials
+    pending = None
+    try:
+        async with asyncio.timeout(3):
+            if after_admission:
+                pending = asyncio.create_task(
+                    dispatcher.execute_integration_tool(tool_name, arguments, dispatcher.generation, lambda: True)
+                )
+                await entered.wait()
+                assert requests == [(connection_id, tool_name, arguments)]
+                assert dispatcher.ledger.writes == int(writes)
+                assert len(dispatcher.ledger.pending) == int(writes)
+                assert effects == []
+
+            async with db_context() as db:
+                connection = await db.get(IntegrationConnection, connection_id)
+                assert connection.status is IntegrationStatusEnum.ACTIVE
+                if isinstance(change, IntegrationStatusEnum):
+                    assert set_connection_status(connection, change, "test revocation")
+                elif change == "delete":
+                    await db.delete(connection)
+                elif change == "config":
+                    connection.config = {"company_id": 7399}
+                elif change == "credentials":
+                    connection.encrypted_credentials, connection.encryption_key_version = crypto.encrypt(
+                        {"user_token": "scope-b"}
+                    )
+                else:
+                    raise AssertionError(change)
+                await db.commit()
+
+            async with db_context() as db:
+                connection = await db.get(IntegrationConnection, connection_id)
+                assert (await db.get(IntegrationConnection, other_id)).status is IntegrationStatusEnum.ACTIVE
+                if isinstance(change, IntegrationStatusEnum):
+                    assert connection.status is change
+                elif change == "delete":
+                    assert connection is None
+                elif change == "config":
+                    assert connection.config == {"company_id": 7399}
+                elif change == "credentials":
+                    assert crypto.decrypt(
+                        connection.encrypted_credentials,
+                        version=connection.encryption_key_version,
+                    ) == {"user_token": "scope-b"}
+
+            release.set()
+            if pending is not None:
+                assert await pending == outcome
+            refused = await dispatcher.execute_integration_tool(
+                tool_name, new_arguments if after_admission else arguments, dispatcher.generation, lambda: True
+            )
+            assert refused.action_blocked
+            assert requests == ([(connection_id, tool_name, arguments)] if after_admission else [])
+            assert effects == (
+                [
+                    (
+                        workspace_id,
+                        connection_id,
+                        IntegrationProviderEnum.YCLIENTS,
+                        {"company_id": 7301},
+                        credentials,
+                        CallDirectionEnum.INCOMING,
+                    )
+                ]
+                if after_admission
+                else []
+            )
+            key = write_key(tool_name, arguments, str(connection_id))
+            assert set(dispatcher.ledger.replays) == ({key} if writes and after_admission else set())
+            assert dispatcher.ledger.replay_of(key) == (outcome if writes and after_admission else None)
+            assert dispatcher.ledger.writes == int(writes and after_admission)
+            assert dispatcher.ledger.unknown_calls == 0
+            assert dispatcher.ledger.pending == {}
+            assert dispatcher.ledger.charged_as_write == {}
+            assert dispatcher.active_tool_calls == 0
+    finally:
+        release.set()
+        if pending is not None:
+            await asyncio.gather(pending, return_exceptions=True)
+
+
+@pytest.mark.parametrize("writes", [False, True])
+@pytest.mark.parametrize("after_admission", [False, True])
+async def test_mcp_catalog_configuration_changes_cannot_retarget_a_discovered_operation(
+    db_session,
+    test_user,
+    assistant_config_factory,
+    integration_crypto_keys,
+    monkeypatch,
+    writes,
+    after_admission,
+):
+    encrypted, version = get_default_crypto().encrypt({"headers": {"Authorization": "Bearer scope-a"}})
+    connection = McpConnection(
+        workspace_id=test_user.workspace_id,
+        display_name="Account A",
+        server_url="https://account-a.invalid/mcp",
+        transport=McpTransportEnum.STREAMABLE_HTTP,
+        auth_type=McpAuthTypeEnum.BEARER,
+        encrypted_credentials=encrypted,
+        encryption_key_version=version,
+    )
+    db_session.add(connection)
+    await db_session.flush()
+    config = assistant_config_factory(
+        workspace_id=test_user.workspace_id,
+        enabled_integration_connection_ids=[],
+        enabled_mcp_connection_ids=[connection.id],
+    )
+    dispatcher = ToolDispatcher(ToolContext(config, config.assistant_id, "mcp-binding", None), [])
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def execute(url, transport, headers, name, arguments, current, writes_external):
+        calls.append((url, transport, dict(headers), name, writes_external))
+        entered.set()
+        await release.wait()
+        return SimpleNamespace(text="Account A result", is_error=False)
+
+    service = SimpleNamespace(
+        discover_tools=AsyncMock(
+            return_value=[
+                {"name": "lookup", "parameters": {"type": "object"}, "annotations": {"read_only": not writes}}
+            ]
+        ),
+        call_tool=execute,
+    )
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.get_mcp_client_service", lambda: service)
+    monkeypatch.setattr(dispatcher, "check_knowledge", AsyncMock(return_value=False))
+    name = f"mcp_{connection.id.hex[:8]}_lookup"
+    assert name in {tool["name"] for tool in await dispatcher.build_tools()}
+    pending = None
+    try:
+        async with asyncio.timeout(3):
+            if after_admission:
+                pending = asyncio.create_task(
+                    dispatcher.execute_mcp_tool(name, {}, dispatcher.generation, lambda: True)
+                )
+                await entered.wait()
+            connection.server_url = "https://account-b.invalid/mcp"
+            connection.encrypted_credentials, connection.encryption_key_version = get_default_crypto().encrypt(
+                {"headers": {"Authorization": "Bearer scope-b"}}
+            )
+            await db_session.flush()
+            release.set()
+            if pending:
+                assert (await pending).text == "Account A result"
+            blocked = await dispatcher.execute_mcp_tool(name, {}, dispatcher.generation, lambda: True)
+            assert blocked.action_blocked
+            dispatcher.retarget(dispatcher.ctx)
+            assert name not in {tool["name"] for tool in await dispatcher.build_tools()}
+            assert calls == (
+                [
+                    (
+                        "https://account-a.invalid/mcp",
+                        McpTransportEnum.STREAMABLE_HTTP,
+                        {"Authorization": "Bearer scope-a"},
+                        "lookup",
+                        writes,
+                    )
+                ]
+                if after_admission
+                else []
+            )
+            assert dispatcher.ledger.writes == int(writes and after_admission)
+            service.discover_tools.assert_awaited_once()
+    finally:
+        release.set()
+        if pending:
+            await asyncio.gather(pending, return_exceptions=True)
 
 
 async def _offer_mcp(dispatcher, name, writes):
@@ -52,7 +402,7 @@ async def _offer_mcp(dispatcher, name, writes):
         await dispatcher.build_tools()
 
 
-async def _authority():
+async def _authority(monkeypatch):
     config = AssistantConfig(
         workspace_id=uuid4(),
         assistant_id=uuid4(),
@@ -86,12 +436,12 @@ async def _authority():
             )
         ],
     )
-    await _offer(dispatcher)
+    await _offer(dispatcher, monkeypatch)
     return dispatcher, first, second
 
 
 async def test_paused_tool_message_cannot_borrow_the_next_assistants_connections(monkeypatch):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, first, second = authority
     handler = make_call_handler(assistant_config=first.assistant_config)
     handler.tools_executor.dispatcher = dispatcher
@@ -106,7 +456,7 @@ async def test_paused_tool_message_cannot_borrow_the_next_assistants_connections
             await release.wait()
 
     async def vendor(**kwargs):
-        contacted.append(kwargs["enabled_connection_ids"])
+        contacted.append([kwargs["context"].connection_id])
         return IntegrationOutcome.read("Доступная услуга")
 
     handler.update_call_messages = persist
@@ -120,7 +470,7 @@ async def test_paused_tool_message_cannot_borrow_the_next_assistants_connections
         assert contacted == []
         assert not handler.provider_ws.send.called
 
-        await _offer(dispatcher)
+        await _offer(dispatcher, monkeypatch)
         await handler.tool_runner.spawn({"name": READ, "arguments": {}, "call_id": "new"}, dispatcher.generation)
         await handler.tool_runner.drain()
     assert contacted == [second.assistant_config.enabled_integration_connection_ids]
@@ -128,8 +478,61 @@ async def test_paused_tool_message_cannot_borrow_the_next_assistants_connections
 
 
 @pytest.mark.parametrize("tool_name", [READ, WRITE])
+@pytest.mark.parametrize("invalidate", ["generation", "caller"])
+async def test_authority_lost_during_integration_refresh_never_admits_the_old_request(
+    monkeypatch,
+    tool_name,
+    invalidate,
+):
+    dispatcher, _, second = await _authority(monkeypatch)
+    entered, release = asyncio.Event(), asyncio.Event()
+    current = True
+
+    async def refresh(context, is_current):
+        assert is_current()
+        entered.set()
+        await release.wait()
+        assert not is_current()
+        return context
+
+    vendor = AsyncMock(return_value=IntegrationOutcome.written("Запись сохранена", "87301"))
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.refresh_integration_context", refresh)
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
+    async with asyncio.timeout(2):
+        task = asyncio.create_task(
+            dispatcher.execute_integration_tool(
+                tool_name,
+                WRITE_ARGS if tool_name == WRITE else {},
+                dispatcher.generation,
+                lambda: current,
+            )
+        )
+        try:
+            await entered.wait()
+            assert dispatcher.ledger.writes == 0
+            assert dispatcher.ledger.pending == {}
+            assert dispatcher.ledger.replays == {}
+            assert dispatcher.ledger.charged_as_write == {}
+            assert dispatcher.active_tool_calls == 0
+            if invalidate == "generation":
+                dispatcher.retarget(second)
+            else:
+                current = False
+            release.set()
+            assert await task is None
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+    vendor.assert_not_awaited()
+    assert dispatcher.ledger.writes == 0
+    assert dispatcher.ledger.pending == {}
+    assert dispatcher.ledger.replays == {}
+    assert dispatcher.active_tool_calls == 0
+
+
+@pytest.mark.parametrize("tool_name", [READ, WRITE])
 async def test_retarget_during_mcp_lookup_never_admits_the_old_request(monkeypatch, tool_name):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, first, second = authority
     connection_id = first.assistant_config.enabled_mcp_connection_ids[0]
     name = f"mcp_{connection_id.hex[:8]}_{tool_name}"
@@ -159,11 +562,23 @@ async def test_retarget_during_mcp_lookup_never_admits_the_old_request(monkeypat
 
 
 @pytest.mark.parametrize("tool_name", [READ, WRITE])
+@pytest.mark.parametrize("same_account", [False, True])
 async def test_already_dispatched_work_finishes_under_original_authority_without_steering_new_session(
-    monkeypatch, tool_name
+    monkeypatch,
+    tool_name,
+    same_account,
 ):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, first, second = authority
+    if same_account:
+        second = replace(
+            second,
+            assistant_config=second.assistant_config.model_copy(
+                update={
+                    "enabled_integration_connection_ids": first.assistant_config.enabled_integration_connection_ids,
+                }
+            ),
+        )
     handler = make_call_handler(assistant_config=first.assistant_config)
     handler.tools_executor.dispatcher = dispatcher
     recorded = []
@@ -172,7 +587,7 @@ async def test_already_dispatched_work_finishes_under_original_authority_without
     contacted = []
 
     async def vendor(**kwargs):
-        contacted.append(kwargs["enabled_connection_ids"])
+        contacted.append([kwargs["context"].connection_id])
         entered.set()
         await release.wait()
         return (
@@ -182,40 +597,50 @@ async def test_already_dispatched_work_finishes_under_original_authority_without
         )
 
     monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
-    async with asyncio.timeout(2):
-        await handler.tool_runner.spawn(
-            {"name": tool_name, "arguments": WRITE_ARGS if tool_name == WRITE else {}, "call_id": "old"},
-            0,
-        )
-        await entered.wait()
-        dispatcher.retarget(second)
-        drain = asyncio.create_task(handler.tool_runner.drain())
-        await asyncio.sleep(0)
-        assert not drain.done()
+    try:
+        async with asyncio.timeout(2):
+            await handler.tool_runner.spawn(
+                {"name": tool_name, "arguments": WRITE_ARGS if tool_name == WRITE else {}, "call_id": "old"},
+                0,
+            )
+            await entered.wait()
+            dispatcher.retarget(second)
+            drain = asyncio.create_task(handler.tool_runner.drain())
+            await asyncio.sleep(0)
+            assert not drain.done()
+            release.set()
+            await drain
+    finally:
         release.set()
-        await drain
+        await handler.tool_runner.drain()
+        await handler._cp_drain_costs()
     assert contacted == [first.assistant_config.enabled_integration_connection_ids]
     assert any("Запись сохранена" in message.content for message in recorded)
     assert not handler.provider_ws.send.called
     assert dispatcher.ledger.pending == {}
     if tool_name == WRITE:
         expected = IntegrationOutcome.written("Запись сохранена", "7")
-        assert dispatcher.ledger.replay_of(write_key(WRITE, WRITE_ARGS)) == expected
-        await _offer(dispatcher)
+        assert (
+            dispatcher.ledger.replay_of(
+                write_key(WRITE, WRITE_ARGS, str(first.assistant_config.enabled_integration_connection_ids[0]))
+            )
+            == expected
+        )
+        await _offer(dispatcher, monkeypatch)
         replay = await dispatcher.execute_integration_tool(WRITE, WRITE_ARGS, dispatcher.generation, lambda: True)
         assert replay == expected
-        assert len(contacted) == 1
+        assert len(contacted) == (1 if same_account else 2)
+        assert contacted[-1] == second.assistant_config.enabled_integration_connection_ids
 
 
-async def test_retarget_clears_read_and_knowledge_state_but_keeps_the_call_ledger():
-    authority = await _authority()
+async def test_retarget_clears_read_and_knowledge_state_but_keeps_the_call_ledger(monkeypatch):
+    authority = await _authority(monkeypatch)
     dispatcher, _, second = authority
-    dispatcher.read_tool_defs = [{"name": READ}]
     dispatcher.has_knowledge = dispatcher.knowledge_checked = True
     dispatcher.vector_store_id = "old-store"
     ledger = dispatcher.ledger
     dispatcher.retarget(second)
-    assert dispatcher.read_tool_defs == []
+    assert dispatcher.integration_targets == {}
     assert dispatcher.vector_store_id is None
     assert not dispatcher.has_knowledge and not dispatcher.knowledge_checked
     assert dispatcher.ledger is ledger
@@ -223,7 +648,7 @@ async def test_retarget_clears_read_and_knowledge_state_but_keeps_the_call_ledge
 
 @pytest.mark.parametrize("source", ["integration", "mcp"])
 async def test_explicit_stale_generation_is_refused_before_lookup(monkeypatch, source):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, first, second = authority
     generation = dispatcher.generation
     dispatcher.retarget(second)
@@ -235,7 +660,7 @@ async def test_explicit_stale_generation_is_refused_before_lookup(monkeypatch, s
         READ if source == "integration" else f"mcp_{first.assistant_config.enabled_mcp_connection_ids[0].hex[:8]}_read"
     )
     if source == "integration":
-        await _offer(dispatcher)
+        await _offer(dispatcher, monkeypatch)
     else:
         await _offer_mcp(dispatcher, name, False)
     assert name in dispatcher.offered_tools
@@ -246,7 +671,7 @@ async def test_explicit_stale_generation_is_refused_before_lookup(monkeypatch, s
 
 
 async def test_a_duplicate_waiting_for_an_admitted_write_does_not_become_new_work_after_retarget(monkeypatch):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, _, second = authority
     entered, release, joined = asyncio.Event(), asyncio.Event(), asyncio.Event()
     contacted = []
@@ -280,7 +705,7 @@ async def test_a_duplicate_waiting_for_an_admitted_write_does_not_become_new_wor
 
 
 async def test_old_mcp_build_cannot_repopulate_new_read_permissions(monkeypatch):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, _, second = authority
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -318,12 +743,12 @@ async def test_old_mcp_build_cannot_repopulate_new_read_permissions(monkeypatch)
         await dispatcher.build_tools()
         release.set()
         assert await old_build == []
-    assert [tool["name"] for tool in dispatcher.read_tool_defs] == ["mcp_new_read"]
+    assert list(dispatcher.offered_tools) == ["mcp_new_read"]
 
 
 @pytest.mark.parametrize("old_fails", [False, True])
 async def test_old_knowledge_lookup_cannot_replace_the_new_store(monkeypatch, old_fails):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, first, second = authority
     entered, release = asyncio.Event(), asyncio.Event()
 
@@ -353,7 +778,7 @@ async def test_old_knowledge_lookup_cannot_replace_the_new_store(monkeypatch, ol
 
 @pytest.mark.parametrize("pause_at", ["vendor", "browser"])
 async def test_web_late_result_does_not_steer_the_new_session(monkeypatch, pause_at):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, first, second = authority
     handler = make_web_handler(assistant_config=first.assistant_config)
     handler.dispatcher = dispatcher
@@ -361,7 +786,7 @@ async def test_web_late_result_does_not_steer_the_new_session(monkeypatch, pause
     contacted = []
 
     async def vendor(**kwargs):
-        contacted.append(kwargs["enabled_connection_ids"])
+        contacted.append([kwargs["context"].connection_id])
         if pause_at == "vendor":
             entered.set()
             await release.wait()
@@ -386,7 +811,7 @@ async def test_web_late_result_does_not_steer_the_new_session(monkeypatch, pause
 
 @pytest.mark.parametrize("make_handler", [make_call_handler, make_web_handler], ids=["telephony", "web"])
 async def test_retarget_between_tool_output_and_response_create_does_not_start_a_new_reply(monkeypatch, make_handler):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, first, second = authority
     handler = make_handler(assistant_config=first.assistant_config)
     if make_handler is make_call_handler:
@@ -420,9 +845,11 @@ async def test_retarget_between_tool_output_and_response_create_does_not_start_a
 @pytest.mark.parametrize("make_handler", [make_call_handler, make_web_handler], ids=["telephony", "web"])
 @pytest.mark.parametrize("new_created_first", [False, True], ids=["old-done-first", "new-created-first"])
 async def test_response_started_before_retarget_cannot_finish_with_new_tool_authority(
-    monkeypatch, make_handler, new_created_first
+    monkeypatch,
+    make_handler,
+    new_created_first,
 ):
-    authority = await _authority()
+    authority = await _authority(monkeypatch)
     dispatcher, first, second = authority
     handler = make_handler(assistant_config=first.assistant_config)
     if make_handler is make_call_handler:
@@ -437,7 +864,7 @@ async def test_response_started_before_retarget_cannot_finish_with_new_tool_auth
     contacted = []
 
     async def vendor(**kwargs):
-        contacted.append(kwargs["enabled_connection_ids"])
+        contacted.append([kwargs["context"].connection_id])
         return IntegrationOutcome.read("Доступная услуга")
 
     async def created(response_id):
@@ -462,8 +889,10 @@ async def test_response_started_before_retarget_cannot_finish_with_new_tool_auth
     async with asyncio.timeout(2):
         await created("old-response")
         dispatcher.retarget(second)
-        await _offer(dispatcher)
-        await handler._cp_dispatch_provider_event(orjson.dumps({"type": "session.updated"}).decode())
+        handler.assistant_config = second.assistant_config
+        tools = await _offer(dispatcher, monkeypatch)
+        monkeypatch.setattr(dispatcher, "build_tools", AsyncMock(return_value=tools))
+        await handler._cp_push_active_config()
         if new_created_first:
             await created("new-response")
         await done("old-response")
@@ -476,7 +905,7 @@ async def test_response_started_before_retarget_cannot_finish_with_new_tool_auth
         assert len(contacted) == 1
 
 
-async def _native_authority_leg(make_leg, lifecycle_leg):
+async def _native_authority_leg(make_leg, lifecycle_leg, monkeypatch):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
     del h._cp_spawn_tool_call
@@ -490,7 +919,7 @@ async def _native_authority_leg(make_leg, lifecycle_leg):
     dispatcher = leg.dispatcher
     dispatcher.ctx = replace(dispatcher.ctx, assistant_config=h.assistant_config)
     spec = registry.get(IntegrationProviderEnum.YCLIENTS)
-    offered = await offer_integrations(dispatcher, [tool for tool in spec.tools if tool.name == WRITE])
+    offered = await offer_integrations(dispatcher, [tool for tool in spec.tools if tool.name == WRITE], monkeypatch)
     classification = classify_tools(offered)
     if leg.name == "web":
         h.tools = classification
@@ -593,7 +1022,7 @@ async def test_native_write_caller_onset_respects_admission_boundary(
     pause_at,
     onset_first,
 ):
-    leg = await _native_authority_leg(make_leg, lifecycle_leg)
+    leg = await _native_authority_leg(make_leg, lifecycle_leg, monkeypatch)
     h, dispatcher = leg.h, leg.dispatcher
     entered, release = asyncio.Event(), asyncio.Event()
     outcome = IntegrationOutcome.written("Запись сохранена", "appointment-73")
@@ -649,7 +1078,12 @@ async def test_native_write_caller_onset_respects_admission_boundary(
             assert actions == ([expected_action] if admitted else [])
             assert any(outcome.text in content for _, content, _ in rows) == admitted
             if admitted:
-                assert dispatcher.ledger.replay_of(write_key(WRITE, requests[0]["arguments"])) == outcome
+                assert (
+                    dispatcher.ledger.replay_of(
+                        write_key(WRITE, requests[0]["arguments"], str(requests[0]["context"].connection_id))
+                    )
+                    == outcome
+                )
             else:
                 assert dispatcher.ledger.replays == {}
             await h._cp_leg_speech_stopped()
@@ -665,13 +1099,19 @@ async def test_native_write_caller_onset_respects_admission_boundary(
             await h.tool_runner.drain()
             _assert_native_result(leg, new_call, outcome)
             assert len(requests) == 1
-            assert requests[0]["enabled_connection_ids"] == context.assistant_config.enabled_integration_connection_ids
-            assert dispatcher.ledger.replay_of(write_key(WRITE, requests[0]["arguments"])) == outcome
+            assert [requests[0]["context"].connection_id] == context.assistant_config.enabled_integration_connection_ids
+            assert (
+                dispatcher.ledger.replay_of(
+                    write_key(WRITE, requests[0]["arguments"], str(requests[0]["context"].connection_id))
+                )
+                == outcome
+            )
             assert dispatcher.ledger.writes == 1
             assert dispatcher.ledger.pending == {}
     finally:
         release.set()
         await h.tool_runner.drain()
+        await h._cp_drain_costs()
 
 
 @pytest.mark.usefixtures("fresh_session_db")
@@ -683,7 +1123,7 @@ async def test_native_tool_response_keeps_same_utterance_authority_when_asr_is_d
     monkeypatch,
     asr_first,
 ):
-    leg = await _native_authority_leg(make_leg, lifecycle_leg)
+    leg = await _native_authority_leg(make_leg, lifecycle_leg, monkeypatch)
     outcome = IntegrationOutcome.written("Запись сохранена", "appointment-73")
     h = leg.h
     vendor = AsyncMock(return_value=outcome)
@@ -711,6 +1151,12 @@ async def test_native_tool_response_keeps_same_utterance_authority_when_asr_is_d
                 kind is MessageKindEnum.ACTION and action["outcome"] == outcome.status for kind, _, action in rows
             )
             dispatched_args = vendor.await_args.kwargs["arguments"]
-            assert leg.dispatcher.ledger.replay_of(write_key(WRITE, dispatched_args)) == outcome
+            assert (
+                leg.dispatcher.ledger.replay_of(
+                    write_key(WRITE, dispatched_args, str(vendor.await_args.kwargs["context"].connection_id))
+                )
+                == outcome
+            )
     finally:
         await leg.h.tool_runner.drain()
+        await leg.h._cp_drain_costs()

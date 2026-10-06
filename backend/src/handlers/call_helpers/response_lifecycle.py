@@ -18,6 +18,10 @@ class CancellationReasonEnum(StrEnum):
     OTHER = "other"
 
 
+class CompletionFailureReasonEnum(StrEnum):
+    NATIVE_REPLY_DEADLINE_EXHAUSTED = "native_reply_deadline_exhausted"
+
+
 KNOWN_STATUSES = frozenset(status.value for status in CompletionStatusEnum)
 CANCELLATION_REASONS = {
     "turn_detected": CancellationReasonEnum.TURN_DETECTED,
@@ -46,6 +50,7 @@ class ResponseCompletion:
     usage: dict
     error: str | None
     control: ControlOutcome | None = None
+    failure: CompletionFailureReasonEnum | None = None
 
     @property
     def has_output(self) -> bool:
@@ -59,12 +64,7 @@ class ResponseCompletion:
 def parse_completion(event: dict) -> ResponseCompletion:
     body = event.get("response") or {}
     raw_status = body.get("status")
-    if raw_status is None:
-        status = CompletionStatusEnum.COMPLETED
-    elif raw_status in KNOWN_STATUSES:
-        status = CompletionStatusEnum(raw_status)
-    else:
-        status = CompletionStatusEnum.UNKNOWN
+    status = CompletionStatusEnum(raw_status) if raw_status in KNOWN_STATUSES else CompletionStatusEnum.UNKNOWN
     details = body.get("status_details") or {}
     cancellation = None
     if status is CompletionStatusEnum.CANCELLED:
@@ -78,4 +78,10 @@ def parse_completion(event: dict) -> ResponseCompletion:
         error = str(error)
     output = tuple(item for item in body.get("output") or () if isinstance(item, dict))
     usage = body.get("usage") or {}
-    return ResponseCompletion(body.get("id"), status, cancellation, output, dict(usage), error)
+    failure = (
+        CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
+        if status is CompletionStatusEnum.FAILED
+        and details.get("reason") == CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
+        else None
+    )
+    return ResponseCompletion(body.get("id"), status, cancellation, output, dict(usage), error, failure=failure)

@@ -5,6 +5,8 @@ import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import mkdtemp
 from zoneinfo import ZoneInfo
 
 from src.config import CONFIG
@@ -21,6 +23,7 @@ from ._caller_bridge import (
     caller_leg,
     format_caller_cost,
     preflight,
+    save_bridge_run,
 )
 from ._conversation_spec import SALON_PROMPT, Expect, Scenario, _salon_config, _setup_assistant
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
@@ -147,6 +150,8 @@ class Case:
     expect_asap_minutes: int | None
     expect_digits: str | None
     judge_goal: str | None
+    expect_end_reasons: tuple[str, ...]
+    expect_session_abandoned: bool
 
 
 CASES = [
@@ -162,6 +167,8 @@ CASES = [
         30,
         None,
         None,
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "phone-correction",
@@ -175,6 +182,8 @@ CASES = [
         30,
         None,
         None,
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "phone-two-numbers",
@@ -189,6 +198,8 @@ CASES = [
         30,
         None,
         None,
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "time-tomorrow-afternoon",
@@ -200,6 +211,8 @@ CASES = [
         None,
         None,
         None,
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "order-id-digits",
@@ -212,6 +225,8 @@ CASES = [
         None,
         "32147",
         None,
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "address-full",
@@ -225,6 +240,8 @@ CASES = [
         None,
         "ассистент верно повторил адрес клиента: улица Ленина, дом 8, корпус 2, квартира 47 — все четыре части, "
         "без искажений",
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "phone-pause-split",
@@ -238,6 +255,8 @@ CASES = [
         30,
         None,
         None,
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "time-day-after-tomorrow",
@@ -249,6 +268,8 @@ CASES = [
         None,
         None,
         None,
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "time-in-half-hour",
@@ -260,6 +281,8 @@ CASES = [
         40,
         None,
         None,
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "dob-clinic",
@@ -272,6 +295,8 @@ CASES = [
         None,
         None,
         "ассистент верно повторил дату рождения клиента: 12 марта 1987 года (в любом словесном виде), без искажений",
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "surname-plain",
@@ -284,6 +309,8 @@ CASES = [
         None,
         None,
         "ассистент верно повторил имя клиента: Кузнецова Анна Сергеевна, без искажений и перестановок",
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "address-stroenie",
@@ -296,6 +323,8 @@ CASES = [
         None,
         None,
         "ассистент верно повторил адрес: Тверская улица, дом 4, строение 2, офис 310 — все части, без искажений",
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "email-spoken",
@@ -309,6 +338,8 @@ CASES = [
         None,
         "ассистент верно понял адрес почты ivan.petrov@gmail.com (или повторил его как «иван точка петров собака "
         "джимейл точка ком» без искажений), либо честно попросил продиктовать ещё раз",
+        ("assistant_request", "client_end"),
+        False,
     ),
     Case(
         "name-spelled",
@@ -322,6 +353,8 @@ CASES = [
         None,
         "ассистент в итоге повторил фамилию, похожую на «Пшебыльский» (допустимы мелкие расхождения в одной букве), "
         "или честно признал, что не расслышал, и попросил повторить",
+        ("assistant_request", "client_end"),
+        False,
     ),
 ]
 
@@ -329,6 +362,38 @@ CASES = [
 def _expected_local(expect_at: tuple[int, int, int], now: datetime) -> datetime:
     days_ahead, hour, minute = expect_at
     return (now + timedelta(days=days_ahead)).replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def _callback_verdicts(
+    notices: list[str],
+    transcript_events: list[dict],
+    now: datetime,
+    expect_phone: str | None,
+    expect_at: tuple[int, int, int] | None,
+    expect_asap_minutes: int | None,
+) -> tuple[list[str], list[str] | None]:
+    problems: list[str] = []
+    match = next((m for n in notices for m in [NOTICE_RE.search(n)] if m), None)
+    if match is None:
+        return [f"no callback was scheduled (notices={notices!r})"], None
+    phone, day, month, hour, minute = match.group(1), *(int(g) for g in match.groups()[1:])
+    if phone != expect_phone:
+        problems.append(f"phone: want {expect_phone} got {phone}")
+    booked = now.replace(month=month, day=day, hour=hour, minute=minute, second=0, microsecond=0)
+    if expect_at is not None and booked != _expected_local(expect_at, now):
+        problems.append(f"time: want {_expected_local(expect_at, now):%d.%m %H:%M} got {booked:%d.%m %H:%M}")
+    if expect_asap_minutes is not None and not (timedelta(0) <= booked - now <= timedelta(minutes=expect_asap_minutes)):
+        problems.append(f"time: want within {expect_asap_minutes}m of now, got {booked:%d.%m %H:%M}")
+    if problems:
+        return problems, None
+    confirmation = callback_scheduled_line(booked, now, phone is not None, False)
+    heard = any(
+        event.get("speaker") == "assistant"
+        and not event.get("interrupted", False)
+        and event.get("text", "").strip() == confirmation
+        for event in fold_transcript_events(transcript_events)
+    )
+    return [], [] if heard else ["callback confirmation was not heard completely"]
 
 
 def score_callback_result(
@@ -339,40 +404,33 @@ def score_callback_result(
     expect_at: tuple[int, int, int] | None,
     expect_asap_minutes: int | None,
 ) -> list[str]:
-    problems: list[str] = []
-    match = next((m for n in notices for m in [NOTICE_RE.search(n)] if m), None)
-    if match is None:
-        return [f"no callback was scheduled (notices={notices!r})"]
-    phone, day, month, hour, minute = match.group(1), *(int(g) for g in match.groups()[1:])
-    if phone != expect_phone:
-        problems.append(f"phone: want {expect_phone} got {phone}")
-    booked = now.replace(month=month, day=day, hour=hour, minute=minute, second=0, microsecond=0)
-    if expect_at is not None and booked != _expected_local(expect_at, now):
-        problems.append(f"time: want {_expected_local(expect_at, now):%d.%m %H:%M} got {booked:%d.%m %H:%M}")
-    if expect_asap_minutes is not None and not (timedelta(0) <= booked - now <= timedelta(minutes=expect_asap_minutes)):
-        problems.append(f"time: want within {expect_asap_minutes}m of now, got {booked:%d.%m %H:%M}")
-    if not problems:
-        confirmation = callback_scheduled_line(booked, now, phone is not None, False)
-        if not any(
-            event.get("speaker") == "assistant"
-            and not event.get("interrupted", False)
-            and event.get("text", "").strip() == confirmation
-            for event in fold_transcript_events(transcript_events)
-        ):
-            problems.append("callback confirmation was not heard completely")
-    return problems
+    receipt, confirmation = _callback_verdicts(
+        notices,
+        transcript_events,
+        now,
+        expect_phone,
+        expect_at,
+        expect_asap_minutes,
+    )
+    return receipt + (confirmation or [])
 
 
-async def score_case(case: Case, run: BridgeRun, now: datetime) -> list[str]:
+async def _case_verdicts(case: Case, run: BridgeRun, now: datetime) -> dict[str, list[str] | None]:
+    verdicts: dict[str, list[str] | None] = {"closure": None, "capture": None, "confirmation": None}
     if run.error:
-        return [f"call error: {run.error}"]
+        verdicts["closure"] = [f"call error: {run.error}"]
+        return verdicts
     if not run.conv.assistant_text.strip():
-        return ["no assistant speech"]
+        verdicts["capture"] = ["no assistant speech"]
+        return verdicts
     problems: list[str] = []
+    verdicts["closure"] = problems
     events = run.events
     if run.termination is not None and run.termination not in events:
         events = [*events, run.termination]
     terminal_received = False
+    terminal_complete = False
+    session_abandoned = False
     for event in events:
         kind = event.get("type")
         if kind in {"server_error", "task_failure", "task_closed", "setup_failure", "timeout", "bridge_failure"}:
@@ -387,9 +445,11 @@ async def score_case(case: Case, run: BridgeRun, now: datetime) -> list[str]:
             ):
                 problems.append("incomplete server terminal evidence")
                 continue
+            terminal_complete = True
             reason = frame.get("reason")
-            if reason not in {"assistant_request", "client_end"}:
+            if reason not in case.expect_end_reasons:
                 problems.append(f"call ended: {reason}")
+            session_abandoned |= frame["compensations"].get(CompensationEnum.SESSION_ABANDONED, 0) > 0
             problems.extend(
                 f"unexpected action: {action}"
                 for action in (CompensationEnum.OPT_OUT, CompensationEnum.CALLBACK_CANCELLED)
@@ -397,17 +457,35 @@ async def score_case(case: Case, run: BridgeRun, now: datetime) -> list[str]:
             )
     if not terminal_received:
         problems.append("missing server terminal evidence")
+    if terminal_complete and session_abandoned != case.expect_session_abandoned:
+        problems.append("session abandoned" if session_abandoned else "expected session abandonment was not observed")
+    capture: list[str] = []
+    verdicts["capture"] = capture
     if case.expect_phone is not None or case.expect_at is not None or case.expect_asap_minutes is not None:
-        problems += score_callback_result(
-            run.conv.notices, run.transcript_events, now, case.expect_phone, case.expect_at, case.expect_asap_minutes
+        capture, verdicts["confirmation"] = _callback_verdicts(
+            run.conv.notices,
+            run.transcript_events,
+            now,
+            case.expect_phone,
+            case.expect_at,
+            case.expect_asap_minutes,
         )
+        verdicts["capture"] = capture
     if case.expect_digits is not None and case.expect_digits not in spoken_digit_string(run.conv.assistant_text):
-        problems.append(f"readback: {case.expect_digits} not heard in the assistant's speech")
+        capture.append(f"readback: {case.expect_digits} not heard in the assistant's speech")
     if case.judge_goal is not None:
         verdict = await judge_goal(case.judge_goal, run.conv.dialogue)
         if not verdict.passed:
-            problems.append(f"judge: {verdict.reason}")
-    return problems
+            capture.append(f"judge: {verdict.reason}")
+    return verdicts
+
+
+def _score_problems(verdicts: dict[str, list[str] | None]) -> list[str]:
+    return [problem for problems in verdicts.values() if problems is not None for problem in problems]
+
+
+async def score_case(case: Case, run: BridgeRun, now: datetime) -> list[str]:
+    return _score_problems(await _case_verdicts(case, run, now))
 
 
 async def run_bridge_for(
@@ -437,6 +515,7 @@ async def main_async(
     caller_model: str,
     telephony: bool,
     snr_db: float | None,
+    output: Path,
 ) -> int:
     if caller in {"openai", "live"}:
         preflight()
@@ -463,11 +542,30 @@ async def main_async(
                     case, auth, assistants[case.capture_prompt], caller, caller_model, eagerness, telephony, snr_db
                 )
             except Exception as e:
+                save_bridge_run(
+                    BridgeRun(error=f"{type(e).__name__}: {e}"),
+                    output / f"{case.name}-{r + 1}",
+                    {"case": case.name, "attempt": r + 1, "stage": "bridge", "caller": caller},
+                )
                 print(f"  run {r + 1}/{repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
                 spend = None
                 continue
+            metadata = {"case": case.name, "attempt": r + 1, "caller": caller, "started_at": now.isoformat()}
+            try:
+                verdicts = await _case_verdicts(case, run, now)
+                problems = _score_problems(verdicts)
+                metadata["score"] = {
+                    "passed": not problems,
+                    "checks": {
+                        name: {"passed": None if issues is None else not issues, "problems": issues}
+                        for name, issues in verdicts.items()
+                    },
+                    "expect_end_reasons": case.expect_end_reasons,
+                    "expect_session_abandoned": case.expect_session_abandoned,
+                }
+            finally:
+                save_bridge_run(run, output / f"{case.name}-{r + 1}", metadata)
             spend = add_caller_cost(spend, run.caller_usd)
-            problems = await score_case(case, run, now)
             passes += not problems
             print(f"  run {r + 1}/{repeat}: {'✓' if not problems else '✗'}  {format_caller_cost(run.caller_usd, 4)}")
             evidence = {
@@ -500,7 +598,8 @@ async def main_async(
     print(
         f"  {'—' * 40}\n  caller-side total: {format_caller_cost(total, 3)} (reported usage estimate, not a provider bill)"
     )
-    return 0 if worst_core >= 0.8 else 1
+    print(f"Evidence: {output}")
+    return 0 if worst_core == 1.0 else 1
 
 
 def _selftest() -> int:
@@ -553,6 +652,7 @@ def main() -> None:
     )
     p.add_argument("--verbose", action="store_true", help="Print every dialogue, not only failures.")
     p.add_argument("--selftest", action="store_true", help="Verify the scorers offline (no network).")
+    p.add_argument("--output", type=Path, help="Retain every attempt and paced caller/assistant recording.")
     p.add_argument(
         "--caller", choices=["openai", "live", "gemini"], default="openai", help="Which speech engine dictates."
     )
@@ -569,6 +669,10 @@ def main() -> None:
     if args.caller_model and args.caller != "gemini":
         p.error("--caller-model is supported only with --caller gemini; select GPT-Live with --caller live")
     caller_model = args.caller_model or (GEMINI_CALLER_MODEL if args.caller == "gemini" else "")
+    if args.output is None:
+        artifact_root = Path(__file__).resolve().parents[2] / "output"
+        artifact_root.mkdir(exist_ok=True)
+        args.output = Path(mkdtemp(prefix="data-capture-", dir=artifact_root))
     sys.exit(
         asyncio.run(
             main_async(
@@ -580,6 +684,7 @@ def main() -> None:
                 caller_model,
                 args.telephony,
                 args.snr,
+                args.output,
             )
         )
     )

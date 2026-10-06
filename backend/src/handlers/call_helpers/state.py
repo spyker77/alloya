@@ -185,8 +185,9 @@ class TaskState:
     hangup_playback: asyncio.Task | None = None
     session_heartbeat: asyncio.Task | None = None
     silence_monitor: asyncio.Task | None = None
+    running_cost: asyncio.Task | None = None
 
-    def cancel_all(self) -> None:
+    def cancel_all(self, keep_session_heartbeat: bool) -> None:
         try:
             current = asyncio.current_task()
         except RuntimeError:
@@ -198,8 +199,14 @@ class TaskState:
             self.hangup_playback,
             self.session_heartbeat,
             self.silence_monitor,
+            self.running_cost,
         ]:
-            if task and task is not current and not task.done():
+            if (
+                task
+                and task is not current
+                and not task.done()
+                and not (keep_session_heartbeat and task is self.session_heartbeat)
+            ):
                 task.cancel()
 
 

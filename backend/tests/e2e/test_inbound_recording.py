@@ -5,9 +5,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.models import SYNTHESIS_MODEL, VOICE_ANSWER_MODEL
+from src.enums.telephony import SpeakerEnum
 from src.infrastructure.db import engine
 from src.infrastructure.storage import get_file
 from src.models.cost_event import CostEvent
+from src.models.message import Message
+from tests.e2e.seed import OPENING_LINE
 from tests.e2e.speaking_participant import recording_channels
 
 pytestmark = [pytest.mark.e2e, pytest.mark.recording]
@@ -48,5 +51,9 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
     assert "usage" not in (call.cost_details or {})
     async with AsyncSession(engine) as db:
         costs = list(await db.scalars(select(CostEvent).where(CostEvent.call_id == call.id)))
+        messages = (await db.execute(select(Message.speaker, Message.content).where(Message.call_id == call.id))).all()
+    assert (SpeakerEnum.ASSISTANT, OPENING_LINE) in messages
+    assert not any(speaker is SpeakerEnum.CALLER for speaker, _ in messages)
     sources = {cost.source for cost in costs if (cost.detail or {}).get("cost_known") is True}
-    assert {VOICE_ANSWER_MODEL, SYNTHESIS_MODEL} <= sources
+    assert SYNTHESIS_MODEL in sources
+    assert not any(cost.source == VOICE_ANSWER_MODEL for cost in costs)

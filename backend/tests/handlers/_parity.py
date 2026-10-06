@@ -19,6 +19,7 @@ from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_output import TurnVerdictEnum
 from src.handlers.call_helpers.state import CallState, HangupState
 from src.handlers.call_helpers.tool_classification import ToolClassification
+from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.web_call import WebCallState
 from src.models.call import Call
 from src.models.message import Message
@@ -283,12 +284,13 @@ class ParityLeg:
         else:
             self.h.tools_executor.tools = kb
 
-    async def response_done(self, output_items: list[dict], *, heard: bool) -> None:
+    async def response_done(self, output_items: list[dict], heard: bool) -> None:
         self.h.turn.audio_forwarded = heard
+        event = {"response": {"status": "completed", "output": output_items}}
         if self.name == "web":
-            await self.h._handle_response_done({"response": {"output": output_items}})
+            await self.h._handle_response_done(event)
         else:
-            await self.h.handle_response_done({"response": {"output": output_items}})
+            await self.h.handle_response_done(event)
         await self.h._cp_await_tail()
 
     async def apply_end(self) -> None:
@@ -310,6 +312,9 @@ def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     if leg.name == "web":
         h.dispatcher.build_tools = AsyncMock(return_value=[])
     else:
+        tools = h.tools_executor.tools
+        h.tools_executor = CallToolsExecutor(h)
+        h.tools_executor.tools = tools
         h.tools_executor.build_tools_list = AsyncMock(return_value=[])
     return leg
 
@@ -404,7 +409,7 @@ def _telephony_leg(**overrides) -> ParityLeg:
     h.tools_executor = SimpleNamespace(
         tools=ToolClassification(frozenset({"end_call"}), frozenset(), frozenset()),
         generation=0,
-        dispatcher=SimpleNamespace(vector_store_id=None, read_tool_defs=[]),
+        dispatcher=SimpleNamespace(vector_store_id=None),
     )
     h.event_dispatcher = EventDispatcher("Conversation")
     h._setup_event_handlers()
@@ -418,7 +423,7 @@ LEG_IDS = ["web", "telephony"]
 
 
 def _attach_kb(leg: ParityLeg) -> ParityLeg:
-    store = SimpleNamespace(vector_store_id="vs-parity", generation=0, read_tool_defs=[])
+    store = SimpleNamespace(vector_store_id="vs-parity", generation=0)
     leg.h.assistant_config.workspace_id = None
     if leg.name == "web":
         leg.h.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
@@ -583,10 +588,6 @@ class TeamLeg:
     async def route(self, teammate: TeammateRef) -> None:
         await self.h._apply_route(teammate)
 
-    @property
-    def reply_pending(self) -> bool:
-        return self.h._pending_post_swap_reply is not None
-
     async def session_updated(self) -> None:
         if self.name == "telephony":
             await self.h._handle_session_debug_event({"type": "session.updated"})
@@ -665,10 +666,10 @@ async def _assert_lifecycle_history(leg, db_session, expected):
         frames = [c.args[0] for c in leg.h.send_to_browser.call_args_list if c.args[0].get("type") == "transcript"]
     projected = {f["sequence"]: f["text"] for f in frames}
     interruptions = {f["sequence"]: f.get("interrupted", False) for f in frames}
-    assert [interruptions[sequence] for sequence in sorted(interruptions)] == [
-        m.interrupted for m in leg.h.state.messages
-    ]
-    assert [projected[sequence] for sequence in sorted(projected)] == [row[0] for row in expected], (
-        projected,
-        expected,
-    )
+    public = {
+        (message.sequence if leg.name == "telephony" else index): (expected[index][0], message.interrupted)
+        for index, message in enumerate(leg.h.state.messages)
+        if message.kind is not MessageKindEnum.INTERNAL
+    }
+    assert projected == {sequence: row[0] for sequence, row in public.items()}
+    assert interruptions == {sequence: row[1] for sequence, row in public.items()}

@@ -1,22 +1,39 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import Select, event, insert, select, update
 
+from src.ai.self_improve import build_enhanced_prompt
 from src.config import CONFIG
+from src.enums.assistant import AssistantGuidelineStatusEnum, FirstMessageModeEnum
 from src.enums.billing import BalanceReasonEnum, InvoiceStatusEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum
 from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
+from src.enums.telephony import CALL_TERMINAL_STATUSES, CallSessionStatusEnum, CallStatusEnum, SpeakerEnum
+from src.handlers import call as call_module
+from src.handlers.call_helpers.audio import CallRecorder, CallRecording
+from src.infrastructure.db import db_context
+from src.infrastructure.storage import delete_file, get_file, recording_storage_key
+from src.models.assistant import Assistant
+from src.models.assistant_guideline import AssistantGuideline
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import Invoice, LegalEntityProfile, Payment, PaymentReceipt, PaymentRefund, Subscription
 from src.models.call import Call
+from src.models.call_session import CallSession
+from src.models.cost_event import CostEvent
 from src.models.financial_archive import FinancialArchive
+from src.models.message import Message
 from src.models.partner import PartnerCommissionAllocation, PartnerStatement
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.usage_cycle import SubscriptionUsageCycle
 from src.models.user import User
 from src.models.workspace import Workspace
+from src.services import retention as retention_module
+from src.services.call_session import HANDLER_ID, CallSessionService
+from src.services.compliance import ActiveCallsPreventDeletion
 from src.services.demo import DEMO_WORKSPACE_SLUG
 from src.services.financial_retention import (
     FinancialObligationsUnresolved,
@@ -29,7 +46,7 @@ from src.services.ledger import apply_balance_delta
 from src.services.partner import PartnerService
 from src.services.partner_tier import add_months, month_start
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY, retain_financial_metadata
-from src.services.retention import RetentionService
+from src.services.retention import MAX_DELETE_FAILURES, PURGE_BATCH_SIZE, RetentionService
 from src.services.user import UserService
 from src.services.workspace import WorkspaceService
 from src.utils.time_utils import utcnow
@@ -61,21 +78,424 @@ async def test_purge_expired_calls_deletes_old_keeps_recent(db_session, create_c
     assert (await db_session.execute(select(Call).where(Call.id == recent.id))).scalar_one_or_none() is not None
 
 
+@pytest.mark.parametrize("recorded_count", [1, MAX_DELETE_FAILURES + 1])
 async def test_purge_expired_calls_keeps_retry_handle_when_recording_delete_fails(
     db_session,
     create_call,
+    create_assistant,
     monkeypatch,
+    recorded_count,
 ):
     mock_delete_file = AsyncMock(side_effect=Exception("storage unavailable"))
     monkeypatch.setattr("src.services.retention.delete_file", mock_delete_file)
-    old = await create_call(with_recording=True)
+    assistant = await create_assistant()
+    private_text = "Паспорт собеседника 1234 567890"
+    calls = []
+    for _ in range(recorded_count):
+        call = await create_call(with_recording=True, assistant_id=assistant.id)
+        await _age_call(db_session, call.id, days=400)
+        calls.append(call)
+        for status in AssistantGuidelineStatusEnum:
+            db_session.add(
+                AssistantGuideline(
+                    workspace_id=assistant.workspace_id,
+                    assistant_id=assistant.id,
+                    source_call_id=call.id,
+                    guideline=private_text,
+                    reason=private_text,
+                    excerpt_turns=[{"speaker": "caller", "text": private_text}],
+                    status=status,
+                )
+            )
+    expected_prompt = build_enhanced_prompt(assistant.system_prompt, [private_text] * recorded_count)
+    assistant.enhanced_system_prompt = expected_prompt
     await db_session.commit()
-    await _age_call(db_session, old.id, days=400)
+    call_ids = [call.id for call in calls]
 
     purged = await RetentionService(db_session).purge_expired_calls(retention_days=365)
 
     assert purged == 0
-    assert (await db_session.execute(select(Call).where(Call.id == old.id))).scalar_one_or_none() is not None
+    assert mock_delete_file.await_count == min(recorded_count, MAX_DELETE_FAILURES)
+    retained = (await db_session.execute(select(Call.id, Call.recording_key).where(Call.id.in_(call_ids)))).all()
+    assert set(retained) == {(call.id, call.recording_key) for call in calls}
+    retained_guidelines = list(
+        await db_session.scalars(select(AssistantGuideline.id).where(AssistantGuideline.source_call_id.in_(call_ids)))
+    )
+    assert len(retained_guidelines) == recorded_count * len(AssistantGuidelineStatusEnum)
+    await db_session.refresh(assistant)
+    assert assistant.enhanced_system_prompt == expected_prompt
+
+    monkeypatch.setattr("src.services.retention.delete_file", delete_file)
+    assert await RetentionService(db_session).purge_expired_calls(retention_days=365) == recorded_count
+    assert (await db_session.execute(select(Call.id).where(Call.id.in_(call_ids)))).scalars().all() == []
+    remaining_guidelines = list(
+        await db_session.scalars(select(AssistantGuideline.id).where(AssistantGuideline.assistant_id == assistant.id))
+    )
+    assert remaining_guidelines == []
+    await db_session.refresh(assistant)
+    assert assistant.enhanced_system_prompt is None
+    for call in calls:
+        assert await get_file(call.recording_key) is None
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+@pytest.mark.parametrize("many_workspaces", [False, True])
+@pytest.mark.parametrize("learned", [False, True])
+async def test_retention_database_work_grows_by_bounded_batches(
+    committed_billing_database,
+    monkeypatch,
+    recorded,
+    many_workspaces,
+    learned,
+):
+    deletion = AsyncMock()
+    monkeypatch.setattr(retention_module, "delete_file", deletion)
+    cutoff = utcnow() - timedelta(days=365)
+    async with db_context() as db:
+        workspace = Workspace(name="Retention query growth", slug=f"retention-{uuid4().hex}")
+        db.add(workspace)
+        await db.flush()
+        fresh = Call(
+            workspace_id=workspace.id,
+            called_number="+70000000000",
+            outgoing_number="+70000000001",
+            status=CallStatusEnum.COMPLETED,
+        )
+        db.add(fresh)
+        await db.commit()
+        workspace_id, fresh_id = workspace.id, fresh.id
+
+    queries, commits = 0, 0
+    projections = []
+
+    def count_statement(connection, cursor, statement, parameters, context, many):
+        nonlocal queries
+        queries += 1
+        compiled = context.compiled
+        if compiled is not None and isinstance(compiled.statement, Select):
+            columns = getattr(compiled.compile_state, "primary_columns", compiled.statement.selected_columns)
+            projections.append(tuple(f"{column.table.name}.{column.name}" for column in columns))
+
+    def count_commit(connection):
+        nonlocal commits
+        commits += 1
+
+    engine = committed_billing_database.sync_engine
+    workspace_ids = [workspace_id]
+    for count in (1, PURGE_BATCH_SIZE + 1, 2 * PURGE_BATCH_SIZE + 1):
+        call_ids = [uuid4() for _ in range(count)]
+        assistant_ids = [uuid4() for _ in range(count)] if learned else [None] * count
+        keys = [recording_storage_key(call_id) for call_id in call_ids]
+        async with db_context() as db:
+            if many_workspaces and len(workspace_ids) < count:
+                added = [uuid4() for _ in range(count - len(workspace_ids))]
+                await db.execute(
+                    insert(Workspace),
+                    [
+                        {"id": identifier, "name": "Retention query growth", "slug": f"retention-{identifier.hex}"}
+                        for identifier in added
+                    ],
+                )
+                workspace_ids.extend(added)
+            owners = workspace_ids[:count] if many_workspaces else [workspace_id] * count
+            if learned:
+                await db.execute(
+                    insert(Assistant),
+                    [
+                        {
+                            "id": assistant_id,
+                            "workspace_id": owner,
+                            "name": "Retention learning growth",
+                            "system_prompt": "Помоги собеседнику",
+                            "enhanced_system_prompt": build_enhanced_prompt(
+                                "Помоги собеседнику", ["Паспорт собеседника 1234 567890"]
+                            ),
+                            "voice": "sofia",
+                            "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST,
+                            "recording_enabled": False,
+                        }
+                        for assistant_id, owner in zip(assistant_ids, owners, strict=True)
+                    ],
+                )
+            await db.execute(
+                insert(Call),
+                [
+                    {
+                        "id": call_id,
+                        "workspace_id": owners[index],
+                        "assistant_id": assistant_ids[index],
+                        "called_number": "+70000000000",
+                        "outgoing_number": "+70000000001",
+                        "status": CallStatusEnum.COMPLETED,
+                        "created_at": cutoff - timedelta(days=1, seconds=index),
+                        "recording_key": keys[index] if recorded else None,
+                        "assistant_config": {"instructions": "Синтетическая инструкция " * 100},
+                    }
+                    for index, call_id in enumerate(call_ids)
+                ],
+            )
+            if learned:
+                await db.execute(
+                    insert(AssistantGuideline),
+                    [
+                        {
+                            "workspace_id": owner,
+                            "assistant_id": assistant_id,
+                            "source_call_id": call_id,
+                            "guideline": "Паспорт собеседника 1234 567890",
+                            "reason": "Паспорт собеседника 1234 567890",
+                            "excerpt_turns": [{"speaker": "caller", "text": "Синтетические личные данные"}],
+                            "status": AssistantGuidelineStatusEnum.ACTIVE,
+                        }
+                        for assistant_id, call_id, owner in zip(assistant_ids, call_ids, owners, strict=True)
+                    ],
+                )
+            await db.execute(
+                insert(Message),
+                [
+                    {
+                        "call_id": call_id,
+                        "speaker": SpeakerEnum.CALLER,
+                        "content": "Синтетический звонок",
+                        "sequence": 0,
+                    }
+                    for call_id in call_ids
+                ],
+            )
+            await db.execute(
+                insert(CostEvent),
+                [
+                    {"call_id": call_id, "workspace_id": owner, "category": "retention_probe", "amount_minor": 0}
+                    for call_id, owner in zip(call_ids, owners, strict=True)
+                ],
+            )
+            await db.commit()
+
+        queries, commits = 0, 0
+        projections.clear()
+        event.listen(engine, "before_cursor_execute", count_statement)
+        event.listen(engine, "commit", count_commit)
+        deletion.reset_mock()
+        try:
+            async with db_context() as db:
+                purged = await RetentionService(db).purge_calls_before(
+                    cutoff, None if many_workspaces else workspace_id
+                )
+        finally:
+            event.remove(engine, "before_cursor_execute", count_statement)
+            event.remove(engine, "commit", count_commit)
+
+        assert purged == count
+        batches = (count + PURGE_BATCH_SIZE - 1) // PURGE_BATCH_SIZE
+        assert queries <= (14 if learned else 8) * batches + 1, (count, queries)
+        assert commits <= 3 * batches + 1, (count, commits)
+        assert projections
+        assert all(
+            set(projection)
+            <= {
+                "calls.id",
+                "calls.workspace_id",
+                "calls.recording_key",
+                "workspaces.id",
+                "assistant_guidelines.assistant_id",
+                "assistant_guidelines.workspace_id",
+                "assistant_guidelines.guideline",
+                "assistants.id",
+                "assistants.workspace_id",
+                "assistants.system_prompt",
+                "assistants.enhanced_system_prompt",
+            }
+            for projection in projections
+        ), projections
+        assert {args.args[0] for args in deletion.await_args_list} == (set(keys) if recorded else set())
+        assert deletion.await_count == (count if recorded else 0)
+        async with db_context() as db:
+            assert (await db.execute(select(Call.id).where(Call.workspace_id.in_(workspace_ids)))).scalars().all() == [
+                fresh_id
+            ]
+            for model in (Message, CostEvent):
+                assert (await db.execute(select(model.id).where(model.call_id.in_(call_ids)))).scalars().all() == []
+            if learned:
+                remaining_guidelines = list(
+                    await db.scalars(
+                        select(AssistantGuideline.id).where(AssistantGuideline.assistant_id.in_(assistant_ids))
+                    )
+                )
+                assert remaining_guidelines == []
+                prompts = list(
+                    await db.scalars(select(Assistant.enhanced_system_prompt).where(Assistant.id.in_(assistant_ids)))
+                )
+                assert len(prompts) == count
+                assert set(prompts) == {None}
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_retention_keeps_old_scheduled_queued_and_processing_calls(
+    db_session,
+    create_call,
+    monkeypatch,
+    recorded,
+):
+    deletion = AsyncMock()
+    monkeypatch.setattr(retention_module, "delete_file", deletion)
+    calls = []
+    for status in (CallStatusEnum.SCHEDULED, CallStatusEnum.QUEUED, CallStatusEnum.PROCESSING):
+        call = await create_call(with_recording=recorded, status=status)
+        await _age_call(db_session, call.id, days=400)
+        calls.append(call)
+    serving = []
+    for status in (status for status in CallStatusEnum if status in CALL_TERMINAL_STATUSES):
+        call = await create_call(with_recording=recorded, status=status)
+        await _age_call(db_session, call.id, days=400)
+        db_session.add(
+            CallSession(
+                call_id=call.id,
+                workspace_id=call.workspace_id,
+                status=CallSessionStatusEnum.ACTIVE,
+                handler_id=HANDLER_ID,
+            )
+        )
+        await db_session.commit()
+        serving.append(call)
+
+    assert await RetentionService(db_session).purge_expired_calls(retention_days=365) == 0
+
+    deletion.assert_not_awaited()
+    retained = (
+        await db_session.execute(select(Call.id, Call.status).where(Call.id.in_([c.id for c in [*calls, *serving]])))
+    ).all()
+    assert set(retained) == {(call.id, call.status) for call in [*calls, *serving]}
+    for call in [*calls, *serving]:
+        if recorded:
+            assert await get_file(call.recording_key) is not None
+    sessions = (
+        await db_session.execute(
+            select(CallSession.call_id, CallSession.status).where(
+                CallSession.call_id.in_([call.id for call in serving])
+            )
+        )
+    ).all()
+    assert set(sessions) == {(call.id, CallSessionStatusEnum.ACTIVE) for call in serving}
+    for call in serving:
+        ended = await CallSessionService(db_session).end_session(call.id)
+        assert ended.status is CallSessionStatusEnum.ENDED
+    assert await RetentionService(db_session).purge_expired_calls(retention_days=365) == len(serving)
+    assert (
+        await db_session.execute(select(Call.id).where(Call.id.in_([call.id for call in serving])))
+    ).scalars().all() == []
+    assert (
+        await db_session.execute(select(CallSession.id).where(CallSession.call_id.in_([call.id for call in serving])))
+    ).scalars().all() == []
+    assert {args.args[0] for args in deletion.await_args_list} == (
+        {call.recording_key for call in serving} if recorded else set()
+    )
+    assert set(
+        (await db_session.execute(select(Call.id).where(Call.id.in_([call.id for call in calls])))).scalars().all()
+    ) == {call.id for call in calls}
+
+
+@pytest.mark.parametrize("adoption_first", [True, False])
+async def test_retention_and_recording_adoption_cannot_leave_an_orphan_in_either_order(
+    committed_handler,
+    monkeypatch,
+    adoption_first,
+):
+    handler = committed_handler
+    handler.call.status = CallStatusEnum.COMPLETED
+    await handler._persist_call_safe()
+    async with db_context() as db:
+        await _age_call(db, handler.call.id, days=400)
+        db.add(
+            CallSession(
+                call_id=handler.call.id,
+                workspace_id=handler.call.workspace_id,
+                status=CallSessionStatusEnum.ACTIVE,
+                handler_id=HANDLER_ID,
+            )
+        )
+        await db.commit()
+        stored = (await db.execute(select(Call.status, Call.recording_key).where(Call.id == handler.call.id))).one()
+        assert stored == (CallStatusEnum.COMPLETED, None)
+    handler.recorder = Mock(spec=CallRecorder)
+    recording = CallRecording(b"retention race recording", [0.5], 1.0)
+    handler.recorder.stop.return_value = recording
+    key = recording_storage_key(handler.call.id)
+    reached, release = asyncio.Event(), asyncio.Event()
+    deleted_keys = []
+
+    async def unlocked_delete(reference):
+        async with db_context() as db:
+            await db.execute(
+                select(Workspace.id).where(Workspace.id == handler.call.workspace_id).with_for_update(nowait=True)
+            )
+            await db.execute(select(Call.id).where(Call.id == handler.call.id).with_for_update(nowait=True))
+            await db.commit()
+        assert await get_file(reference) == recording.mp3
+        deleted_keys.append(reference)
+        return await delete_file(reference)
+
+    async def purge():
+        async with db_context() as db:
+            if adoption_first:
+                execute = db.execute
+                selected = False
+
+                async def held_selection(statement, *args, **kwargs):
+                    nonlocal selected
+                    result = await execute(statement, *args, **kwargs)
+                    if not selected:
+                        selected = True
+                        reached.set()
+                        await release.wait()
+                    return result
+
+                monkeypatch.setattr(db, "execute", held_selection)
+            return await RetentionService(db).purge_expired_calls(retention_days=365)
+
+    monkeypatch.setattr(retention_module, "delete_file", unlocked_delete)
+    monkeypatch.setattr(call_module, "delete_file", unlocked_delete)
+    if adoption_first:
+        pending = asyncio.create_task(purge())
+    else:
+        persist = call_module.persist_recording
+
+        async def held_adoption(call, reference, peaks, duration):
+            reached.set()
+            await release.wait()
+            return await persist(call, reference, peaks, duration)
+
+        monkeypatch.setattr(call_module, "persist_recording", held_adoption)
+        pending = asyncio.create_task(handler._save_recording())
+    try:
+        await asyncio.wait_for(reached.wait(), timeout=5)
+        if adoption_first:
+            await handler._save_recording()
+            assert await get_file(key) == recording.mp3
+        else:
+            assert await get_file(key) == recording.mp3
+            assert await purge() == 0
+        release.set()
+        result = await asyncio.wait_for(pending, timeout=5)
+        if adoption_first:
+            assert result == 0
+    finally:
+        release.set()
+        await pending
+    assert deleted_keys == []
+    assert await get_file(key) == recording.mp3
+    async with db_context() as db:
+        assert (await db.execute(select(Call.recording_key).where(Call.id == handler.call.id))).scalar_one() == key
+        assert (
+            await db.execute(select(CallSession.status).where(CallSession.call_id == handler.call.id))
+        ).scalar_one() is CallSessionStatusEnum.ACTIVE
+        ended = await CallSessionService(db).end_session(handler.call.id)
+        assert ended.status is CallSessionStatusEnum.ENDED
+    assert await purge() == 1
+    assert deleted_keys == [key]
+    assert await get_file(key) is None
+    async with db_context() as db:
+        assert (await db.execute(select(Call.id).where(Call.id == handler.call.id))).scalar_one_or_none() is None
+        assert (await db.execute(select(PendingExternalDeletion.id))).scalars().all() == []
 
 
 async def test_purge_expired_calls_noop_when_none_expired(db_session, create_call, monkeypatch):
@@ -166,7 +586,7 @@ async def test_operational_erasure_retains_only_financial_identity_and_obligatio
         },
     )
     profile = await create_legal_entity_profile(contact_name="Не сохранять", contact_phone="+79990000111")
-    call = await create_call()
+    call = await create_call(status=CallStatusEnum.COMPLETED)
     now = utcnow()
     ledger = BalanceEntry(
         workspace_id=test_user.workspace_id,
@@ -193,49 +613,86 @@ async def test_operational_erasure_retains_only_financial_identity_and_obligatio
         bundle_adjustment_seconds=0,
         debit_minor=0,
     )
-    db_session.add_all([ledger, invoice, refund, cycle])
+    session = CallSession(
+        call_id=call.id,
+        workspace_id=test_user.workspace_id,
+        status=CallSessionStatusEnum.ACTIVE,
+        handler_id=HANDLER_ID,
+    )
+    db_session.add_all([ledger, invoice, refund, cycle, session])
     await db_session.commit()
 
+    workspace_id, user_id = test_user.workspace_id, test_user.user.id
+    call_id, session_id = call.id, session.id
+    payment_id = payment.id
+    expected_paid_until = subscription.current_period_end
+    expected_contact_email, expected_legal_name, expected_tax_id = (
+        profile.contact_email,
+        profile.entity_name,
+        profile.tax_id,
+    )
+    financial_records = [
+        (Payment, payment_id),
+        (Invoice, invoice.id),
+        (PaymentRefund, refund.id),
+        (BalanceEntry, ledger.id),
+        (SubscriptionUsageCycle, cycle.id),
+    ]
+    erased_records = [
+        (Workspace, workspace_id),
+        (Subscription, subscription.id),
+        (LegalEntityProfile, profile.id),
+        (Call, call_id),
+        (CallSession, session_id),
+    ]
+    async with db_context() as deletion_db:
+        with pytest.raises(ActiveCallsPreventDeletion):
+            if entrypoint == "workspace":
+                await WorkspaceService(deletion_db).delete_workspace(workspace_id)
+            else:
+                await UserService(deletion_db).delete_user(user_id)
+
+    for model, record_id in [
+        (Workspace, workspace_id),
+        (User, user_id),
+        (Call, call_id),
+    ]:
+        assert (await db_session.execute(select(model.id).where(model.id == record_id))).scalar_one() == record_id
+    assert (
+        await db_session.execute(select(CallSession.status).where(CallSession.id == session_id))
+    ).scalar_one() == CallSessionStatusEnum.ACTIVE
+    assert (
+        await db_session.execute(select(FinancialArchive.id).where(FinancialArchive.workspace_id == workspace_id))
+    ).scalar_one_or_none() is None
+
+    ended = await CallSessionService(db_session).end_session(call_id)
+    assert ended is not None and ended.status == CallSessionStatusEnum.ENDED
+
     if entrypoint == "workspace":
-        assert await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+        assert await WorkspaceService(db_session).delete_workspace(workspace_id)
     else:
-        assert (await UserService(db_session).delete_user(test_user.user.id)).workspace_deleted
+        assert (await UserService(db_session).delete_user(user_id)).workspace_deleted
 
     archive = (
-        await db_session.execute(
-            select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
-        )
+        await db_session.execute(select(FinancialArchive).where(FinancialArchive.workspace_id == workspace_id))
     ).scalar_one()
     assert archive.wallet_balance_minor == 12_345
-    assert archive.service_paid_until == subscription.current_period_end
+    assert archive.service_paid_until == expected_paid_until
     assert archive.obligations_resolved_at is None
-    assert archive.contact_email == profile.contact_email
-    assert archive.legal_name == profile.entity_name
-    assert archive.tax_id == profile.tax_id
+    assert archive.contact_email == expected_contact_email
+    assert archive.legal_name == expected_legal_name
+    assert archive.tax_id == expected_tax_id
     assert archive.retain_until == financial_retention_deadline(archive.closed_at, CountryCodeEnum.RU)
-    assert (await db_session.execute(select(Payment.provider_data).where(Payment.id == payment.id))).scalar_one() == {
+    assert (await db_session.execute(select(Payment.provider_data).where(Payment.id == payment_id))).scalar_one() == {
         "document_id": "bank-document",
         "credit_applied": 500,
     }
-    for model, record in [
-        (Payment, payment),
-        (Invoice, invoice),
-        (PaymentRefund, refund),
-        (BalanceEntry, ledger),
-        (SubscriptionUsageCycle, cycle),
-    ]:
-        assert (await db_session.execute(select(model.id).where(model.id == record.id))).scalar_one() == record.id
-    for model, record_id in [
-        (Workspace, test_user.workspace_id),
-        (Subscription, subscription.id),
-        (LegalEntityProfile, profile.id),
-        (Call, call.id),
-    ]:
+    for model, record_id in financial_records:
+        assert (await db_session.execute(select(model.id).where(model.id == record_id))).scalar_one() == record_id
+    for model, record_id in erased_records:
         assert (await db_session.execute(select(model.id).where(model.id == record_id))).scalar_one_or_none() is None
     if entrypoint == "account":
-        assert (
-            await db_session.execute(select(User.id).where(User.id == test_user.user.id))
-        ).scalar_one_or_none() is None
+        assert (await db_session.execute(select(User.id).where(User.id == user_id))).scalar_one_or_none() is None
 
 
 async def test_archive_failure_rolls_back_operational_deletion(db_session, test_user, create_payment, monkeypatch):

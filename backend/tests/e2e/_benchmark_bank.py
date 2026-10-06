@@ -1,4 +1,39 @@
+import hashlib
 from dataclasses import dataclass
+from pathlib import Path
+
+V1_CASE_CONDITIONS = {
+    "question": ("clean", "street_10", "street_0", "metro_5"),
+    "talkover": ("clean",),
+    "cafe_question": ("cafe_5",),
+    "bystander_only": ("cafe_loud",),
+}
+GREETING_TIMEOUT_S = 12.0
+GREETING_SETTLE_S = 0.8
+RESPONSE_TIMEOUT_S = 12.0
+END_SETTLE_S = 2.5
+FINALIZE_TIMEOUT_S = 90.0
+V1_ATTEMPT_TIMEOUT_S = 90.0
+TURN_END_BUDGET_S = 6.0
+
+
+def v1_cells(first_repeat: int, repeats: int) -> list[tuple[int, str, str]]:
+    return [
+        (repeat, name, condition)
+        for repeat in range(first_repeat, first_repeat + repeats)
+        for name, conditions in V1_CASE_CONDITIONS.items()
+        for condition in (conditions if repeat % 2 == 0 else tuple(reversed(conditions)))
+    ]
+
+
+def source_hash(tree: Path) -> str:
+    digest = hashlib.sha256()
+    for folder in ("src", "tests"):
+        for path in sorted((tree / folder).rglob("*.py")):
+            digest.update(str(path.relative_to(tree)).encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
 
 BENCHMARK_KB = (
     "# Прайс-лист салона «Золотой локон»\n\n"
@@ -85,11 +120,6 @@ def question_for(repeat: int) -> BenchmarkQuestion:
 
 def caller_variant_for(repeat: int) -> tuple[str, float]:
     return CALLER_VARIANTS[(repeat + repeat // len(QUESTIONS)) % len(CALLER_VARIANTS)]
-
-
-def hits_any(text: str, needles: tuple[str, ...]) -> bool:
-    lowered = text.lower()
-    return any(needle in lowered for needle in needles)
 
 
 @dataclass(frozen=True)

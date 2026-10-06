@@ -12,6 +12,7 @@ import httpx
 from src.config import CONFIG
 from tests.manual._caller_actor import Actor, source_args, synthesize
 from tests.manual.smart_turn import _corpus as corpus
+from tests.manual.smart_turn import _corpus_assets as assets
 from tests.manual.smart_turn import _el_holdout as holdout
 from tests.manual.smart_turn import _holdout_diagnostics as diagnostics
 
@@ -160,7 +161,19 @@ def main() -> int:
     parser.add_argument("--model", default=None, help=f"defaults: {DEFAULT_MODELS}")
     parser.add_argument("--voice", action="append", default=[], help=f"repeatable; defaults: {DEFAULT_VOICES}")
     parser.add_argument(
-        "--phase", choices=("freeze", "generate", "diagnose", "settle", "screen", "prepare-conversations")
+        "--phase",
+        choices=(
+            "freeze",
+            "generate",
+            "reuse",
+            "verify",
+            "variant",
+            "archive",
+            "diagnose",
+            "settle",
+            "screen",
+            "prepare-conversations",
+        ),
     )
     parser.add_argument("--diagnostic-mode", choices=tuple(diagnostics.DiagnosticMode), default=None)
     parser.add_argument("--eou-model", type=Path)
@@ -169,23 +182,61 @@ def main() -> int:
     parser.add_argument("--candidate", help="screen-only comma-separated rung thresholds")
     parser.add_argument("--score-cache", type=Path)
     parser.add_argument("--screen", type=Path)
+    parser.add_argument("--plan", type=Path)
+    parser.add_argument("--stage", choices=tuple(holdout.CorpusStageEnum))
+    parser.add_argument("--pilot", type=Path)
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--backup", type=Path)
+    parser.add_argument("--attempt")
+    parser.add_argument("--condition", choices=assets.VARIANTS)
     args = parser.parse_args()
     if args.diagnostic_mode and (args.engine != ELEVENLABS or args.phase != "diagnose"):
         parser.error("--diagnostic-mode requires ElevenLabs diagnose phase")
-    if any((args.diagnostics, args.output)) and args.phase not in ("screen", "prepare-conversations"):
+    if any((args.diagnostics, args.output)) and args.phase not in ("screen", "prepare-conversations", "variant"):
         parser.error("Output/cache arguments require screen or prepare-conversations")
     if any((args.candidate, args.score_cache)) and args.phase != "screen":
         parser.error("Candidate/score cache requires screen")
     if args.screen and args.phase != "prepare-conversations":
         parser.error("--screen requires prepare-conversations")
+    if any((args.plan, args.stage)) and (args.phase != "freeze" or not all((args.plan, args.stage))):
+        parser.error("--plan and --stage require freeze and each other")
+    if args.pilot and (args.phase != "freeze" or args.stage != holdout.CorpusStageEnum.EXPANSION):
+        parser.error("--pilot requires expansion freeze")
+    if args.backup and args.phase != "archive":
+        parser.error("--backup requires archive")
+    if args.cache and args.phase != "reuse":
+        parser.error("--cache requires reuse")
+    if any((args.attempt, args.condition)) and args.phase != "variant":
+        parser.error("Attempt/condition requires variant")
     if args.engine == ELEVENLABS:
         if args.model or args.voice or not args.phase or (args.phase == "freeze" and not args.eou_model):
             parser.error("ElevenLabs requires --phase; freeze also requires --eou-model; model/voices are fixed")
         match args.phase:
             case "freeze":
-                holdout.freeze(args.root, args.eou_model)
+                holdout.freeze(
+                    args.root,
+                    args.eou_model,
+                    args.plan,
+                    holdout.CorpusStageEnum(args.stage) if args.stage else None,
+                    args.pilot,
+                )
             case "generate":
                 holdout.generate(args.root)
+            case "reuse":
+                if not args.cache:
+                    parser.error("Reuse requires --cache")
+                assets.reuse(args.root, args.cache)
+            case "verify":
+                if not asyncio.run(assets.verify(args.root)):
+                    return 1
+            case "variant":
+                if not all((args.attempt, args.condition, args.output)):
+                    parser.error("Variant requires --attempt, --condition and --output")
+                assets.render_variant(args.root, args.attempt, args.condition, args.output)
+            case "archive":
+                if not args.backup:
+                    parser.error("Archive requires --backup")
+                assets.archive(args.root, args.backup)
             case "diagnose":
                 mode = diagnostics.DiagnosticMode(args.diagnostic_mode or diagnostics.DiagnosticMode.LIVE)
                 asyncio.run(diagnostics.diagnose(args.root, mode))

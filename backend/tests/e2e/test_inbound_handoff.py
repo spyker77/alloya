@@ -4,7 +4,7 @@ import pytest
 
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from tests.e2e.caller import speaking_caller
-from tests.e2e.seed import SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
+from tests.e2e.seed import OPENING_LINE, SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
 
 pytestmark = [pytest.mark.e2e, pytest.mark.handoff]
 
@@ -39,6 +39,8 @@ async def test_the_specialist_checks_in_when_the_caller_goes_quiet_after_the_han
     assert room
 
     async with speaking_caller(caller_room, "idle-handoff-caller") as turn:
+        await _await_messages(workspace_messages, seeded_team.workspace_id, room, lambda ms: OPENING_LINE in ms)
+        assert OPENING_LINE in await workspace_messages(seeded_team.workspace_id, room)
         await turn()
         messages, pushed = [], []
         for _ in range(HANDOFF_TIMEOUT_S):
@@ -51,7 +53,6 @@ async def test_the_specialist_checks_in_when_the_caller_goes_quiet_after_the_han
             await asyncio.sleep(1)
         assert any(HANDOFF_LINE in message for message in messages)
         assert any(SPECIALIST_NAME in instructions for instructions in pushed)
-        assert len(set(pushed)) >= 2
         messages = await _await_messages(
             workspace_messages,
             seeded_team.workspace_id,

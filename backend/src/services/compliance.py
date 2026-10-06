@@ -6,10 +6,10 @@ from datetime import timedelta
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import and_, delete, exists, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from src.config import CONFIG
 from src.enums.compliance import ComplianceAuditActionEnum, ExternalObjectKindEnum
@@ -17,14 +17,16 @@ from src.enums.telephony import (
     BILLABLE_RENTED_SOURCES,
     CALL_TERMINAL_STATUSES,
     CallDirectionEnum,
+    CallSessionStatusEnum,
     CallStatusEnum,
     PhoneNumberStatusEnum,
 )
-from src.infrastructure.db import get_db, lock_rows
-from src.infrastructure.storage import delete_file
+from src.infrastructure.db import get_db, lock_and_refresh, lock_rows
+from src.infrastructure.storage import RECORDING_PREFIX, delete_file, recording_storage_key
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.models.assistant import Assistant
 from src.models.call import Call
+from src.models.call_session import CallSession
 from src.models.campaign import Campaign
 from src.models.compliance_audit_event import ComplianceAuditEvent
 from src.models.do_not_call import DoNotCallNumber
@@ -33,6 +35,7 @@ from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.schemas.user import ProcessingInfo
+from src.services.assistant_learning import erase_call_guidelines
 from src.services.campaign import CampaignService
 from src.services.email import send_stuck_external_deletions_email
 from src.utils.phone import normalize_to_e164
@@ -60,6 +63,7 @@ EXTERNAL_DELETION_RETRY_DELAYS = (
     timedelta(hours=24),
 )
 EXTERNAL_DELETION_ALERT_AFTER_ATTEMPTS = 6
+CALL_ERASURE_BATCH_SIZE = 500
 
 
 @dataclass
@@ -120,7 +124,15 @@ class ComplianceService:
         return list(result.scalars().all())
 
     async def lock_calls_by_phone(self, phone: str, workspace_id: UUID) -> list[Call]:
-        result = await lock_rows(self.db, self._calls_by_phone_query(phone, workspace_id), Call)
+        await self.db.flush()
+        result = await lock_and_refresh(
+            self.db,
+            select(Call)
+            .options(load_only(Call.id, Call.workspace_id, Call.status, Call.recording_key))
+            .where(Call.workspace_id == workspace_id, self._phone_number_filter(phone))
+            .order_by(Call.id),
+            Call,
+        )
         return list(result.scalars().all())
 
     async def export_by_phone(self, phone: str, workspace_id: UUID) -> ExportResult:
@@ -192,12 +204,24 @@ class ComplianceService:
 
         await lock_rows(self.db, select(Workspace).where(Workspace.id == workspace_id), Workspace)
         calls = await self.lock_calls_by_phone(phone, workspace_id)
-        if any(call.status == CallStatusEnum.PROCESSING for call in calls):
+        call_ids = [call.id for call in calls]
+        matches = (Call.workspace_id == workspace_id, self._phone_number_filter(phone))
+        if any(call.status == CallStatusEnum.PROCESSING for call in calls) or (
+            calls
+            and await self.db.scalar(
+                select(
+                    exists().where(
+                        CallSession.call_id.in_(select(Call.id).where(*matches)),
+                        CallSession.workspace_id == workspace_id,
+                        CallSession.status == CallSessionStatusEnum.ACTIVE,
+                    )
+                )
+            )
+        ):
             await self.db.rollback()
             raise ActiveCallsPreventDeletion()
-        call_ids = [call.id for call in calls]
 
-        if not call_ids:
+        if not calls:
             result.campaigns_scrubbed = await self._scrub_campaigns(phone, workspace_id)
             result.do_not_call_retained = await self._count_do_not_call(phone, workspace_id)
             await self.db.commit()
@@ -206,21 +230,56 @@ class ComplianceService:
         recording_keys = [call.recording_key for call in calls if call.recording_key]
 
         for key in recording_keys:
-            try:
-                await delete_file(key)
-                result.recordings_deleted += 1
-            except Exception as exc:
-                logger.exception(f"Recording {key} could not be deleted now; deferred to the retry queue")
-                await defer_external_deletion(self.db, ExternalObjectKindEnum.STORAGE_OBJECT, key, workspace_id, exc)
-                result.recordings_deferred += 1
+            await defer_external_deletion(
+                self.db,
+                ExternalObjectKindEnum.STORAGE_OBJECT,
+                key,
+                workspace_id,
+                RuntimeError("Recording erasure pending storage deletion"),
+            )
 
-        await self.db.execute(delete(Call).where(Call.id.in_(call_ids)))
-        result.calls_deleted = len(call_ids)
+        for offset in range(0, len(call_ids), CALL_ERASURE_BATCH_SIZE):
+            captured = (
+                Call.workspace_id == workspace_id,
+                Call.id.in_(call_ids[offset : offset + CALL_ERASURE_BATCH_SIZE]),
+            )
+            await erase_call_guidelines(self.db, select(Call.id, Call.workspace_id).where(*captured))
+            removed = await self.db.execute(
+                delete(Call).where(*captured), execution_options={"synchronize_session": False}
+            )
+            result.calls_deleted += removed.rowcount
 
         result.campaigns_scrubbed = await self._scrub_campaigns(phone, workspace_id)
         result.do_not_call_retained = await self._count_do_not_call(phone, workspace_id)
 
         await self.db.commit()
+
+        for key in recording_keys:
+            try:
+                await delete_file(key)
+            except Exception as exc:
+                result.recordings_deferred += 1
+                logger.exception(f"Recording {key} could not be deleted now; deferred to the retry queue")
+                settlement = (
+                    update(PendingExternalDeletion)
+                    .where(
+                        PendingExternalDeletion.kind == ExternalObjectKindEnum.STORAGE_OBJECT,
+                        PendingExternalDeletion.reference == key,
+                    )
+                    .values(last_error=str(exc)[:500])
+                )
+            else:
+                result.recordings_deleted += 1
+                settlement = delete(PendingExternalDeletion).where(
+                    PendingExternalDeletion.kind == ExternalObjectKindEnum.STORAGE_OBJECT,
+                    PendingExternalDeletion.reference == key,
+                )
+            try:
+                await self.db.execute(settlement, execution_options={"synchronize_session": False})
+                await self.db.commit()
+            except Exception:
+                await self.db.rollback()
+                logger.exception(f"Recording cleanup handle for workspace {workspace_id} could not be settled")
 
         masked_phone = phone[:4] + "***" + phone[-4:] if len(phone) > 8 else "***"
         logger.info(
@@ -296,14 +355,22 @@ async def lock_workspaces_for_deletion(db: AsyncSession, workspace_ids: list[UUI
         Workspace,
     )
     workspaces = list(workspace_result.scalars().all())
+    serving = exists().where(
+        CallSession.call_id == Call.id,
+        CallSession.workspace_id == Call.workspace_id,
+        CallSession.status == CallSessionStatusEnum.ACTIVE,
+    )
     call_result = await lock_rows(
         db,
-        select(Call)
-        .where(Call.workspace_id.in_(ordered_ids), Call.status.not_in(CALL_TERMINAL_STATUSES))
+        select(Call.id, Call.status, serving.label("serving"))
+        .where(
+            Call.workspace_id.in_(ordered_ids),
+            or_(Call.status.not_in(CALL_TERMINAL_STATUSES), serving),
+        )
         .order_by(Call.id),
         Call,
     )
-    if any(call.status == CallStatusEnum.PROCESSING for call in call_result.scalars()):
+    if any(call.status == CallStatusEnum.PROCESSING or call.serving for call in call_result):
         raise ActiveCallsPreventDeletion()
     connecting = (
         await db.execute(
@@ -424,6 +491,30 @@ async def delete_external_object(kind: ExternalObjectKindEnum, reference: str) -
             raise
 
 
+async def recording_deletion_is_blocked(db: AsyncSession, reference: str, workspace_id: UUID | None) -> bool:
+    if workspace_id is not None:
+        await lock_rows(db, select(Workspace).where(Workspace.id == workspace_id), Workspace)
+    ownership = Call.recording_key == reference
+    if reference.startswith(RECORDING_PREFIX) and reference.endswith(".mp3"):
+        try:
+            call_id = UUID(reference[len(RECORDING_PREFIX) : -4])
+        except ValueError:
+            pass
+        else:
+            if recording_storage_key(call_id) == reference:
+                media_open = exists().where(
+                    CallSession.call_id == Call.id,
+                    CallSession.workspace_id == Call.workspace_id,
+                    CallSession.ended_at.is_(None),
+                    CallSession.status.in_((CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE)),
+                )
+                ownership = or_(ownership, and_(Call.id == call_id, Call.recording_key.is_(None), media_open))
+    query = select(Call.id).where(ownership).limit(1)
+    if workspace_id is not None:
+        query = query.where(Call.workspace_id == workspace_id)
+    return (await db.execute(query)).scalar_one_or_none() is not None
+
+
 async def purge_workspace_external_data(
     db: AsyncSession,
     workspace_id: UUID,
@@ -478,6 +569,18 @@ async def retry_pending_external_deletions(db: AsyncSession) -> dict[str, int]:
     finished = failed = 0
     stuck: list[PendingExternalDeletion] = []
     for row in due:
+        if row.kind is ExternalObjectKindEnum.STORAGE_OBJECT:
+            blocked = await recording_deletion_is_blocked(db, row.reference, row.workspace_id)
+            if blocked:
+                await db.execute(
+                    update(PendingExternalDeletion)
+                    .where(PendingExternalDeletion.id == row.id)
+                    .values(next_attempt_at=utcnow() + _retry_delay(row.attempts)),
+                    execution_options={"synchronize_session": False},
+                )
+                await db.commit()
+                continue
+        await db.commit()
         try:
             await delete_external_object(row.kind, row.reference)
         except Exception as exc:

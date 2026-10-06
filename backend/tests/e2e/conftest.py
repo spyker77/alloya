@@ -4,16 +4,19 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID
 
 import httpx2
 import orjson
 import pytest
 import websockets
 from livekit import api
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
+from src.enums.assistant import YandexVoiceEnum
+from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, LiveKitSipTrunkManager
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
@@ -21,10 +24,12 @@ from src.infrastructure.db import engine
 from src.infrastructure.livekit import livekit_api
 from src.infrastructure.speechkit import close_tts_channels, get_ai_studio
 from src.infrastructure.yandex import get_yandex_vector_store_client
+from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from src.services.assistant import AssistantService
 from src.services.knowledge import KnowledgeService
@@ -37,7 +42,9 @@ from tests.e2e.fake_classifier import build_app as build_classifier_app
 from tests.e2e.fake_vendor import INTROSPECTION_PORT, RECEIVED_PATH
 from tests.e2e.fake_yandex import ORDER_TURNS
 from tests.e2e.seed import (
+    KB_ASSISTANT_KB,
     WEB_CALLER_PASSWORD,
+    attach_price_list,
     seed_dashboard_user,
     seed_escalating_assistant,
     seed_inbound_assistant,
@@ -98,7 +105,12 @@ async def native_seams(monkeypatch, tmp_path):
 
 @pytest.fixture
 async def seeded_workspace():
-    return await seed_inbound_assistant(CALLED)
+    return await seed_inbound_assistant(CALLED, YandexVoiceEnum.SOFIA)
+
+
+@pytest.fixture
+async def seeded_stalled_workspace():
+    return await seed_inbound_assistant(CALLED, YandexVoiceEnum.VERA)
 
 
 @pytest.fixture
@@ -111,36 +123,124 @@ async def seeded_recording_workspace():
     return await seed_recording_assistant(CALLED)
 
 
-@pytest.fixture(scope="module")
-async def seeded_kb_workspace():
-    workspace_id, assistant_id = await seed_kb_assistant(CALLED, False)
-    try:
-        yield workspace_id, assistant_id
-    finally:
-        async with asyncio.timeout(90):
-            while True:
-                async with AsyncSession(engine) as db:
-                    pending = await db.scalar(
-                        select(CallSession.id)
-                        .where(
-                            CallSession.workspace_id == workspace_id,
-                            CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
-                            CallSession.handler_id.is_not(None),
-                        )
-                        .limit(1)
-                    )
-                if pending is None:
-                    break
-                await asyncio.sleep(0.25)
+@asynccontextmanager
+async def _owned_knowledge_workspaces():
+    owned: list[tuple[UUID, UUID]] = []
+
+    async def _seed(recording_enabled: bool, price_list: str) -> tuple[UUID, UUID]:
+        workspace_id, assistant_id = await seed_kb_assistant(CALLED, recording_enabled)
+        owned.append((workspace_id, assistant_id))
         async with AsyncSession(engine, expire_on_commit=False) as db:
-            documents = list(
-                await db.scalars(select(KnowledgeDocument.id).where(KnowledgeDocument.workspace_id == workspace_id))
-            )
-            await db.commit()
+            assistant = await db.get(Assistant, assistant_id)
+            assert assistant is not None
+            await attach_price_list(db, workspace_id, assistant, price_list)
+        return workspace_id, assistant_id
+
+    try:
+        yield _seed
+    finally:
+        failures = []
+        for workspace_id, assistant_id in owned:
+            try:
+                await _delete_seeded_knowledge(workspace_id, assistant_id)
+            except Exception as exc:
+                failures.append(exc)
+        if failures:
+            raise ExceptionGroup("Owned knowledge cleanup failed", failures)
+
+
+@pytest.fixture(scope="module")
+async def seeded_knowledge_workspace():
+    async with _owned_knowledge_workspaces() as seed:
+        yield seed
+
+
+async def _delete_seeded_knowledge(workspace_id: UUID, assistant_id: UUID) -> None:
+    async with asyncio.timeout(90):
+        while True:
+            async with AsyncSession(engine) as db:
+                pending = await db.scalar(
+                    select(CallSession.id)
+                    .where(
+                        CallSession.workspace_id == workspace_id,
+                        CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
+                        CallSession.handler_id.is_not(None),
+                    )
+                    .limit(1)
+                )
+            if pending is None:
+                break
+            await asyncio.sleep(0.25)
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        documents = list(
+            (
+                await db.execute(
+                    select(
+                        KnowledgeDocument.id, KnowledgeDocument.vector_store_file_id, KnowledgeDocument.storage_key
+                    ).where(KnowledgeDocument.workspace_id == workspace_id)
+                )
+            ).all()
+        )
+        store_id = await db.scalar(select(Assistant.vector_store_id).where(Assistant.id == assistant_id))
+        references = set(
+            (
+                await db.execute(
+                    select(PendingExternalDeletion.kind, PendingExternalDeletion.reference).where(
+                        PendingExternalDeletion.workspace_id == workspace_id
+                    )
+                )
+            ).all()
+        )
+        if store_id:
+            references.add((ExternalObjectKindEnum.VECTOR_STORE, store_id))
+        for document in documents:
+            if document.vector_store_file_id:
+                references.add((ExternalObjectKindEnum.YANDEX_FILE, document.vector_store_file_id))
+            references.add((ExternalObjectKindEnum.STORAGE_OBJECT, document.storage_key))
+        await db.commit()
+        failures = []
+        try:
             await AssistantService(db).delete_assistant(assistant_id, workspace_id)
-            service = KnowledgeService(db)
-            for document_id in documents:
-                await service.delete_document(document_id, workspace_id)
+        except Exception as exc:
+            await db.rollback()
+            failures.append(exc)
+        service = KnowledgeService(db)
+        document_file_ids = {document.vector_store_file_id for document in documents}
+        for document in documents:
+            try:
+                await service.delete_document(document.id, workspace_id)
+            except Exception as exc:
+                await db.rollback()
+                failures.append(exc)
+        for kind, reference in sorted(references):
+            try:
+                if kind is ExternalObjectKindEnum.VECTOR_STORE and reference != store_id:
+                    await service.delete_retired_store(reference, workspace_id)
+                elif kind is ExternalObjectKindEnum.YANDEX_FILE and reference not in document_file_ids:
+                    await service.backend.delete_file(reference)
+                    await db.execute(
+                        delete(PendingExternalDeletion).where(
+                            PendingExternalDeletion.workspace_id == workspace_id,
+                            PendingExternalDeletion.kind == kind,
+                            PendingExternalDeletion.reference == reference,
+                        )
+                    )
+                    await db.commit()
+            except Exception as exc:
+                await db.rollback()
+                failures.append(exc)
+        if failures:
+            targets = [
+                {"workspace_id": str(workspace_id), "kind": kind.value, "reference": reference}
+                for kind, reference in sorted(references)
+            ]
+            logger.error(f"Knowledge cleanup has unconfirmed deletions: {orjson.dumps(targets).decode()}")
+            raise ExceptionGroup("Knowledge resource deletion failed", failures)
+
+
+@pytest.fixture(scope="module")
+async def seeded_kb_workspace(seeded_knowledge_workspace):
+    return await seeded_knowledge_workspace(False, KB_ASSISTANT_KB)
 
 
 @pytest.fixture
@@ -246,8 +346,10 @@ LINGERING_CALL_SETTLE_S = 2.0
 
 
 @pytest.fixture(autouse=True)
-async def _no_call_outlives_its_test():
+async def _no_call_outlives_its_test(request):
     yield
+    if request.node.get_closest_marker("e2e") is None:
+        return
     with suppress(Exception):
         lingering = [name for name in await room_names() if name.startswith(("e2e-", CALLER_ROOM_PREFIX))]
         if not lingering:
@@ -445,21 +547,18 @@ def dial_and_await_room(dial_loopback):
     async def _dial(room: str = "e2e-caller", to: str = CALLED, timeout: float = 25.0) -> str:
         before = await caller_rooms()
         deadline = asyncio.get_running_loop().time() + timeout
-        for _ in range(2):
-            await dial_loopback(room=room, to=to)
-            while asyncio.get_running_loop().time() < deadline:
-                opened = await caller_rooms() - before
-                winner = await established(opened)
-                if winner:
-                    for stray in opened - {winner}:
-                        with suppress(Exception):
-                            lk = livekit_api()
-                            await lk.room.delete_room(api.DeleteRoomRequest(room=stray))
-                            await lk.aclose()
-                    return winner
-                await asyncio.sleep(0.5)
-            before = await caller_rooms()
-            deadline = asyncio.get_running_loop().time() + 10.0
+        await dial_loopback(room=room, to=to)
+        while asyncio.get_running_loop().time() < deadline:
+            opened = await caller_rooms() - before
+            winner = await established(opened)
+            if winner:
+                for stray in opened - {winner}:
+                    with suppress(Exception):
+                        lk = livekit_api()
+                        await lk.room.delete_room(api.DeleteRoomRequest(room=stray))
+                        await lk.aclose()
+                return winner
+            await asyncio.sleep(0.5)
         return ""
 
     return _dial

@@ -1190,13 +1190,9 @@ async def main() -> None:
 
 def priced_model(model: OpenAIChatModel) -> ModelSpec | None:
     prefix = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/"
-    if (
-        model.base_url.rstrip("/") != CONFIG.YANDEX_BASE_URL.rstrip("/")
-        or not model.model_name.startswith(prefix)
-        or not model.model_name.endswith("/latest")
-    ):
+    if model.base_url.rstrip("/") != CONFIG.YANDEX_BASE_URL.rstrip("/") or not model.model_name.startswith(prefix):
         return None
-    spec = MODEL_REGISTRY.get(model.model_name[len(prefix) : -len("/latest")])
+    spec = MODEL_REGISTRY.get(model.model_name[len(prefix) :])
     return spec if spec and spec.provider == ModelProviderEnum.YANDEX and spec.kind == ModelKind.CHAT else None
 
 

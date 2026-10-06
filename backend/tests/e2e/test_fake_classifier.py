@@ -1,5 +1,9 @@
 import importlib
+import os
 import pkgutil
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx2
 import orjson
@@ -11,6 +15,19 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 import src.ai.agents
 from tests.e2e.fake_classifier import build_app
+
+
+def test_fake_classifier_imports_without_provider_credentials():
+    result = subprocess.run(
+        [sys.executable, "-c", "import tests.e2e.fake_classifier"],
+        cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "YANDEX_API_KEY": "", "OPENAI_API_KEY": ""},
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def _model_against(app) -> OpenAIChatModel:

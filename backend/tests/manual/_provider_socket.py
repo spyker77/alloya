@@ -21,7 +21,7 @@ from src.handlers.call_helpers.lines import ROUTE_UNAVAILABLE_LINE
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.session import wire_tools
 from src.handlers.call_helpers.tool_classification import WRITES_EXTERNAL_KEY, classify_tools
-from src.infrastructure.yandex import YANDEX_DATA_LOGGING_OFF, yandex_model_uri
+from src.infrastructure.yandex import YANDEX_DATA_LOGGING_OFF
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -108,7 +108,7 @@ KB_DENIAL_PATTERN = re.compile(f"{KB_FACT_DENIAL}|{KB_CLARIFICATION}", re.IGNORE
 
 
 def yandex_connection_params(model: str) -> tuple[str, dict]:
-    url = f"{YANDEX_REALTIME_BASE_URL}/v1/realtime?model={yandex_model_uri(model)}"
+    url = f"{YANDEX_REALTIME_BASE_URL}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest"
     return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}", **YANDEX_DATA_LOGGING_OFF}
 
 

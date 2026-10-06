@@ -747,6 +747,7 @@ async def test_whisper_requires_request_identity_and_owner_availability(
 async def test_subscribe_call_returns_snapshot(
     db_session,
     create_call,
+    create_message,
     mock_websocket,
     test_user,
     assistant_config_factory,
@@ -760,6 +761,15 @@ async def test_subscribe_call_returns_snapshot(
     )
     message = Message(call_id=call.id, speaker=SpeakerEnum.CALLER, content="hello", sequence=1)
     db_session.add(message)
+    await create_message(call.id, sequence=2, kind=MessageKindEnum.INTERNAL, content="PRIVATE_VENDOR_RESULT")
+    await create_message(
+        call.id,
+        sequence=3,
+        speaker=SpeakerEnum.SYSTEM,
+        kind=MessageKindEnum.ACTION,
+        content="PRIVATE_VENDOR_RESULT",
+        action_outcome={"outcome": "accepted", "summary": "legacy incomplete receipt"},
+    )
     await db_session.commit()
 
     await _handle_subscribe_call(mock_websocket, test_user.as_auth_context(), {"call_id": str(call.id)})
@@ -770,13 +780,17 @@ async def test_subscribe_call_returns_snapshot(
     assert payload["call_id"] == str(call.id)
     assert payload["found"] is True
     assert payload["call"]["id"] == str(call.id)
-    assert len(payload["call"]["messages"]) == 1
+    assert [row["sequence"] for row in payload["call"]["messages"]] == [1, 3]
     assert payload["call"]["messages"][0]["content"] == "hello"
+    assert payload["call"]["messages"][1]["action_outcome"] is None
+    assert "PRIVATE_VENDOR_RESULT" not in orjson.dumps(payload).decode()
     for snapshot in (payload["call"]["assistant_config"], payload["call"]["assistant_config_history"][0]["config"]):
         assert "system_prompt" not in snapshot
         assert snapshot["raw_system_prompt"] == config["raw_system_prompt"]
     await db_session.refresh(call)
     assert call.assistant_config == config
+    stored = await db_session.get_one(Message, message.id)
+    assert stored.content == "hello"
 
 
 async def test_subscribe_call_wrong_workspace(db_session, create_call, mock_websocket, test_user, create_test_user):

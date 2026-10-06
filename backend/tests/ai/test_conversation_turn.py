@@ -4,8 +4,14 @@ import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-from src.ai.conversation_turn import ConversationTurn, conversation_turn_schema
-from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum
+from src.ai.conversation_turn import (
+    CONVERSATION_BASIS_MAX_CHARACTERS,
+    ConversationDecision,
+    ConversationTurn,
+    conversation_decision_schema,
+    conversation_turn_schema,
+)
+from src.enums.telephony import CallerIntentEnum, ControlAction, ConversationSpeechEnum, SideActionEnum
 
 
 def _turn(**changes):
@@ -29,7 +35,7 @@ def test_turns_admit_only_speech_or_control_or_waiting():
         {"action": "route", "target_index": 1},
         {"action": "route", "speech": ""},
         {"target_index": 1},
-        {"actions": ["schedule_callback"]},
+        {"actions": ["schedule_callback"], "intent": "other"},
         {"actions": ["opt_out", "schedule_callback"], "speech": ""},
         {"actions": ["opt_out", "opt_out"], "speech": ""},
         {"action": "end", "speech": ""},
@@ -57,15 +63,15 @@ def test_answer_generation_cannot_override_the_team_selector():
         ConversationTurn.model_validate(_turn(action="route", speech=""))
     outcome = ConversationTurn.model_validate(_turn()).outcome()
     assert outcome.target is None and outcome.action is ControlAction.STAY
-    assert "target_index" not in conversation_turn_schema(False)["properties"]
+    assert "target_index" not in conversation_turn_schema(ConversationSpeechEnum.REQUIRED)["properties"]
 
 
 def test_the_wire_schema_expresses_the_same_silent_control_boundary():
-    validator = Draft202012Validator(conversation_turn_schema(False))
+    validator = Draft202012Validator(conversation_turn_schema(ConversationSpeechEnum.REQUIRED))
     for control in (
         {"action": "route", "target_index": 1},
         {"action": "end", "intent": "other"},
-        {"actions": ["schedule_callback"]},
+        {"actions": ["schedule_callback"], "intent": "other"},
         {"intent": "hold"},
         {"intent": "aside"},
     ):
@@ -75,7 +81,7 @@ def test_the_wire_schema_expresses_the_same_silent_control_boundary():
 
 
 def test_the_wire_schema_rejects_empty_answers_and_conflicting_controls():
-    validator = Draft202012Validator(conversation_turn_schema(False))
+    validator = Draft202012Validator(conversation_turn_schema(ConversationSpeechEnum.REQUIRED))
     for invalid in (
         _turn(speech=""),
         _turn(intent="other", speech=""),
@@ -87,10 +93,16 @@ def test_the_wire_schema_rejects_empty_answers_and_conflicting_controls():
 
 
 def test_wire_and_runtime_agree_on_bounded_conversation_states():
-    for awaiting in (False, True):
-        schema = conversation_turn_schema(awaiting)
+    for permission in ConversationSpeechEnum:
+        schema = conversation_turn_schema(permission)
         Draft202012Validator.check_schema(schema)
         validator = Draft202012Validator(schema)
+        decision_schema = conversation_decision_schema(permission)
+        Draft202012Validator.check_schema(decision_schema)
+        assert next(iter(decision_schema["properties"])) == "basis"
+        assert decision_schema["required"][0] == "basis"
+        assert "basis" not in schema["properties"]
+        decision_validator = Draft202012Validator(decision_schema)
         for action, actions, intent, speech in product(
             (ControlAction.STAY, ControlAction.END, ControlAction.ESCALATE),
             ([], *([action] for action in SideActionEnum), list(SideActionEnum), [SideActionEnum.OPT_OUT] * 2),
@@ -99,28 +111,68 @@ def test_wire_and_runtime_agree_on_bounded_conversation_states():
         ):
             value = _turn(action=action, actions=actions, intent=intent, speech=speech)
             try:
-                ConversationTurn.model_validate(value, context={"allow_silence": awaiting})
+                ConversationTurn.model_validate(value, context={"speech_permission": permission})
                 valid = True
             except ValidationError:
                 valid = False
-            assert validator.is_valid(value) is valid, (awaiting, value)
+            assert validator.is_valid(value) is valid, (permission, value)
+            decision = {"basis": "Условия компании учтены", **value}
+            try:
+                ConversationDecision.model_validate(decision, context={"speech_permission": permission})
+                decision_valid = True
+            except ValidationError:
+                decision_valid = False
+            assert decision_valid is valid
+            assert decision_validator.is_valid(decision) is valid, (permission, decision)
+
+
+def test_native_basis_is_bounded_metadata_not_a_domain_turn_field():
+    validator = Draft202012Validator(conversation_decision_schema(ConversationSpeechEnum.REQUIRED))
+    for addition in (
+        {},
+        *({"basis": value} for value in (None, "", 12, True, [], "я" * (CONVERSATION_BASIS_MAX_CHARACTERS + 1))),
+    ):
+        value = {**_turn(), **addition}
+        assert not validator.is_valid(value)
+        with pytest.raises(ValidationError):
+            ConversationDecision.model_validate(value)
+    value = {"basis": "я" * CONVERSATION_BASIS_MAX_CHARACTERS, **_turn()}
+    assert validator.is_valid(value)
+    assert ConversationDecision.model_validate(value).speech == value["speech"]
+    with pytest.raises(ValidationError):
+        ConversationTurn.model_validate(value)
 
 
 def test_silence_requires_an_authoritative_platform_obligation():
     silent = _turn(intent="other", speech="")
-    for context in (None, {"allow_silence": False}):
+    for context in (None, {"speech_permission": ConversationSpeechEnum.REQUIRED}):
         with pytest.raises(ValidationError):
             ConversationTurn.model_validate(silent, context=context)
-    assert not ConversationTurn.model_validate(silent, context={"allow_silence": True}).speech
-    with pytest.raises(ValidationError):
-        ConversationTurn.model_validate(_turn(speech=""), context={"allow_silence": True})
+    for permission in (ConversationSpeechEnum.ANSWER_ONLY, ConversationSpeechEnum.OPTIONAL):
+        assert not ConversationTurn.model_validate(silent, context={"speech_permission": permission}).speech
+        with pytest.raises(ValidationError):
+            ConversationTurn.model_validate(_turn(speech=""), context={"speech_permission": permission})
     for speech in ("Поняла вас, спасибо.", "Стрижка стоит 1500 рублей."):
         value = _turn(intent="other", speech=speech)
         assert ConversationTurn.model_validate(value).speech == speech
-        assert Draft202012Validator(conversation_turn_schema(False)).is_valid(value)
+        assert Draft202012Validator(conversation_turn_schema(ConversationSpeechEnum.REQUIRED)).is_valid(value)
+        assert (
+            ConversationTurn.model_validate(
+                value,
+                context={"speech_permission": ConversationSpeechEnum.OPTIONAL},
+            ).speech
+            == speech
+        )
+        assert Draft202012Validator(conversation_turn_schema(ConversationSpeechEnum.OPTIONAL)).is_valid(value)
         with pytest.raises(ValidationError):
-            ConversationTurn.model_validate(value, context={"allow_silence": True})
-        assert not Draft202012Validator(conversation_turn_schema(True)).is_valid(value)
+            ConversationTurn.model_validate(value, context={"speech_permission": ConversationSpeechEnum.ANSWER_ONLY})
+        assert not Draft202012Validator(conversation_turn_schema(ConversationSpeechEnum.ANSWER_ONLY)).is_valid(value)
         value["intent"] = "question"
-        assert ConversationTurn.model_validate(value, context={"allow_silence": True}).speech == speech
-        assert Draft202012Validator(conversation_turn_schema(True)).is_valid(value)
+        assert (
+            ConversationTurn.model_validate(
+                value,
+                context={"speech_permission": ConversationSpeechEnum.ANSWER_ONLY},
+            ).speech
+            == speech
+        )
+        assert Draft202012Validator(conversation_turn_schema(ConversationSpeechEnum.ANSWER_ONLY)).is_valid(value)

@@ -1,7 +1,8 @@
 from datetime import datetime
+from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, computed_field, field_validator, model_validator
 
 from src.enums.assistant import (
     AgentRoleEnum,
@@ -23,6 +24,8 @@ from src.enums.telephony import (
     SentimentEnum,
     SpeakerEnum,
 )
+
+ACTION_RESULT_UNAVAILABLE = "Результат действия недоступен"
 
 
 def covered_zone(specialty: str | None, description: str | None) -> str | None:
@@ -86,6 +89,17 @@ class ActionOutcome(BaseModel):
     summary: str = Field(min_length=1, max_length=500)
 
 
+def public_action_outcome(value: object) -> ActionOutcome | None:
+    if isinstance(value, ActionOutcome):
+        return value
+    if not isinstance(value, dict):
+        return None
+    try:
+        return ActionOutcome.model_validate({name: value.get(name) for name in ActionOutcome.model_fields})
+    except ValidationError:
+        return None
+
+
 class LiveCallMessage(BaseModel):
     speaker: SpeakerEnum
     kind: MessageKindEnum = MessageKindEnum.SPEECH
@@ -127,6 +141,17 @@ class MessageResponse(BaseModel):
     updated_at: datetime
     audio_offset_ms: int | None
     action_outcome: ActionOutcome | None = None
+
+    @field_validator("action_outcome", mode="before")
+    @classmethod
+    def public_receipt(cls, value: object) -> ActionOutcome | None:
+        return public_action_outcome(value)
+
+    @model_validator(mode="after")
+    def public_action_text(self) -> Self:
+        if self.kind is MessageKindEnum.ACTION:
+            self.content = self.action_outcome.summary if self.action_outcome is not None else ACTION_RESULT_UNAVAILABLE
+        return self
 
 
 class CallStatusResponse(BaseModel):

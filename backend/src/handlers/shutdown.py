@@ -5,7 +5,7 @@ import time
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum
+from src.enums.telephony import CallSessionStatusEnum
 from src.handlers.call_helpers.constants import SHUTDOWN
 from src.models.call import Call
 from src.models.call_session import CallSession
@@ -25,7 +25,6 @@ class ShutdownManager:
             select(Call)
             .join(CallSession, CallSession.call_id == Call.id)
             .where(
-                Call.status == CallStatusEnum.PROCESSING,
                 CallSession.status == CallSessionStatusEnum.ACTIVE,
                 CallSession.handler_id == HANDLER_ID,
             )

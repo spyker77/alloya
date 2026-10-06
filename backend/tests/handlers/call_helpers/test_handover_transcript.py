@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from src.ai.models import STT_BILLING_BLOCK_SECONDS
 from src.enums.telephony import AudioSourceEnum, SpeakerEnum
 from src.handlers.call_helpers import handover_transcript
@@ -69,7 +71,7 @@ async def eventually(condition) -> bool:
 
 
 def transcriber_for(sink, streams, **kwargs) -> HandoverTranscriber:
-    async def on_update(speaker: SpeakerEnum, update: TranscriptUpdate) -> None:
+    async def on_update(speaker: SpeakerEnum, stream_id: int, update: TranscriptUpdate) -> None:
         sink.append((speaker, update.text, update.is_final))
 
     return HandoverTranscriber(
@@ -177,6 +179,71 @@ async def test_a_dropped_stream_is_reopened_after_the_backoff(monkeypatch):
     assert await eventually(lambda: healthy.written == [FRAME])
     assert await eventually(lambda: (SpeakerEnum.CALLER, "снова здесь", True) in sink)
     await transcriber.aclose()
+
+
+@pytest.mark.parametrize("reader_error", [False, True])
+async def test_reader_only_completion_reopens_before_forwarding_new_speech(monkeypatch, reader_error):
+    monkeypatch.setattr(handover_transcript, "OPEN_RETRY_SECONDS", 0.0)
+    sink = []
+
+    class EndedStream(RecordingStream):
+        async def __aiter__(self):
+            await self.finished.wait()
+            if reader_error:
+                raise RuntimeError("reader failed while the sender remained writable")
+            for update in self.after_finish:
+                yield update
+
+    ended = EndedStream()
+    healthy = RecordingStream([TranscriptUpdate("передаю новый номер", True)])
+    transcriber = transcriber_for(sink, [ended, healthy])
+    try:
+        transcriber.feed(AudioSourceEnum.OPERATOR, FRAME)
+        assert await eventually(lambda: ended.written == [FRAME])
+        ended.finished.set()
+        await asyncio.sleep(0)
+        transcriber.feed(AudioSourceEnum.OPERATOR, FRAME)
+        assert await eventually(lambda: healthy.written == [FRAME])
+        assert ended.written == [FRAME]
+        assert (SpeakerEnum.OPERATOR, "передаю новый номер", True) in sink
+    finally:
+        await transcriber.aclose()
+
+
+@pytest.mark.parametrize("by_audio", [False, True])
+async def test_planned_rotation_preserves_finals_and_reopens_without_failure_backoff(monkeypatch, by_audio):
+    monkeypatch.setattr(handover_transcript, "STREAM_ROTATION_SECONDS", 0.1)
+    sink = []
+    first = RecordingStream(after_finish=[TranscriptUpdate("первая реплика", True)])
+    second = RecordingStream([TranscriptUpdate("новая реплика", True)])
+    transcriber = transcriber_for(sink, [first, second])
+    try:
+        transcriber.feed(AudioSourceEnum.CALLER, bytes(BYTES_PER_SECOND // (10 if by_audio else 100)))
+        assert await eventually(first.finished.is_set)
+        transcriber.feed(AudioSourceEnum.CALLER, FRAME)
+        assert await eventually(lambda: second.written == [FRAME])
+        assert (SpeakerEnum.CALLER, "первая реплика", True) in sink
+        assert (SpeakerEnum.CALLER, "новая реплика", True) in sink
+    finally:
+        await transcriber.aclose()
+    assert transcriber.billed_seconds() == 2 * STT_BILLING_BLOCK_SECONDS
+
+
+async def test_reopened_streams_keep_their_individual_billing_minima(monkeypatch):
+    monkeypatch.setattr(handover_transcript, "OPEN_RETRY_SECONDS", 0.0)
+    first, second = RecordingStream(), RecordingStream()
+    transcriber = transcriber_for([], [first, second])
+    try:
+        transcriber.feed(AudioSourceEnum.CALLER, bytes(BYTES_PER_SECOND))
+        assert await eventually(lambda: len(first.written) == 1)
+        first.fail_on_send = True
+        transcriber.feed(AudioSourceEnum.CALLER, FRAME)
+        assert await eventually(lambda: transcriber.legs[AudioSourceEnum.CALLER].stream is None)
+        transcriber.feed(AudioSourceEnum.CALLER, bytes(BYTES_PER_SECOND))
+        assert await eventually(lambda: len(second.written) == 1)
+    finally:
+        await transcriber.aclose()
+    assert transcriber.billed_seconds() == 2 * STT_BILLING_BLOCK_SECONDS
 
 
 async def test_a_final_still_in_flight_at_hangup_lands_before_close_returns():

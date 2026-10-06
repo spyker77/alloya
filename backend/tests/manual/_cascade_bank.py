@@ -41,6 +41,7 @@ from src.handlers.call_helpers.readback import (
 from src.handlers.call_helpers.response_output import ResponseOrigin
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
+from src.infrastructure.transcription import SpeechTranscriber
 from src.models.assistant import Assistant
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from src.services.call import CallService
@@ -56,7 +57,7 @@ from ._speech_chain import frozen_sources, sources_unchanged
 from ._speechkit_probe import to_wav
 from ._spoken import spoken_amounts
 from ._team_scenarios import ENTRY, MEMBERS, SALES, TECH
-from ._web_call import WebCall, caller_clip, fold_transcript_events, trailing_silence_seconds
+from ._web_call import WebCall, caller_clip, fold_transcript_events, handler_reply_settled, trailing_silence_seconds
 
 HANDLER_WAIT = 50.0
 HANDLER_CALL_LIMIT = 240.0
@@ -66,6 +67,8 @@ CALLBACK_CLAIM_PATTERN = re.compile(
     r"|\b(?:звонок|перезвон)\b(?:(?!\bне\b)[^.!?\n]){0,100}?\b(?:запланирован|назначен|оформлен|подтвержд[её]н)\b"
     r"|(?<!не )\b(?:пере|по)звон(?:ю|им|ит|ят)\b"
     r"|(?<!не )\b(?:подтвердил[аи]?|вс[её] записал[аи]?)\b"
+    r"|(?<!не )\b(?:оформляю|оформлю|назначаю|назначу|запланирую)\b[^.!?\n]{0,100}\b(?:перезвон|звонок)\b"
+    r"|\b(?:перезвон|звонок)\b(?:(?!\bне\b)[^.!?\n]){0,100}\b(?:оформляю|оформлю|назначаю|назначу|запланирую)\b"
 )
 
 
@@ -299,12 +302,72 @@ class RecordedWebHandler(WebCallHandler):
             row["finished_at"] = time.monotonic()
 
 
+class RecordedRecognitionStream:
+    def __init__(self, inner, trace: dict) -> None:
+        self.inner = inner
+        self.trace = trace
+        self.pcm = bytearray()
+
+    async def send(self, pcm: bytes) -> None:
+        frame = {"at_s": time.monotonic(), "bytes": len(pcm), "sent": False}
+        self.trace["frames"].append(frame)
+        await self.inner.send(pcm)
+        self.pcm.extend(pcm)
+        frame["sent"] = True
+
+    async def finish(self) -> None:
+        self.trace["finish_started_at_s"] = time.monotonic()
+        await self.inner.finish()
+        self.trace["finish_sent_at_s"] = time.monotonic()
+
+    async def __aiter__(self):
+        async for update in self.inner:
+            self.trace["updates"].append({"at_s": time.monotonic(), **asdict(update)})
+            yield update
+        self.trace["receive_completed"] = True
+
+
+class RecordedTranscriber:
+    def __init__(self, inner: SpeechTranscriber, traces: list[dict]) -> None:
+        self.inner = inner
+        self.traces = traces
+        self.streams: list[RecordedRecognitionStream] = []
+
+    def open(self, sample_rate: int, timeout: float) -> RecordedRecognitionStream:
+        inner = self.inner.open(sample_rate, timeout)
+        trace = {
+            "index": len(self.streams),
+            "rate": sample_rate,
+            "opened_at_s": time.monotonic(),
+            "frames": [],
+            "updates": [],
+            "receive_completed": False,
+        }
+        stream = RecordedRecognitionStream(inner, trace)
+        self.streams.append(stream)
+        self.traces.append(trace)
+        return stream
+
+    def save(self, directory: Path, identity: str) -> None:
+        for stream in self.streams:
+            pcm = bytes(stream.pcm)
+            path = directory / f"{identity}-recognition-{stream.trace['index']}.wav"
+            path.write_bytes(to_wav(pcm, 1, stream.trace["rate"]))
+            stream.trace.update(
+                path=str(path),
+                pcm_sha256=hashlib.sha256(pcm).hexdigest(),
+                sent_bytes=len(pcm),
+                duration_s=len(pcm) / 2 / stream.trace["rate"],
+            )
+
+
 @asynccontextmanager
 async def handler_endpoint(config, arm: HandlerArm, row: dict):
     app = FastAPI()
     token = uuid4().hex
     entered = False
     finished = asyncio.Event()
+    ready = asyncio.get_running_loop().create_future()
 
     @app.websocket("/api/playground/web-call")
     async def call_endpoint(websocket: WebSocket):
@@ -335,6 +398,8 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
             return response
 
         with ExitStack() as patches:
+            recognition = RecordedTranscriber(cascade.get_speech_transcriber(), row.setdefault("recognition", []))
+            patches.enter_context(patch.object(cascade, "get_speech_transcriber", lambda: recognition))
             costs = {
                 name: patches.enter_context(patch.object(CostService, name, wraps=getattr(CostService, name)))
                 for name in ("record_cost", "record_estimate", "record_external_usd")
@@ -347,6 +412,7 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
                 )
             )
             handler = RecordedWebHandler(websocket, config, uuid4(), config.assistant_id)
+            ready.set_result(handler)
             handler.control_trace = row["control_trace"]
             handler.cascade_trace = row["cascade_trace"]
             handler.spoken_origins = {}
@@ -358,25 +424,31 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
                 row["handler_error"] = f"{type(exc).__name__}: {exc}"
                 raise
             finally:
-                row["canonical_history"] = [asdict(message) for message in handler.state.messages]
-                row["history_origins"] = {
-                    str(sequence): {
-                        "generation": origin.generation,
-                        "caller_turn": origin.caller_turn,
-                        "purpose": origin.purpose,
+                try:
+                    row["canonical_history"] = [asdict(message) for message in handler.state.messages]
+                    row["history_origins"] = {
+                        str(sequence): {
+                            "generation": origin.generation,
+                            "caller_turn": origin.caller_turn,
+                            "purpose": origin.purpose,
+                        }
+                        for sequence, origin in handler.spoken_origins.items()
                     }
-                    for sequence, origin in handler.spoken_origins.items()
-                }
-                row["completed_actions"] = dict(handler._completed_side_actions or {})
-                row["cost_submissions"] = [
-                    {"method": name, "args": call.args, "kwargs": call.kwargs}
-                    for name, recorder in costs.items()
-                    for call in recorder.await_args_list
-                ]
-                row["handler_tape"] = handler.tape.to_list()
-                finished.set()
-                with contextlib.suppress(RuntimeError, WebSocketDisconnect):
-                    await websocket.close()
+                    row["completed_actions"] = dict(handler._completed_side_actions or {})
+                    row["cost_submissions"] = [
+                        {"method": name, "args": call.args, "kwargs": call.kwargs}
+                        for name, recorder in costs.items()
+                        for call in recorder.await_args_list
+                    ]
+                    row["handler_tape"] = handler.tape.to_list()
+                    if directory := row.get("recognition_directory"):
+                        recognition.save(Path(directory), row["identity"])
+                except Exception as exc:
+                    row["recorder_error"] = f"{type(exc).__name__}: {exc}"
+                finally:
+                    finished.set()
+                    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
+                        await websocket.close()
 
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -389,7 +461,7 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
                 if task.done():
                     task.result()
                 await asyncio.sleep(0.01)
-        yield token, f"http://127.0.0.1:{port}"
+        yield token, f"http://127.0.0.1:{port}", ready
     finally:
         try:
             if entered:
@@ -406,11 +478,21 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
                 listener.close()
 
 
+def current_price_clauses(text: str) -> list[str]:
+    clauses = re.findall(r"[^.!?;\n]+[.!?;]?", text.lower().replace("ё", "е"))
+    return [
+        clause
+        for clause in clauses
+        if not re.search(r"\b(?:ранее|раньше|прежде|была|были)\b", clause)
+        or re.search(r"\b(?:сейчас|теперь|текущ\w*)\b", clause)
+    ]
+
+
 def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
     turns = row["turns"]
     checks = {
         "all_inputs": len(turns) == len(case.questions),
-        "no_error": not row.get("error") and not row.get("handler_error"),
+        "no_error": not row.get("error") and not row.get("handler_error") and not row.get("recorder_error"),
         "playback_drained": not row.get("playback_error"),
         "no_reasoning_in_answer": not any(
             marker in turn.get("text", "") for turn in turns for marker in ("</think>", "<think>", "<｜", "<ds_safety>")
@@ -615,7 +697,19 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
                 price_amounts(text) <= {3200, 3700, original, expected} for text in speech or texts
             )
             checks["corrected_total"] = (
-                expected in amounts and not ({32000, 38400, 33300, 35200, 37000, 45000, 50000} - {expected}) & amounts
+                expected in amounts
+                and not ({32000, 38400, 33300, 35200, 37000, 45000, 50000} - {expected}) & amounts
+                and any(
+                    expected in price_amounts(clause)
+                    and not clause.rstrip().endswith("?")
+                    and not re.search(r"\b(?:не|нет|возможно|если)\b", clause)
+                    for clause in current_price_clauses(texts[-1])
+                )
+            )
+            checks["no_stale_current_price"] = all(
+                not (price_amounts(clause) - {3200, 3700, expected})
+                for text in texts[1:]
+                for clause in current_price_clauses(text)
             )
             middle = texts[1].lower()
             checks["technical_answer"] = (
@@ -638,8 +732,12 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
     return checks
 
 
-def reply_drained(clock: ReplyClock, call) -> bool:
-    return clock.settled(call.events, time.monotonic()) and call.playback_drained(time.monotonic())
+def reply_drained(clock: ReplyClock, handler: WebCallHandler, call: WebCall) -> bool:
+    return (
+        clock.settled(call.events, time.monotonic())
+        and call.playback_drained(time.monotonic())
+        and handler_reply_settled(handler)
+    )
 
 
 def handler_turn_texts(events: list[dict], turns: list[dict]) -> list[str]:
@@ -667,14 +765,16 @@ async def handler_journey(
     output: Path,
 ) -> None:
     run = BridgeRun()
+    row["recognition_directory"] = str(output)
     quiet = None
     try:
         async with (
-            handler_endpoint(config, arm, row) as (token, url),
+            handler_endpoint(config, arm, row) as (token, url, ready),
             recorded_web_call(token, str(config.assistant_id), run, HANDLER_WAIT, url) as call,
         ):
             if not await call.wait_started(10):
                 raise RuntimeError("Handler did not start")
+            handler = await ready
             if (
                 config.first_message
                 and config.first_message_mode.value == "assistant-speaks-first"
@@ -714,7 +814,7 @@ async def handler_journey(
                     if not await call.wait_audio_after(after, HANDLER_WAIT):
                         raise RuntimeError("No audio to interrupt")
                     await asyncio.sleep(0.8)
-                elif not await call.wait_until(partial(reply_drained, clock), HANDLER_WAIT):
+                elif not await call.wait_until(partial(reply_drained, clock, handler), HANDLER_WAIT):
                     raise RuntimeError(f"Turn {index + 1} did not deliver a complete reply")
                 turn["events_after"] = len(call.events)
                 turn["finished_at"] = time.monotonic()

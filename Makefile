@@ -153,32 +153,31 @@ e2e-identity:  ## Browser E2E for invite/session/offboarding recovery. Local sta
 
 manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — see backend/tests/manual/README.md
 	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
-	uv run --directory backend python -u -m tests.manual.$(M) $(ARGS)
+	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.$(M) $(ARGS)
 
 vitals:  ## Native voice vitals: extractor, outcome gate and 2 live capture calls (REAL spend; CALLER=gemini to skip OpenAI)
-	@set -a; . ./.env 2>/dev/null; set +a; red=""; \
+	@red=""; \
 	echo "── 1/3 callback extractor (real agent model) ──"; \
-	uv run --directory backend python -u -m tests.manual.probe_callback_extract || red="$$red extractor"; \
+	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.probe_callback_extract || red="$$red extractor"; \
 	echo "── 2/3 native cascade customer outcomes ──"; \
 	if mkdir -p backend/output && artifact=$$(mktemp -d "$(CURDIR)/backend/output/vitals.XXXXXX"); then \
 		echo "Native evidence: $$artifact/bank"; \
 		DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 		REDIS_URL="redis://localhost:6379/0" \
-		uv run --directory backend python -u -m tests.manual.probe_speechkit_matrix \
+		uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.probe_speechkit_matrix \
 		  --lane handler-chain --handler-arms cascade --handler-cases qualification no_booking callback callback_question \
 		  --repeats 1 --output "$$artifact/bank" || red="$$red native-outcomes"; \
 	else echo "Native evidence directory could not be created"; red="$$red native-outcomes"; fi; \
 	echo "── 3/3 data capture over a live /web-call (caller: $(or $(CALLER),openai)) ──"; \
 	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 	REDIS_URL="redis://localhost:6379/0" \
-	uv run --directory backend python -u -m tests.manual.check_data_capture --caller $(or $(CALLER),openai) --only phone-plain time-tomorrow-afternoon --repeat 1 || red="$$red capture"; \
+	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.check_data_capture --caller $(or $(CALLER),openai) --only phone-plain time-tomorrow-afternoon --repeat 1 || red="$$red capture"; \
 	if [ -z "$$red" ]; then echo "── vitals GREEN ──"; else echo "── vitals RED:$$red ──"; exit 1; fi
 
 canary-kb:  ## Nightly-able KB grounding canary: qualifier family over real voice calls (REAL Yandex spend ~30 calls)
-	@set -a; . ./.env 2>/dev/null; set +a; \
-	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
+	@DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 	REDIS_URL="redis://localhost:6379/0" \
-	uv run --directory backend python -u -m tests.manual.check_kb_depth --family qualifier --arms filesearch --repeats 10
+	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.check_kb_depth --family qualifier --arms filesearch --repeats 10
 
 
 E2E_LIVE_FILE = $(if $(E2E_LIVE),-f compose.e2e-live.yml,)
@@ -229,11 +228,19 @@ benchmark_shard = $(word 2,$(subst ., ,$*))
 
 e2e-benchmark:  ## Native telephony noise bank against REAL Yandex (spend): BENCHMARK_ARMS=alloya or alice_answers; BENCHMARK_REPEATS=20, BENCHMARK_SHARDS=2, BENCHMARK_SUITE=v2; BENCHMARK_CASES narrows cases; reports in backend/output/benchmark-<id>
 	@$(foreach arm,$(BENCHMARK_ARMS),test -n "$(BENCHMARK_DISPATCHER_$(arm))" -a -n "$(BENCHMARK_BACKEND_$(arm))" || { echo "Unknown benchmark arm $(arm): define BENCHMARK_DISPATCHER_$(arm) and BENCHMARK_BACKEND_$(arm)"; exit 2; };)
-	@HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -f compose.test.yml --profile e2e build -q
-	@id=$$(date +%Y%m%d-%H%M%S); started=$$(date +%s); \
-	$(MAKE) -s --no-print-directory -k -j$(words $(benchmark_stacks)) $(benchmark_stacks) BENCHMARK_ID=$$id E2E_BUILD=--no-build E2E_QUIET=1; \
-	cd backend && uv run python -m tests.manual.noise_bank.benchmark_report output/benchmark-$$id; \
-	echo "benchmark $$id finished in $$(( $$(date +%s) - started )) s"
+	@id=$$(date +%Y%m%d-%H%M%S)-$$$$; started=$$(date +%s); status=0; \
+	if test "$(BENCHMARK_SUITE)" = v1; then \
+	  (cd backend && uv run python -m tests.manual.noise_bank.benchmark_report output/benchmark-$$id --plan-v1 \
+	    --arms "$(BENCHMARK_ARMS)" --repeats "$(BENCHMARK_REPEATS)" --shards "$(BENCHMARK_SHARDS)" --cases "$(BENCHMARK_CASES)" \
+	    --eou-model-path "$(or $(E2E_EOU_MODEL_PATH),/usr/local/share/alloya/smart-turn-v3.2.onnx)" \
+	    --speech-gate-model-path /usr/local/share/alloya/silero-vad.onnx) || exit $$?; \
+	fi; \
+	HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -f compose.test.yml --profile e2e build -q || status=$$?; \
+	if test $$status = 0; then \
+	  $(MAKE) -s --no-print-directory -k -j$(words $(benchmark_stacks)) $(benchmark_stacks) BENCHMARK_ID=$$id E2E_BUILD=--no-build E2E_QUIET=1 || status=$$?; \
+	fi; \
+	(cd backend && uv run python -m tests.manual.noise_bank.benchmark_report output/benchmark-$$id) || status=$$?; \
+	echo "benchmark $$id finished in $$(( $$(date +%s) - started )) s"; exit $$status
 
 e2e-benchmark-stack-%: E2E_LIVE_FILE = -f compose.e2e-live.yml
 e2e-benchmark-stack-%:

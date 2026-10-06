@@ -49,6 +49,8 @@ NATIVE_TRAJECTORIES = [
     ("telephony", 8447),
 ]
 RETAINED_CALLER_SEEDS = [
+    ("telephony", 2926),
+    ("telephony", 4020),
     ("web", 3608),
     ("web", 4206),
     ("telephony", 10216),
@@ -269,18 +271,58 @@ def test_native_simulation_replays_identical_origin_and_canonical_context(leg):
     assert orjson.dumps(first.native) == orjson.dumps(second.native)
 
 
-@pytest.mark.parametrize(("leg", "seed"), [("telephony", 31), ("web", 37)])
+@pytest.mark.parametrize(("leg", "seed"), [("telephony", 31), ("web", 37), ("web", 6446)])
 def test_native_measurement_retains_codec_and_true_interruption_boundaries(leg, seed):
     outcome = simulate(seed, leg)
 
     assert outcome.violations == []
     result = next(entry for entry in outcome.native if entry["kind"] == "result")
     partial = [item for item in result["playback"] if not item["complete"]]
+    if seed == 6446:
+        greeting = result["playback"][0]
+        assert greeting["complete"]
+        assert greeting["receiver_cutoff_ms"] == 1140
+        assert greeting["text"] == greeting["expected_heard_text"] == "Здравствуйте! Чем могу помочь?"
+        assert not greeting["interrupted"]
+        assert partial == []
+        return
     assert partial
     assert all(item["text"] == item["expected_heard_text"] for item in partial)
     assert all(item["interrupted"] for item in partial)
     if leg == "web":
         assert any(item["played_seconds"] >= 0.3 and item["text"] == "" for item in partial)
+
+
+@pytest.mark.parametrize("leg", LEGS)
+def test_native_completion_frontier_keeps_partial_and_failed_delivery_hard(leg, subtests):
+    loop = SimulatedLoop()
+    try:
+        world = NativeWorld(make_scenario(6446, leg), loop)
+        world.handler = web_handler(world) if leg == "web" else telephony_handler(world)
+        item, response = "item_frontier", "resp_frontier"
+        world.item_responses[item] = response
+        world.native_lengths[item] = 1.14
+        world.native_playout = [(0.0, 1.1398815114736005, item)]
+        origin = ResponseOrigin(0, 0, NO_TOOLS, ResponsePurposeEnum.ANSWER)
+        world.response_origins[response] = origin
+        loop.run_until_complete(asyncio.sleep(2))
+        for status in (CompletionStatusEnum.COMPLETED, CompletionStatusEnum.CANCELLED, CompletionStatusEnum.UNKNOWN):
+            origin.completion_status = status
+            for observed_ms in (None, 1139, 1140, 1141):
+                with subtests.test(status=status, observed_ms=observed_ms):
+                    world.handler.tape.entries.clear()
+                    if observed_ms is not None:
+                        world.handler.tape.note_played(world.now, 0, item, observed_ms, True)
+                    assert world.is_answer(item) is (
+                        leg == "web" and observed_ms == 1140 and status is CompletionStatusEnum.COMPLETED
+                    )
+        origin.completion_status = CompletionStatusEnum.COMPLETED
+        world.handler.tape.entries.clear()
+        world.handler.tape.note_played(world.now, 0, item, 1139, True)
+        world.handler.tape.note_played(world.now, 0, item, 1140, True)
+        assert not world.is_answer(item)
+    finally:
+        loop.close()
 
 
 def test_native_measurement_keeps_short_barge_preadmission_loss_hard(monkeypatch):
@@ -304,15 +346,15 @@ def test_native_measurement_keeps_short_barge_preadmission_loss_hard(monkeypatch
     assert {violation.kind for violation in broken.violations} == {"pre_admission_speech_loss"}
 
 
-@pytest.mark.parametrize("leg", LEGS)
-def test_native_quiet_prefix_keeper_detects_lost_preonset_speech(leg, monkeypatch):
+@pytest.mark.parametrize(("leg", "prefix_seconds"), [("web", 0.04), ("telephony", 0.055)])
+def test_native_quiet_prefix_keeper_detects_lost_preonset_speech(leg, prefix_seconds, monkeypatch):
     scenario = make_scenario(64, leg)
-    turn = replace(scenario.turns[0], segments=(0.055, *scenario.turns[0].segments[1:]))
+    turn = replace(scenario.turns[0], segments=(prefix_seconds, *scenario.turns[0].segments[1:]))
     monkeypatch.setattr(simulation_module, "make_scenario", lambda seed, selected_leg: replace(scenario, turns=(turn,)))
     healthy = simulate(64, leg)
     assert healthy.violations == []
     intake = next(entry for entry in healthy.native if entry["kind"] == "intake")
-    assert {1, 2} <= set(intake["admitted_frames"])
+    assert intake["forwarded_words"]["а"] == 1
     assert intake["recognized_words"]["а"] == 1
     release = CallerTurnEngine._release_held_continuation
     finish = CallerTurnEngine._own_speech_finished

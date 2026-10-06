@@ -13,6 +13,7 @@ from src.schemas.call import ActionOutcome
 
 PLATFORM_SPEECH_SOURCE = "Служебное сообщение платформы, уже произнесено собеседнику"
 PEER_SPEECH_SOURCE = "Ранее в этом звонке ответил другой специалист"
+TOOL_RECEIPT_SOURCE = "Зафиксированный результат обращения к инструменту"
 TOOL_EVIDENCE_BYTES = 32768
 
 
@@ -57,6 +58,15 @@ def chat_messages(items: Sequence[dict]) -> list[dict]:
                     messages.append({"role": "assistant", "tool_calls": [call]})
             case {"type": "function_call_output", "call_id": call_id, "output": output}:
                 messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
+            case {"type": "tool_receipt", "receipt": receipt, "result": result}:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": orjson.dumps(
+                            {"source": TOOL_RECEIPT_SOURCE, "receipt": receipt, "result": result}
+                        ).decode(),
+                    }
+                )
             case {"role": role, "content": content} if role in {"user", "assistant", "developer"}:
                 messages.append({"role": "system" if role == "developer" else role, "content": content})
             case _:
@@ -112,23 +122,12 @@ class ConversationContext:
             elif (outcome := recorded_outcome(row)) is not None and outcome.tool_name not in exchanged.get(
                 index + 1, set()
             ):
-                call_id = f"receipt_{index}"
-                inputs.extend(
-                    [
-                        {"type": "function_call", "call_id": call_id, "name": outcome.tool_name, "arguments": "{}"},
-                        {
-                            "type": "function_call_output",
-                            "call_id": call_id,
-                            "output": orjson.dumps(
-                                {
-                                    "receipt": outcome.model_dump(mode="json"),
-                                    "result": fence_tool_result(result)
-                                    if (result := self.tool_results.get(index))
-                                    else None,
-                                }
-                            ).decode(),
-                        },
-                    ]
+                inputs.append(
+                    {
+                        "type": "tool_receipt",
+                        "receipt": outcome.model_dump(mode="json"),
+                        "result": fence_tool_result(result) if (result := self.tool_results.get(index)) else None,
+                    }
                 )
         for entry in due:
             inputs.extend(entry.items)

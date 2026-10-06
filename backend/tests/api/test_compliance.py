@@ -2,14 +2,17 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.compliance import ComplianceAuditActionEnum, ExternalObjectKindEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum
+from src.enums.telephony import CALL_TERMINAL_STATUSES, CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum
 from src.models.call import Call
+from src.models.call_session import CallSession
 from src.models.compliance_audit_event import ComplianceAuditEvent
 from src.models.pending_external_deletion import PendingExternalDeletion
+from src.services import compliance as compliance_module
+from src.services.call_session import HANDLER_ID, CallSessionService
 from src.services.compliance import (
     WorkspaceStorageKeys,
     collect_workspace_storage_keys,
@@ -210,25 +213,47 @@ async def test_erase_no_matching_calls(test_client, auth_headers):
     assert data["campaigns_scrubbed"] == 0
 
 
-async def test_erase_deletes_calls_and_recordings(test_client, auth_headers, create_call, db_session):
+async def test_erase_deletes_calls_and_recordings(test_client, auth_headers, create_call, db_session, monkeypatch):
     call = await create_call(
         with_recording=True,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+7917012345",
         outgoing_number="+79301234567",
     )
+    captured_id, recording_key = call.id, call.recording_key
+    second = await create_call(called_number="+7917012345")
+    second_id = second.id
+    parent = await create_call(status=CallStatusEnum.PROCESSING, called_number="+79301234567")
+    moving = await create_call(status=CallStatusEnum.SCHEDULED, called_number="+79301234567", parent_call_id=parent.id)
+    moving_id = moving.id
     await db_session.commit()
+    monkeypatch.setattr(compliance_module, "CALL_ERASURE_BATCH_SIZE", 1)
+    erase_guidelines = compliance_module.erase_call_guidelines
+    batches = []
+
+    async def move_unmatched_child_then_erase(db, captured):
+        batches.append(list((await db.execute(captured)).all()))
+        await db.execute(update(Call).where(Call.id == moving_id).values(called_number="+7917012345"))
+        return await erase_guidelines(db, captured)
+
+    monkeypatch.setattr(compliance_module, "erase_call_guidelines", move_unmatched_child_then_erase)
 
     with patch("src.services.compliance.delete_file", new_callable=AsyncMock) as mock_delete_file:
         response = await test_client.post(
-            "/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers
+            "/compliance/erase",
+            json={"phone_number": "+7917012345"},
+            headers=auth_headers,
         )
 
         assert response.status_code == 200
         data = response.json()
-        assert data["calls_deleted"] == 1
+        assert data["calls_deleted"] == 2
         assert data["recordings_deleted"] == 1
-        mock_delete_file.assert_awaited_once_with(call.recording_key)
+        mock_delete_file.assert_awaited_once_with(recording_key)
+        assert len(batches) == 2 and all(len(batch) == 1 for batch in batches)
+        assert {row.id for batch in batches for row in batch} == {captured_id, second_id}
+        assert await db_session.scalar(select(Call.id).where(Call.id.in_((captured_id, second_id)))) is None
+        assert await db_session.scalar(select(Call.called_number).where(Call.id == moving_id)) == "+7917012345"
 
 
 @pytest.mark.parametrize(
@@ -306,19 +331,51 @@ async def test_erase_defers_a_recording_the_store_refuses_and_still_erases_the_c
     assert queued.kind == ExternalObjectKindEnum.STORAGE_OBJECT
 
 
-async def test_erase_refuses_active_call(test_client, auth_headers, create_call, db_session):
+@pytest.mark.parametrize(
+    "status",
+    [status for status in CallStatusEnum if status is CallStatusEnum.PROCESSING or status in CALL_TERMINAL_STATUSES],
+)
+async def test_erase_refuses_active_call(
+    test_client,
+    auth_headers,
+    create_call,
+    create_call_session,
+    db_session,
+    status,
+):
     call = await create_call(
         direction=CallDirectionEnum.OUTGOING,
         called_number="+7917012345",
         outgoing_number="+79301234567",
-        status=CallStatusEnum.PROCESSING,
+        status=status,
     )
     call_id = call.id
+    session_id = None
+    if status in CALL_TERMINAL_STATUSES:
+        session = await create_call_session(call.id, None, call.workspace_id, handler_id=HANDLER_ID)
+        session_id = session.id
+        await db_session.commit()
 
     response = await test_client.post("/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers)
 
     assert response.status_code == 409
-    assert await db_session.get(Call, call_id) is not None
+    assert await db_session.scalar(select(Call.id).where(Call.id == call_id)) == call_id
+    if status in CALL_TERMINAL_STATUSES:
+        assert (
+            await db_session.scalar(select(CallSession.status).where(CallSession.id == session_id))
+            is CallSessionStatusEnum.ACTIVE
+        )
+        ended = await CallSessionService(db_session).end_session(call_id)
+        assert ended.status is CallSessionStatusEnum.ENDED
+        response = await test_client.post(
+            "/compliance/erase",
+            json={"phone_number": "+7917012345"},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        assert response.json()["calls_deleted"] == 1
+        assert await db_session.scalar(select(Call.id).where(Call.id == call_id)) is None
+        assert await db_session.scalar(select(CallSession.id).where(CallSession.id == session_id)) is None
 
 
 async def test_erase_cross_workspace_isolation(

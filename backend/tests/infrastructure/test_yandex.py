@@ -6,6 +6,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from src.ai.agents.post_call_agent import post_call_agent
 from src.ai.call_analyst import analyze_post_call
+from src.config import CONFIG
 from src.enums.telephony import (
     CallOutcomeEnum,
     ControlAction,
@@ -66,10 +67,13 @@ def tool_call_completion(arguments: str, usage: dict | None) -> dict:
 @pytest.mark.parametrize("model", ["aliceai-llm-flash", "deepseek-v4.1-flash"])
 async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_validation(monkeypatch, malformed, model):
     requests = []
+    expected_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}"
     pending = {"action": "schedule_callback"} if malformed else "schedule_callback"
 
     def respond(request):
         requests.append(orjson.loads(request.content))
+        if requests[-1]["model"] != expected_uri:
+            return httpx2.Response(404, json={"error": {"code": "model_not_found", "message": "Resource not found"}})
         arguments = {"action": "stay", "confidence": 1.0, "actions": [], "pending_actions": [pending]}
         return httpx2.Response(200, json=tool_call_completion(orjson.dumps(arguments).decode(), None))
 
@@ -97,7 +101,7 @@ async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_val
     assert outcome.pending_actions == ([] if malformed else [SideActionEnum.SCHEDULE_CALLBACK])
     assert len(requests) == (2 if malformed else 1)
     for request in requests:
-        assert request["model"] == yandex.yandex_model_uri(model)
+        assert request["model"] == expected_uri
         assert request["reasoning_effort"] == "none"
         schema = request["tools"][0]["function"]["parameters"]
         assert b'"$ref"' not in orjson.dumps(schema)

@@ -87,7 +87,7 @@
 	const calls: Call[] = $derived(data.calls);
 	let assistants = $derived(data.assistants);
 	let summary = $derived(data.summary);
-	const hasCalls = $derived((summary?.total_calls ?? 0) > 0);
+	const hasCalls = $derived((summary?.total_calls ?? 0) > 0 || Boolean(data.callsError));
 	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
 	let showNewCallForm = $state(false);
 	let hangingUpCallId = $state<string | null>(null);
@@ -106,9 +106,12 @@
 	let directionFilter = $state<string>(untrack(() => data.filters.direction ?? 'all'));
 	let sentimentFilter = $state<string>(untrack(() => data.filters.sentiment ?? 'all'));
 	let filterNavigation: { url: string } | null = null;
+	let syncedFilters: typeof data.filters | undefined;
 	$effect.pre(() => {
 		const filters = data.filters;
 		untrack(() => {
+			if (syncedFilters === filters) return;
+			syncedFilters = filters;
 			if (filterNavigation?.url === page.url.href) return;
 			searchQuery = filters.search ?? '';
 			statusFilter = filters.status ?? 'all';
@@ -394,8 +397,8 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if list.error}
-		<LoadError message={list.error} onRetry={refreshCalls} />
+	{#if data.callsError || list.error}
+		<LoadError message={data.callsError || list.error} onRetry={refreshCalls} retrying={list.isPending} />
 	{/if}
 
 	{#if showNewCallForm}
@@ -557,10 +560,12 @@
 			{/if}
 			<div class={list.isPending ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
 				{#if sortedCalls.length === 0}
-					<NoResults
-						message={searchQuery ? m.calls_search_noresults({ query: searchQuery }) : undefined}
-						onClear={clearFilters}
-					/>
+					{#if !data.callsError && !list.error}
+						<NoResults
+							message={searchQuery ? m.calls_search_noresults({ query: searchQuery }) : undefined}
+							onClear={clearFilters}
+						/>
+					{/if}
 				{:else}
 					<div class="md:hidden">
 						<MobileSortSelector
@@ -601,8 +606,8 @@
 							{#each sortedCalls as call (call.id)}
 								{@const assistant = call.assistant_id ? assistantById.get(call.assistant_id) : undefined}
 								{@const assistantName = assistant?.name ?? call.assistant_name ?? null}
-								<a href={callDetailHref(call)} onclick={(event) => openCall(event, call)} class="block">
-									<Card class="hover:bg-muted/50 transition-colors">
+								<Card class="hover:bg-muted/50 transition-colors">
+									<a href={callDetailHref(call)} onclick={(event) => openCall(event, call)} class="block">
 										<CardContent class="p-4">
 											<div class="flex items-start justify-between gap-3">
 												<div class="min-w-0 flex-1">
@@ -664,8 +669,8 @@
 												</div>
 											</div>
 										</CardContent>
-									</Card>
-								</a>
+									</a>
+								</Card>
 							{/each}
 						</div>
 					</div>

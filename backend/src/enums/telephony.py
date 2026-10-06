@@ -45,6 +45,12 @@ class CallerIntentEnum(StrEnum):
     OTHER = "other"
 
 
+class ConversationSpeechEnum(StrEnum):
+    REQUIRED = "required"
+    ANSWER_ONLY = "answer_only"
+    OPTIONAL = "optional"
+
+
 REGION_CARRIERS: dict[CountryCodeEnum, TelephonyCarrierEnum] = {CountryCodeEnum.RU: TelephonyCarrierEnum.EXOLVE}
 
 DEFAULT_TELEPHONY_PROVIDER = TelephonyProviderEnum.LIVEKIT

@@ -460,7 +460,8 @@ async def test_live_close_without_final_usage_is_incomplete_and_does_not_leak_ta
 
     caller.on_send = close
     connect_pair(monkeypatch, assistant, caller)
-    monkeypatch.setattr(bridge, "LIVE_CLOSE_TIMEOUT", 0.01)
+    if close_frame is None:
+        monkeypatch.setattr(bridge, "LIVE_CLOSE_TIMEOUT", 0.01)
     existing = asyncio.all_tasks()
     run = await bridge.bridge_run({"Authorization": "Bearer fixture"}, "qa", "Клиент", LIVE, [], False, None)
     assert not asyncio.all_tasks() - existing

@@ -1095,7 +1095,13 @@ class NativeWorld(World):
                                     "function": {
                                         "name": cascade.CONVERSATION_TURN_TOOL_NAME,
                                         "arguments": orjson.dumps(
-                                            {"action": "stay", "actions": [], "intent": "question", "speech": speech}
+                                            {
+                                                "basis": "Условия компании учтены",
+                                                "action": "stay",
+                                                "actions": [],
+                                                "intent": "question",
+                                                "speech": speech,
+                                            }
                                         ).decode(),
                                     },
                                 }
@@ -1217,15 +1223,32 @@ class NativeWorld(World):
     def played(self, label: str) -> float:
         return sum(max(0, min(end, self.now) - start) for start, end, item in self.native_playout if item == label)
 
+    def stopped_playback_ms(self, label: str) -> int | None:
+        length = self.native_lengths.get(label)
+        if self.scenario.leg != "web" or self.handler is None or length is None:
+            return None
+        return min(
+            (
+                entry["played_ms"]
+                for entry in self.handler.tape.to_list()
+                if entry["kind"] == "played"
+                and entry["item_id"] == label
+                and entry["stopped"]
+                and 0 <= entry["played_ms"] <= round(length * 1000)
+            ),
+            default=None,
+        )
+
     def is_answer(self, label: str) -> bool:
         if label in self.clips:
             return super().is_answer(label)
         origin = self.response_origins.get(self.item_responses.get(label, ""))
-        return (
-            origin is not None
-            and origin.completion_status is CompletionStatusEnum.COMPLETED
-            and self.played(label) + DELIVERY_EPSILON >= self.native_lengths.get(label, float("inf"))
-        )
+        length = self.native_lengths.get(label)
+        if origin is None or origin.completion_status is not CompletionStatusEnum.COMPLETED or length is None:
+            return False
+        if (stopped_ms := self.stopped_playback_ms(label)) is not None:
+            return stopped_ms >= round(length * 1000)
+        return self.played(label) + DELIVERY_EPSILON >= length
 
     def stop_client(self, stop: Callable[[], None]) -> None:
         self.stop_playout()
@@ -1634,15 +1657,8 @@ def check_native(world: NativeWorld) -> None:
         history = origin.history if origin is not None else None
         complete = world.is_answer(item)
         played_ms = round(played * 1000)
-        if world.scenario.leg == "web":
-            played_ms = min(
-                (
-                    entry["played_ms"]
-                    for entry in world.handler.tape.to_list()
-                    if entry["kind"] == "played" and entry["item_id"] == item and entry["stopped"]
-                ),
-                default=played_ms,
-            )
+        if (stopped_ms := world.stopped_playback_ms(item)) is not None:
+            played_ms = stopped_ms
         words = [world.native_speech[code] for code in world.native_word_items.get(item, ())]
         expected = " ".join(word.text for word in words if word.end_ms <= played_ms)
         recovery = recoveries.get(item)

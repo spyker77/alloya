@@ -66,7 +66,7 @@ async def test_load_context_raises_for_other_workspace(
 
 @pytest.mark.parametrize(
     "status",
-    [IntegrationStatusEnum.NEEDS_REAUTH, IntegrationStatusEnum.DISABLED],
+    [IntegrationStatusEnum.NEEDS_REAUTH, IntegrationStatusEnum.DISABLED, IntegrationStatusEnum.ERROR],
 )
 async def test_load_context_raises_on_unusable_status(db_session, test_user, integration_crypto_keys, status):
     connection = await _make_connection(db_session, test_user.workspace_id, status=status)

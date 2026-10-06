@@ -434,6 +434,7 @@ export const calls_exportcsv = (): string => 'Экспорт CSV';
 export const calls_filters_all = (): string => 'Все';
 export const calls_filters_completed = (): string => 'Завершённые';
 export const calls_filters_searchplaceholder = (): string => 'Поиск среди звонков...';
+export const calls_action_result_unavailable = (): string => 'Результат действия недоступен';
 export const calls_form_phonenumber = (): string => 'Номер телефона';
 export const calls_form_phonenumberhelp = (): string => 'Введите номер телефона для звонка.';
 export const calls_form_phonenumberinvalid = (): string =>
@@ -1584,30 +1585,6 @@ export const calls_snapshot_mcp = (): string => 'MCP-серверы';
 export const calls_snapshot_access_all = (): string => 'Все подключения';
 export const calls_snapshot_access_none = (): string => 'Доступ отключён';
 export const calls_snapshot_access_selected = (p: { count: number }): string => `Выбрано подключений: ${p.count}`;
-export const assistants_capabilities_check = (): string => 'Проверить снова';
-export const assistants_capabilities_save_first = (): string => 'Сохраните изменения, чтобы проверить действия';
-export const assistants_capabilities_inventory = (): string => 'Доступные действия';
-export const assistants_capabilities_issues = (): string => 'Проблемы подключений';
-export const assistants_capabilities_empty = (): string => 'Нет подключённых действий';
-export const assistants_capabilities_reads = (): string => 'Читает данные';
-export const assistants_capabilities_writes = (): string => 'Изменяет данные';
-export const assistants_capabilities_may_write = (): string => 'Может изменять данные';
-export const assistants_capabilities_unavailable = (): string => 'Подключение недоступно';
-export const assistants_capabilities_unsupported = (): string => 'Неподдерживаемая схема';
-export const assistants_capabilities_ambiguous = (): string => 'Совпадают имена действий';
-export const assistants_capabilities_connection_limit = (): string => 'Достигнут лимит подключений';
-export const assistants_capabilities_catalog_limit = (): string => 'Достигнут лимит каталога';
-export const assistants_capabilities_limits = (): string => 'Технические ограничения';
-export const assistants_capabilities_resource_limits = (p: {
-	tools: number;
-	bytes: number;
-	maxBytes: number;
-	concurrent: number;
-	attempts: number;
-}): string =>
-	`Каталог: до ${p.tools} действий, ${p.bytes} из ${p.maxBytes} байт. В звонке: до ${p.concurrent} одновременных обращений и ${p.attempts} попыток. Это пределы ресурсов, не показатель качества ответов`;
-export const assistants_capabilities_write_limits = (p: { writes: number; unclassified: number }): string =>
-	`Отдельные лимиты на звонок: классифицированные изменения — ${p.writes}, обращения без классификации — ${p.unclassified}. Действия без сведений о записи могут изменять данные`;
 export const settings_partner = (): string => 'Партнёрство';
 export const partner_referrallink = (): string => 'Реферальная ссылка';
 export const partner_referralhint = (): string =>

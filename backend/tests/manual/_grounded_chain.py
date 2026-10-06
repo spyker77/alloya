@@ -210,11 +210,12 @@ def price_amounts(text: str) -> set[Decimal]:
 
 
 def hair_length_question(text: str) -> bool:
+    sentences = re.findall(r"[^.!?]+[.!?]?", text.lower().replace("ё", "е"))
     return any(
-        "волос" in sentence
+        "волос" in " ".join(sentences[max(0, index - 1) : index + 1])
         and any(term in sentence for term in ("длин", "корот", "плеч"))
         and ("?" in sentence or any(term in sentence for term in ("подскаж", "уточните", "назовите")))
-        for sentence in re.findall(r"[^.!?]+[.!?]?", text.lower().replace("ё", "е"))
+        for index, sentence in enumerate(sentences)
     )
 
 

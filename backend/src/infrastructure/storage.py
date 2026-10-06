@@ -2,6 +2,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from uuid import UUID
 
 from aiobotocore.session import get_session
 from botocore.config import Config
@@ -86,7 +87,7 @@ async def _set_lifecycle_policy(storage: S3Client, bucket: str):
     logger.info(f"Lifecycle policy set for bucket '{bucket}': {CONFIG.RETENTION_CALL_DAYS} days")
 
 
-def recording_storage_key(call_id: object) -> str:
+def recording_storage_key(call_id: UUID) -> str:
     return f"{RECORDING_PREFIX}{call_id}.mp3"
 
 

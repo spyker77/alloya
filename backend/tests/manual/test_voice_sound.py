@@ -127,8 +127,10 @@ async def test_audio_judge_rejects_missing_duplicate_and_truncated_verdicts(monk
         async def post(self, url, headers, json):
             assert "x-goog-api-key" in headers
             assert "key=" not in url
-            assert "responseJsonSchema" in json["generationConfig"]
-            assert json["generationConfig"]["responseJsonSchema"] == _judge.AudioAssessments.model_json_schema()
+            assert json["generationConfig"] == {
+                "responseMimeType": "application/json",
+                "responseJsonSchema": _judge.AudioAssessments.model_json_schema(),
+            }
             assert sum("inlineData" in part for part in json["contents"][0]["parts"]) == 1
             return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
 
@@ -137,6 +139,7 @@ async def test_audio_judge_rejects_missing_duplicate_and_truncated_verdicts(monk
     result, raw, protocol = await _judge.judge_audio("Контекст", "Подача", samples)
     assert result.samples[0].transcript == "Да"
     assert raw == payload
+    assert protocol["version"] == _judge.AUDIO_JUDGE_VERSION
     assert protocol["segments"][0]["end_s"] == 1
     for items in ([], [item, item]):
         payload["candidates"][0]["content"]["parts"][0]["text"] = json.dumps({"samples": items})

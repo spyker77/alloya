@@ -1,9 +1,10 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum
+from src.enums.telephony import CALL_TERMINAL_STATUSES, CallSessionStatusEnum, CallStatusEnum
 from src.handlers.shutdown import ShutdownManager
 from src.services.call_session import HANDLER_ID
+from src.utils.time_utils import utcnow
 
 
 async def test_a_draining_pod_only_counts_the_calls_it_is_actually_serving(
@@ -17,7 +18,7 @@ async def test_a_draining_pod_only_counts_the_calls_it_is_actually_serving(
     mine = await create_call(status=CallStatusEnum.PROCESSING)
     theirs = await create_call(status=CallStatusEnum.PROCESSING)
     handed_off = await create_call(status=CallStatusEnum.PROCESSING)
-    await create_call_session(
+    mine_session = await create_call_session(
         call_id=mine.id, phone_number_id=number.id, workspace_id=test_user.workspace_id, handler_id=HANDLER_ID
     )
     await create_call_session(
@@ -52,6 +53,18 @@ async def test_a_draining_pod_only_counts_the_calls_it_is_actually_serving(
 
     assert await manager._count_active_calls() == 1
     assert untracked.id is not None
+
+    for status in sorted(CALL_TERMINAL_STATUSES):
+        mine.status = status
+        mine.ended_at = utcnow()
+        await db_session.commit()
+        assert await manager._count_active_calls() == 1, status
+
+    for status in (CallSessionStatusEnum.ENDED, CallSessionStatusEnum.FAILED):
+        mine_session.status = status
+        mine_session.ended_at = utcnow()
+        await db_session.commit()
+        assert await manager._count_active_calls() == 0, status
 
 
 async def test_termination_is_scoped_and_survives_a_leg_that_fails(

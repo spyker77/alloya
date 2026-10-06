@@ -204,7 +204,8 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
         ("yandex", "yandexgpt-5.1", "0.088000 RUB"),
         ("timeweb", DEFAULT_AGENT_MODEL, "unknown"),
         ("timeweb", "yandexgpt-5.1", "unknown"),
-        ("timeweb", f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_AGENT_MODEL}/latest", "unknown"),
+        ("timeweb", f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_AGENT_MODEL}", "unknown"),
+        ("yandex", f"{DEFAULT_AGENT_MODEL}/latest", "unknown"),
         ("yandex", "unregistered-model", "unknown"),
     ]
     for provider, model_name, expected_cost in variants:
@@ -221,6 +222,12 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
         assert output.startswith(f"Historical classifier baseline | model={model.model_name} | base={model.base_url}")
         assert f"cost/turn: {expected_cost}" in output, (provider, model_name)
         assert f"n={len(harness.SCENARIOS)}" in output
+    foreign_folder = "x" * len(CONFIG.YANDEX_FOLDER_ID)
+    model = yandex.YandexChatModel(
+        f"gpt://{foreign_folder}/{DEFAULT_AGENT_MODEL}",
+        provider=yandex.get_yandex_provider(),
+    )
+    assert harness.priced_model(model) is None
 
 
 def test_missing_rates_are_unknown_and_explicit_zero_and_currency_are_preserved(monkeypatch, capsys):

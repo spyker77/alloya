@@ -173,7 +173,7 @@ describe('buildTranscriptRows', () => {
 
 	it('typed actions stay separate from speech and never expose an untyped raw action result', () => {
 		const raw = msg('system', 'vendor secret', 1, MessageKind.ACTION);
-		expect(buildTranscriptRows([raw])).toEqual([]);
+		expect(buildTranscriptRows([raw])).toEqual([{ kind: 'action', key: 1, outcome: null }]);
 		const outcome = {
 			assistant_id: null,
 			assistant_name: 'Продажи',
