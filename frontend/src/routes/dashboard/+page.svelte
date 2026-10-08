@@ -274,7 +274,7 @@
 			{#snippet subtitle()}<p class="text-muted-foreground text-xs">{periodLabel}</p>{/snippet}
 		</StatCard>
 
-		<StatCard title={m.dashboard_successrate()} icon={CircleCheck}>
+		<StatCard title={m.dashboard_completed_share()} icon={CircleCheck}>
 			{#snippet value()}{successPct}%{/snippet}
 			{#snippet subtitle()}<p class="text-muted-foreground text-xs">
 					{m.dashboard_completed_count({ count: summary?.completed_calls ?? 0 })}, {m.dashboard_error_count({

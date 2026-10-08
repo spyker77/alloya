@@ -17,7 +17,7 @@ from src.ai.control import ControlOutcome
 from src.ai.eou.detector import EndOfUtterance
 from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE, build_call_facts_section
 from src.config import CONFIG
-from src.enums.assistant import EndpointReasonEnum
+from src.enums.assistant import BuiltinToolEnum, EndpointReasonEnum
 from src.enums.telephony import CallDirectionEnum, ControlAction, SideActionEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.caller_turn_engine import (
     CallerResumedAfterCommit,
@@ -2266,6 +2266,7 @@ async def test_an_unresolved_afterthought_cancels_the_action(
     async with _carrier_turn_handler(monkeypatch, create_call) as handler:
         handler.debt.answered_turn = handler._cp_caller_turns - 1
         handler.assistant_config.forward_phone_number = "+79991234567"
+        handler.assistant_config.enabled_builtin_tools = [BuiltinToolEnum.TRANSFER]
         handler.call.call_sid = "afterthought-call"
 
         async def speak_through_line(text, source, purpose):
@@ -2302,6 +2303,7 @@ async def test_an_echo_that_lapsed_before_the_line_never_cancels_the_action(monk
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler.debt.answered_turn = handler._cp_caller_turns - 1
     handler.assistant_config.forward_phone_number = "+79991234567"
+    handler.assistant_config.enabled_builtin_tools = [BuiltinToolEnum.TRANSFER]
     handler.call.call_sid = "stale-orphan-call"
     handler._cp_orphan_until = handler.clock.now() + ORPHAN_TRANSCRIPT_WINDOW_MS / 1000
     _speak_the_line(handler, AsyncMock(return_value=True))
@@ -2320,6 +2322,7 @@ async def test_speech_that_lapses_while_the_line_plays_cancels_the_action(monkey
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler.debt.answered_turn = handler._cp_caller_turns - 1
     handler.assistant_config.forward_phone_number = "+79991234567"
+    handler.assistant_config.enabled_builtin_tools = [BuiltinToolEnum.TRANSFER]
     handler.call.call_sid = "fresh-orphan-call"
 
     async def lapse_through_line(text, source, purpose):

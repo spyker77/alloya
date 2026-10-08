@@ -1,6 +1,10 @@
 import pytest
+from sqlalchemy import select
 
 from src.enums.assistant import AgentRoleEnum
+from src.models.assistant import Assistant
+from src.schemas.role_config import ROLE_CONFIGS
+from src.services.call import CallService
 
 
 async def test_list_roles(test_client, auth_headers):
@@ -100,3 +104,53 @@ async def test_role_has_default_first_message(test_client, auth_headers, role_ty
     data = response.json()
 
     assert "default_first_message" in data
+
+
+async def test_every_role_default_reaches_saved_and_effective_configuration_without_granting_tools(
+    test_client,
+    auth_headers,
+    assistant_payload,
+    test_user,
+    db_session,
+):
+    response = await test_client.get("/roles", headers=auth_headers)
+    assert response.status_code == 200
+    defaults = response.json()["roles"]
+    assert {item["role"] for item in defaults} == {role.value for role in AgentRoleEnum}
+    for item in defaults:
+        role = AgentRoleEnum(item["role"])
+        expected = ROLE_CONFIGS[role]
+        payload = {
+            **assistant_payload(),
+            "name": f"Template {role.value}",
+            "role_type": role.value,
+            "system_prompt": item["default_prompt"],
+            "first_message": item["default_first_message"],
+            "first_message_mode": item["default_first_message_mode"],
+            "voice": item["default_voice"],
+            "amplua": item["default_amplua"],
+            "enabled_builtin_tools": item["default_enabled_builtin_tools"],
+            "enabled_integration_connection_ids": [],
+            "enabled_mcp_connection_ids": [],
+            "recording_enabled": False,
+        }
+        created = await test_client.post("/assistants", json=payload, headers=auth_headers)
+        assert created.status_code == 201, created.text
+        saved = await db_session.scalar(select(Assistant).where(Assistant.name == payload["name"]))
+        config = await CallService(db_session).load_assistant_config(saved.id, test_user.workspace_id)
+        assert saved.system_prompt == config.raw_system_prompt == expected.default_prompt
+        assert saved.role_type == config.role_type == role
+        assert saved.first_message == config.first_message == expected.default_first_message
+        assert saved.first_message_mode == config.first_message_mode == expected.default_first_message_mode
+        assert saved.voice == config.voice == expected.default_voice
+        assert saved.amplua == config.amplua == expected.default_amplua
+        assert saved.enabled_builtin_tools == config.enabled_builtin_tools == []
+        assert config.enabled_integration_connection_ids == config.enabled_mcp_connection_ids == []
+        changed = await test_client.patch(
+            f"/assistants/{saved.id}",
+            json={"role_type": AgentRoleEnum.CUSTOM.value},
+            headers=auth_headers,
+        )
+        assert changed.status_code == 200, changed.text
+        for field in ("system_prompt", "first_message", "voice", "amplua", "enabled_builtin_tools"):
+            assert changed.json()[field] == payload[field]

@@ -1,4 +1,3 @@
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -179,10 +178,10 @@ async def test_a_completed_lookup_cannot_ground_a_later_keypad_entry(monkeypatch
     del handler._cp_on_accepted_caller_turn
     handler.provider_ws = ws
     handler.update_call_messages.side_effect = handler.state.messages.append
-    handler._cp_kb_prefetch = asyncio.create_task(AsyncMock(return_value="Старая заявка: 4500 рублей")())
-    handler._cp_kb_prefetch_query = "Старая заявка"
-    handler._cp_kb_prefetch_turn = handler._cp_caller_turns
-    await handler._cp_kb_prefetch
+    handler._cp_search_with_cost = AsyncMock(return_value="Старая заявка: 4500 рублей")
+    handler.tools_executor._ensure_dispatcher().vector_store_id = "store_qa"
+    handler._cp_launch_kb_prefetch("Старая заявка")
+    await handler._cp_kb_prefetch.task
 
     for digit in "51#":
         await dtmf.handle_digit(digit, ws)

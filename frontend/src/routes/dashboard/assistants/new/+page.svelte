@@ -55,11 +55,12 @@
 	let roles = $derived(data.roles);
 
 	let assistantFormRef: AssistantForm;
+	let appliedRole: RoleDefinition | null = null;
 
 	function applyRole(role: RoleDefinition) {
+		if (createAction.isPending || appliedRole?.role === role.role) return;
+		appliedRole = role;
 		selectedRole = role.role as AgentRole;
-		name = '';
-		description = '';
 		systemPrompt = role.default_prompt;
 		firstMessage = role.default_first_message || '';
 		sendFirstMessage = role.default_first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
@@ -200,6 +201,7 @@
 						type="button"
 						onclick={() => applyRole(role)}
 						aria-pressed={selectedRole === role.role}
+						disabled={createAction.isPending}
 						class="selection-surface group relative flex flex-col items-start rounded-lg p-4 text-left"
 					>
 						<div

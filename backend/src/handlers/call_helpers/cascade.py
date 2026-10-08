@@ -75,11 +75,30 @@ class StaleReply(Exception):
     pass
 
 
+@dataclass(frozen=True)
+class KnowledgePrefetch:
+    session: object
+    origin: ReplyRequestOrigin
+    store_id: str
+    query: str
+    task: asyncio.Task[str]
+
+    def matches(self, session: object, origin: ReplyRequestOrigin, store_id: str | None, query: str) -> bool:
+        return (
+            self.session is session
+            and self.origin == origin
+            and self.store_id == store_id
+            and self.query == query
+            and not self.task.cancelled()
+        )
+
+
 class CascadeHost(Protocol):
     clock: ConversationClock
     provider_ws: object | None
     _cp_label: str
     _cp_conversation_cost_category: CostCategoryEnum
+    _cp_vector_store_id: str | None
 
     def _cp_reply_request_origin(self) -> ReplyRequestOrigin: ...
     def _cp_turn_settled(self) -> bool: ...
@@ -95,6 +114,7 @@ class CascadeHost(Protocol):
     def _cp_composed_action_state(self) -> dict: ...
     def _cp_history_length(self) -> int: ...
     def _cp_bind_caller_input(self, identity: str) -> None: ...
+    def _cp_prepare_input_knowledge(self, session: object, transcript: str) -> KnowledgePrefetch | None: ...
     def _cp_record_vendor_cost(
         self,
         category: CostCategoryEnum,
@@ -114,6 +134,8 @@ class CallerInput:
     queued_bytes: int = 0
     space: asyncio.Event = field(default_factory=asyncio.Event)
     text: list[str] = field(default_factory=list)
+    partial: str = ""
+    knowledge: KnowledgePrefetch | None = None
     incomplete: bool = False
     committed: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -122,6 +144,12 @@ class CallerInput:
 class PreparedAnswer:
     turn: ConversationTurn
     origin: ReplyRequestOrigin
+
+
+@dataclass(frozen=True)
+class DecisionFeedback:
+    origin: ReplyRequestOrigin
+    errors: str
 
 
 @dataclass
@@ -144,7 +172,7 @@ class ComposedReply:
     generation_started: bool = False
     incomplete: bool = False
     control: ControlOutcome | None = None
-    validation_feedback: str | None = None
+    validation_feedback: DecisionFeedback | None = None
     pending_answer: PreparedAnswer | None = None
 
 
@@ -184,7 +212,7 @@ class CascadeSession:
         self.input: CallerInput | None = None
         self.input_close_task: asyncio.Task | None = None
         self.recognized: asyncio.Task | None = None
-        self.inputs: set[asyncio.Task] = set()
+        self.inputs: dict[asyncio.Task, CallerInput] = {}
         self.replies: set[asyncio.Task] = set()
         self.publishing: set[asyncio.Task] = set()
         self.reply: ComposedReply | None = None
@@ -298,13 +326,19 @@ class CascadeSession:
                     if confirmation is None or confirmation["delivered"]:
                         reply.pending_answer, previous.pending_answer = previous.pending_answer, None
                 self.cancel_reply()
-                if previous is not None and previous.origin == reply.origin and previous.validation_feedback:
+                if (
+                    previous is not None
+                    and previous.validation_feedback is not None
+                    and previous.validation_feedback.origin == reply.origin
+                    and previous.configuration == reply.configuration
+                    and previous.anchored == reply.anchored
+                ):
                     reply.request["instructions"] = (
                         reply.request.get("instructions", "")
                         + "\nИсправь формат предыдущей отклонённой попытки по схеме conversation_turn. "
                         "Она не была произнесена и не выполнила действий. "
                         "Сохрани текущую просьбу собеседника и состояние платформы. Ошибки проверки: "
-                        + previous.validation_feedback
+                        + previous.validation_feedback.errors
                     ).strip()
                 self.reply = reply
                 reply.task = asyncio.create_task(self.respond(reply))
@@ -360,7 +394,7 @@ class CascadeSession:
             if sum(not task.done() for task in self.inputs) >= CASCADE_PENDING_INPUTS:
                 self.drop_input(self.input, "recognition backlog")
             self.input.task = asyncio.create_task(self.recognize(self.input))
-            self.inputs.add(self.input.task)
+            self.inputs[self.input.task] = self.input
             self.input.task.add_done_callback(self.recognition_finished)
         current = self.input
         try:
@@ -394,17 +428,50 @@ class CascadeSession:
             self.input_close_task.cancel()
 
     async def finish_input(self, current: CallerInput) -> None:
-        await self.host.clock.wait(MANUAL_RESUME_AFTER_COMMIT_MS / 1000)
-        if self.state is ConversationStateEnum.OPEN and self.input is current:
-            self.input = None
-            current.committed.set()
-            if current.frames.full():
-                self.drop_input(current, "recognition backpressure")
-            elif not current.incomplete:
-                current.frames.put_nowait(None)
+        prepared = None
+        if not current.incomplete:
+            transcript = " ".join([*current.text, current.partial]).strip()
+            if transcript:
+                prepared = self.host._cp_prepare_input_knowledge(self, transcript)
+                current.knowledge = prepared
+        try:
+            await self.host.clock.wait(MANUAL_RESUME_AFTER_COMMIT_MS / 1000)
+            if self.state is ConversationStateEnum.OPEN and self.input is current:
+                self.input = None
+                current.committed.set()
+                if current.frames.full():
+                    self.drop_input(current, "recognition backpressure")
+                elif not current.incomplete:
+                    current.frames.put_nowait(None)
+        except asyncio.CancelledError:
+            if prepared is not None:
+                prepared.task.cancel()
+                if current.knowledge is prepared:
+                    current.knowledge = None
+            raise
+
+    def take_input_knowledge(self, identity: str, origin: ReplyRequestOrigin, query: str) -> KnowledgePrefetch | None:
+        current = next((item for item in self.inputs.values() if item.identity == identity), None)
+        if current is None:
+            return None
+        prepared = current.knowledge
+        if (
+            prepared is None
+            or not current.committed.is_set()
+            or current.incomplete
+            or self.input is not None
+            or self.recognized is not current.task
+            or self.state is not ConversationStateEnum.OPEN
+            or self.host.provider_ws is not self
+            or self.host._cp_reply_request_origin().generation != origin.generation
+            or not prepared.matches(self, origin, self.host._cp_vector_store_id, query)
+        ):
+            return None
+        current.knowledge = None
+        return prepared
 
     def recognition_finished(self, task: asyncio.Task) -> None:
-        self.inputs.discard(task)
+        self.inputs.pop(task, None)
         if not task.cancelled() and (error := task.exception()) is not None:
             logger.warning(f"{self.host._cp_label} - streaming recognition failed", exc_info=error)
 
@@ -428,20 +495,25 @@ class CascadeSession:
             self.drop_input(current, "recognition failed")
             logger.warning(f"{self.host._cp_label} - caller recognition incomplete", exc_info=True)
         finally:
-            if self.state is ConversationStateEnum.OPEN:
-                await current.committed.wait()
-                if current.previous is not None:
-                    await asyncio.wait({current.previous})
-                await self.emit(
-                    {
-                        "type": "conversation.item.input_audio_transcription.completed",
-                        "item_id": current.identity,
-                        "content_index": 0,
-                        "transcript": " ".join(current.text),
-                        "incomplete": current.incomplete or not finished,
-                    },
-                    True,
-                )
+            try:
+                if self.state is ConversationStateEnum.OPEN:
+                    await current.committed.wait()
+                    if current.previous is not None:
+                        await asyncio.wait({current.previous})
+                    await self.emit(
+                        {
+                            "type": "conversation.item.input_audio_transcription.completed",
+                            "item_id": current.identity,
+                            "content_index": 0,
+                            "transcript": " ".join(current.text),
+                            "incomplete": current.incomplete or not finished,
+                        },
+                        True,
+                    )
+            finally:
+                if current.knowledge is not None:
+                    current.knowledge.task.cancel()
+                    current.knowledge = None
 
     async def recognize_segment(self, current: CallerInput) -> bool:
         first = await current.frames.get()
@@ -479,6 +551,9 @@ class CascadeSession:
                 async for update in stream:
                     if update.is_final:
                         current.text.append(update.text)
+                        current.partial = ""
+                    else:
+                        current.partial = update.text
             completed = True
             return finished
         finally:
@@ -504,6 +579,7 @@ class CascadeSession:
     async def respond(self, reply: ComposedReply) -> None:
         status, error = CompletionStatusEnum.FAILED, None
         failure = None
+        origin = None
         loop = asyncio.get_running_loop()
         reply_deadline = loop.time() + CASCADE_REPLY_TIMEOUT
         body_timeout = asyncio.timeout_at(reply_deadline)
@@ -541,7 +617,7 @@ class CascadeSession:
             status = CompletionStatusEnum.CANCELLED
             raise
         except ValidationError as exc:
-            reply.validation_feedback = orjson.dumps(
+            feedback = orjson.dumps(
                 [
                     {
                         "field": issue["loc"][0]
@@ -552,8 +628,10 @@ class CascadeSession:
                     for issue in exc.errors(include_input=False, include_context=False, include_url=False)
                 ]
             ).decode()
+            if origin is not None:
+                reply.validation_feedback = DecisionFeedback(origin, feedback)
             error = "Invalid conversation decision"
-            logger.error(f"{self.host._cp_label} - invalid conversation decision: {reply.validation_feedback}")
+            logger.error(f"{self.host._cp_label} - invalid conversation decision: {feedback}")
         except Exception:
             if body_timeout.expired():
                 failure = CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
@@ -872,7 +950,7 @@ class CascadeSession:
         self.state = ConversationStateEnum.CLOSED
         if self.input is not None:
             self.input.space.set()
-        tasks = self.inputs | self.replies | self.publishing
+        tasks = set(self.inputs) | self.replies | self.publishing
         if self.input_close_task is not None:
             tasks.add(self.input_close_task)
         for task in tasks:

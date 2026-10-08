@@ -61,6 +61,8 @@
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Tooltip } from '$lib/components/ui/tooltip';
 	import TierCard from '$lib/components/website/TierCard.svelte';
+	import HeroHeading from '$lib/components/website/HeroHeading.svelte';
+	import * as websiteMessages from '$lib/i18n/messages-website';
 	import { STATUS_VARIANTS, StatusBadge, statusVariant } from '$lib/components/ui/status-badge';
 	import {
 		ArrowRight,
@@ -237,6 +239,29 @@
 				</div>
 			</CardContent>
 		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Website hero: description and brand aside</h2>
+		<div class="grid gap-6 lg:grid-cols-2">
+			<Card>
+				<CardContent class="p-6 text-center">
+					<HeroHeading
+						title={websiteMessages.website_about_hero_title()}
+						subtitle={websiteMessages.website_about_hero_subtitle()}
+					/>
+				</CardContent>
+			</Card>
+			<Card>
+				<CardContent class="p-6 text-center">
+					<HeroHeading
+						title={websiteMessages.website_pricing_hero_title()}
+						subtitle={websiteMessages.website_pricing_hero_subtitle()}
+						subtitleVariant="aside"
+					/>
+				</CardContent>
+			</Card>
+		</div>
 	</section>
 
 	<section class="space-y-4">
@@ -950,7 +975,7 @@
 					description={m.assistants_confirmdelete()}
 					onConfirm={() => (confirmOpen = false)}
 				/>
-				<MarkdownEditor value={textareaValue} />
+				<MarkdownEditor value={HISTORICAL_INSTRUCTIONS} />
 				<FilterBar
 					bind:searchValue
 					searchPlaceholder="Поиск по звонкам"

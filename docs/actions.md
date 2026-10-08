@@ -45,6 +45,16 @@ Public SYSTEM/ACTION receipts remain visible in each call's conversation timelin
 
 ## MCP and native connectors
 
+Role templates supply conversation tasks, not capabilities or business facts.
+`schemas/role_config.py:ROLE_CONFIGS` are applied explicitly by onboarding; changing
+`role_type` alone does not replace customer instructions. The shared business
+boundary forbids treating recorded wishes as delivered notifications or confirmed
+bookings. Privacy questions and refusal of further calls remain different intents.
+Default greetings avoid invented existing orders, appointments or debts. Existing
+assistants are not silently rewritten when templates change. Template-only QA uses
+explicit empty connection allowlists and rejects learned instructions; that arm
+is not ordinary onboarding's all-permitted-connections default or connector certification.
+
 - **Discovery pins the destination.** `tool_dispatch.py:McpCatalog` binds discovered tools to the complete connection ID, workspace, endpoint, transport and encrypted credential scope. Execution rechecks that binding before ledger admission; an edited connection fails closed until a fresh call, rather than borrowing its old catalog or replaying an old account's receipt. Already-dispatched work finishes against its captured endpoint and headers. Prefixes are display/tool names, not destination identity. This per-call pin does not certify a server's honesty or replace fresh schema/authority preflight.
 
 - **The platform demo explains capabilities; it does not inherit workspace action tools.** `services/demo.py:ensure_demo_assistant` explicitly denies integration and MCP connections on creation and reconciliation. New call configurations capture these empty scopes; this does not revoke authority already captured by queued or active calls. Product knowledge still uses the normal retrieval path. This is not the browser playground's ephemeral test mode and does not restrict customer assistants.
@@ -64,6 +74,7 @@ Public SYSTEM/ACTION receipts remain visible in each call's conversation timelin
 ## Knowledge grounding
 
 - **One answer owner.** `cascade.py:CascadeSession.generate` joins bounded platform retrieval before its validated conversational decision, then streams LiveTTS. `ControlPlaneMixin._cp_kb_snippets` adopts current query/store prefetch instead of duplicating it. There is no production managed-answer rescue, first-sentence verdict or STS/native answer race. Empty/failed native generation uses the same bounded response-debt owner, not another answer model.
+- **Early reads belong to their input.** `CascadeSession.finish_input` may start one search from finalized segments plus the latest recognition partial during the unchanged continuation window. Resuming speech retires that closure's read. Only complete, admitted, current input with an exact canonical query, store, session and assistant generation can transfer its task to the turn-owned `KnowledgePrefetch`; rejected inputs retire only their own work. Retrieval rechecks its captured binding after awaiting results. A changed final transcript falls back to the normal lookup, not approximate matching. Cancelled or failed dispatched searches retain unknown-cost evidence; cancellation before dispatch produces no cost event. This overlaps read-only work, not speech, action admission or generation.
 - **Evidence is not authority.** Retrieved chunks and tool results are transient fenced data, never persistent system instructions. `ConversationContext` keeps customer policy, participant attribution, heard speech and ordered action receipts distinct. Prompt fencing cannot prove semantic injection resistance; exact catalog/argument validation and write/read-back gates remain execution authority.
 - **Handoffs may reuse reads, not outgoing answers.** Destination retrieval runs alongside preparation and is adopted only for the same caller revision, assistant/store and session. Native generation starts after destination admission with its captured policy and scoped tools. No preparation runs writes or certifies an answer merely because it completed.
 - **Ingest preserves original bytes.** `process_document` indexes normalized extracted content and the qualifier pass co-locates conditions without rewriting a customer's prices. Original files remain unchanged; extraction bounds, provider OCR and reindex limitations stay documented in [decisions](decisions.md).

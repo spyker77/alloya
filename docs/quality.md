@@ -26,6 +26,8 @@ E2E and paid/model evaluation remain local and risk-based, never scheduled, per-
 
 Desktop audio comparisons require an awake host throughout capture and playback. On macOS, use a run-scoped `caffeinate -is <command>`, not permanent power-setting changes. Retain sleep/clock-discontinuity and transport failures as invalid attempts, stop before spending on further calls, and do not pool their latency with awake runs. Record effective EOU/speech-gate model paths and hashes: a fallback path is not the production acoustic configuration.
 
+`src/__init__.py` disables ONNX Runtime's third-party telemetry before native inference imports. The [provider's full opt-out](https://github.com/microsoft/onnxruntime/blob/v1.30.0/docs/Privacy.md#disabling-telemetry) prevents its background uploader from starting; the post-import API cannot prevent initialization telemetry. Standalone acoustic experiments importing ONNX before the application must set `ORT_DISABLE_TELEMETRY=1` before Python starts. This does not change inference or replace a complete process/cleanup verdict.
+
 ### Reading the behaviour matrix
 
 Use the [matrix navigation](../backend/tests/BEHAVIOUR_MATRIX.md#navigation) to choose affected IDs/topics, then read complete rows, current notes/status and cross-boundary journeys. An ID is a contract, not a passing score; guarded/closed rows and their proof remain regression obligations. Check current priorities before relying on an older green cohort.

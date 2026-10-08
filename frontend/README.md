@@ -51,6 +51,10 @@ Every `npm run X` has a `make frontend-X` alias at the repo root for parity with
 - `npm run detect-missing-translations` — list of backend-referenced keys that have no frontend translation
 - `npm run detect-duplicates` — jscpd code-duplication report
 
+For loading changes, compare repeated cold mobile runs of the same production build, including hydration readiness, not only Lighthouse's simulated LCP. Keep rejected variants and failed measurements visible. Essential hero text must reveal from server-rendered HTML without waiting for JavaScript; retain reduced-motion behavior. Whole-catalog import rewrites, fewer module preloads and CSS inlining do not automatically improve loading—measure them before adoption.
+
+`static/theme-init.js` is the single pre-paint theme source. `hooks.server.ts:handle` inlines its exact bytes into the document template after `%sveltekit.head%` (including the prerendered CSP meta tag) and before the body, including dashboard routes with `ssr = false`; `svelte.config.js` derives the CSP hash from the same file. Verify saved/system preferences before hydration on both prerendered and dynamic routes, and prove modified script bytes remain blocked. Do not add `unsafe-inline` to allow this script.
+
 ### Adaptive layout QA
 
 Responsive QA includes narrow split windows and short landscape windows, not only portrait phones and desktops. Keep an open dialog, search query and unsaved draft through resizing; check scrollable content, reachable dismissal/pagination/actions and all four safe-area edges. Check controls themselves, not only document overflow: a clipped main area can hide an off-screen button. Use 320×626 and 678×466 as stress canvases alongside 390/768/1440-width checks. Display pixels divided by an assumed scale are not a verified Safari viewport. Chrome resizing does not certify iOS keyboard, fold/unfold, browser chrome, PWA or background/return behavior; those remain device/Safari checks.
@@ -123,6 +127,8 @@ Deploy the additive backend schema/conversion changes before the frontend: old b
 
 ## Live monitoring
 
+Dashboard and assistant analytics label `success_rate` as «Доля завершённых»: the existing API counts calls with `COMPLETED` status, not successful customer tasks. Assistant rankings identify completion share, average call duration and average cost—not task effectiveness or response speed. Keep those distinctions in marketing and screenshots; label changes do not redefine the metrics.
+
 Assistant, campaign and call lists use native links through `Table.LinkCell`, demonstrated in the kitchen sink. The primary cell is the keyboard stop; action cells remain separate. Check browser context menus, modifier/middle clicks, text selection and call-list back state when changing this shared pattern.
 
 Call history keeps filters and pagination in the URL, and local sort in a SvelteKit snapshot. Same-tab list links record a typed list origin; the detail header returns through browser history only for that origin, preserving native scroll restoration. Direct-entry and modified-click links retain their ordinary href. Recording snapshots restore a paused position after readiness, scoped to the call; an explicit transcript `?t` takes precedence. Playback rejection and later media errors show an alert with retry, which fetches a fresh recording URL. WaveSurfer owns and stops the media on teardown. These UI states do not establish media delivery or override CSP.
@@ -142,5 +148,7 @@ Call detail and live monitoring amend the exact transcript `sequence`, retaining
 Whispers require owner/admin permissions and an availability response from the serving handler. The composer checks once on mount/reconnect, then uses owner availability events. A correlated `delivered` receipt confirms provider context injection, not that the instruction was followed; failed/unknown delivery retains the per-call draft and uncertain retries reuse their request UUID. Presets do not clear custom drafts. A completed call or human takeover does not imply availability.
 
 Historical profiles use `AssistantConfigSnapshot`: customer instructions and applied learning are readable through the shared sanitized `MarkdownContent`; platform prompt assembly stays server-side. Secondary settings use `DisclosureButton`. Assistant setup uses its prominent `card` variant for «Дополнительно», with result-delivery recipients immediately after self-learning. `EmailListInput` owns recipient entry and accessible errors; the page owns its draft alongside saved recipients. Collapsing settings preserves both, draft-only edits participate in the unsaved-change guard, and form submission commits a valid pending address or focuses its error.
+
+`MarkdownEditor` reserves its own toolbar row before the content; edit/preview controls must not cover instruction text. The kitchen sink shows the editor with structured instructions, not only a plain paragraph.
 
 Assistant setup chooses integration and MCP connection access, preserving all/selected/none scopes, connection statuses and retryable load errors. «Открыть интеграции» leads to connection management. The form has no action inventory, raw tool descriptions or technical budgets; backend capability diagnostics and execution safeguards remain unchanged. Individual call timelines retain actual operation outcomes.

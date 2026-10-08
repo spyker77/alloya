@@ -4,6 +4,7 @@ const WEBSITE_ROLE = {
 	appointment: {
 		name: m.website_assistants_roles_appointment_name,
 		tagline: m.website_assistants_roles_appointment_tagline,
+		metaTitle: m.website_assistants_roles_appointment_metatitle,
 		metaDescription: m.website_assistants_roles_appointment_metadescription,
 		aboutTitle: m.website_assistants_roles_appointment_abouttitle,
 		aboutDescription: m.website_assistants_roles_appointment_aboutdescription,
@@ -16,6 +17,7 @@ const WEBSITE_ROLE = {
 	custom: {
 		name: m.website_assistants_roles_custom_name,
 		tagline: m.website_assistants_roles_custom_tagline,
+		metaTitle: m.website_assistants_roles_custom_metatitle,
 		metaDescription: m.website_assistants_roles_custom_metadescription,
 		aboutTitle: m.website_assistants_roles_custom_abouttitle,
 		aboutDescription: m.website_assistants_roles_custom_aboutdescription,
@@ -28,6 +30,7 @@ const WEBSITE_ROLE = {
 	confirmation: {
 		name: m.website_assistants_roles_confirmation_name,
 		tagline: m.website_assistants_roles_confirmation_tagline,
+		metaTitle: m.website_assistants_roles_confirmation_metatitle,
 		metaDescription: m.website_assistants_roles_confirmation_metadescription,
 		aboutTitle: m.website_assistants_roles_confirmation_abouttitle,
 		aboutDescription: m.website_assistants_roles_confirmation_aboutdescription,
@@ -40,6 +43,7 @@ const WEBSITE_ROLE = {
 	qualification: {
 		name: m.website_assistants_roles_qualification_name,
 		tagline: m.website_assistants_roles_qualification_tagline,
+		metaTitle: m.website_assistants_roles_qualification_metatitle,
 		metaDescription: m.website_assistants_roles_qualification_metadescription,
 		aboutTitle: m.website_assistants_roles_qualification_abouttitle,
 		aboutDescription: m.website_assistants_roles_qualification_aboutdescription,
@@ -52,6 +56,7 @@ const WEBSITE_ROLE = {
 	reactivation: {
 		name: m.website_assistants_roles_reactivation_name,
 		tagline: m.website_assistants_roles_reactivation_tagline,
+		metaTitle: m.website_assistants_roles_reactivation_metatitle,
 		metaDescription: m.website_assistants_roles_reactivation_metadescription,
 		aboutTitle: m.website_assistants_roles_reactivation_abouttitle,
 		aboutDescription: m.website_assistants_roles_reactivation_aboutdescription,
@@ -64,6 +69,7 @@ const WEBSITE_ROLE = {
 	reminder: {
 		name: m.website_assistants_roles_reminder_name,
 		tagline: m.website_assistants_roles_reminder_tagline,
+		metaTitle: m.website_assistants_roles_reminder_metatitle,
 		metaDescription: m.website_assistants_roles_reminder_metadescription,
 		aboutTitle: m.website_assistants_roles_reminder_abouttitle,
 		aboutDescription: m.website_assistants_roles_reminder_aboutdescription,
@@ -76,6 +82,7 @@ const WEBSITE_ROLE = {
 	sales: {
 		name: m.website_assistants_roles_sales_name,
 		tagline: m.website_assistants_roles_sales_tagline,
+		metaTitle: m.website_assistants_roles_sales_metatitle,
 		metaDescription: m.website_assistants_roles_sales_metadescription,
 		aboutTitle: m.website_assistants_roles_sales_abouttitle,
 		aboutDescription: m.website_assistants_roles_sales_aboutdescription,
@@ -88,6 +95,7 @@ const WEBSITE_ROLE = {
 	satisfaction: {
 		name: m.website_assistants_roles_satisfaction_name,
 		tagline: m.website_assistants_roles_satisfaction_tagline,
+		metaTitle: m.website_assistants_roles_satisfaction_metatitle,
 		metaDescription: m.website_assistants_roles_satisfaction_metadescription,
 		aboutTitle: m.website_assistants_roles_satisfaction_abouttitle,
 		aboutDescription: m.website_assistants_roles_satisfaction_aboutdescription,
@@ -100,6 +108,7 @@ const WEBSITE_ROLE = {
 	support: {
 		name: m.website_assistants_roles_support_name,
 		tagline: m.website_assistants_roles_support_tagline,
+		metaTitle: m.website_assistants_roles_support_metatitle,
 		metaDescription: m.website_assistants_roles_support_metadescription,
 		aboutTitle: m.website_assistants_roles_support_abouttitle,
 		aboutDescription: m.website_assistants_roles_support_aboutdescription,

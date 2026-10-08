@@ -1,9 +1,11 @@
 import asyncio
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy import select
 
 from src.ai.models import VOICE_ANSWER_MODEL
 from src.enums.billing import CostCategoryEnum
@@ -24,6 +26,7 @@ from src.handlers.call_helpers.response_output import (
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SpeechWord, StreamingSynthesisUsage, SynthesizedSpeech
 from src.integrations.base import IntegrationOutcome
+from src.models.cost_event import CostEvent
 from tests._transcript import clip_recognizer
 from tests.handlers._factories import DrivenClock
 from tests.handlers._native_audio import deliver_native_audio
@@ -140,22 +143,75 @@ async def test_answer_progress_uses_owned_history_not_the_last_assistant_row(
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("stale", ["query", "turn"])
+@pytest.mark.parametrize("stale", ["query", "turn", "store", "generation", "session"])
 async def test_a_stale_prefetch_from_another_turn_is_never_reused(make_leg, stale, monkeypatch):
     h = make_leg().h
     h._cp_tool_dispatcher.vector_store_id = STORE_ID
     backend = SimpleNamespace(search=AsyncMock(return_value=FACTS))
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
     monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
-    h._cp_kb_prefetch_query = "совсем другой вопрос" if stale == "query" else QUERY
-    h._cp_kb_prefetch_turn = h._cp_caller_turns if stale == "query" else h._cp_caller_turns - 1
-    h._cp_kb_prefetch = asyncio.create_task(asyncio.sleep(0, result="нерелевантные куски"))
+    h._cp_launch_kb_prefetch(QUERY)
+    prepared = h._cp_kb_prefetch
+    await prepared.task
+    backend.search.reset_mock()
+    h._cp_kb_prefetch = replace(
+        prepared,
+        query="совсем другой вопрос" if stale == "query" else QUERY,
+        origin=replace(
+            prepared.origin,
+            caller_turn=prepared.origin.caller_turn - (stale == "turn"),
+            generation=prepared.origin.generation - (stale == "generation"),
+        ),
+        store_id="vs_other_account" if stale == "store" else STORE_ID,
+        session=object() if stale == "session" else h.provider_ws,
+        task=asyncio.create_task(asyncio.sleep(0, result="нерелевантные куски")),
+    )
     try:
-        await h._cp_kb_prefetch
+        await h._cp_kb_prefetch.task
         assert await h._cp_kb_snippets(QUERY) == FACTS
         backend.search.assert_awaited_once_with(STORE_ID, QUERY)
     finally:
         await h._cp_drain_costs()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_running_retrieval_cannot_return_facts_after_its_destination_changes(make_leg, monkeypatch, subtests):
+    monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
+
+    for change in ("store", "session", "turn", "generation"):
+        with subtests.test(change=change):
+            h = make_leg().h
+            h._cp_tool_dispatcher.vector_store_id = STORE_ID
+            entered, release = asyncio.Event(), asyncio.Event()
+
+            async def search(entered, release, store, query):
+                assert (store, query) == (STORE_ID, QUERY)
+                entered.set()
+                await release.wait()
+                return FACTS
+
+            monkeypatch.setattr(
+                control_plane,
+                "get_knowledge_backend",
+                partial(SimpleNamespace, search=partial(search, entered, release)),
+            )
+            lookup = asyncio.create_task(h._cp_kb_snippets_lookup(QUERY))
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                if change == "store":
+                    h._cp_tool_dispatcher.vector_store_id = "vs_other_account"
+                elif change == "session":
+                    h.provider_ws = object()
+                elif change == "turn":
+                    h._cp_on_caller_turn()
+                else:
+                    h._cp_tool_dispatcher.generation += 1
+                release.set()
+                assert await lookup == ""
+            finally:
+                release.set()
+                await asyncio.gather(lookup, return_exceptions=True)
+                await h._cp_drain_costs()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -198,6 +254,53 @@ async def test_retrieved_facts_do_not_wait_for_drained_cost_persistence(make_leg
         ]
     finally:
         release.set()
+        await handler._cp_drain_costs()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_cancelled_dispatched_retrieval_preserves_unknown_cost_but_unstarted_work_does_not(
+    make_leg,
+    monkeypatch,
+    create_call,
+    db_session,
+):
+    call = await create_call()
+    handler = make_leg().h
+    handler.assistant_config = handler.assistant_config.model_copy(update={"workspace_id": call.workspace_id})
+    if hasattr(handler, "call"):
+        handler.call = call
+    entered = asyncio.Event()
+
+    async def search(store, query):
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
+    task = asyncio.create_task(handler._cp_search_with_cost(STORE_ID, QUERY))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await handler._cp_drain_costs()
+        rows = (await db_session.scalars(select(CostEvent).where(CostEvent.workspace_id == call.workspace_id))).all()
+        assert len(rows) == 1
+        assert rows[0].category == CostCategoryEnum.KB_RETRIEVAL
+        assert rows[0].detail["store_id"] == STORE_ID and not rows[0].detail["completed"]
+        assert not rows[0].detail["cost_known"] and not rows[0].detail["reconciled_zero"]
+        assert rows[0].detail["provider_amount"] is None
+        entered.clear()
+        unstarted = asyncio.create_task(handler._cp_search_with_cost(STORE_ID, QUERY))
+        unstarted.cancel()
+        await asyncio.gather(unstarted, return_exceptions=True)
+        await handler._cp_drain_costs()
+        assert not entered.is_set()
+        assert (
+            len((await db_session.scalars(select(CostEvent).where(CostEvent.workspace_id == call.workspace_id))).all())
+            == 1
+        )
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
         await handler._cp_drain_costs()
 
 

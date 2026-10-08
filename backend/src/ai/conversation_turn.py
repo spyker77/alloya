@@ -15,14 +15,13 @@ from src.enums.telephony import CallerIntentEnum, ControlAction, ConversationSpe
 
 REASONING_MARKERS = ("<think>", "</think>", "<｜", "<ds_safety>")
 CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
-CONVERSATION_BASIS_MAX_CHARACTERS = 180
+CONVERSATION_BASIS_MAX_CHARACTERS = 1024
 CONVERSATION_BASIS_INSTRUCTION = (
     "\nСначала заполни basis: краткое основание текущего ответа — обязательное условие "
     "компании и фактически сообщённые собеседником данные либо их отсутствие. Это поле "
     "не озвучивается. Затем выбери speech, выполняющую условие: если нужных данных "
     "ещё нет, задай только уточняющий вопрос без условно запрещённого ответа. "
-    "Не выдумывай выполненное условие. "
-    f"basis — не более {CONVERSATION_BASIS_MAX_CHARACTERS} символов"
+    "Не выдумывай выполненное условие. basis — одно короткое предложение, не пересказ разговора"
 )
 
 CONVERSATION_TURN_POLICY = """\
@@ -106,7 +105,7 @@ class ConversationDecision(ConversationTurn):
         min_length=1,
         max_length=CONVERSATION_BASIS_MAX_CHARACTERS,
         description=(
-            "До speech кратко укажи обязательное условие текущего ответа из инструкций компании "
+            "До speech одним коротким предложением укажи обязательное условие текущего ответа из инструкций компании "
             "и уже полученные слова собеседника, которыми оно выполнено; если данных нет — что "
             "сначала спросить. Найденная цена и просьба клиента не выполняют условие"
         ),

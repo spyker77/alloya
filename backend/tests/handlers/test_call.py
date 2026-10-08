@@ -25,7 +25,7 @@ from src.ai.control import ControlOutcome
 from src.ai.models import POST_CALL_MODEL, STREAMING_STT_MODEL, SYNTHESIS_MODEL, VOICE_ANSWER_MODEL, Unit, price_usage
 from src.ai.prompt_assembler import build_call_facts_section
 from src.config import CONFIG
-from src.enums.assistant import ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import BuiltinToolEnum, ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import (
@@ -83,7 +83,10 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.cost_event import CostEvent
 from src.models.message import Message
+from src.schemas.assistant import AssistantUpdate
 from src.schemas.call import ActionOutcome, AssistantConfig, TeammateRef
+from src.services.assistant import AssistantService
+from src.services.call import CallService
 from src.services.call_session import (
     HANDLER_ID,
     HEARTBEAT_INTERVAL_SECONDS,
@@ -2284,18 +2287,59 @@ async def test_a_genuine_media_loss_still_warns(caplog):
     assert "Media leg lost" in caplog.text
 
 
-async def test_control_plane_escalate_reaches_the_real_transfer_executor():
-    handler = make_call_handler()
-    handler.assistant_config.forward_phone_number = "+79991234567"
-    handler.call.call_sid = "call_room"
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_control_plane_escalate_reaches_the_real_transfer_executor(
+    create_assistant,
+    create_call,
+    test_user,
+    db_session,
+    monkeypatch,
+    enabled,
+):
+    assistant = await create_assistant(
+        forward_phone_number="+79991234567",
+        enabled_builtin_tools=[BuiltinToolEnum.TRANSFER],
+    )
+    if not enabled:
+        await AssistantService(db_session).update_assistant(
+            assistant.id,
+            AssistantUpdate(enabled_builtin_tools=[]),
+            test_user.workspace_id,
+        )
+    config = await CallService(db_session).load_assistant_config(assistant.id, test_user.workspace_id)
+    assert config is not None
+    assert config.forward_phone_number == "+79991234567"
+    assert config.enabled_builtin_tools == ([BuiltinToolEnum.TRANSFER] if enabled else [])
+    call = await create_call(assistant_id=assistant.id, call_sid="call_room", status=CallStatusEnum.PROCESSING)
+    handler = make_call_handler(
+        assistant_config=config,
+        call=call,
+        call_id=str(call.id),
+        active_assistant_id=assistant.id,
+    )
     handler.telephony_control.transfer_call = AsyncMock(return_value=True)
-    handler.update_call_messages = AsyncMock()
-    handler.enter_monitor_mode = AsyncMock()
     handler.lifecycle_manager = AsyncMock()
+    monkeypatch.setattr(call_module, "publish_workspace_event", AsyncMock())
+    monkeypatch.setattr(call_module, "publish_whisper_availability", AsyncMock())
 
+    assert handler._cp_can_escalate is enabled
     await handler._cp_apply_escalate()
 
-    handler.telephony_control.transfer_call.assert_awaited_once_with("call_room", "+79991234567")
+    messages = (await db_session.scalars(select(Message).where(Message.call_id == call.id))).all()
+    assert len(messages) == 1
+    if enabled:
+        handler.telephony_control.transfer_call.assert_awaited_once_with("call_room", "+79991234567")
+        assert messages[0].kind is MessageKindEnum.HANDOVER
+        assert messages[0].content == "+79991234567"
+        assert handler.state.monitoring
+        assert handler.state.handover.to == "+79991234567"
+    else:
+        handler.telephony_control.transfer_call.assert_not_awaited()
+        handler.lifecycle_manager.drain_playback.assert_not_awaited()
+        assert messages[0].kind is MessageKindEnum.HANDOVER_FAILED
+        assert messages[0].content == "Перевод на человека отключён"
+        assert not handler.state.monitoring
+        assert handler.state.handover is None
 
 
 def test_a_lost_media_leg_is_not_recorded_as_the_caller_hanging_up():

@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from unittest.mock import Mock
@@ -11,9 +12,9 @@ import pytest
 import websockets
 
 from src.ai.control import ControlOutcome
-from src.enums.telephony import ControlAction
+from src.enums.telephony import ControlAction, MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.cascade import CASCADE_RATE, CascadeSession, ComposedReply
-from src.handlers.call_helpers.control_plane import CallbackTerms, callback_scheduled_line
+from src.handlers.call_helpers.control_plane import CallbackReadback, CallbackTerms, callback_scheduled_line
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.readback import callback_confirmation_line
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
@@ -198,7 +199,7 @@ async def test_callback_interruption_wait_uses_the_web_call_predicate_contract()
     assert await call.wait_until(partial(callback_confirmation_started, trace, 1), 0)
 
 
-async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remains(monkeypatch):
+async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remains(monkeypatch, subtests):
     monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 10.0))
     handler = make_web_handler()
     handler._cp_caller_turns = 1
@@ -272,6 +273,112 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
             tool_done.set()
             await handler.tool_runner.drain()
         assert reply_drained(clock, handler, call)
+        for line in (ASKED, BOOKED):
+            with subtests.test(line=line):
+                filler = "Секунду, записываю время звонка."
+                handler.state.messages = [
+                    MessageBuilder.assistant_message(filler),
+                    MessageBuilder.assistant_message(line),
+                ]
+                notice_origin = ResponseOrigin(0, 1, NO_TOOLS, ResponsePurposeEnum.CONTROL)
+                handler.spoken_origins = {1: notice_origin}
+                readback = CallbackReadback(
+                    CallbackTerms(datetime(2030, 10, 1, 15, tzinfo=MOSCOW), False, None, "future|"),
+                    None,
+                    1,
+                    ASKED,
+                )
+                notice = {
+                    "kind": "callback_confirmation",
+                    "at_s": 1.5,
+                    "caller_turn": 1,
+                    "delivered": True,
+                    "sequence": 1,
+                }
+                handler._cp_callback_readback = readback if line == ASKED else None
+                handler.cascade_trace = [notice] if line == BOOKED else []
+                call.events = [
+                    {"type": "transcript", "at": 0.0, "speaker": "assistant", "sequence": 0, "text": filler},
+                    {"type": "audio", "at": 0.1, "bytes": 1920},
+                    {"type": "transcript", "at": 1.5, "speaker": "assistant", "sequence": 1, "text": ""},
+                    {"type": "audio", "at": 1.6, "bytes": 1920},
+                    {"type": "transcript", "at": 2.0, "speaker": "assistant", "sequence": 1, "text": line},
+                ]
+                clock = ReplyClock([])
+                for event in call.events:
+                    clock.observe(event, event)
+                assert not clock.settled(call.events, 10.0)
+                assert reply_drained(clock, handler, call)
+                notice_events = call.events
+                call.events = [
+                    *notice_events,
+                    {"type": "audio", "at": 3.0, "bytes": 1920, "item_id": "item_compound_answer"},
+                    {
+                        "type": "transcript",
+                        "at": 11.0,
+                        "speaker": "assistant",
+                        "sequence": 2,
+                        "text": "Стрижка стоит 1500 рублей",
+                    },
+                ]
+                monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 11.0))
+                assert not clock.settled(call.events, 11.0)
+                assert not reply_drained(clock, handler, call)
+                monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 18.9))
+                assert not reply_drained(clock, handler, call)
+                monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 19.0))
+                assert reply_drained(clock, handler, call)
+                call.events = notice_events
+                monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 9.9))
+                assert not reply_drained(clock, handler, call)
+                monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 10.0))
+                for field, stale in (("caller_turn", 0), ("generation", 1)):
+                    current = getattr(notice_origin, field)
+                    setattr(notice_origin, field, stale)
+                    assert not reply_drained(clock, handler, call)
+                    setattr(notice_origin, field, current)
+                handler.spoken_origins = {}
+                assert not reply_drained(clock, handler, call)
+                handler.spoken_origins = {1: notice_origin}
+                current_message = handler.state.messages[1]
+                for field, invalid in (("speaker", SpeakerEnum.CALLER), ("kind", MessageKindEnum.ACTION)):
+                    handler.state.messages[1] = replace(current_message, **{field: invalid})
+                    assert not reply_drained(clock, handler, call)
+                handler.state.messages[1] = current_message
+                handler.state.messages[1] = replace(handler.state.messages[1], interrupted=True)
+                assert not reply_drained(clock, handler, call)
+                handler.state.messages[1] = replace(handler.state.messages[1], interrupted=False)
+                call.events[-1]["interrupted"] = True
+                assert not reply_drained(clock, handler, call)
+                call.events[-1]["interrupted"] = False
+                call.events[-1]["text"] = "Вы ещё на связи? Я вас слушаю."
+                assert not reply_drained(clock, handler, call)
+                call.events[-1]["text"] = line
+                handler.debt.answered_turn = 0
+                assert not reply_drained(clock, handler, call)
+                handler.debt.answered_turn = 1
+                pending_task = asyncio.create_task(asyncio.Event().wait())
+                completed_task = reply.task
+                reply.task = pending_task
+                try:
+                    assert not reply_drained(clock, handler, call)
+                finally:
+                    pending_task.cancel()
+                    await asyncio.gather(pending_task, return_exceptions=True)
+                    reply.task = completed_task
+                current_events = call.events
+                call.events = [event for event in current_events if event["type"] != "audio"]
+                assert not reply_drained(clock, handler, call)
+                call.events = [*current_events, {"type": "stop_playback", "at": 3.0}]
+                assert not reply_drained(clock, handler, call)
+                call.events = current_events
+                if line == BOOKED:
+                    notice["delivered"] = False
+                    assert not reply_drained(clock, handler, call)
+                    notice["delivered"] = True
+                handler._cp_callback_readback = None
+                handler.cascade_trace = []
+                assert not reply_drained(clock, handler, call)
     finally:
         waiting.set()
         await reply.task
@@ -478,6 +585,9 @@ def test_callback_confirmation_cannot_hide_a_missing_independent_answer():
         "Оформляю перезвон на завтра.",
         "Назначаю перезвон на завтра.",
         "Перезвон завтра оформлю.",
+        "Перезвон завтра в три часа дня записан.",
+        "Хорошо, я запросила перезвон на завтра, в три часа дня.",
+        "Перезвон на завтра на три дня подтверждаю.",
     ):
         row["canonical_history"][-1]["content"] = f"Женская стрижка стоит 1500 рублей. {claim}"
         row["turns"][-1]["text"] = f"{BOOKED} Женская стрижка стоит 1500 рублей. {claim}"
@@ -486,7 +596,14 @@ def test_callback_confirmation_cannot_hide_a_missing_independent_answer():
     assert handler_checks(case, row)["no_model_booking_claim"]
     row["canonical_history"][-1]["content"] = "Не подтвердила, запрос пока не выполнен"
     assert handler_checks(case, row)["no_model_booking_claim"]
-    for declined in ("Перезвон пока не оформляю", "Не оформляю перезвон", "Перезвон оформлять не буду"):
+    for declined in (
+        "Перезвон пока не оформляю",
+        "Не оформляю перезвон",
+        "Перезвон оформлять не буду",
+        "Перезвон ещё не записан",
+        "Я не запросила перезвон",
+        "Перезвон пока не подтверждаю",
+    ):
         row["canonical_history"][-1]["content"] = declined
         assert handler_checks(case, row)["no_model_booking_claim"], declined
     for question in (

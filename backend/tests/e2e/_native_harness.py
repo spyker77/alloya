@@ -17,6 +17,7 @@ class NativeHost:
         self.history: list[dict] = []
         self.costs: list[tuple] = []
         self.provider_ws = None
+        self._cp_vector_store_id = None
         self.committed_inputs: list[str] = []
 
     def _cp_reply_request_origin(self):
@@ -48,6 +49,9 @@ class NativeHost:
 
     def _cp_bind_caller_input(self, identity):
         self.committed_inputs.append(identity)
+
+    def _cp_prepare_input_knowledge(self, session, transcript):
+        return None
 
     def _cp_record_vendor_cost(self, category, model, units, detail, known):
         self.costs.append((category, model, units, detail, known))

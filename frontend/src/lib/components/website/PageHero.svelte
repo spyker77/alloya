@@ -5,11 +5,12 @@
 	interface Props {
 		title: string;
 		subtitle: string;
+		subtitleVariant?: 'description' | 'aside';
 	}
 
-	let { title, subtitle }: Props = $props();
+	let { title, subtitle, subtitleVariant = 'description' }: Props = $props();
 </script>
 
 <HeroSection ariaLabel={title}>
-	<HeroHeading {title} {subtitle} />
+	<HeroHeading {title} {subtitle} {subtitleVariant} />
 </HeroSection>

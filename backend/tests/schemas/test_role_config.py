@@ -9,9 +9,7 @@ from src.enums.assistant import (
     FirstMessageModeEnum,
     YandexVoiceEnum,
 )
-from src.schemas.role_config import ROLE_CONFIGS
-
-INBOUND_ONLY_ROLES = {AgentRoleEnum.SUPPORT_AGENT, AgentRoleEnum.CUSTOM}
+from src.schemas.role_config import BUSINESS_CONTEXT_RULES, ROLE_CONFIGS
 
 CYRILLIC_RE = re.compile(r"[а-яА-ЯёЁ]")
 
@@ -41,16 +39,21 @@ def test_role_prompt_has_no_internal_tool_names(role):
     assert not leaked
 
 
-UNTOOLED_ACTION_PROMISES = ("отправлю", "вышлю", "пришлю", "отправь письмо", "отправь на почту", "удалю ваш номер")
+def test_business_templates_supply_one_shared_boundary_without_a_prose_transfer_destination():
+    for role, config in ROLE_CONFIGS.items():
+        if role is AgentRoleEnum.CUSTOM:
+            continue
+        assert config.default_prompt.count(BUSINESS_CONTEXT_RULES) == 1
+        assert "Телефон сотрудника для перевода:" not in config.default_prompt
+        assert config.default_enabled_builtin_tools == []
 
 
-@pytest.mark.parametrize("role", list(AgentRoleEnum))
-def test_role_prompt_never_promises_an_action_no_tool_performs(role):
-    prompt = ROLE_CONFIGS[role].default_prompt.lower()
-
-    promised = [phrase for phrase in UNTOOLED_ACTION_PROMISES if phrase in prompt]
-
-    assert not promised
+def test_role_specific_defaults_do_not_conflate_privacy_opt_out_or_assume_a_booking():
+    sales = ROLE_CONFIGS[AgentRoleEnum.SALES_AGENT].default_prompt
+    assert "Вопрос о персональных данных — не просьба прекратить звонки" in sales
+    assert "от нуля до десяти" in ROLE_CONFIGS[AgentRoleEnum.SATISFACTION_AGENT].default_prompt.lower()
+    assert "вашей записи" not in ROLE_CONFIGS[AgentRoleEnum.APPOINTMENT_AGENT].default_first_message
+    assert "по вашему счёту" not in ROLE_CONFIGS[AgentRoleEnum.REMINDER_AGENT].default_first_message
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))

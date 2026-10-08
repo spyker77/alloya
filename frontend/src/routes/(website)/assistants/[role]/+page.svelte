@@ -23,7 +23,7 @@
 		role.relatedRoles.map((slug) => getRoleBySlug(slug)).filter(Boolean) as typeof ASSISTANT_ROLES
 	);
 
-	const pageTitle = $derived(`${roleMsgs?.name()} · ${m.meta_titlesuffix()}`);
+	const pageTitle = $derived(`${roleMsgs?.metaTitle()} · ${m.meta_titlesuffix()}`);
 	const pageDesc = $derived(roleMsgs?.metaDescription());
 
 	const breadcrumbJsonLd = $derived({

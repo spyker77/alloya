@@ -3,7 +3,7 @@ import { formatPriceMajor } from '$lib/utils/format';
 import { plural } from './plural';
 
 export const website_about_founder1_bio = (): string =>
-	'Я отвечаю за то, чтобы аллоя помогала в работе, а не оставалась красивой демкой. Хотите обсудить партнёрство, окупаемость или свою задачу?';
+	'Я отвечаю за то, чтобы аллоя помогала вашему бизнесу. Обсудить задачу, запуск или партнёрство — напишите мне.';
 export const website_about_founder1_name = (): string => 'Покаташкин Евгений';
 export const website_about_founder1_role = (): string => 'Сооснователь и CEO';
 export const website_about_founder2_bio = (): string =>
@@ -11,8 +11,8 @@ export const website_about_founder2_bio = (): string =>
 export const website_about_founder2_name = (): string => 'Саутин Евгений';
 export const website_about_founder2_role = (): string => 'Сооснователь и CTO';
 export const website_about_founders_title = (): string => 'Люди за этим проектом.';
-export const website_about_hero_subtitle = (): string => 'Два основателя. Без венчурного финансирования.';
-export const website_about_hero_title = (): string => 'За этим — опыт и результаты.';
+export const website_about_hero_subtitle = (): string => '*можно написать напрямую';
+export const website_about_hero_title = (): string => 'Знакомьтесь. Мы на связи.';
 export const website_about_location_description = (): string =>
 	'Данные звонков — в России. Нейросети Яндекса — для распознавания и голоса.';
 export const website_about_location_title = (): string => 'Россия';
@@ -28,135 +28,129 @@ export const website_about_values_reliability_description = (): string =>
 	'Звонки не заканчиваются вместе с рабочим днём. аллоя отвечает круглосуточно, а история разговора остаётся в кабинете.';
 export const website_about_values_reliability_title = (): string => 'Всегда на связи';
 export const website_about_values_simplicity_description = (): string =>
-	'Опишите задачу, добавьте документы и проверьте разговор. Начать можно без программиста; подключение CRM — следующий шаг.';
+	'Выберите роль, расскажите о бизнесе и попробуйте первый звонок. Без программиста и проекта внедрения.';
 export const website_about_values_simplicity_title = (): string => 'Простота';
 export const website_about_values_title = (): string => 'Во что мы верим.';
-export const website_assistants_keyfeatures = (): string => 'Ключевые функции';
+export const website_assistants_keyfeatures = (): string => 'Что берёт на себя';
 export const website_assistants_relatedroles_title = (): string => 'Другие роли.';
 export const website_assistants_roles_appointment_aboutdescription = (): string =>
-	'Ассистент для записи на приём берёт на себя весь процесс: проверяет доступность, бронирует слоты, отправляет подтверждения и напоминает о неявках. Он интегрируется с вашим календарём и говорит естественно — звонящие часто не понимают, что разговаривают с ИИ.';
-export const website_assistants_roles_appointment_abouttitle = (): string => 'Ни одна запись не будет потеряна.';
+	'Пока вы с клиентом, аллоя отвечает следующему: объясняет услуги и уточняет пожелания. Подключите систему записи — ассистент сможет проверять свободное время, оформлять и переносить визиты.';
+export const website_assistants_roles_appointment_abouttitle = (): string => 'Записывает, пока вы принимаете.';
 export const website_assistants_roles_appointment_features_f1 = (): string =>
-	'Записывает на приём в естественном разговоре';
-export const website_assistants_roles_appointment_features_f2 = (): string =>
-	'Перенос и отмена — без лишних сложностей';
-export const website_assistants_roles_appointment_features_f3 = (): string => 'Меньше неявок, ни одного звонка вручную';
+	'Услуга, время и контакты в одном разговоре';
+export const website_assistants_roles_appointment_features_f2 = (): string => 'Запись и перенос в подключённой системе';
+export const website_assistants_roles_appointment_features_f3 = (): string => 'Пожелания клиента в истории звонка';
 export const website_assistants_roles_appointment_metadescription = (): string =>
-	'ИИ-ассистент для записи на приём: бронирование, перенос и подтверждение по телефону. Меньше неявок, ноль затрат на персонал.';
+	'аллоя принимает звонки и собирает заявки на приём. Для проверки свободного времени и записи подключите систему бронирования.';
+export const website_assistants_roles_appointment_metatitle = (): string => 'ИИ-ассистент для записи на приём';
 export const website_assistants_roles_appointment_name = (): string => 'Запись на приём';
 export const website_assistants_roles_appointment_tagline = (): string =>
-	'Записывайте, переносите и подтверждайте приёмы автоматически — без участия человека.';
+	'Клиенту — удобное время. Вам — меньше звонков.';
 export const website_assistants_roles_confirmation_aboutdescription = (): string =>
-	'Заказы, бронирования, записи на приём — ваш ИИ звонит клиентам, подтверждает детали и обновляет статус в системе. Один и тот же надёжный процесс каждый раз. Меньше отмен, меньше неявок, актуальные данные.';
-export const website_assistants_roles_confirmation_abouttitle = (): string =>
-	'Подтверждайте заказы и записи — автоматически.';
+	'Заказ, бронь, визит — аллоя позвонит по вашему списку и уточнит, всё ли в силе. Ответы останутся в итогах звонков, а изменения можно внести в подключённую систему.';
+export const website_assistants_roles_confirmation_abouttitle = (): string => 'Всё в силе? аллоя уточнит.';
 export const website_assistants_roles_confirmation_features_f1 = (): string =>
-	'Подтверждение заказов, бронирований и записей по телефону';
+	'Обзвон по вашему списку заказов и визитов';
 export const website_assistants_roles_confirmation_features_f2 = (): string =>
-	'Обнаруживает изменения и обновляет данные на месте';
+	'Обновление данных в подключённой системе';
 export const website_assistants_roles_confirmation_features_f3 = (): string =>
 	'Списком после обзвона: подтвердил, перенёс, не ответил';
 export const website_assistants_roles_confirmation_metadescription = (): string =>
-	'ИИ-ассистент подтверждения заказов и бронирований по телефону. Подтверждает детали, фиксирует изменения и снижает процент отмен.';
+	'аллоя звонит клиентам, уточняет детали заказа или визита и сохраняет ответы. Обновление статуса — при подключении вашей системы.';
+export const website_assistants_roles_confirmation_metatitle = (): string =>
+	'Подтверждение заказов и записей по телефону с ИИ';
 export const website_assistants_roles_confirmation_name = (): string => 'Подтверждение';
-export const website_assistants_roles_confirmation_tagline = (): string =>
-	'Подтвердите детали. Зафиксируйте изменения. Без ручной работы.';
+export const website_assistants_roles_confirmation_tagline = (): string => 'Подтверждения — без вечера на телефоне.';
 export const website_assistants_roles_custom_aboutdescription = (): string =>
-	'Полный контроль, никаких лишних ограничений. Напишите свои инструкции, выберите голос, задайте правила и тон — и создайте ассистента, который идеально вписывается в ваш рабочий процесс. Для команд, которые точно знают, что им нужно.';
+	'Не нашли свою роль? Соберите её сами. Задайте задачи и манеру общения, добавьте документы и подключите нужные системы. Ассистент — под ваш бизнес, а не наоборот.';
 export const website_assistants_roles_custom_abouttitle = (): string => 'Ваши правила, ваш ассистент.';
 export const website_assistants_roles_custom_features_f1 = (): string =>
 	'Напишите свои инструкции с динамическими переменными';
-export const website_assistants_roles_custom_features_f2 = (): string => 'Десятки ИИ-голосов и языков на выбор';
+export const website_assistants_roles_custom_features_f2 = (): string => 'Голос и манера общения под ваш бренд';
 export const website_assistants_roles_custom_features_f3 = (): string =>
-	'Ассистент звучит как ваш сотрудник, а не робот';
+	'База знаний и подключённые системы под ваши задачи';
 export const website_assistants_roles_custom_metadescription = (): string =>
-	'Создайте собственного ИИ-голосового ассистента со своими инструкциями, голосом и правилами. Полный контроль для команд, которые знают, что им нужно.';
+	'Настройте ИИ-ассистента для звонков под свой бизнес: инструкции, голос и база знаний. Подключите номер и проверьте, как он отвечает клиентам.';
+export const website_assistants_roles_custom_metatitle = (): string => 'Свой голосовой ИИ-ассистент для бизнеса';
 export const website_assistants_roles_custom_name = (): string => 'Свой';
 export const website_assistants_roles_custom_tagline = (): string => 'Ваши правила. Ваш голос. Ваш процесс.';
 export const website_assistants_roles_qualification_aboutdescription = (): string =>
-	'Входящие заявки, холодные звонки, рекламный трафик — ваш ИИ задаёт квалифицирующие вопросы, оценивает бюджет и потребности, и мгновенно передаёт горячих клиентов менеджерам. Никаких потерянных заявок и упущенных клиентов.';
-export const website_assistants_roles_qualification_abouttitle = (): string =>
-	'Отсеивайте нецелевых. Передавайте горячих.';
-export const website_assistants_roles_qualification_features_f1 = (): string =>
-	'Квалифицирующие сценарии по вашим критериям: бюджет, сроки, потребности';
+	'Что нужно клиенту, какой у него бюджет и когда нужен результат? аллоя выясняет это в разговоре. Менеджер открывает итог и начинает с дела, а не с вопросов, которые уже задавали.';
+export const website_assistants_roles_qualification_abouttitle = (): string => 'Менеджеру — суть. Клиенту — внимание.';
+export const website_assistants_roles_qualification_features_f1 = (): string => 'Вопросы по вашим критериям';
 export const website_assistants_roles_qualification_features_f2 = (): string =>
-	'Автоматическая оценка и приоритизация каждого клиента';
+	'Потребности, бюджет и сроки в итогах звонка';
 export const website_assistants_roles_qualification_features_f3 = (): string =>
-	'Мгновенная передача горячих клиентов менеджерам с полным контекстом';
+	'Перевод на менеджера по вашим правилам';
 export const website_assistants_roles_qualification_metadescription = (): string =>
-	'ИИ-ассистент квалификации клиентов по телефону. Оценивает потребности, фильтрует нецелевых, передаёт горячих клиентов менеджерам.';
+	'аллоя выясняет потребности, бюджет и сроки по вашим вопросам. Ответы и итог звонка помогают менеджеру понять, с кем продолжить разговор.';
+export const website_assistants_roles_qualification_metatitle = (): string => 'Квалификация клиентов по телефону с ИИ';
 export const website_assistants_roles_qualification_name = (): string => 'Квалификация клиентов';
 export const website_assistants_roles_qualification_tagline = (): string =>
-	'Отфильтруйте нецелевых. Передайте горячих. Автоматически.';
+	'Узнайте главное до разговора с менеджером.';
 export const website_assistants_roles_reactivation_aboutdescription = (): string =>
-	'Спящие клиенты, истёкшие подписки, брошенные корзины — ваш ИИ звонит тем, кто давно не возвращался, выясняет причину и предлагает персональные условия возврата. Каждый реактивированный клиент обходится в разы дешевле нового.';
+	'Клиент пропал — но не обязательно ушёл. аллоя позвонит по вашему списку, узнает причину и расскажет о ваших предложениях. Вы увидите, кто готов вернуться и что мешает остальным.';
 export const website_assistants_roles_reactivation_abouttitle = (): string => 'Верните тех, кто уже вас знает.';
-export const website_assistants_roles_reactivation_features_f1 = (): string =>
-	'Автоматические кампании по сегментам: неактивные, отток, истёкшие подписки';
-export const website_assistants_roles_reactivation_features_f2 = (): string =>
-	'Персонализированные предложения на основе истории клиента';
+export const website_assistants_roles_reactivation_features_f1 = (): string => 'Обзвон клиентов по вашему списку';
+export const website_assistants_roles_reactivation_features_f2 = (): string => 'Предложения и акции по вашим условиям';
 export const website_assistants_roles_reactivation_features_f3 = (): string =>
 	'Причина ухода словами клиента, а не догадкой';
 export const website_assistants_roles_reactivation_metadescription = (): string =>
-	'ИИ-ассистент реактивации клиентов по телефону. Возвращает спящих клиентов, выясняет причины ухода и предлагает персональные условия.';
+	'аллоя звонит клиентам, которые давно не возвращались, выясняет причины и рассказывает о ваших предложениях. Ответы остаются в истории звонка.';
+export const website_assistants_roles_reactivation_metatitle = (): string =>
+	'Возврат клиентов: обзвон с ИИ-ассистентом';
 export const website_assistants_roles_reactivation_name = (): string => 'Реактивация клиентов';
-export const website_assistants_roles_reactivation_tagline = (): string =>
-	'Верните ушедших клиентов. Дешевле, чем искать новых.';
+export const website_assistants_roles_reactivation_tagline = (): string => 'Напомните о себе тем, кто уже вас знает.';
 export const website_assistants_roles_reminder_aboutdescription = (): string =>
-	'Ваш ИИ звонит людям до того, как они забудут. Предстоящие приёмы, просроченные платежи, важные сроки — он напоминает естественно, обрабатывает возражения и переносит запись на месте. Неявок меньше. Просрочек меньше. Ваша команда не делает ничего.';
-export const website_assistants_roles_reminder_abouttitle = (): string => 'Сократите неявки и просрочки.';
-export const website_assistants_roles_reminder_features_f1 = (): string =>
-	'Запланируйте исходящие кампании и пусть они работают';
-export const website_assistants_roles_reminder_features_f2 = (): string => 'Переносы и отмены обрабатываются на месте';
-export const website_assistants_roles_reminder_features_f3 = (): string =>
-	'Автоматически перезванивает, если никто не берёт трубку';
+	'Визит, оплата, важный срок — аллоя напомнит по телефону и выслушает ответ. Клиенту нужно перенести визит? В подключённой системе ассистент проверит варианты и оформит изменение.';
+export const website_assistants_roles_reminder_abouttitle = (): string => 'Пусть забывают реже.';
+export const website_assistants_roles_reminder_features_f1 = (): string => 'Обзвон к нужной дате и времени';
+export const website_assistants_roles_reminder_features_f2 = (): string =>
+	'Итоги разговора и договорённости с клиентом';
+export const website_assistants_roles_reminder_features_f3 = (): string => 'Перенос визита через подключённую систему';
 export const website_assistants_roles_reminder_metadescription = (): string =>
-	'ИИ-ассистент для напоминаний, который звонит людям до того, как они забудут. Меньше неявок, меньше просрочек, ноль усилий.';
+	'аллоя напоминает клиентам о визитах, оплате и важных сроках. Запланируйте обзвон и получите результаты разговоров, а не только отметки о дозвоне.';
+export const website_assistants_roles_reminder_metatitle = (): string => 'Напоминания клиентам по телефону с ИИ';
 export const website_assistants_roles_reminder_name = (): string => 'Напоминания';
-export const website_assistants_roles_reminder_tagline = (): string =>
-	'Меньше неявок. Меньше просрочек. Ноль усилий с вашей стороны.';
+export const website_assistants_roles_reminder_tagline = (): string => 'Напомнит вовремя. Узнает, всё ли в силе.';
 export const website_assistants_roles_sales_aboutdescription = (): string =>
-	'Входящие или исходящие — ваш ИИ квалифицирует каждого клиента, презентует ваш продукт, обрабатывает возражения и бронирует демо. Ни один клиент не остынет, пока ваша команда на совещании. Ни одна возможность не будет упущена в нерабочее время.';
-export const website_assistants_roles_sales_abouttitle = (): string =>
-	'Каждый клиент получает вашу лучшую презентацию.';
-export const website_assistants_roles_sales_features_f1 = (): string =>
-	'Квалификация клиентов по вашим собственным правилам оценки';
-export const website_assistants_roles_sales_features_f2 = (): string =>
-	'Обработка возражений с ответами, которые вы определяете';
-export const website_assistants_roles_sales_features_f3 = (): string => 'Демо назначено, пока интерес не остыл';
+	'аллоя рассказывает о вашем предложении, уточняет потребности и разбирает возражения. Входящий звонок или обзвон по списку — менеджер получает суть разговора и следующий шаг.';
+export const website_assistants_roles_sales_abouttitle = (): string => 'Интерес есть. Не оставляйте его на потом.';
+export const website_assistants_roles_sales_features_f1 = (): string => 'Потребности и интерес — по вашим вопросам';
+export const website_assistants_roles_sales_features_f2 = (): string => 'Ответы о продукте и работа с возражениями';
+export const website_assistants_roles_sales_features_f3 = (): string => 'Интерес клиента и следующий шаг для менеджера';
 export const website_assistants_roles_sales_metadescription = (): string =>
-	'ИИ-ассистент по продажам, который квалифицирует клиентов, презентует ваш продукт и бронирует демо — 24/7. Каждый клиент получает вашу лучшую презентацию.';
+	'аллоя отвечает на вопросы о вашем продукте, уточняет потребности и собирает заявки по телефону. Менеджер получает итог разговора и детали обращения.';
+export const website_assistants_roles_sales_metatitle = (): string => 'ИИ-ассистент для продаж по телефону';
 export const website_assistants_roles_sales_name = (): string => 'Продажи';
-export const website_assistants_roles_sales_tagline = (): string =>
-	'Каждый клиент получает вашу лучшую презентацию — даже в 3 часа ночи.';
+export const website_assistants_roles_sales_tagline = (): string => 'Пока менеджер занят, разговор не стоит на месте.';
 export const website_assistants_roles_satisfaction_aboutdescription = (): string =>
-	'Ассистент удовлетворённости проводит опросы после взаимодействия по телефону — собирает NPS-баллы, оценки CSAT и открытую обратную связь в естественном разговоре. Люди делятся большим, когда разговаривают, чем когда кликают, поэтому вы получаете более глубокие выводы.';
-export const website_assistants_roles_satisfaction_abouttitle = (): string => 'Настоящая обратная связь, а не галочки.';
+	'«Всё нормально» не всегда значит, что клиент доволен. аллоя задаёт ваши вопросы, уточняет ответы и сохраняет обратную связь. Вы видите оценку вместе с тем, что за ней стоит.';
+export const website_assistants_roles_satisfaction_abouttitle = (): string => 'Не только оценка. Причина.';
 export const website_assistants_roles_satisfaction_features_f1 = (): string =>
 	'NPS и CSAT-опросы, которые звучат как настоящие разговоры';
 export const website_assistants_roles_satisfaction_features_f2 = (): string =>
 	'Сбор открытой обратной связи с анализом настроения';
-export const website_assistants_roles_satisfaction_features_f3 = (): string =>
-	'Недовольные клиенты автоматически эскалируются';
+export const website_assistants_roles_satisfaction_features_f3 = (): string => 'Причины недовольства словами клиента';
 export const website_assistants_roles_satisfaction_metadescription = (): string =>
-	'ИИ-ассистент удовлетворённости, который звонит клиентам и спрашивает, как дела. Настоящие разговоры, настоящая обратная связь — не просто галочки.';
+	'аллоя звонит клиентам после покупки или визита, задаёт ваши вопросы и собирает обратную связь. Оценки и причины недовольства — в результатах звонка.';
+export const website_assistants_roles_satisfaction_metatitle = (): string => 'Опрос клиентов по телефону с ИИ';
 export const website_assistants_roles_satisfaction_name = (): string => 'Удовлетворённость';
-export const website_assistants_roles_satisfaction_tagline = (): string =>
-	'Узнавайте, что на самом деле думают ваши клиенты — просто спросив их.';
+export const website_assistants_roles_satisfaction_tagline = (): string => 'Не гадайте, доволен ли клиент. Спросите.';
 export const website_assistants_roles_support_aboutdescription = (): string =>
-	'Ассистент поддержки обрабатывает обращения первой линии 24/7. Он отвечает на частые вопросы из вашей базы знаний, пошагово устраняет типичные проблемы и интеллектуально маршрутизирует сложные случаи на нужного специалиста — с полным контекстом.';
+	'аллоя отвечает по вашим документам и помогает разобраться шаг за шагом. Сложный случай — переводит на вашего сотрудника. Вопросы и ответы остаются в истории звонка, а не в памяти дежурного.';
 export const website_assistants_roles_support_abouttitle = (): string => 'Первая линия поддержки, которая не спит.';
 export const website_assistants_roles_support_features_f1 = (): string =>
 	'Ответы из вашей базы знаний в реальном времени';
 export const website_assistants_roles_support_features_f2 = (): string =>
 	'Пошаговое устранение неполадок вместе со звонящим';
 export const website_assistants_roles_support_features_f3 = (): string =>
-	'Эскалация на людей с полным контекстом — без повторений';
+	'Перевод сложных обращений на вашего сотрудника';
 export const website_assistants_roles_support_metadescription = (): string =>
-	'ИИ-ассистент поддержки, который отвечает на вопросы, решает проблемы и маршрутизирует остальное. 24/7, на любом языке.';
+	'аллоя отвечает на вопросы клиентов по вашей базе знаний, помогает разобраться с типичными проблемами и переводит сложные обращения на человека.';
+export const website_assistants_roles_support_metatitle = (): string => 'ИИ-ассистент поддержки по телефону';
 export const website_assistants_roles_support_name = (): string => 'Поддержка';
-export const website_assistants_roles_support_tagline = (): string =>
-	'Отвечайте на вопросы, устраняйте проблемы и маршрутизируйте сложные случаи — 24/7.';
+export const website_assistants_roles_support_tagline = (): string => 'Клиенту нужен ответ, а не «позвоните завтра».';
 export const website_contacts_form_consent_error = (): string =>
 	'Подтвердите согласие на обработку персональных данных';
 export const website_contacts_form_consent_link = (): string => 'обработку персональных данных';
@@ -187,29 +181,29 @@ export const website_cookienotice_link = (): string => 'cookie';
 export const website_cookienotice_text = (): string => 'Пользуясь сайтом, вы соглашаетесь с использованием файлов';
 export const website_cta_primary = (): string => 'Узнать цены';
 export const website_cta_subtitle = (): string =>
-	'Опишите задачу — и услышьте его в деле. 60 минут бесплатно, без карты.';
+	'Выберите роль. Через пять минут — первый пробный разговор. 60 минут бесплатно, без карты.';
 export const website_cta_title = (): string => 'Наймите первого ИИ-сотрудника.';
 export const website_differentiators_listening_description = (): string =>
-	'Не запись, не расшифровка — живой разговор. Шепните подсказку ассистенту — как наставник новичку.';
+	'Слушайте разговор вживую. Нужно поправить ответ? Шепните подсказку ассистенту — клиент её не услышит.';
 export const website_differentiators_listening_stat = (): string => 'Прямой';
 export const website_differentiators_listening_statlabel = (): string => 'эфир';
 export const website_differentiators_listening_title = (): string => 'Слушайте и вмешивайтесь.';
 export const website_differentiators_teams_description = (): string =>
-	'Для каждой задачи — свой специалист. Ассистенты передают разговор вместе с историей — прямо во время звонка.';
+	'Продажи, поддержка, запись — каждый занимается своим. Ассистенты передают друг другу разговор вместе с его историей.';
 export const website_differentiators_teams_stat = (): string => 'Командная';
 export const website_differentiators_teams_statlabel = (): string => 'работа';
-export const website_differentiators_teams_title = (): string => 'Объединяйте специалистов.';
+export const website_differentiators_teams_title = (): string => 'Один звонок. Несколько специалистов.';
 export const website_differentiators_selfimprove_description = (): string =>
 	'ИИ-ассистент сам разбирает ошибки и уточняет инструкции. Без заявок инженерам — с историей изменений.';
 export const website_differentiators_selfimprove_stat = (): string => 'Автономное';
 export const website_differentiators_selfimprove_statlabel = (): string => 'обучение';
 export const website_differentiators_selfimprove_title = (): string => 'Учится на своих ошибках.';
 export const website_differentiators_sentiment_description = (): string =>
-	'График настроения, расшифровка и итог звонка — вместе. Видно, где разговор пошёл не так и что стоит разобрать.';
+	'Настроение, расшифровка и итог — рядом. Не нужно слушать всё подряд, чтобы найти разговор, которому стоит уделить внимание.';
 export const website_differentiators_sentiment_stat = (): string => 'Настроение';
 export const website_differentiators_sentiment_statlabel = (): string => 'звонка';
 export const website_differentiators_sentiment_title = (): string => 'Пульс каждого разговора.';
-export const website_differentiators_subtitle = (): string => 'Потому что каждый звонок — это чей-то опыт.';
+export const website_differentiators_subtitle = (): string => 'От первого «алло» до результата.';
 export const website_differentiators_title = (): string => 'Не просто берёт трубку.';
 export const website_footer_companycolumn = (): string => 'Компания';
 export const website_footer_copyright = (): string => 'аллоя';
@@ -825,7 +819,7 @@ export const website_nav_pricing = (): string => 'Цены';
 export const website_nav_solutions = (): string => 'Решения';
 export const website_nav_technology = (): string => 'Технологии';
 export const website_platform_analytics_description = (): string =>
-	'Каждый звонок — как на ладони. Запись, полная расшифровка, кривая настроения и краткое резюме на одной странице. Клик по сообщению прокручивает запись к нужному моменту.';
+	'Расшифровка, настроение и итог — на одной странице. Если включена запись, нажмите на реплику и послушайте этот момент. Без поиска на слух.';
 export const website_platform_analytics_feature1 = (): string => 'Кривая настроения на протяжении звонка';
 export const website_platform_analytics_feature2 = (): string =>
 	'Запись и полная расшифровка с синхронизацией по клику';
@@ -833,18 +827,18 @@ export const website_platform_analytics_feature3 = (): string => 'Краткое
 export const website_platform_analytics_imagealt = (): string =>
 	'Детальный просмотр звонка с полной расшифровкой и анализом настроения';
 export const website_platform_analytics_label = (): string => 'Детализация';
-export const website_platform_analytics_title = (): string => 'Понимайте каждый разговор.';
+export const website_platform_analytics_title = (): string => 'Что сказали. Чем закончилось.';
 export const website_platform_campaigns_description = (): string =>
-	'Загрузите список контактов и запустите. Напоминания о записи, контроль оплаты, опросы клиентов — ИИ аллоя справится со всем.';
+	'Вы задаёте цель и список контактов. аллоя напомнит о визите, уточнит оплату или соберёт обратную связь. Результат каждого разговора — в кабинете.';
 export const website_platform_campaigns_feature1 = (): string => 'Массовая загрузка списков контактов';
 export const website_platform_campaigns_feature2 = (): string => 'Запланированные и немедленные кампании';
 export const website_platform_campaigns_feature3 = (): string => 'Отслеживание результатов по каждому звонку';
 export const website_platform_campaigns_imagealt = (): string =>
 	'Интерфейс управления кампаниями со списками контактов и расписанием';
 export const website_platform_calls_label = (): string => 'Звонки';
-export const website_platform_calls_title = (): string => 'Найдите разговор по словам из него.';
+export const website_platform_calls_title = (): string => 'Помните слова, а не номер?';
 export const website_platform_calls_description = (): string =>
-	'История всех звонков с записью, расшифровкой и стоимостью каждого. Поиск идёт по словам внутри разговоров, а не только по номеру, и показывает, в каком месте они прозвучали.';
+	'Ищите по словам клиента — «доставка завтра», «хочу вернуть», «спасибо». аллоя найдёт разговор и нужную реплику. История и расходы на звонок — рядом.';
 export const website_platform_calls_feature1 = (): string =>
 	'Поиск по словам внутри расшифровок, а не только по номеру';
 export const website_platform_calls_feature2 = (): string => 'Фильтры по направлению, статусу и настроению';
@@ -852,11 +846,11 @@ export const website_platform_calls_feature3 = (): string => 'Выгрузка �
 export const website_platform_calls_imagealt = (): string =>
 	'Страница звонков: история с поиском, фильтрами, длительностью и стоимостью каждого звонка';
 export const website_platform_campaigns_label = (): string => 'Кампании';
-export const website_platform_campaigns_title = (): string => 'Сотни звонков, пока вы спите.';
+export const website_platform_campaigns_title = (): string => 'Звонки по списку — без рутины.';
 export const website_platform_teams_label = (): string => 'Команды';
-export const website_platform_teams_title = (): string => 'Команда ассистентов — как живой отдел.';
+export const website_platform_teams_title = (): string => 'Не один ассистент. Команда.';
 export const website_platform_teams_description = (): string =>
-	'Соберите ассистентов в команду: первая линия принимает звонок, уточняет вопрос и передаёт профильному специалисту — прямо посреди разговора, без потери контекста.';
+	'Первая линия встречает клиента. Продажи знают условия. Поддержка разбирается в деталях. Соберите их в команду — разговор и его история переходят к нужному специалисту.';
 export const website_platform_teams_feature1 = (): string => 'Передача звонка нужному специалисту';
 export const website_platform_teams_feature2 = (): string => 'Контекст разговора сохраняется при каждой передаче';
 export const website_platform_teams_feature3 = (): string =>
@@ -864,20 +858,19 @@ export const website_platform_teams_feature3 = (): string =>
 export const website_platform_teams_imagealt = (): string =>
 	'Страница команд: группы ассистентов с передачей звонка друг другу';
 export const website_platform_dashboard_description = (): string =>
-	'Звонки, успех, длительность и остаток минут — всё на одном экране. Разбивка по неделям, настроение, история звонков. Один экран — полный контроль.';
-export const website_platform_dashboard_feature1 = (): string =>
-	'Ключевые показатели на одном экране — звонки, процент успеха, остаток минут';
+	'Звонки, расходы и остаток минут — на одном экране. Видно, какие звонки завершились, а какие закончились ошибкой. Детали разговора — в его истории.';
+export const website_platform_dashboard_feature1 = (): string => 'Звонки, доля завершённых и остаток минут';
 export const website_platform_dashboard_feature2 = (): string => 'Графики объёма звонков и настроений';
 export const website_platform_dashboard_feature3 = (): string => 'Лента последних звонков';
 export const website_platform_dashboard_imagealt = (): string =>
 	'Обзор панели управления с ключевыми показателями звонков и графиками активности';
 export const website_platform_dashboard_label = (): string => 'Сводка';
-export const website_platform_dashboard_title = (): string => 'Ваш центр управления.';
+export const website_platform_dashboard_title = (): string => 'Что на линии. Что на счёте.';
 export const website_platform_faq_subtitle = (): string => 'Возможности, настройка и юридические детали.';
 export const website_platform_faq_title = (): string => 'Вопросы о платформе.';
 export const website_platform_hero_subtitle = (): string =>
-	'Нанимайте ИИ. Обучайте под свой бизнес. Направляйте вживую.';
-export const website_platform_hero_title = (): string => 'Одна платформа. Полноценная телефонная команда.';
+	'ИИ-ассистенты отвечают, звонят и передают разговор нужному специалисту.';
+export const website_platform_hero_title = (): string => 'Одна платформа. Целый отдел.';
 export const website_platform_knowledge_description = (): string =>
 	'Добавьте цены, условия и ответы на частые вопросы. ИИ-ассистент находит нужное в ваших документах и объясняет клиенту — прямо в разговоре.';
 export const website_platform_knowledge_feature1 = (): string => 'Документы вашего бизнеса';
@@ -885,10 +878,10 @@ export const website_platform_knowledge_feature2 = (): string => 'Цены и у
 export const website_platform_knowledge_feature3 = (): string => 'Ответы прямо во время разговора';
 export const website_platform_knowledge_imagealt = (): string => 'Интерфейс загрузки и управления базой знаний';
 export const website_platform_knowledge_label = (): string => 'База знаний';
-export const website_platform_knowledge_title = (): string => 'Ваши знания, их экспертиза.';
+export const website_platform_knowledge_title = (): string => 'Ваши документы. Его ответы.';
 export const website_platform_meta_description = (): string =>
-	'Платформа голосовых ИИ-ассистентов для бизнеса: звонки, мониторинг в реальном времени, кампании, REST API и MCP. Соответствует 152-ФЗ, хостинг в России.';
-export const website_platform_meta_title = (): string => 'Платформа · аллоя';
+	'Создайте телефонную команду ИИ-ассистентов: база знаний, переводы между специалистами, подсказки в разговоре и история звонков. REST API и MCP.';
+export const website_platform_meta_title = (): string => 'Платформа ИИ-агентов · аллоя';
 export const website_platform_monitoring_description = (): string =>
 	'Слушайте звонок и читайте расшифровку по ходу разговора. Нужно уточнить ответ? Шепните подсказку ассистенту — клиент её не услышит.';
 export const website_platform_monitoring_feature1 = (): string => 'Расшифровка звонков в реальном времени';
@@ -897,7 +890,7 @@ export const website_platform_monitoring_feature3 = (): string => 'Прослу�
 export const website_platform_monitoring_imagealt = (): string =>
 	'Мониторинг звонков в реальном времени с расшифровкой';
 export const website_platform_monitoring_label = (): string => 'Мониторинг';
-export const website_platform_monitoring_title = (): string => 'Направляйте свой ИИ в реальном времени.';
+export const website_platform_monitoring_title = (): string => 'Подскажите. Не прерывая звонок.';
 export const website_platform_security_description = (): string =>
 	'Разговоры и документы — на серверах в России. Вы выбираете, кому открыть доступ, какие системы подключить и когда удалить данные.';
 export const website_platform_security_feature1 = (): string => 'Права доступа для команды и API-ключей';
@@ -918,7 +911,7 @@ export const website_platform_numbers_imagealt = (): string =>
 export const website_platform_security_label = (): string => 'Безопасность';
 export const website_platform_security_title = (): string => 'Ваши данные — под вашим контролем.';
 export const website_platform_voiceagents_description = (): string =>
-	'Выбирайте из готовых ролей — продажи, поддержка, запись на приём, квалификация клиентов, реактивация клиентов и другие — или создавайте собственные с нуля. Каждая роль включает встроенные лучшие практики. Настройте голос, характер и правила под свой бренд.';
+	'Продажи, поддержка, запись на приём — выберите готовую роль или создайте свою. Задайте голос, характер и правила, добавьте сведения о бизнесе. ИИ-сотрудник готов к пробному разговору.';
 export const website_platform_voiceagents_feature1 = (): string => 'Естественные, человечные разговоры';
 export const website_platform_voiceagents_feature2 = (): string => 'Ответы по вашим документам и ценам';
 export const website_platform_voiceagents_feature3 = (): string => 'Настройка голоса и характера';
@@ -951,7 +944,7 @@ export const website_partners_faq_title = (): string => 'Частые вопро
 export const website_partners_faq_whitelabel_a = (): string =>
 	'На уровне «Стратег» обсуждаем индивидуальные форматы партнёрства, включая работу под общим брендом. Условия — по запросу основателям.';
 export const website_partners_faq_whitelabel_q = (): string => 'Можно работать под своим брендом?';
-export const website_partners_hero_subtitle = (): string => 'Получайте долю с каждого платежа.';
+export const website_partners_hero_subtitle = (): string => 'Доля с каждого платежа.';
 export const website_partners_hero_title = (): string => 'Прямое партнёрство.';
 export const website_partners_howitworks_step1_description = (): string =>
 	'Двухминутная форма или сообщение в Telegram. Отвечают сами основатели — не бот.';
@@ -1084,10 +1077,10 @@ export const website_pricing_faq_privacy_a = (): string =>
 	'Российский сервис хранит и обрабатывает данные в России. В кабинете есть управление доступом, экспорт и удаление персональных данных; условия обработки опубликованы на сайте. Ваши обязанности перед клиентами сохраняются, а при подключении внешней системы нужно учитывать, какие данные вы ей передаёте.';
 export const website_pricing_faq_privacy_q = (): string => 'Соответствует ли платформа 152-ФЗ?';
 export const website_pricing_faq_scripts_a = (): string =>
-	'Нет. Мы ненавидим жёсткие сценарии — они звучат неестественно. Вы описываете правила работы и загружаете файлы с услугами, ценами или частыми вопросами. Ассистент изучит эти знания за пару минут и начнёт общаться свободно, как хорошо обученный стажёр.';
+	'Нет. Опишите задачу и правила работы, добавьте документы с услугами, ценами и ответами на частые вопросы. ИИ-ассистент опирается на них в разговоре — вам не нужно заранее придумывать каждую реплику.';
 export const website_pricing_faq_scripts_q = (): string => 'Нужно ли мне писать сценарии?';
 export const website_pricing_faq_setup_a = (): string =>
-	'Большинство команд запускаются менее чем за 5 минут. Выберите роль, поделитесь знаниями, назначьте номер телефона — готово. Без программирования, без ИТ-отдела.';
+	'Первый пробный разговор — за пять минут: выберите роль, добавьте сведения о бизнесе и нажмите «Тестировать». Для реальных звонков подключите номер. Без программирования и ИТ-отдела.';
 export const website_pricing_faq_setup_q = (): string => 'Сколько времени занимает настройка?';
 export const website_pricing_faq_subtitle = (): string => 'Что у нас обычно спрашивают.';
 export const website_pricing_faq_title = (): string => 'Вопросы? Отвечаем.';
@@ -1097,17 +1090,17 @@ export const website_pricing_faq_transfer_q = (): string => 'А если кли�
 export const website_pricing_faq_trial_a = (): string =>
 	'После регистрации вы сразу получаете 60 бесплатных минут разговора — без карты и без ограничения по времени. Создавайте ассистентов, подключайте номера, тестируйте сценарии. Когда минуты закончатся, выберите тариф и продолжайте работать — все настройки сохраняются.';
 export const website_pricing_faq_trial_q = (): string => 'Как работает бесплатный пробный период?';
-export const website_pricing_hero_subtitle = (): string => 'Под ваш поток звонков.';
-export const website_pricing_hero_title = (): string => 'Каждый звонок — в дело.';
+export const website_pricing_hero_subtitle = (): string => '*без собеседований';
+export const website_pricing_hero_title = (): string => 'Наймите ИИ‑сотрудника.';
 export const website_pricing_howitworks_step1_description = (): string =>
 	'Чем выше тариф — тем дешевле минуты сверх включённых в пакет.';
 export const website_pricing_howitworks_step1_title = (): string => 'Выберите тариф';
 export const website_pricing_howitworks_step2_description = (): string =>
-	'Назначьте номер телефона. Ваш ИИ доступен сразу — 24/7.';
-export const website_pricing_howitworks_step2_title = (): string => 'Назначьте номер';
+	'Продажи, поддержка, запись на приём — выберите готовую роль или создайте свою.';
+export const website_pricing_howitworks_step2_title = (): string => 'Выберите роль';
 export const website_pricing_howitworks_step3_description = (): string =>
-	'Продажи, поддержка, запись на приём, любую другую или даже свою.';
-export const website_pricing_howitworks_step3_title = (): string => 'Укажите роль';
+	'Подключите свой номер или арендуйте новый — звонки будет принимать аллоя.';
+export const website_pricing_howitworks_step3_title = (): string => 'Назначьте номер';
 export const website_pricing_howitworks_title = (): string => 'Просто как раз-два-три.';
 export const website_pricing_included_analytics_description = (): string =>
 	'Мониторинг в реальном времени, расшифровки, анализ настроения и резюме.';
@@ -1115,35 +1108,35 @@ export const website_pricing_included_analytics_stat = (): string => '24/7';
 export const website_pricing_included_analytics_statlabel = (): string => 'мониторинг';
 export const website_pricing_included_analytics_title = (): string => 'Аналитика';
 export const website_pricing_included_api_description = (): string =>
-	'Запускайте звонки из своих систем и получайте результаты через API и вебхуки.';
+	'Запускайте звонки и получайте результаты в своих системах — через REST API и вебхуки.';
 export const website_pricing_included_api_stat = (): string => 'API';
 export const website_pricing_included_api_statlabel = (): string => 'доступ';
-export const website_pricing_included_api_title = (): string => 'Интеграция через REST API';
+export const website_pricing_included_api_title = (): string => 'Интеграции';
 export const website_pricing_included_assistants_description = (): string =>
 	'Создавайте столько ассистентов, сколько нужно — для каждого отдела, филиала и задачи.';
 export const website_pricing_included_assistants_stat = (): string => '∞';
 export const website_pricing_included_assistants_statlabel = (): string => 'ассистентов';
-export const website_pricing_included_assistants_title = (): string => 'Безлимит ассистентов';
+export const website_pricing_included_assistants_title = (): string => 'Ассистенты';
 export const website_pricing_included_knowledge_description = (): string =>
-	'Загружайте любые документы — ИИ аллоя отвечает на основе вашей информации.';
-export const website_pricing_included_knowledge_stat = (): string => 'RAG';
-export const website_pricing_included_knowledge_statlabel = (): string => 'контекст';
+	'Цены, услуги и правила компании — в документах, по которым отвечает ассистент.';
+export const website_pricing_included_knowledge_stat = (): string => 'Ваши';
+export const website_pricing_included_knowledge_statlabel = (): string => 'знания';
 export const website_pricing_included_knowledge_title = (): string => 'База знаний';
 export const website_pricing_included_numbers_description = (): string =>
-	'Подключайте свои или покупайте новые мобильные номера — сколько нужно.';
+	'Подключайте свои номера или арендуйте новые. Аренда оплачивается отдельно.';
 export const website_pricing_included_numbers_stat = (): string => '∞';
 export const website_pricing_included_numbers_statlabel = (): string => 'номеров';
-export const website_pricing_included_numbers_title = (): string => 'Безлимит номеров';
+export const website_pricing_included_numbers_title = (): string => 'Номера';
 export const website_pricing_included_security_description = (): string =>
-	'Серверы в России, шифрование, соглашения об обработке данных — всё включено.';
-export const website_pricing_included_security_stat = (): string => 'RU';
-export const website_pricing_included_security_statlabel = (): string => 'хостинг';
+	'Данные звонков — на серверах в России. Доступ, экспорт и удаление — под вашим контролем.';
+export const website_pricing_included_security_stat = (): string => 'Россия';
+export const website_pricing_included_security_statlabel = (): string => 'серверы';
 export const website_pricing_included_security_title = (): string => '152-ФЗ и безопасность';
 export const website_pricing_included_subtitle = (): string => 'На любом тарифе.';
-export const website_pricing_included_title = (): string => 'Все возможности. Всегда.';
+export const website_pricing_included_title = (): string => 'Все возможности.';
 export const website_pricing_meta_description = (): string =>
-	'Голосовые ИИ-ассистенты — три тарифа с включёнными минутами. Неограниченное число ассистентов. Соответствует 152-ФЗ, хостинг в России.';
-export const website_pricing_meta_title = (): string => 'Цены · аллоя';
+	'Сравните тарифы аллоя для звонков: включённые минуты и стоимость сверх пакета. Все возможности и неограниченное число ИИ-ассистентов — на любом тарифе.';
+export const website_pricing_meta_title = (): string => 'Цены на ИИ-ассистента · аллоя';
 export const website_pricing_rails_card_description = (): string =>
 	'Оплата картой для физлиц, самозанятых и ИП. Данные карты хранятся на стороне CloudPayments — мы их не храним.';
 export const website_pricing_rails_card_feature_methods = (): string => 'МИР, Visa, Mastercard, SberPay, T-Pay';

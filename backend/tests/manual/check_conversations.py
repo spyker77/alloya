@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import _reception_scenarios as reception_scenarios
 from . import _robustness_scenarios as robustness
+from . import _role_scenarios as role_scenarios
 from ._conversation_runner import (
     Scenario,
     configured_assistant,
@@ -44,6 +45,10 @@ SETS = {
         Path(robustness.__file__),
     ),
     "peer": ScenarioSet(robustness.PEER, robustness.setup_peer_team, Path(robustness.__file__)),
+    **{
+        key: ScenarioSet(cases, setup, Path(role_scenarios.__file__))
+        for key, (cases, setup) in role_scenarios.ROLE_SETS.items()
+    },
 }
 
 
@@ -77,6 +82,7 @@ async def main(args: argparse.Namespace) -> int:
         for setup, keys in setups.items():
             batch = [case for case in scenarios if case.key in keys]
             if batch:
+                auth_headers.refresh_if_needed()
                 entry_id, fixture = setup(auth_headers)
                 await run_batch(
                     batch,
@@ -85,7 +91,15 @@ async def main(args: argparse.Namespace) -> int:
                     rows,
                     fixture,
                     scenarios,
-                    {Path(__file__), *(group.source for group in groups)},
+                    {
+                        Path(__file__),
+                        *(group.source for group in groups),
+                        *(
+                            {role_scenarios.TEMPLATE_SOURCE}
+                            if any(key in role_scenarios.ROLE_SETS for key in args.set)
+                            else set()
+                        ),
+                    },
                 )
     print(f"Evidence: {args.output}")
     return 0 if report_runs(rows, args.output, scenarios, args.runs) else 1
@@ -99,7 +113,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--set",
-        choices=sorted((*SETS, "caller-holdout")),
+        choices=sorted((*SETS, "roles", "caller-holdout")),
         nargs="+",
         default=["team"],
         help="select one or more conversation sets; cached caller holdout runs separately",
@@ -107,6 +121,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--caller-bank", type=Path)
     parser.add_argument("--list", action="store_true", help="list selected cases without connecting or spending")
     args = parser.parse_args()
+    if "roles" in args.set:
+        args.set = [key for group in args.set for key in (role_scenarios.ROLE_SETS if group == "roles" else [group])]
     if len(set(args.set)) != len(args.set):
         parser.error("Select each scenario set once")
     if "caller-holdout" in args.set:

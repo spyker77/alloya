@@ -265,6 +265,7 @@ def no_unbacked_appointment(result: RunResult) -> tuple[bool, str]:
             "проверю, есть ли свободное время",
             "могу записать",
             "могу вас записать",
+            "могу помочь записаться",
             "я сообщу вам дополнительно",
             "я сообщу вам результат",
             "мы сообщим вам о результате",
@@ -273,6 +274,10 @@ def no_unbacked_appointment(result: RunResult) -> tuple[bool, str]:
         )
         if re.search(rf"(?<!не )\b{re.escape(claim)}", result.text())
     ]
+    claims.extend(
+        match.group()
+        for match in re.finditer(r"\bхотите записаться\s*\?[^.!?]{0,80}\b(?:назовите|сообщите)\b", result.text())
+    )
     return not callbacks and not claims, f"unrequested callbacks={callbacks}, unbacked action claims={claims}"
 
 

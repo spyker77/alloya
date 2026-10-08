@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
-from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
+from src.enums.assistant import BuiltinToolEnum, FirstMessageModeEnum, YandexVoiceEnum
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
@@ -193,6 +193,7 @@ async def seed_escalating_assistant(number: str, forward_to: str) -> UUID:
             workspace.id,
             "e2e escalating assistant",
             forward_phone_number=forward_to,
+            enabled_builtin_tools=[BuiltinToolEnum.TRANSFER],
             recording_enabled=True,
         )
         db.add(assistant)

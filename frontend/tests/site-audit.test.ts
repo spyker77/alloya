@@ -40,7 +40,9 @@ beforeEach(() => {
 describe('site audit discovery', () => {
 	it('audits the real sitemap, including every static marketing page and current catalog entry', async () => {
 		const response = await GET({ url: new URL(ORIGIN) } as Parameters<typeof GET>[0]);
-		const pages = sitemapPages(await response.text());
+		const xml = await response.text();
+		expect(xml).not.toContain('<lastmod>');
+		const pages = sitemapPages(xml);
 		const website = resolve(__dirname, '../src/routes/(website)');
 		const staticPages = readdirSync(website, { recursive: true, withFileTypes: true })
 			.filter((entry) => entry.isFile() && entry.name === '+page.svelte')

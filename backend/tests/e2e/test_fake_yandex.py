@@ -199,7 +199,9 @@ async def test_native_cancellation_keeps_only_delivered_audio_and_drains_the_ses
     assert 0 < len(pcm) < 24000 * 2 * 2
     assert not any(reply["completed"] for reply in harness.fake.replies)
     await harness.close()
-    assert all(task.done() for task in harness.session.inputs | harness.session.replies | harness.session.publishing)
+    assert all(
+        task.done() for task in set(harness.session.inputs) | harness.session.replies | harness.session.publishing
+    )
 
 
 async def test_native_teardown_closes_uncommitted_recognition(native_seams):
@@ -208,4 +210,6 @@ async def test_native_teardown_closes_uncommitted_recognition(native_seams):
     await harness.provider.send_audio(harness.session, caller_speech_pcm(100, 24000))
     await harness.close()
     assert not harness.fake.requests
-    assert all(task.done() for task in harness.session.inputs | harness.session.replies | harness.session.publishing)
+    assert all(
+        task.done() for task in set(harness.session.inputs) | harness.session.replies | harness.session.publishing
+    )

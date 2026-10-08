@@ -96,6 +96,7 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.message import Message
 from src.models.pending_external_deletion import PendingExternalDeletion
+from src.schemas.assistant import can_transfer_to_human
 from src.schemas.call import ACTION_RESULT_UNAVAILABLE, AssistantConfig, public_action_outcome
 from src.schemas.live_events import (
     LiveCallEndedData,
@@ -1072,17 +1073,21 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     @property
     def _cp_can_escalate(self) -> bool:
-        return bool(self.assistant_config.forward_phone_number)
+        config = self.assistant_config
+        return can_transfer_to_human(config.enabled_builtin_tools, config.forward_phone_number)
 
     async def _cp_apply_escalate(self) -> None:
         ws = self.provider_ws
         origin = (self._cp_tool_generation(), self._cp_caller_turns)
         playback_generation = self._cp_playback_generation
-        phone = self.assistant_config.forward_phone_number
-        if not phone:
-            logger.warning(f"Call {self.call_id} - escalation requested but no forward phone number configured")
+        config = self.assistant_config
+        phone = config.forward_phone_number
+        if not can_transfer_to_human(config.enabled_builtin_tools, phone):
+            logger.warning(f"Call {self.call_id} - escalation requested but human transfer is unavailable")
             await self.update_call_messages(
-                MessageBuilder.transfer_failed_message("Номер для переадресации не настроен.")
+                MessageBuilder.transfer_failed_message(
+                    "Перевод на человека отключён" if phone else "Номер для переадресации не настроен."
+                )
             )
             return
         logger.info(f"Call {self.call_id} - *** CONTROL ESCALATE -> operator ***")

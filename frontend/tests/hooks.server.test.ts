@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { handle } from '../src/hooks.server';
@@ -19,6 +21,18 @@ describe('hooks.server — %lang% transform', () => {
 		const body = await response.text();
 		expect(body).toContain(`<html lang="${DEFAULT_LOCALE}">`);
 		expect(body).not.toContain('%lang%');
+	});
+
+	it('inlines the exact pre-paint theme script in the real document template even without SSR layout content', async () => {
+		const template = readFileSync(resolve(__dirname, '../src/app.html'), 'utf8');
+		const script = readFileSync(resolve(__dirname, '../static/theme-init.js'), 'utf8');
+		const body = await (await invoke(template)).text();
+		const inline = `<script>${script}</script>`;
+		expect(body).toContain(inline);
+		expect(body.indexOf(inline)).toBeGreaterThan(body.indexOf('%sveltekit.head%'));
+		expect(body.indexOf(inline)).toBeLessThan(body.indexOf('</head>'));
+		expect(body.split(inline)).toHaveLength(2);
+		expect(body).not.toContain('%theme_script%');
 	});
 
 	it('DEFAULT_LOCALE is a well-formed BCP-47 tag', () => {

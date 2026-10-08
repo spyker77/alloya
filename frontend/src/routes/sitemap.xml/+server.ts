@@ -3,7 +3,6 @@ import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
 import { FORWARDING_OPERATORS } from '$lib/data/forwarding-operators';
 import { MCP_INTEGRATIONS } from '$lib/data/mcp-integrations';
-import { formatDateISO } from '$lib/utils';
 
 export const prerender = true;
 
@@ -45,13 +44,11 @@ const pages = [
 ];
 
 export const GET: RequestHandler = async ({ url }) => {
-	const today = formatDateISO(new Date());
 	const origin = url.origin;
 
 	const urls = pages.map(
 		(page) => `  <url>
     <loc>${origin}${page.path}</loc>
-    <lastmod>${today}</lastmod>
     <changefreq>${page.changefreq}</changefreq>
     <priority>${page.priority}</priority>
   </url>`

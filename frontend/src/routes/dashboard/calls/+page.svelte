@@ -460,7 +460,7 @@
 						{m.dashboard_error_count({ count: summary?.error_calls ?? 0 })}
 					</p>{/snippet}
 			</StatCard>
-			<StatCard title={m.dashboard_successrate()} icon={ChartColumn}>
+			<StatCard title={m.dashboard_completed_share()} icon={ChartColumn}>
 				{#snippet value()}{formatNumber(summary?.success_rate ?? 0, 1)}%{/snippet}
 				{#snippet subtitle()}<p class="text-muted-foreground text-xs">{m.dashboard_alltime()}</p>{/snippet}
 			</StatCard>

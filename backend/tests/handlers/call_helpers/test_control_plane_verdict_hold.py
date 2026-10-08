@@ -160,7 +160,7 @@ async def test_cost_drain_joins_prefetched_retrieval_before_its_persisted_usage(
 
         monkeypatch.setattr(cp, "get_knowledge_backend", lambda: Mock(search=search))
         handler._cp_launch_kb_prefetch("Условия доставки")
-        producer = handler._cp_kb_prefetch
+        producer = handler._cp_kb_prefetch.task
         await asyncio.wait_for(entered.wait(), 1)
         if search_first:
             release.set()

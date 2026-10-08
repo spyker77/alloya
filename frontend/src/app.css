@@ -607,7 +607,7 @@
 	--animate-grow-up: grow-up var(--motion-entrance) ease-out backwards;
 	--animate-faq-slide-down: faq-slide-down var(--motion-slow) var(--ease-out-expo);
 	--animate-faq-slide-up: faq-slide-up var(--motion-slow) var(--ease-out-expo);
-	--animate-text-reveal-wipe: text-reveal-wipe 0.8s var(--ease-out-expo) forwards;
+	--animate-text-reveal-wipe: text-reveal-wipe 0.8s var(--ease-out-expo) both;
 	--animate-caret-blink: caret-blink 1s step-end infinite;
 }
 

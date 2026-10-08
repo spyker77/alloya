@@ -59,7 +59,7 @@ from src.ai.models import VOICE_ANSWER_MODEL
 from src.ai.tool_definitions import ToolDefinition
 from src.api import live as live_api
 from src.config import CONFIG
-from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
+from src.enums.assistant import BuiltinToolEnum, FirstMessageModeEnum, YandexVoiceEnum
 from src.enums.billing import (
     BalanceReasonEnum,
     LegalEntityProfileStatusEnum,
@@ -2723,6 +2723,7 @@ async def control_handler():
         team_id=uuid4(),
         workspace_id=uuid4(),
         forward_phone_number="+79991112233",
+        enabled_builtin_tools=[BuiltinToolEnum.TRANSFER],
         name="Координатор",
         specialty=None,
         description="Принимаю входящие звонки",

@@ -89,6 +89,7 @@ from src.handlers.call_helpers.caller_turn_engine import (
     YieldOwnSpeech,
 )
 from src.handlers.call_helpers.caller_vad import VadEvent
+from src.handlers.call_helpers.cascade import CascadeSession, KnowledgePrefetch
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.compensation import CompensationEnum, record_compensation
 from src.handlers.call_helpers.constants import (
@@ -484,7 +485,6 @@ class ControlPlaneMixin(ABC):
     _cp_caller_turns: int = 0
     _cp_control_turn: int = -1
     _cp_turn_settled_by: ResponseOrigin | None = None
-    _cp_kb_prefetch_turn: int = -1
     _cp_warmed_lines_config: AssistantConfig | None = None
     _cp_callback_attempt_sequence: int | None = None
     _cp_callback_ineligible: bool = False
@@ -519,8 +519,7 @@ class ControlPlaneMixin(ABC):
     _cp_active_response_id: str | None = None
     _cp_contaminated_ws: Any = None
     _cp_compensations: Counter | None = None
-    _cp_kb_prefetch: asyncio.Task | None = None
-    _cp_kb_prefetch_query: str = ""
+    _cp_kb_prefetch: KnowledgePrefetch | None = None
     _cp_supports_dtmf: bool = False
     _cp_cost_tasks: set[asyncio.Task] | None = None
     _cp_history_tasks: set[asyncio.Task] | None = None
@@ -1406,6 +1405,8 @@ class ControlPlaneMixin(ABC):
         return self._cp_transcription
 
     async def _cp_ingest_caller_transcript(self, event: dict) -> None:
+        input_session = self.provider_ws
+        input_origin = self._cp_reply_request_origin()
         transcript = event.get("transcript") or ""
         cursor = self._cp_caller_transcript
         source = (event["item_id"], event.get("content_index", 0)) if event.get("item_id") else None
@@ -1588,6 +1589,11 @@ class ControlPlaneMixin(ABC):
         await self._cp_answer_an_orphan_turn()
         self._launch_control_decision(list(self.state.messages), placement)
         question = self._cp_caller_question() or transcript
+        if owns_input and source is not None and isinstance(input_session, CascadeSession):
+            prepared = input_session.take_input_knowledge(source[0], input_origin, question)
+            if prepared is not None:
+                self._cp_drop_kb_prefetch()
+                self._cp_kb_prefetch = replace(prepared, origin=self._cp_reply_request_origin())
         self._cp_launch_kb_prefetch(question)
         if self.turn.on_caller_transcript(transcript):
             self._launch_patience_release()
@@ -3477,29 +3483,52 @@ class ControlPlaneMixin(ABC):
             self._cp_speech_in_flight -= 1
 
     def _cp_drop_kb_prefetch(self) -> None:
-        if self._cp_kb_prefetch is not None and not self._cp_kb_prefetch.done():
-            self._cp_kb_prefetch.cancel()
+        if self._cp_kb_prefetch is not None and not self._cp_kb_prefetch.task.done():
+            self._cp_kb_prefetch.task.cancel()
         self._cp_kb_prefetch = None
 
-    def _cp_launch_kb_prefetch(self, transcript: str) -> None:
-        store_id = self._cp_vector_store_id
+    def _cp_prepare_input_knowledge(self, session: object, transcript: str) -> KnowledgePrefetch | None:
         if (
-            self._cp_kb_prefetch is not None
-            and not self._cp_kb_prefetch.cancelled()
-            and self._cp_kb_prefetch_query == transcript
-            and self._cp_kb_prefetch_turn == self._cp_caller_turns
+            session is not self.provider_ws
+            or self.state.waiting_for_initial_greeting
+            or not is_meaningful_transcript(transcript)
+        ):
+            return None
+        if self.state.messages and self.state.messages[-1].speaker is SpeakerEnum.CALLER:
+            transcript = "\n".join(filter(None, (self._cp_caller_question(), transcript)))
+        return self._cp_prepare_knowledge(transcript)
+
+    def _cp_prepare_knowledge(self, query: str) -> KnowledgePrefetch | None:
+        store_id = self._cp_vector_store_id
+        if not store_id or not query:
+            return None
+        task = asyncio.create_task(self._cp_search_with_cost(store_id, query))
+        self._cp_keep_inference(task)
+        return KnowledgePrefetch(self.provider_ws, self._cp_reply_request_origin(), store_id, query, task)
+
+    def _cp_launch_kb_prefetch(self, transcript: str) -> None:
+        if self._cp_kb_prefetch is not None and self._cp_kb_prefetch.matches(
+            self.provider_ws,
+            self._cp_reply_request_origin(),
+            self._cp_vector_store_id,
+            transcript,
         ):
             return
         self._cp_drop_kb_prefetch()
-        if not store_id:
-            return
-        self._cp_kb_prefetch_query = transcript
-        self._cp_kb_prefetch_turn = self._cp_caller_turns
-        self._cp_kb_prefetch = asyncio.create_task(self._cp_search_with_cost(store_id, transcript))
-        self._cp_keep_inference(self._cp_kb_prefetch)
+        self._cp_kb_prefetch = self._cp_prepare_knowledge(transcript)
 
     async def _cp_search_with_cost(self, store_id: str, query: str) -> str:
-        found = await get_knowledge_backend().search(store_id, query)
+        try:
+            found = await get_knowledge_backend().search(store_id, query)
+        except Exception, asyncio.CancelledError:
+            self._cp_record_vendor_cost(
+                CostCategoryEnum.KB_RETRIEVAL,
+                VOICE_ANSWER_MODEL,
+                {},
+                {"store_id": store_id, "completed": False},
+                False,
+            )
+            raise
         self._cp_record_kb_cost(0, 0)
         return found
 
@@ -3525,30 +3554,27 @@ class ControlPlaneMixin(ABC):
             self.tape.note_stage(self.clock.now(), self._cp_caller_turns, TurnStageEnum.SEARCH_DONE)
 
     async def _cp_kb_snippets_lookup(self, query: str) -> str:
-        if query == self._cp_kb_prefetch_query and self._cp_kb_prefetch_turn == self._cp_caller_turns:
-            task = self._cp_kb_prefetch
-            if task is not None:
-                try:
-                    async with asyncio.timeout(KB_SEARCH_DEADLINE):
-                        return await asyncio.shield(task)
-                except asyncio.CancelledError:
-                    if task.cancelled():
-                        return ""
-                    raise
-                except TimeoutError:
-                    logger.warning(f"{self._cp_label} - timed out waiting for prefetched KB search")
-                    return ""
-                except Exception:
-                    logger.exception(f"{self._cp_label} - prefetched KB search failed")
-                    return ""
-        store_id = self._cp_vector_store_id
-        if not store_id or not query:
+        self._cp_launch_kb_prefetch(query)
+        prepared = self._cp_kb_prefetch
+        if prepared is None:
             return ""
         try:
             async with asyncio.timeout(KB_SEARCH_DEADLINE):
-                return await self._cp_search_with_cost(store_id, query)
+                found = await asyncio.shield(prepared.task)
+            return (
+                found
+                if prepared.matches(self.provider_ws, self._cp_reply_request_origin(), self._cp_vector_store_id, query)
+                else ""
+            )
+        except asyncio.CancelledError:
+            if prepared.task.cancelled():
+                return ""
+            raise
+        except TimeoutError:
+            logger.warning(f"{self._cp_label} - timed out waiting for prefetched KB search")
+            return ""
         except Exception:
-            logger.exception(f"{self._cp_label} - off-band KB search failed")
+            logger.exception(f"{self._cp_label} - prefetched KB search failed")
             return ""
 
     def _cp_on_text_delta(self, delta: str, tool_names: frozenset[str]) -> None:
@@ -5071,9 +5097,13 @@ class ControlPlaneMixin(ABC):
                 and not self._cp_caller_voice_active
                 and not self._cp_call_over
             ):
-                self._cp_kb_prefetch = search_task
-                self._cp_kb_prefetch_query = query
-                self._cp_kb_prefetch_turn = adopted_turn
+                self._cp_kb_prefetch = KnowledgePrefetch(
+                    ws,
+                    self._cp_reply_request_origin(),
+                    target_store,
+                    query,
+                    search_task,
+                )
                 search_task = None
             self._routed_this_utterance = True
             logger.info(f"{self._cp_label} - *** CONTROL ROUTE -> {target_config.name} ***")

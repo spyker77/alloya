@@ -212,7 +212,7 @@ async def test_segmented_question_reaches_retrieval_and_playback_as_one_request(
                 await h._cp_run_caller_intent(NotifyCallerSpeaking(True))
                 await h._cp_run_caller_intent(NotifyCallerSpeaking(False))
                 await transcribe(leg, segment, CallerInput(None).identity)
-                await h._cp_kb_prefetch
+                await h._cp_kb_prefetch.task
 
             assert h._cp_pending_caller_text() == query
             assert backend.search.await_args.args == ("vs-segmented", query)
@@ -249,7 +249,7 @@ async def test_segmented_question_reaches_retrieval_and_playback_as_one_request(
             await h._cp_run_caller_intent(NotifyCallerSpeaking(False))
             next_question = "А по воскресеньям вы работаете?"
             await transcribe(leg, next_question, CallerInput(None).identity)
-            await h._cp_kb_prefetch
+            await h._cp_kb_prefetch.task
             assert backend.search.await_args.args == ("vs-segmented", next_question)
             assert h._cp_pending_caller_text() == next_question
 

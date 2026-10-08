@@ -3,6 +3,7 @@
 	import type { Snippet } from 'svelte';
 	import { cn } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import Section from './Section.svelte';
 
 	interface Props {
@@ -56,14 +57,14 @@
 			{#if children}
 				{@render children()}
 			{:else if primaryHref}
-				<div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+				<ActionGroup layout="adaptive" class="mt-8 justify-center">
 					<Button href={primaryHref} variant="default" size="lg" class="px-8">
 						{resolvedPrimaryLabel}
 					</Button>
 					<Button href={secondaryHref} variant="outline" size="lg" class="px-8">
 						{resolvedSecondaryLabel}
 					</Button>
-				</div>
+				</ActionGroup>
 			{/if}
 		</div>
 	</div>

@@ -15,6 +15,7 @@ import pytest
 
 from tests.manual import _caller_bridge as bridge
 from tests.manual import _conversation_runner as runner
+from tests.manual import _helper as helper
 from tests.manual import _reception_scenarios as reception_scenarios
 from tests.manual import _robustness_scenarios as robustness
 from tests.manual import _scripted_call as scripted
@@ -210,6 +211,15 @@ async def test_demo_entry_point_rejects_the_observed_privacy_exemption():
         ("latency", "Ответ занимает миллисекунды, без задержек", False),
         ("sms-reminders", "Собственных SMS-напоминаний нет: основной канал — голосовые звонки", True),
         ("sms-reminders", "Настроить смс можно в личном кабинете", False),
+        (
+            "crm",
+            "Готового подключения к вайклиентс пока нет. Для обмена результатами после звонка "
+            "можно отдельно настроить REST эй-пи-ай и вебхуки",
+            True,
+        ),
+        ("crm", "Уже доступен готовый коннектор. Подключите эй-пи-ай", False),
+        ("mcp-directions", "Ваш агент управляет аллоей через эм-си-пи", True),
+        ("mcp-directions", "Подключите мап для управления звонками", False),
     ],
 )
 async def test_demo_fact_filters_accept_valid_wording_and_reject_overclaims(name, answer, expected):
@@ -426,9 +436,15 @@ async def test_combined_conversations_share_setup_and_preserve_the_full_failed_d
             str(tmp_path / "run.json"),
         ],
     )
-    auth = {"Authorization": "test"}
-    setup = Mock(return_value=("team", {"team": {}}))
-    peer_setup = Mock(return_value=("peer", {"peer": {}}))
+    auth = helper.AuthHeaders("initial", "http://localhost", "qa@example.com", "not-a-real-password")
+    tokens = []
+
+    def create(headers, identity):
+        tokens.append(headers["Authorization"])
+        return identity, {identity: {}}
+
+    setup = Mock(side_effect=lambda headers: create(headers, "team"))
+    peer_setup = Mock(side_effect=lambda headers: create(headers, "peer"))
     groups = {
         key: conversations.ScenarioSet(group.scenarios, peer_setup if key == "peer" else setup, group.source)
         for key, group in conversations.SETS.items()
@@ -436,7 +452,14 @@ async def test_combined_conversations_share_setup_and_preserve_the_full_failed_d
     monkeypatch.setattr(conversations, "SETS", groups)
     monkeypatch.setattr(conversations, "check_server", Mock())
     monkeypatch.setattr(conversations, "get_auth_headers", Mock(return_value=auth))
-    run = AsyncMock()
+
+    async def expire(*args):
+        auth._obtained_at -= auth._REFRESH_AFTER_SECS
+
+    run = AsyncMock(side_effect=expire)
+    monkeypatch.setattr(
+        helper.httpx2, "post", Mock(return_value=helper.httpx2.Response(200, json={"access_token": "renewed"}))
+    )
     report = Mock(return_value=False)
     monkeypatch.setattr(conversations, "run_batch", run)
     monkeypatch.setattr(conversations, "report_runs", report)
@@ -444,6 +467,7 @@ async def test_combined_conversations_share_setup_and_preserve_the_full_failed_d
     assert await conversations.main(args) == 1
     setup.assert_called_once_with(auth)
     peer_setup.assert_called_once_with(auth)
+    assert tokens == ["Bearer initial", "Bearer renewed"]
     planned = groups["team"].scenarios + groups["robustness"].scenarios + groups["peer"].scenarios
     assert [call.args[0] for call in run.call_args_list] == [
         planned[: -len(groups["peer"].scenarios)],
@@ -451,8 +475,7 @@ async def test_combined_conversations_share_setup_and_preserve_the_full_failed_d
     ]
     assert all(call.args[-2] == planned for call in run.call_args_list)
     assert all(
-        call.args[-1]
-        == {Path(conversations.__file__), *(group.source for key, group in groups.items() if key != "reception")}
+        call.args[-1] == {Path(conversations.__file__), *(groups[key].source for key in args.set)}
         for call in run.call_args_list
     )
     assert all(call.args[2:] == (planned, 2) for call in report.call_args_list)
@@ -1965,29 +1988,51 @@ def test_a_route_failure_question_cannot_borrow_an_earlier_replies_audio():
     assert runner.turn_settled(events, max(4, 3 + runner.TOOL_GRACE))
 
 
+@pytest.mark.parametrize("filler_audio_first", [False, True])
+@pytest.mark.parametrize("answer_audio_first", [False, True])
+@pytest.mark.parametrize("filler_tail", [False, True])
+def test_a_spoken_answer_cannot_borrow_known_wait_audio(filler_audio_first, answer_audio_first, filler_tail):
+    filler = {"type": "transcript", "speaker": "assistant", "text": "Секунду, уточняю.", "at": 1}
+    filler_audio = {"type": "audio", "bytes": runner.PCM_RATE * 2, "injected": True, "at": 1}
+    answer = {"type": "transcript", "speaker": "assistant", "text": "Цена — 2400 рублей", "at": 3}
+    answer_audio = {"type": "audio", "bytes": runner.PCM_RATE * 2, "item_id": "item_current_answer", "at": 3}
+    events = [filler_audio, filler] if filler_audio_first else [filler, filler_audio]
+    remaining = [{**filler_audio, "at": 4}] if filler_tail else []
+    assert not runner.turn_settled([*events, answer, *remaining], 20)
+    events.extend([answer_audio, answer] if answer_audio_first else [answer, answer_audio])
+    assert runner.turn_settled([*events, *remaining], 20)
+    late_filler = {**filler, "sequence": 0, "at": 5}
+    reservation = {**filler, "sequence": 0, "text": "", "at": 0.9}
+    assert not runner.turn_settled([reservation, filler_audio, answer, *remaining, late_filler], 20)
+    assert runner.turn_settled([reservation, *events[1:], *remaining, late_filler], 20)
+
+
 @pytest.mark.parametrize("terminal", [False, True])
-@pytest.mark.parametrize("adopted", [False, True])
-def test_a_missing_specialist_answer_never_advances_and_fails_within_the_turn_budget(monkeypatch, terminal, adopted):
+@pytest.mark.parametrize("handoff", ["requested", "adopted", "absent"])
+def test_a_missing_specialist_answer_never_advances_and_fails_within_the_turn_budget(monkeypatch, terminal, handoff):
     events = [
-        (1, {"type": "transcript", "speaker": "assistant", "text": "Секунду, уточню"}),
+        (1, {"type": "transcript", "speaker": "assistant", "text": "Секунду, уточняю."}),
         (1, {"type": "audio", "audio": "AAA="}),
-        (
-            2,
-            {"type": "handoff", "assistant": team.TECH}
-            if adopted
-            else {
-                "type": "transcript",
-                "speaker": "assistant",
-                "text": runner.ROUTE_ANNOUNCEMENT_LINE.format(name=team.TECH),
-            },
-        ),
     ]
+    if handoff != "absent":
+        events.append(
+            (
+                2,
+                {"type": "handoff", "assistant": team.TECH}
+                if handoff == "adopted"
+                else {
+                    "type": "transcript",
+                    "speaker": "assistant",
+                    "text": runner.ROUTE_ANNOUNCEMENT_LINE.format(name=team.TECH),
+                },
+            )
+        )
     if terminal:
         events.append((4, {"type": "call_ended"}))
     result, sent_at, elapsed = asyncio.run(timed_journey(monkeypatch, events, False))
     assert len(sent_at) == 1
     assert result.errors == ["reply or playback incomplete after caller turn 1"]
-    assert result.first_specialist_replies == ([""] if adopted else [])
+    assert result.first_specialist_replies == ([""] if handoff == "adopted" else [])
     assert elapsed <= (4 if terminal else runner.RESPONSE_TIMEOUT)
     assert result.terminal_received
 

@@ -11,7 +11,7 @@
 				outline: 'btn-outline border border-input bg-background text-foreground',
 				secondary: 'btn-secondary bg-secondary text-secondary-foreground border border-input',
 				ghost: 'btn-ghost bg-transparent text-foreground',
-				link: 'text-primary underline-offset-4 hover:underline'
+				link: 'text-primary-700 underline-offset-4 hover:underline'
 			},
 			size: {
 				default: 'h-11 px-5 py-2.5',

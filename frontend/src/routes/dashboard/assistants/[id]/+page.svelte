@@ -622,7 +622,7 @@
 								{m.assistants_analytics_completed()}
 							</p>{/snippet}
 					</StatCard>
-					<StatCard title={m.dashboard_successrate()} icon={CircleCheck}>
+					<StatCard title={m.dashboard_completed_share()} icon={CircleCheck}>
 						{#snippet value()}<span class={successRateTone}
 								>{summary.total_calls === 0 ? '-' : `${formatNumber(summary.success_rate, 1)}%`}</span
 							>{/snippet}

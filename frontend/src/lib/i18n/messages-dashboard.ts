@@ -14,12 +14,12 @@ export const assistants_analytics_mixed = (): string => 'Смешанное';
 export const assistants_analytics_mostlypositive = (): string => 'В основном позитивное';
 export const assistants_analytics_needsattention = (): string => 'Требует внимания';
 export const assistants_analytics_nodata = (): string =>
-	'Данных пока нет. Совершите несколько звонков с этим ассистентом, чтобы увидеть показатели эффективности.';
+	'После первых звонков здесь появятся их длительность, стоимость и настроение.';
 export const assistants_analytics_recentcalls = (): string => 'Последние звонки';
 export const assistants_analytics_recentcallsdesc = (): string => 'Последние звонки, обработанные этим ассистентом.';
 export const assistants_analytics_recentcallsempty = (): string => 'У этого ассистента пока нет звонков';
 export const assistants_analytics_sentiment = (): string => 'Настроение';
-export const assistants_analytics_title = (): string => 'Обзор эффективности';
+export const assistants_analytics_title = (): string => 'Звонки в цифрах';
 export const assistants_analytics_titledesc = (): string => 'Ключевые показатели этого ассистента.';
 export const assistants_avatar_createuploadfailed = (): string =>
 	'Ассистент создан, но фото не удалось загрузить. Добавьте его на странице ассистента.';
@@ -159,12 +159,12 @@ export const assistants_knowledge_description = (): string =>
 export const assistants_knowledge_manage = (): string => 'Управлять знаниями';
 export const assistants_knowledge_title = (): string => 'Знания';
 export const assistants_leaderboard_busiest = (): string => 'Самый активный';
-export const assistants_leaderboard_fastestresolver = (): string => 'Самый быстрый';
-export const assistants_leaderboard_mostcosteffective = (): string => 'Самый экономичный';
+export const assistants_leaderboard_fastestresolver = (): string => 'Короткие звонки';
+export const assistants_leaderboard_mostcosteffective = (): string => 'Дешевле за звонок';
 export const assistants_leaderboard_allgood = (): string => 'Все в порядке';
 export const assistants_leaderboard_needsattention = (): string => 'Требует внимания';
 export const assistants_leaderboard_nodata = (): string => 'Недостаточно данных';
-export const assistants_leaderboard_topperformer = (): string => 'Самый эффективный';
+export const assistants_leaderboard_topperformer = (): string => 'Выше доля завершённых';
 export const assistants_new_title = (): string => 'Новый ассистент';
 export const assistants_newassistant = (): string => 'Нанять';
 export const assistants_noassistants = (): string => 'Ассистентов пока нет';
@@ -672,7 +672,7 @@ export const dashboard_summary_active = (p: { calls: string; duration: string })
 export const dashboard_summary_empty = (): string => 'Ассистенты на связи и готовы принимать звонки.';
 export const dashboard_summary_newuser = (): string =>
 	'Создайте первого ИИ-ассистента — и ни один звонок не останется без ответа.';
-export const dashboard_successrate = (): string => 'Процент успеха';
+export const dashboard_completed_share = (): string => 'Доля завершённых';
 export const dashboard_suspendedphones_title = (p: { count: number }): string =>
 	plural(p.count, {
 		one: `${p.count} номер приостановлен`,

@@ -32,6 +32,7 @@ from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.message import Message
 from src.models.workspace import Workspace
+from src.schemas.assistant import can_transfer_to_human
 from src.schemas.call import (
     AssistantConfig,
     AssistantConfigSnapshot,
@@ -728,7 +729,7 @@ class CallService:
         prompt = assemble_system_prompt(
             snapshot.raw_system_prompt,
             has_knowledge_base=has_knowledge_base,
-            can_transfer_to_human=bool(snapshot.forward_phone_number),
+            can_transfer_to_human=can_transfer_to_human(snapshot.enabled_builtin_tools, snapshot.forward_phone_number),
             can_schedule_callback=can_schedule_callback,
             voice=snapshot.voice,
             now=current_business_time(),

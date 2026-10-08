@@ -32,6 +32,9 @@ verification enabled; this does not change the Linux serving configuration.
 The native recorder retains per-stage cost submissions, not the retired STS token
 aggregate. Its history/cost/tape drain must finish; a missing drain is a failed
 attempt, even when the preceding conversation checks looked successful.
+Application bootstrap disables ONNX telemetry before inference imports. For a standalone
+acoustic script importing ONNX first, set `ORT_DISABLE_TELEMETRY=1` before starting Python;
+see the [process-safety contract](../../../docs/quality.md#run--test--lint).
 The handler bank also records caller-recognition streams: PCM whose send completed,
 per-stream frame boundaries, adapter partial/final updates and receive completion.
 A completed send is not a provider delivery acknowledgment; failed/cancelled sends
@@ -56,6 +59,19 @@ or you measure stale code.
 The shared salon fixture explicitly disables integration/MCP connections; a caller or KB
 evaluation must not inherit unrelated workspace tools. Capability experiments opt in to
 their declared connections. Keep actual exposed tool names in retained provider traces.
+Conversation batches refresh setup authorization before creating their fixtures. Known
+platform wait lines cannot settle a caller turn or count as its answer; their injected audio
+cannot stand in for the native reply's item-labelled audio. Unknown audio attribution is not
+delivery proof. Fold sequence-bound revisions before judging settlement: a late filler
+caption must not replace the later reply. The native handler recorder admits anonymous
+callback notice audio only with its current server-owned read-back or recorded delivered
+confirmation, matching speech row and captured origin. Playback/grace, reply debt,
+generation, tools and control tails must also be settled; receipt or control-purpose alone
+does not prove delivery. A notice cannot bypass the full turn's latest activity/grace,
+including a later compound answer's final caption. Known recovery-failure
+notices and error frames fail the journey. These are measurement exclusions, not runtime
+speech filters or general semantic judges. Preserve original verdicts when rescoring older
+recordings, and identify the changed instrument when continuing unstarted cases.
 Synthetic callers consume assistant audio through the shared bounded playback buffer at real-time
 speed. Both `stop_playback` and `user_speaking=true` discard unheard audio, matching the browser;
 `user_speaking=false` does not. Earlier unpaced or stop-only runs could let the actor hear words a
@@ -746,6 +762,31 @@ certify our current semantic-write authority or latency.
 
 ### Existing conversation bank
 
+Role templates use this same runner, with nine actual `/roles` configurations,
+unfilled and supplied-business-facts arms (54 journeys, before repeats):
+
+```sh
+make manual M=check_conversations ARGS="--set roles --list"
+make manual M=check_conversations ARGS="--set roles --only role_sales_agent_configured_privacy --runs 1"
+```
+
+The runner applies the served default voice, greeting, mode, role and telephone
+permissions, verifies saved fields, clears knowledge attachments and rejects
+learned-prompt or team contamination.
+It waits for the complete configured opening and playback before caller input.
+These arms explicitly restrict integration/MCP allowlists to `[]`; ordinary
+onboarding retains `null` (all permitted workspace connections). They do not
+certify connected/read-only/writable catalogs; those remain in the existing
+tool-outcome bank and individual connector certification. Browser `test_mode`
+actions and terminal opt-out/cancellation compensations count as actions, not as
+evidence that no callback occurred.
+Missing facts, unsupported email/transfer, privacy versus opt-out, known prices,
+discounts, corrected appointments, wrong recipients, survey refusal and unknown
+orders run through the normal complete-journey gate. Speech checks are bounded
+fixture checks, not general entailment or universal template readiness. Keep
+provider failures and unstarted attempts visible. Business facts, campaign purpose
+and connections still require owner setup; a template cannot supply them.
+
 `check_conversations` reuses the scenario ids in
 `backend/tests/BEHAVIOUR_MATRIX.md`. They require the local dev stack and make paid
 Yandex web calls, not PSTN calls. Setup updates the named `QA` team fixtures and
@@ -1138,6 +1179,11 @@ a confirmed booking. Correct ancillary billing facts are not hallucinations simp
 Demo rubrics include the canonical KB as evidence without relaxing the shared closed-world action judge.
 The report pins the demo's external connection scope: the product demo denies integration and MCP tools;
 it must not inherit test or customer connections added to its workspace.
+
+Demo pronunciation guidance belongs in `services/demo.py:DEMO_ASSISTANT_SYSTEM_PROMPT`, not rewritten
+identifiers or a speech filter. Inventory spoken terms, compare realistic LiveTTS sentences with anonymous
+recognition, then inspect recorded generated replies. Supplied-script synthesis and normalized ASR spelling
+cannot certify full-handler adherence or every pronunciation. Keep failed and disputed assessments.
 
 Run locally with explicit host endpoints:
 

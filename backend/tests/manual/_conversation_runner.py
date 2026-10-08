@@ -17,7 +17,17 @@ import httpx2
 import websockets
 
 from src.ai.models import VOICE_ANSWER_MODEL
-from src.handlers.call_helpers.lines import ROUTE_ANNOUNCEMENT_LINE, ROUTE_UNAVAILABLE_LINE
+from src.handlers.call_helpers.lines import (
+    CALLBACK_FILLER_LINE,
+    PROVIDER_STALLED_ACCEPTED_LINE,
+    PROVIDER_STALLED_CONFIRMED_LINE,
+    PROVIDER_STALLED_LINE,
+    PROVIDER_STALLED_UNKNOWN_LINE,
+    RECONNECT_BRIDGE_LINE,
+    ROUTE_ANNOUNCEMENT_LINE,
+    ROUTE_UNAVAILABLE_LINE,
+    TOOL_FILLER_LINES,
+)
 
 from ._caller_bridge import AUDIBLE_RMS, BridgeRun, recorded_web_call, save_bridge_run
 from ._helper import (
@@ -27,7 +37,7 @@ from ._helper import (
     get_auth_headers,
     get_or_create_assistant_by_name,
 )
-from ._spoken import normalize_ruble_amounts, ruble_amounts, word_error_rate
+from ._spoken import normalize_ruble_amounts, normalize_spoken, ruble_amounts, word_error_rate
 from ._web_call import (
     PCM_RATE,
     RESPONSE_TIMEOUT,
@@ -41,6 +51,18 @@ from ._web_call import (
 SESSION_START_TIMEOUT = 10.0
 SETTLE_POLL_S = 0.04
 MAX_CALLER_WORD_ERROR_RATE = 0.2
+WAIT_LINES = frozenset(
+    normalize_spoken(line).rstrip(" .!?") for line in (*TOOL_FILLER_LINES, CALLBACK_FILLER_LINE, RECONNECT_BRIDGE_LINE)
+)
+FAILED_RECOVERY_LINES = frozenset(
+    normalize_spoken(line).rstrip(" .!?")
+    for line in (
+        PROVIDER_STALLED_LINE,
+        PROVIDER_STALLED_CONFIRMED_LINE,
+        PROVIDER_STALLED_ACCEPTED_LINE,
+        PROVIDER_STALLED_UNKNOWN_LINE,
+    )
+)
 
 
 @dataclass
@@ -260,6 +282,7 @@ class Scenario:
     expect: str
     check: Check
     recordings: tuple[RecordedCallerTurn, ...] = ()
+    opening: str | None = None
 
 
 def recorded_clips(scenario: Scenario) -> list[bytes]:
@@ -302,36 +325,49 @@ def configured_assistant(auth: dict, name: str, config: dict) -> str:
     response = httpx2.get(f"{API_BASE_URL}/api/assistants/{assistant_id}", headers=auth, timeout=10)
     response.raise_for_status()
     saved = response.json()
+    if "knowledge_document_ids" in config:
+        saved["knowledge_document_ids"] = [document["id"] for document in saved["knowledge_documents"]]
     mismatches = [key for key, value in config.items() if saved.get(key) != value]
     if mismatches:
         raise ValueError(f"Assistant {name} did not retain fixture fields: {mismatches}")
     return assistant_id
 
 
+def turn_activity_settled(events: list[dict], now: float) -> bool:
+    last_activity = 0.0
+    for event in fold_transcript_events(events):
+        at = event["at"]
+        match event["type"]:
+            case "stop_playback" | "handoff":
+                last_activity = at
+            case "audio" if event.get("bytes", 0):
+                last_activity = max(last_activity, at)
+            case "transcript" if event.get("speaker") == "assistant" and event.get("text", "").strip():
+                last_activity = max(last_activity, event.get("amended_at", at))
+    return now >= last_activity + TOOL_GRACE
+
+
 def turn_settled(events: list[dict], now: float) -> bool:
     pending_handoff = False
+    native_audio_required = False
     replied = False
     audio = False
     audible_until = 0.0
-    last_activity = 0.0
     terminal = False
     announcement_prefix, _, announcement_suffix = ROUTE_ANNOUNCEMENT_LINE.partition("{name}")
-    for event in events:
+    for event in fold_transcript_events(events):
         at = event["at"]
         match event["type"]:
             case "stop_playback":
                 audible_until = at
                 replied = audio = False
-                last_activity = at
             case "handoff":
                 pending_handoff = False
                 replied = audio = False
-                last_activity = at
             case "audio" if event.get("bytes", 0):
                 audible_until = max(audible_until, at) + event["bytes"] / (PCM_RATE * 2)
-                if not pending_handoff:
+                if not pending_handoff and (not native_audio_required or event.get("item_id")):
                     audio = True
-                last_activity = max(last_activity, at)
             case "transcript" if event.get("speaker") == "assistant" and event.get("text", "").strip():
                 text = event["text"].strip()
                 if text.startswith(announcement_prefix) and text.endswith(announcement_suffix):
@@ -339,18 +375,21 @@ def turn_settled(events: list[dict], now: float) -> bool:
                     replied = audio = False
                 elif text == ROUTE_UNAVAILABLE_LINE:
                     pending_handoff = False
+                    native_audio_required = False
                     replied = True
                     audio = False
+                elif normalize_spoken(text).rstrip(" .!?") in WAIT_LINES | FAILED_RECOVERY_LINES:
+                    native_audio_required = True
+                    replied = audio = False
                 elif not pending_handoff:
                     replied = True
-                last_activity = max(last_activity, event.get("amended_at", at))
             case "call_ended" | "error":
                 terminal = True
     return (
         not pending_handoff
         and replied
         and audio
-        and (terminal or now >= max(audible_until, last_activity + TOOL_GRACE))
+        and (terminal or (now >= audible_until and turn_activity_settled(events, now)))
     )
 
 
@@ -427,6 +466,21 @@ async def run_scenario(
             call.hooks.append(observe)
             try:
                 await call.wait_started(SESSION_START_TIMEOUT)
+                if scenario.opening is not None and (
+                    not await call.wait_until(
+                        lambda active: (
+                            active.ended
+                            or (
+                                result.audio_bytes > 0
+                                and turn_settled(result.events, time.monotonic() - started)
+                                and active.playback_drained(time.monotonic())
+                            )
+                        ),
+                        RESPONSE_TIMEOUT,
+                    )
+                    or call.ended
+                ):
+                    raise TimeoutError("role opening or playback did not complete")
                 for index, clip in enumerate(clips):
                     if call.ended:
                         break
@@ -510,8 +564,27 @@ async def run_scenario(
 def score(scenario: Scenario, result: RunResult) -> tuple[bool, str]:
     if result.errors:
         return False, f"errors={result.errors}"
+    if any(event["type"] == "error" for event in result.events) or any(
+        normalize_spoken(text).rstrip(" .!?") in FAILED_RECOVERY_LINES for text in result.assistant_turns()
+    ):
+        return False, "provider recovery did not complete the journey"
     if scenario.recordings and result.playback_complete is not True:
         return False, "recorded playback did not drain"
+    if scenario.opening is not None:
+        opening = [
+            event
+            for event in fold_transcript_events(result.events)
+            if event.get("type") == "transcript"
+            and event.get("speaker") == "assistant"
+            and event.get("caller_turn") == -1
+        ]
+        if len(opening) != 1 or opening[0].get("text", "").strip() != scenario.opening or opening[0].get("interrupted"):
+            return False, "configured opening was missing, changed, repeated or interrupted"
+        if not any(
+            event.get("type") == "audio" and event.get("caller_turn") == -1 and event.get("bytes", 0) > 0
+            for event in result.events
+        ):
+            return False, "opening had no delivered audio"
     if result.sent_turns != len(scenario.turns) or not result.terminal_received:
         return False, "incomplete caller journey"
     caller_events = [
@@ -537,8 +610,24 @@ def score(scenario: Scenario, result: RunResult) -> tuple[bool, str]:
     if len(result.turn_replies) != len(scenario.turns) or len(result.turn_audio_bytes) != len(scenario.turns):
         return False, "missing turn evidence"
     for index, (replies, size) in enumerate(zip(result.turn_replies, result.turn_audio_bytes, strict=True)):
-        if index not in result.interrupted_turns and (not any(replies) or not size):
+        if index not in result.interrupted_turns and (
+            not any(reply.strip() and normalize_spoken(reply).rstrip(" .!?") not in WAIT_LINES for reply in replies)
+            or not size
+        ):
             return False, f"caller turn {index + 1} lacks a spoken reply"
+        if (
+            index not in result.interrupted_turns
+            and any(normalize_spoken(reply).rstrip(" .!?") in WAIT_LINES for reply in replies)
+            and not turn_settled(
+                [
+                    {**event, "at": event.get("at", 0.0)}
+                    for event in fold_transcript_events(result.events)
+                    if event.get("caller_turn") == index
+                ],
+                math.inf,
+            )
+        ):
+            return False, f"caller turn {index + 1} has wait audio without a delivered answer"
     if set(result.interrupted_turns) - (
         set(range(len(scenario.turns) - 1)) if scenario.key == "noise_bargein_shift" else set()
     ):
@@ -698,6 +787,7 @@ async def run_batch(
                 "scenario_ids": scenario.scenario_ids,
                 "turns": scenario.turns,
                 "expect": scenario.expect,
+                "opening": scenario.opening,
             }
             if scenario.recordings:
                 case["caller_recordings"] = [

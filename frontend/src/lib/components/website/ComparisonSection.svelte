@@ -108,7 +108,7 @@
 		<p class="mt-8 text-center text-sm">
 			<a
 				href="/technology"
-				class="text-primary hover:text-primary/80 inline-flex items-center gap-1 font-medium transition-colors"
+				class="text-primary-700 focus-visible:ring-ring inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:outline-none"
 			>
 				{m.website_vslegacy_technology_link()}
 				<ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />

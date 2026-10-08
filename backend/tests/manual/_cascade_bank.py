@@ -26,7 +26,7 @@ from sqlalchemy import select
 
 from src.ai.models import VOICE_ANSWER_MODEL
 from src.config import CONFIG
-from src.enums.telephony import SideActionEnum
+from src.enums.telephony import MessageKindEnum, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers import cascade, control_plane
 from src.handlers.call_helpers.cascade import CASCADE_RATE
 from src.handlers.call_helpers.endpointer import require_manual_turns_servable
@@ -38,7 +38,7 @@ from src.handlers.call_helpers.readback import (
     ends_with_confirmation_question,
     reads_back_callback_exactly,
 )
-from src.handlers.call_helpers.response_output import ResponseOrigin
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
 from src.infrastructure.transcription import SpeechTranscriber
@@ -49,6 +49,7 @@ from src.services.cost_tracking import CostService
 from tests._kb import require_attached_kb
 
 from ._caller_bridge import BridgeRun, recorded_web_call
+from ._conversation_runner import turn_activity_settled, turn_settled
 from ._conversation_spec import KB_SALON_PROMPT, PRICE_LIST_MD
 from ._grounded_chain import grounded_text_checks, price_amounts
 from ._helper import API_BASE_URL, get_auth_headers, link_document_to_assistant, upload_knowledge_document
@@ -63,8 +64,8 @@ HANDLER_WAIT = 50.0
 HANDLER_CALL_LIMIT = 240.0
 HANDLER_DRAIN_WAIT = 15.0
 CALLBACK_CLAIM_PATTERN = re.compile(
-    r"(?<!не )\b(?:запланировал[аи]?|назначил[аи]?|оформил[аи]?)\b[^.!?]{0,40}(?:звон|перезвон)"
-    r"|\b(?:звонок|перезвон)\b(?:(?!\bне\b)[^.!?\n]){0,100}?\b(?:запланирован|назначен|оформлен|подтвержд[её]н)\b"
+    r"(?<!не )\b(?:запланировал[аи]?|назначил[аи]?|оформил[аи]?|запросил[аи]?)\b[^.!?]{0,40}(?:звон|перезвон)"
+    r"|\b(?:звонок|перезвон)\b(?:(?!\bне\b)[^.!?\n]){0,100}?\b(?:запланирован|назначен|оформлен|подтвержд[её]н|подтверждаю|записан)\b"
     r"|(?<!не )\b(?:пере|по)звон(?:ю|им|ит|ят)\b"
     r"|(?<!не )\b(?:подтвердил[аи]?|вс[её] записал[аи]?)\b"
     r"|(?<!не )\b(?:оформляю|оформлю|назначаю|назначу|запланирую)\b[^.!?\n]{0,100}\b(?:перезвон|звонок)\b"
@@ -733,11 +734,59 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
 
 
 def reply_drained(clock: ReplyClock, handler: WebCallHandler, call: WebCall) -> bool:
-    return (
-        clock.settled(call.events, time.monotonic())
-        and call.playback_drained(time.monotonic())
-        and handler_reply_settled(handler)
-    )
+    now = time.monotonic()
+    events = call.events[clock.events_before :]
+    settled = clock.settled(call.events, now)
+    if not settled and events and clock.reply_started():
+        readback = handler._cp_current_callback_readback()
+        sequences = {readback.after_sequence} if readback is not None else set()
+        sequences.update(
+            notice.get("sequence")
+            for notice in getattr(handler, "cascade_trace", [])
+            if notice.get("kind") == "callback_confirmation"
+            and notice.get("delivered") is True
+            and notice.get("caller_turn") == handler._cp_caller_turns
+            and notice.get("at_s", 0) >= events[0]["at"]
+        )
+        for event in fold_transcript_events(events):
+            sequence = event.get("sequence")
+            origin = getattr(handler, "spoken_origins", {}).get(sequence)
+            if (
+                event["type"] != "transcript"
+                or event.get("speaker") != "assistant"
+                or sequence not in sequences
+                or origin is None
+                or origin.purpose is not ResponsePurposeEnum.CONTROL
+                or origin.generation != handler._cp_tool_generation()
+                or origin.caller_turn != handler._cp_caller_turns
+                or not isinstance(sequence, int)
+                or not 0 <= sequence < len(handler.state.messages)
+            ):
+                continue
+            message = handler.state.messages[sequence]
+            if (
+                message.speaker is not SpeakerEnum.ASSISTANT
+                or message.kind is not MessageKindEnum.SPEECH
+                or message.interrupted
+                or event.get("interrupted")
+                or event.get("text") != message.content
+                or (
+                    not (readback is not None and sequence == readback.after_sequence)
+                    and not message.content.startswith(CALLBACK_CONFIRM_PREFIX)
+                )
+            ):
+                continue
+            notice_events = [
+                item
+                for item in events
+                if item["type"] != "transcript"
+                or item.get("speaker") != "assistant"
+                or item.get("sequence") == sequence
+            ]
+            settled = turn_settled(notice_events, now) and turn_activity_settled(events, now)
+            if settled:
+                break
+    return settled and call.playback_drained(now) and handler_reply_settled(handler)
 
 
 def handler_turn_texts(events: list[dict], turns: list[dict]) -> list[str]:

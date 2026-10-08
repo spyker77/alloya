@@ -18,7 +18,7 @@
 
 <PageMeta title={m.website_about_meta_title()} description={m.website_about_meta_description()} />
 
-<PageHero title={m.website_about_hero_title()} subtitle={m.website_about_hero_subtitle()} />
+<PageHero title={m.website_about_hero_title()} subtitle={m.website_about_hero_subtitle()} subtitleVariant="aside" />
 
 <Section pad="bottom">
 	<div class="website-container">

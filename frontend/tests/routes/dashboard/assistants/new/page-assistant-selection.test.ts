@@ -83,6 +83,28 @@ it('exposes the applied role and keeps exactly one role selected after changing 
 	expect(target.querySelector('.markdown-preview')?.textContent).toContain(roles[1].default_prompt);
 });
 
+it('preserves the name and description when the selected role is clicked again or another template is chosen', () => {
+	const name = target.querySelector<HTMLInputElement>(`input[placeholder="${m.assistants_form_nameplaceholder()}"]`)!;
+	const description = target.querySelector<HTMLInputElement>(
+		`input[placeholder="${m.assistants_form_descriptionplaceholder()}"]`
+	)!;
+	name.value = 'Нина';
+	name.dispatchEvent(new Event('input', { bubbles: true }));
+	description.value = 'Наша регистратура';
+	description.dispatchEvent(new Event('input', { bubbles: true }));
+	flushSync();
+	const options = [...target.querySelectorAll<HTMLButtonElement>('button:has(h4)')];
+	options[0].click();
+	flushSync();
+	expect(name.value).toBe('Нина');
+	expect(description.value).toBe('Наша регистратура');
+	options[1].click();
+	flushSync();
+	expect(name.value).toBe('Нина');
+	expect(description.value).toBe('Наша регистратура');
+	expect(target.querySelector('.markdown-preview')?.textContent).toContain(roles[1].default_prompt);
+});
+
 it('shows a non-colour selection indicator for the chosen voice and amplua, including after preview failure', () => {
 	const options = [...target.querySelectorAll<HTMLButtonElement>('form button[aria-pressed]')];
 	for (const label of [voiceLabel('sofia'), ampluaLabel('casual')]) {

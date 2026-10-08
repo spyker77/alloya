@@ -1132,9 +1132,9 @@ async def test_parity_route_terminal_reply_never_authorizes_new_tool_or_kb_work(
         else:
             h.tools_executor.tools |= classification
         h._cp_launch_kb_prefetch(question)
-        await h._cp_kb_prefetch
-        assert h._cp_kb_prefetch_query == question
-        assert h._cp_kb_prefetch_turn == h._cp_caller_turns
+        await h._cp_kb_prefetch.task
+        assert h._cp_kb_prefetch.query == question
+        assert h._cp_kb_prefetch.origin.caller_turn == h._cp_caller_turns
         assert await h._cp_kb_snippets_lookup(question) == price
     fallback = completion == "fallback-read"
     if fallback:
@@ -1664,7 +1664,7 @@ async def test_composed_handoff_reuses_only_current_destination_search(make_leg,
         assert leg.reply_driven() is (change in {"unchanged", "store"})
         assert await h._cp_kb_snippets(question) == f"{h._cp_vector_store_id}: {question}"
         expected = [("vs-sales", "Двенадцать, не одиннадцать. Сколько за все лицензии?")]
-        if change not in {"unchanged", "send_lock_socket"}:
+        if change != "unchanged":
             expected.append((h._cp_vector_store_id, question))
         assert searched == expected
 
@@ -1797,13 +1797,13 @@ async def test_handoff_never_waits_for_or_speaks_unavailable_target_preparation(
         await leg.session_updated()
         assert leg.reply_driven()
         release.set()
-        assert await h._cp_kb_snippets_lookup(h._cp_kb_prefetch_query) == (
+        assert await h._cp_kb_snippets_lookup(h._cp_kb_prefetch.query) == (
             "Факты специалиста" if outcome == "waiting" else ""
         )
     finally:
         release.set()
         if h._cp_kb_prefetch is not None:
-            await asyncio.gather(h._cp_kb_prefetch, return_exceptions=True)
+            await asyncio.gather(h._cp_kb_prefetch.task, return_exceptions=True)
         h._cp_drop_kb_prefetch()
         await h._cp_drain_costs()
 
@@ -2087,8 +2087,8 @@ async def test_parity_a_handoff_drops_the_previous_assistants_kb_evidence(make_l
     monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", AsyncMock())
     leg.dispatcher.vector_store_id = "vs-coordinator"
     leg.h._cp_launch_kb_prefetch(query)
-    assert leg.h._cp_kb_prefetch_query == query
-    assert leg.h._cp_kb_prefetch_turn == leg.h._cp_caller_turns
+    assert leg.h._cp_kb_prefetch.query == query
+    assert leg.h._cp_kb_prefetch.origin.caller_turn == leg.h._cp_caller_turns
     assert await leg.h._cp_kb_snippets_lookup(query) == "Стрижка — 1500 ₽"
 
     await leg.route(B_REF)
@@ -2154,7 +2154,7 @@ async def test_handoff_keeps_the_question_pending_and_prepares_the_specialists_k
         sum(provider_event(call.args[0])["type"] == "response.create" for call in h.provider_ws.send.call_args_list)
         == 1
     )
-    await h._cp_kb_prefetch
+    await h._cp_kb_prefetch.task
     backend.search.assert_awaited_once_with("vs-sales", question)
     assert h._cp_pending_caller_text() == question
     assert leg.reply_driven()

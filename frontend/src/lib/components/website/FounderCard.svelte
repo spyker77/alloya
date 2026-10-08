@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 	import { cn } from '$lib/utils';
+	import { Button } from '$lib/components/ui/button';
 	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
 
 	interface Props {
@@ -36,18 +37,20 @@
 		<div class="mb-3 flex items-start justify-between">
 			<div>
 				<h3 class="text-foreground text-lg font-semibold">{name}</h3>
-				<p class="text-primary text-sm font-medium">{role}</p>
+				<p class="text-primary-700 text-sm font-medium">{role}</p>
 			</div>
 			{#if telegram}
-				<a
+				<Button
 					href={telegram}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="text-muted-foreground hover:text-primary shrink-0 transition-colors"
+					variant="ghost"
+					size="icon"
+					class="text-muted-foreground shrink-0"
 					aria-label={m.website_foundertelegram({ name })}
 				>
 					<TelegramIcon />
-				</a>
+				</Button>
 			{/if}
 		</div>
 		<p class="text-muted-foreground text-sm leading-relaxed">{bio}</p>

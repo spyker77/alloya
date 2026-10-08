@@ -2,8 +2,11 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import event, select
 
+from src.ai.prompt_assembler import HUMAN_TRANSFER_HINT, NO_HUMAN_TRANSFER_RULE
+from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
     CallDirectionEnum,
@@ -18,7 +21,9 @@ from src.enums.telephony import (
 )
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
 from src.models.call import Call
-from src.schemas.call import CallSummaryResponse
+from src.schemas.assistant import AssistantUpdate
+from src.schemas.call import AssistantConfigSnapshot, CallSummaryResponse
+from src.services.assistant import AssistantService
 from src.services.call import CallService
 
 
@@ -327,8 +332,54 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
     assert config.first_message_mode == "assistant-speaks-first"
     assert config.forward_phone_number == "+1234567890"
     assert config.enabled_builtin_tools == ["transfer"]
+    assert HUMAN_TRANSFER_HINT in config.system_prompt
+    assert NO_HUMAN_TRANSFER_RULE not in config.system_prompt
     assert config.role_type == "sales_agent"
     assert config.transcript_email_recipients == ["admin@example.com"]
+
+
+@pytest.mark.parametrize("replace_role", [False, True])
+async def test_disabling_transfer_retains_the_destination_without_granting_new_authority(
+    create_assistant,
+    test_user,
+    db_session,
+    replace_role,
+):
+    assistant = await create_assistant(
+        forward_phone_number="+79991234567",
+        enabled_builtin_tools=[BuiltinToolEnum.TRANSFER],
+        role_type=AgentRoleEnum.SALES_AGENT,
+    )
+    service = CallService(db_session)
+    captured_config = await service.load_assistant_config(assistant.id, test_user.workspace_id)
+    assert captured_config is not None
+    captured = AssistantConfigSnapshot(**captured_config.model_dump(exclude={"system_prompt"}))
+    changes = {"enabled_builtin_tools": []}
+    if replace_role:
+        changes["role_type"] = AgentRoleEnum.SUPPORT_AGENT
+    updated = await AssistantService(db_session).update_assistant(
+        assistant.id,
+        AssistantUpdate(**changes),
+        test_user.workspace_id,
+    )
+    assert updated is not None
+    await db_session.refresh(updated, ["forward_phone_number", "enabled_builtin_tools", "role_type"])
+
+    assert updated.forward_phone_number == "+79991234567"
+    assert updated.enabled_builtin_tools == []
+    assert updated.role_type == (AgentRoleEnum.SUPPORT_AGENT if replace_role else AgentRoleEnum.SALES_AGENT)
+    config = await service.load_assistant_config(assistant.id, test_user.workspace_id)
+    assert config is not None
+    assert config.forward_phone_number == "+79991234567"
+    assert config.enabled_builtin_tools == []
+    assert HUMAN_TRANSFER_HINT not in config.system_prompt
+    assert NO_HUMAN_TRANSFER_RULE in config.system_prompt
+
+    prepared_capture = await service.prepare_assistant_config(captured)
+    assert prepared_capture.forward_phone_number == "+79991234567"
+    assert prepared_capture.enabled_builtin_tools == [BuiltinToolEnum.TRANSFER]
+    assert HUMAN_TRANSFER_HINT in prepared_capture.system_prompt
+    assert NO_HUMAN_TRANSFER_RULE not in prepared_capture.system_prompt
 
 
 async def test_a_specialist_with_no_documents_is_told_it_has_no_knowledge_base(

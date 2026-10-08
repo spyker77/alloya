@@ -1197,8 +1197,8 @@ async def test_a_new_caller_turn_uses_only_its_own_kb_evidence(leg: str, monkeyp
     h._cp_launch_kb_prefetch(query)
 
     assert h._cp_kb_prefetch is not previous_task
-    assert h._cp_kb_prefetch_turn == h._cp_caller_turns != previous_turn
-    assert h._cp_kb_prefetch_query == query
+    assert h._cp_kb_prefetch.origin.caller_turn == h._cp_caller_turns != previous_turn
+    assert h._cp_kb_prefetch.query == query
     assert await h._cp_kb_snippets_lookup(query) == "Окрашивание — 3000 ₽"
     assert [call.args for call in backend.search.await_args_list] == [("vs-1", previous_query), ("vs-1", query)]
     await h._cp_drain_costs()

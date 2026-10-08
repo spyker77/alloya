@@ -86,13 +86,13 @@
 			color: 'bg-arc-1'
 		},
 		{
-			icon: Hash,
+			icon: Users,
 			title: m.website_pricing_howitworks_step2_title,
 			description: m.website_pricing_howitworks_step2_description,
 			color: 'bg-arc-2'
 		},
 		{
-			icon: Users,
+			icon: Hash,
 			title: m.website_pricing_howitworks_step3_title,
 			description: m.website_pricing_howitworks_step3_description,
 			color: 'bg-arc-4'
@@ -105,7 +105,7 @@
 <JsonLd value={faqJsonLd} />
 <JsonLd value={pricingJsonLd} />
 
-<PageHero title={m.website_pricing_hero_title()} subtitle={m.website_pricing_hero_subtitle()} />
+<PageHero title={m.website_pricing_hero_title()} subtitle={m.website_pricing_hero_subtitle()} subtitleVariant="aside" />
 
 <Section pad="bottom">
 	<div class="website-container">

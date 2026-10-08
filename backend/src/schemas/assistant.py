@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Annotated, Any, Self
 from uuid import UUID
@@ -71,6 +72,13 @@ def validate_forward_number(enabled_builtin_tools: list[BuiltinToolEnum], forwar
             "Укажите номер для перевода — без него нельзя включить перевод на человека. "
             "Иначе ассистент объявит перевод, который не сможет выполнить"
         )
+
+
+def can_transfer_to_human(
+    enabled_builtin_tools: Sequence[BuiltinToolEnum | str],
+    forward_phone_number: str | None,
+) -> bool:
+    return BuiltinToolEnum.TRANSFER in enabled_builtin_tools and bool(forward_phone_number)
 
 
 def validate_voice_serves_the_deployed_model(voice: VoiceEnum | str) -> None:
