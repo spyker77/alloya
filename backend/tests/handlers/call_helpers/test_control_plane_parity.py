@@ -68,7 +68,6 @@ from src.handlers.call_helpers.lines import (
     CALLBACK_CANCELLED_LINE,
     CALLBACK_CONFIRM_DICTATED_PREFIX,
     CALLBACK_CONFIRM_PREFIX,
-    CALLBACK_FILLER_LINE,
     CALLBACK_INELIGIBLE_LINE,
     CALLBACK_MOVED_PREFIX,
     CALLBACK_NUMBER_REPEAT_LINE,
@@ -82,6 +81,7 @@ from src.handlers.call_helpers.lines import (
     MAX_LENGTH_WARNING_LINE,
     PROVIDER_STALLED_LINE,
     RECONNECT_BRIDGE_LINE,
+    TOOL_FILLER_LINES,
     SpokenLineEnum,
 )
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, last_caller_sequence
@@ -1577,12 +1577,17 @@ async def test_parity_an_extraction_inside_the_dead_air_budget_skips_the_filler(
     ok = await leg.h._cp_schedule_callback(False)
 
     lines = await leg.assistant_lines()
-    assert ok is True and CALLBACK_FILLER_LINE not in lines
+    assert ok is True and not set(TOOL_FILLER_LINES).intersection(lines)
     assert lines[0].startswith(CALLBACK_CONFIRM_PREFIX)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_an_extraction_past_the_dead_air_budget_gets_the_filler_first(monkeypatch, make_leg):
+@pytest.mark.parametrize("preceding_wait", [False, True])
+async def test_parity_an_extraction_past_the_dead_air_budget_gets_the_filler_first(
+    monkeypatch,
+    make_leg,
+    preceding_wait,
+):
     released = asyncio.Event()
 
     async def slow_extract(*_args, **_kwargs):
@@ -1599,18 +1604,26 @@ async def test_parity_an_extraction_past_the_dead_air_budget_gets_the_filler_fir
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.callback_extract_agent.run", slow_extract)
     leg = _attach_callback(make_leg(clock=DrivenClock()))
+    if preceding_wait:
+        pending = asyncio.get_running_loop().create_future()
+        try:
+            assert await leg.h._cp_bridge_the_wait(pending, leg.h._cp_next_filler_line())
+        finally:
+            pending.cancel()
+        assert await leg.assistant_lines() == [TOOL_FILLER_LINES[0]]
+    filler = TOOL_FILLER_LINES[int(preceding_wait)]
 
     scheduling = asyncio.create_task(leg.h._cp_schedule_callback(False))
     for _ in range(50):
         await asyncio.sleep(0)
-        if CALLBACK_FILLER_LINE in (await leg.assistant_lines()):
+        if filler in (await leg.assistant_lines()):
             break
     released.set()
     ok = await scheduling
 
     lines = await leg.assistant_lines()
-    assert ok is True and lines[0] == CALLBACK_FILLER_LINE
-    assert lines[1].startswith(CALLBACK_CONFIRM_PREFIX)
+    assert ok is True and lines[int(preceding_wait)] == filler
+    assert lines[int(preceding_wait) + 1].startswith(CALLBACK_CONFIRM_PREFIX)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1642,19 +1655,20 @@ async def test_parity_an_extraction_that_lands_while_the_reply_still_plays_needs
     scheduling = asyncio.create_task(leg.h._cp_schedule_callback(False))
     for _ in range(50):
         await asyncio.sleep(0)
-        if CALLBACK_FILLER_LINE in (await leg.assistant_lines()):
+        if TOOL_FILLER_LINES[0] in (await leg.assistant_lines()):
             break
     released.set()
     ok = await scheduling
 
     lines = await leg.assistant_lines()
-    assert ok is True and CALLBACK_FILLER_LINE not in lines
+    assert ok is True and not set(TOOL_FILLER_LINES).intersection(lines)
     assert lines[0] == "Перезвонить завтра в 15:00, верно?"
     assert lines[1].startswith(CALLBACK_CONFIRM_PREFIX)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_callback_skips_a_filler_that_becomes_obsolete_during_synthesis(monkeypatch, make_leg):
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_callback_skips_a_filler_that_becomes_obsolete_during_synthesis(monkeypatch, make_leg, interrupted):
     release = asyncio.Event()
     extracted = asyncio.Event()
 
@@ -1674,20 +1688,50 @@ async def test_callback_skips_a_filler_that_becomes_obsolete_during_synthesis(mo
     leg = _attach_callback(make_leg())
     leg.h.clock = DrivenClock()
     synth = leg.h._cp_synthesize_line
+    if interrupted:
+        send = leg.h._cp_send_audio_chunk
+
+        async def start_then_interrupt(pcm, rate):
+            sent = await send(pcm, rate)
+            leg.h._cp_stop_self_speech()
+            return sent
+
+        leg.h._cp_send_audio_chunk = start_then_interrupt
+        filler = leg.h._cp_next_filler_line()
+        speech = await synth(filler, leg.h.assistant_config)
+        assert not await leg.h._cp_play_pcm(speech, leg.h._cp_audio_rate, filler, None, HeardSourceEnum.FILLER)
+        assert leg.audio_emitted()
+        leg.h._cp_send_audio_chunk = send
+    else:
+        assert await leg.h._cp_play_filler(leg.h._cp_next_filler_line())
+    obsolete = None
 
     async def synthesis(text, config):
-        if text == CALLBACK_FILLER_LINE:
-            release.set()
-            await extracted.wait()
+        if text in TOOL_FILLER_LINES:
+            if obsolete is not None:
+                obsolete.set_result(None)
+            else:
+                release.set()
+                await extracted.wait()
         return await synth(text, config)
+
+    leg.h._cp_synthesize_line = synthesis
+    for _ in range(len(TOOL_FILLER_LINES) - 1):
+        obsolete = asyncio.get_running_loop().create_future()
+        assert not await leg.h._cp_bridge_the_wait(obsolete, leg.h._cp_next_filler_line())
+    obsolete = None
+    leg.h._cp_synthesize_line = synth
+    assert await leg.h._cp_play_filler(leg.h._cp_next_filler_line())
+    expected = list(TOOL_FILLER_LINES[int(interrupted) : 2])
+    assert await leg.assistant_lines() == expected
 
     monkeypatch.setattr(control_plane.callback_extract_agent, "run", extract)
     leg.h._cp_synthesize_line = synthesis
     async with asyncio.timeout(2):
         assert await leg.h._cp_schedule_callback(False)
     lines = await leg.assistant_lines()
-    assert CALLBACK_FILLER_LINE not in lines
-    assert len(lines) == 1 and lines[0].startswith(CALLBACK_CONFIRM_PREFIX)
+    assert lines[:-1] == expected
+    assert lines[-1].startswith(CALLBACK_CONFIRM_PREFIX)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1775,7 +1819,7 @@ async def test_callback_waits_for_carrier_filler_resolution(monkeypatch, provisi
 
     assert echoed
     lines = await leg.assistant_lines()
-    assert lines[0] == CALLBACK_FILLER_LINE
+    assert lines[0] == TOOL_FILLER_LINES[0]
     if resolution == "echo":
         assert resolved and result
         h._cp_create_callback.assert_awaited_once()

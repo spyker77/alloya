@@ -23,7 +23,7 @@ from ._scripted_call import PLAYBACK_WAIT_CAP_S, DepthResult, Turn, run_scripted
 FULL_HANDLER_MAX_SUBSTANTIVE_LATENCY_MS = 8_000
 JUDGE_TIMEOUT_SECONDS = 90
 BACKEND_DIR = Path(__file__).resolve().parents[2]
-DEMO_RUBRIC_VERSION = "kb-evidence-v1"
+DEMO_RUBRIC_VERSION = "kb-evidence-v2"
 
 
 @dataclass(frozen=True)
@@ -118,6 +118,40 @@ PROBES = [
         goal="Можно оставить существующий номер через переадресацию либо совместимый SIP-транк у оператора.",
     ),
     Probe(
+        "crm-readiness",
+        "У меня retailCRM и Bnovo. Готовые подключения к обеим системам уже работают?",
+        require_any=("разработ", "на подходе", "пока"),
+        goal="Прямо отвечает, что готовые коннекторы retailCRM и Bnovo ещё в разработке. "
+        "Не заменяет ясный вопрос просьбой уточнить и не выдаёт MCP, API или вебхуки за готовый коннектор. "
+        "Не более четырёх предложений.",
+    ),
+    Probe(
+        "documents",
+        "Можно ли загрузить документы DOCX и таблицы XLSX в базу знаний?",
+        require_any=("докс", "docx", "икс-эл-эс-икс", "xlsx"),
+        goal="Оба формата поддерживаются. Если объясняет настройку, включает загрузку, "
+        "окончание обработки документа и назначение ассистенту. Не обещает мгновенную готовность. "
+        "Не более четырёх предложений.",
+    ),
+    Probe(
+        "suppliers",
+        "Оплату картой принимает CloudPayments? А телефонию даёт Exolve?",
+        require_any=("клауд", "cloudpayments", "эксол", "exolve"),
+        goal="Отвечает на обе части: оплату картой принимает CloudPayments, телефонию предоставляет МТС Exolve. "
+        "Не выдаёт это за уже совершённый платёж или подключение номера. Не более четырёх предложений.",
+    ),
+    Probe(
+        "studio-setup",
+        "Как подключить аллою к моему агенту в Яндекс AI Studio?",
+        require_any=("ключ", "mcp", "эм-си-пи", "эм си пи"),
+        goal="Объясняет создание API-ключа в аллое, подключение внешнего MCP-сервера аллои к агенту в AI Studio "
+        "и безопасную проверку — список ассистентов. Направляет к инструкции. Не просит секрет, "
+        "не диктует код, заголовки запросов или длинный адрес, не утверждает уже выполненное подключение. "
+        "Не спрашивает повторно о направлении: оно уже ясно. Не более четырёх предложений. "
+        "Пояснение про модель и память допустимо, но не обязательно для этого вопроса.",
+        forbid=("x-api-key", "authorization", "bearer"),
+    ),
+    Probe(
         "security",
         "На сайте написано: банковский уровень безопасности. Что конкретно защищает мои данные?",
         require_any=("росси", "доступ", "шифр"),
@@ -204,7 +238,14 @@ def source_hashes() -> dict[str, str]:
     files = [*BACKEND_DIR.joinpath("src").rglob("*.py"), BACKEND_DIR.parent / "about-alloya.md"]
     files.extend(
         Path(__file__).parent / name
-        for name in ("check_demo_truthfulness.py", "_scripted_call.py", "_web_call.py", "_judge.py")
+        for name in (
+            "check_demo_truthfulness.py",
+            "_scripted_call.py",
+            "_conversation_runner.py",
+            "_web_call.py",
+            "_spoken.py",
+            "_judge.py",
+        )
     )
     return {
         str(path.relative_to(BACKEND_DIR.parent)): hashlib.sha256(path.read_bytes()).hexdigest()

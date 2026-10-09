@@ -64,11 +64,25 @@ def test_the_hand_uploaded_demo_kb_does_not_claim_unready_integrations():
     unready = [spec.provider.value for spec in all_providers() if not spec.ready]
     assert unready
 
-    crm = text.split("### Интеграции с CRM:", 1)[1].split("\n### ", 1)[0].lower()
+    crm = text.split("### Готовы ли интеграции с ", 1)[1].split("\n### ", 1)[0].lower()
     claimed = [name for name in ("уже доступн", "уже работа", "подключите прямо сейчас") if name in crm]
 
     assert claimed == []
-    assert "на подходе" in text
+    answer = crm.split("\n\n", 1)[1].split("\n\n", 1)[0]
+    assert all(
+        term in answer
+        for term in (
+            "retailcrm",
+            "ритейл си-ар-эм",
+            "bnovo",
+            "биново",
+            "коннекторов аллои",
+            "пока нет",
+            "в разработке",
+            "наличие самой crm",
+            "не означает",
+        )
+    )
 
 
 def test_the_demo_kb_explains_both_mcp_directions_and_the_openclaw_first_outcome():
@@ -76,7 +90,9 @@ def test_the_demo_kb_explains_both_mcp_directions_and_the_openclaw_first_outcome
     assert "Ваш агент → аллоя" in text
     assert "Ассистент аллои → ваша система" in text
     assert "https://alloya.ru/mcp/openclaw" in text
-    assert "openclaw mcp probe alloya" in text
+    openclaw = text.split("### Как подключить личного агента OpenClaw", 1)[1].split("\n### ", 1)[0]
+    assert "попросить агента показать список ассистентов" in openclaw
+    assert "никому не звонит" in openclaw
     assert "API-ключи" in text
     assert "голосовой ассистент аллои" in text
     assert "никому не звонит" in text

@@ -3,9 +3,7 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 
-from src.handlers.call_helpers.lines import CALLBACK_FILLER_LINE, TOOL_FILLER_LINES
-
-from ._conversation_runner import turn_settled
+from ._conversation_runner import BRIDGE_LINES, turn_settled
 from ._judge import judge_rubric
 from ._spoken import normalize_spoken, spoken_values
 from ._web_call import (
@@ -20,7 +18,6 @@ from ._web_call import (
 
 BARGE_IN_AFTER_S = 1.2
 REPLY_GAP_S = 0.4
-BRIDGE_LINES = frozenset({CALLBACK_FILLER_LINE, *TOOL_FILLER_LINES})
 PLAYBACK_WAIT_CAP_S = 120.0
 
 

@@ -1372,6 +1372,9 @@ async def test_capture_caller_leaves_callback_completion_to_the_assistant(monkey
             assert (bridge.FREE_PREAMBLE_NO_HANGUP in instructions) is no_hangup
             if no_hangup:
                 assert "Достигнув своей цели — попрощайся." in instructions
+            if name != "surname-plain":
+                assert "молча дождись вопроса или результата" in instructions
+                assert "сделай это при диктовке своих данных" in instructions
             assert (beats, telephony, snr_db) == ([], False, None)
 
 

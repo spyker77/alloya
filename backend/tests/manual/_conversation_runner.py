@@ -18,7 +18,6 @@ import websockets
 
 from src.ai.models import VOICE_ANSWER_MODEL
 from src.handlers.call_helpers.lines import (
-    CALLBACK_FILLER_LINE,
     PROVIDER_STALLED_ACCEPTED_LINE,
     PROVIDER_STALLED_CONFIRMED_LINE,
     PROVIDER_STALLED_LINE,
@@ -51,9 +50,8 @@ from ._web_call import (
 SESSION_START_TIMEOUT = 10.0
 SETTLE_POLL_S = 0.04
 MAX_CALLER_WORD_ERROR_RATE = 0.2
-WAIT_LINES = frozenset(
-    normalize_spoken(line).rstrip(" .!?") for line in (*TOOL_FILLER_LINES, CALLBACK_FILLER_LINE, RECONNECT_BRIDGE_LINE)
-)
+BRIDGE_LINES = frozenset((*TOOL_FILLER_LINES, "Секунду, записываю время звонка.", RECONNECT_BRIDGE_LINE))
+WAIT_LINES = frozenset(normalize_spoken(line).rstrip(" .!?") for line in BRIDGE_LINES)
 FAILED_RECOVERY_LINES = frozenset(
     normalize_spoken(line).rstrip(" .!?")
     for line in (

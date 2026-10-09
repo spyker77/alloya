@@ -112,7 +112,6 @@ from src.handlers.call_helpers.lines import (
     CALLBACK_CANCEL_FAILED_LINE,
     CALLBACK_CONFIRM_DICTATED_PREFIX,
     CALLBACK_CONFIRM_PREFIX,
-    CALLBACK_FILLER_LINE,
     CALLBACK_INELIGIBLE_LINE,
     CALLBACK_MOVED_DICTATED_PREFIX,
     CALLBACK_MOVED_PREFIX,
@@ -439,7 +438,7 @@ class ControlPlaneMixin(ABC):
     _cp_playback_lead_seconds: float
     _control_task: asyncio.Task[Any] | None = None
     _patience_task: asyncio.Task[Any] | None = None
-    _cp_filler_uses: int = 0
+    _cp_last_filler_line: str | None = None
     _cp_tail_task: asyncio.Task[Any] | None = None
     _cp_tail_lock: asyncio.Lock | None = None
     _cp_debt: ResponseDebt | None = None
@@ -819,7 +818,6 @@ class ControlPlaneMixin(ABC):
         return (
             *TOOL_FILLER_LINES,
             HOLD_REASSURE_LINE,
-            CALLBACK_FILLER_LINE,
             RECONNECT_BRIDGE_LINE,
             self._cp_spoken_line(SpokenLineEnum.GOODBYE),
             PROVIDER_STALLED_LINE,
@@ -1717,9 +1715,8 @@ class ControlPlaneMixin(ABC):
                 turn.held_response_done = False
 
     def _cp_next_filler_line(self) -> str:
-        line = TOOL_FILLER_LINES[self._cp_filler_uses % len(TOOL_FILLER_LINES)]
-        self._cp_filler_uses += 1
-        return line
+        index = 0 if self._cp_last_filler_line is None else TOOL_FILLER_LINES.index(self._cp_last_filler_line) + 1
+        return TOOL_FILLER_LINES[index % len(TOOL_FILLER_LINES)]
 
     async def _cp_bridge_the_wait(self, pending: asyncio.Task, text: str) -> bool:
         if pending.done() or self._cp_speech_in_flight or not self._reflex_session_live:
@@ -3222,6 +3219,8 @@ class ControlPlaneMixin(ABC):
                 await self.clock.wait(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
             if not current() or self.state.finalized or self._cp_ending or not pcm:
                 return False
+            if source is HeardSourceEnum.FILLER and text == self._cp_last_filler_line:
+                return False
             cut = self._cp_cut_clip
             resuming = cut is not None and cut.speech is speech and cut.origin is origin
             message = None
@@ -3266,6 +3265,8 @@ class ControlPlaneMixin(ABC):
                             origin.audio_admitted = True
                         if first_chunk:
                             first_chunk = False
+                            if source is HeardSourceEnum.FILLER and text in TOOL_FILLER_LINES:
+                                self._cp_last_filler_line = text
                             if current() and not self._cp_playback_stopped:
                                 self._cp_record_heard_audio(source)
                         playback.sent(piece, self.clock.now())
@@ -3665,7 +3666,7 @@ class ControlPlaneMixin(ABC):
         extract_task = asyncio.create_task(self._cp_extract_callback_time(transcript))
         first_booking = self._side_action_value(SideActionEnum.SCHEDULE_CALLBACK) is None
         if not await self._cp_settled_within_dead_air(extract_task) and current() and first_booking:
-            played = await self._cp_bridge_the_wait(extract_task, CALLBACK_FILLER_LINE)
+            played = await self._cp_bridge_the_wait(extract_task, self._cp_next_filler_line())
         extracted = await extract_task
         if not await self._cp_floor_stayed_ours(origin[1], lapsed_before, played, 0.0) or not current():
             return False

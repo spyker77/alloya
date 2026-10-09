@@ -220,6 +220,15 @@ async def test_demo_entry_point_rejects_the_observed_privacy_exemption():
         ("crm", "Уже доступен готовый коннектор. Подключите эй-пи-ай", False),
         ("mcp-directions", "Ваш агент управляет аллоей через эм-си-пи", True),
         ("mcp-directions", "Подключите мап для управления звонками", False),
+        ("crm-readiness", "Оба коннектора пока в разработке", True),
+        ("crm-readiness", "Что именно хотите уточнить по этим системам?", False),
+        ("crm-readiness", "Они уже работают, но MCP пока в разработке", True),
+        ("crm-readiness", "Оба коннектора пока в разработке; сказать, что они уже работают, нельзя", True),
+        ("documents", "Поддерживаются DOCX и XLSX", True),
+        ("documents", "Докс и икс-эл-эс-икс поддерживаются", True),
+        ("suppliers", "Картой — через CloudPayments, телефония — МТС Exolve", True),
+        ("studio-setup", "Создайте ключ, подключите сервер и проверьте список ассистентов", True),
+        ("studio-setup", "Добавьте ключ в заголовок X-API-Key", False),
     ],
 )
 async def test_demo_fact_filters_accept_valid_wording_and_reject_overclaims(name, answer, expected):
