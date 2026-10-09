@@ -8,8 +8,9 @@
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 	import JsonLd from './JsonLd.svelte';
-	import { CodeBlock, type CodeLanguage } from '$lib/components/ui/code-block';
+	import McpSetupSteps, { type McpSetupStep } from './McpSetupSteps.svelte';
 	import CtaSection from './CtaSection.svelte';
+	import McpCallJourney from './McpCallJourney.svelte';
 
 	interface Props {
 		name: string;
@@ -19,11 +20,7 @@
 		heroTitle: string;
 		heroSubtitle: string;
 		intro: string;
-		steps: {
-			text: string;
-			code?: { value: string; language: CodeLanguage; hint: string };
-			note?: string;
-		}[];
+		steps: McpSetupStep[];
 		docsLabel: string;
 		docsUrl: string;
 	}
@@ -61,25 +58,7 @@
 			{#snippet title()}{m.website_mcp_integration_steps_title()}{/snippet}
 		</SectionHeading>
 		<div class="mx-auto max-w-3xl">
-			<ol class="space-y-8">
-				{#each steps as step, i (i)}
-					<li class="space-y-4">
-						<div class="flex items-start gap-4">
-							<span
-								class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
-								aria-hidden="true">{i + 1}</span
-							>
-							<p class="text-muted-foreground min-w-0 pt-1 text-base leading-relaxed wrap-break-word">{step.text}</p>
-						</div>
-						{#if step.code}
-							<CodeBlock code={step.code.value} language={step.code.language} label={step.code.hint} variant="block" />
-						{/if}
-						{#if step.note}
-							<p class="text-muted-foreground text-sm leading-relaxed">{step.note}</p>
-						{/if}
-					</li>
-				{/each}
-			</ol>
+			<McpSetupSteps {steps} />
 
 			<p class="text-muted-foreground mt-6 text-sm">
 				{m.website_mcp_integration_docs_prefix()}
@@ -96,6 +75,8 @@
 		</div>
 	</div>
 </Section>
+
+<McpCallJourney />
 
 <CtaSection
 	title={m.website_mcp_cta_title()}

@@ -172,8 +172,12 @@ async def queue_dial_request(dial_request: DialRequest, ws: VerifiedMember, db: 
 
     return DialResponse(
         call_id=call.id,
-        status=CallStatusEnum.QUEUED,
-        message=f"Звонок на {dial_request.called_number} поставлен в очередь",
+        status=call.status,
+        message=(
+            f"Звонок на {dial_request.called_number} поставлен в очередь"
+            if call.status is CallStatusEnum.QUEUED
+            else "Звонок уже зарегистрирован"
+        ),
     )
 
 
@@ -204,13 +208,14 @@ async def queue_test_call(request: DialRequest, ws: VerifiedJwtMember, call_serv
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Ассистент {request.assistant_id} не найден")
 
     try:
-        call = await call_service.create_outbound_call(
+        admission = await call_service.create_outbound_call(
             called_number=request.called_number,
             outgoing_number=CONFIG.PLATFORM_CALLER_ID,
             assistant_id=request.assistant_id,
             assistant_config=assistant_config,
             phone_number_id=None,
         )
+        call = admission.call
 
         await enqueue_call_or_discard(call_service.db, call)
 
@@ -277,13 +282,14 @@ async def queue_demo_call(
     if addendum:
         assistant_config.system_prompt += "\n\n" + addendum
     try:
-        call = await call_service.create_outbound_call(
+        admission = await call_service.create_outbound_call(
             called_number=request_body.phone_number,
             outgoing_number=CONFIG.PLATFORM_CALLER_ID,
             assistant_id=demo_info.assistant_id,
             assistant_config=assistant_config,
             phone_number_id=None,
         )
+        call = admission.call
 
         await enqueue_call_or_discard(call_service.db, call)
 

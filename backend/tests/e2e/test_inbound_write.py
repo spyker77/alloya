@@ -48,8 +48,9 @@ async def test_the_same_write_twice_in_one_call_is_replayed_not_rewritten(write_
 async def test_the_write_cap_refuses_the_extra_write_without_ending_the_call(write_run):
     assert len(write_run.orders) == MAX_WRITES_PER_CALL
     assert write_run.orders_named(OVER_THE_CAP["first_name"]) == []
-    assert any(CAP_REACHED_MESSAGE in result for result in write_run.results())
-    refused_at = write_run.position_of(CAP_REACHED_MESSAGE)
+    cap_preview = CAP_REACHED_MESSAGE[:TOOL_RESULT_PREVIEW_LIMIT]
+    assert any(cap_preview in result for result in write_run.results())
+    refused_at = write_run.position_of(cap_preview)
     spoke_after_cap = [
         index
         for index, (speaker, _) in enumerate(write_run.timeline)

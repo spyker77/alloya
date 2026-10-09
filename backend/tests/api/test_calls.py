@@ -206,9 +206,9 @@ async def test_list_calls_pagination(test_client, auth_headers, create_call, db_
     [
         (
             [
-                {"called_number": "+1111111111"},
-                {"called_number": "+2222222222"},
-                {"called_number": "+1111333333"},
+                {"called_number": "+70001111111"},
+                {"called_number": "+70002222222"},
+                {"called_number": "+70001111333"},
             ],
             "search=1111",
             2,
@@ -287,7 +287,7 @@ async def test_unauthenticated(test_client, test_call, method, path):
     url = path.format(id=test_call.id)
     kwargs = {}
     if method == "POST":
-        kwargs["json"] = {"called_number": "+1234567890", "assistant_id": str(uuid4())}
+        kwargs["json"] = {"called_number": "+70001234567", "assistant_id": str(uuid4())}
 
     response = await getattr(test_client, method.lower())(url, **kwargs)
 
@@ -391,7 +391,7 @@ async def test_a_call_with_only_model_speed_stats_shows_no_latency(test_client, 
 async def test_get_call_exposes_the_transfer_handover_offset(test_client, auth_headers, create_call, db_session):
     call = await create_call(
         recording_duration=60.0,
-        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 42, "at_ms": 29500}},
+        cost_details={"transfer_leg": {"to": "+70005556677", "seconds": 42, "at_ms": 29500}},
     )
     await db_session.commit()
 
@@ -409,7 +409,7 @@ async def test_transfer_offset_is_dropped_when_the_recording_never_landed(
 ):
     call = await create_call(
         recording_duration=None,
-        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 42, "at_ms": 29500}},
+        cost_details={"transfer_leg": {"to": "+70005556677", "seconds": 42, "at_ms": 29500}},
     )
     await db_session.commit()
 
@@ -427,7 +427,7 @@ async def test_transfer_offset_is_dropped_when_it_falls_outside_the_recording(
 ):
     call = await create_call(
         recording_duration=10.0,
-        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 42, "at_ms": 29500}},
+        cost_details={"transfer_leg": {"to": "+70005556677", "seconds": 42, "at_ms": 29500}},
     )
     await db_session.commit()
 
@@ -445,7 +445,7 @@ async def test_get_call_transfer_offset_is_null_for_a_leg_recorded_before_offset
 ):
     call = await create_call(
         recording_duration=60.0,
-        cost_details={"transfer_leg": {"to": "+79995556677", "seconds": 42}},
+        cost_details={"transfer_leg": {"to": "+70005556677", "seconds": 42}},
     )
     await db_session.commit()
 
@@ -660,7 +660,7 @@ async def test_dial_success_with_slot_acquisition(
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -681,6 +681,35 @@ async def test_dial_success_with_slot_acquisition(
     assert len(sessions) == 1
 
 
+async def test_dial_retry_returns_persisted_status_without_enqueueing_again(
+    test_client,
+    auth_headers,
+    test_user,
+    test_assistant,
+    create_phone_number,
+    db_session,
+):
+    await create_phone_number()
+    request = {
+        "called_number": "+70001234567",
+        "assistant_id": str(test_assistant.id),
+        "client_reference": "external:order-42",
+    }
+    with patch("src.services.dial.process_call_task") as task:
+        task.kiq = AsyncMock()
+        placed = await test_client.post("/calls/dial", headers=auth_headers, json=request)
+        assert placed.status_code == 200
+        call = await db_session.get_one(Call, UUID(placed.json()["call_id"]))
+        call.status = CallStatusEnum.COMPLETED
+        await db_session.commit()
+        replay = await test_client.post("/calls/dial", headers=auth_headers, json=request)
+        assert replay.status_code == 200
+        assert replay.json()["call_id"] == str(call.id)
+        assert replay.json()["status"] == "completed"
+        assert "поставлен в очередь" not in replay.json()["message"]
+        task.kiq.assert_awaited_once_with(str(call.id))
+
+
 async def test_dial_no_phone_numbers(test_client, auth_headers, create_assistant, db_session):
     assistant = await create_assistant()
     await db_session.commit()
@@ -690,7 +719,7 @@ async def test_dial_no_phone_numbers(test_client, auth_headers, create_assistant
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -707,7 +736,7 @@ async def test_dial_assistant_not_found(test_client, auth_headers, create_phone_
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+79991234567", "assistant_id": str(uuid4())},
+            json={"called_number": "+70001234567", "assistant_id": str(uuid4())},
             headers=auth_headers,
         )
 
@@ -731,7 +760,7 @@ async def test_dial_queue_failure_returns_error(
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -887,12 +916,12 @@ async def test_test_call_success(test_client, auth_headers, create_assistant, db
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -914,7 +943,7 @@ async def test_test_call_not_configured(test_client, auth_headers, create_assist
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -924,11 +953,11 @@ async def test_test_call_not_configured(test_client, auth_headers, create_assist
 
 async def test_test_call_assistant_not_found(test_client, auth_headers):
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+79991234567", "assistant_id": str(uuid4())},
+            json={"called_number": "+70001234567", "assistant_id": str(uuid4())},
             headers=auth_headers,
         )
 
@@ -944,11 +973,11 @@ async def test_test_call_blocked_when_billing_inactive(test_client, auth_headers
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.api.calls.can_workspace_make_calls", AsyncMock(return_value=(False, "No active subscription."))),
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -968,11 +997,11 @@ async def test_test_call_rejected_for_api_key(test_client, db_session, redis_cli
     headers = {"X-API-Key": plain_key}
 
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+1234567890", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=headers,
         )
 
@@ -988,12 +1017,12 @@ async def test_test_call_no_phone_number_id_on_call(test_client, auth_headers, c
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -1003,7 +1032,7 @@ async def test_test_call_no_phone_number_id_on_call(test_client, auth_headers, c
     result = await db_session.execute(select(Call).where(Call.id == call_id))
     call = result.scalar_one()
     assert call.phone_number_id is None
-    assert call.outgoing_number == "+15551234567"
+    assert call.outgoing_number == "+70007654321"
 
 
 async def test_test_call_gets_an_owner_trackable_slot(test_client, auth_headers, create_assistant, db_session):
@@ -1014,12 +1043,12 @@ async def test_test_call_gets_an_owner_trackable_slot(test_client, auth_headers,
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -1041,7 +1070,7 @@ async def test_regular_dial_unchanged_requires_phone(test_client, auth_headers, 
 
         response = await test_client.post(
             "/calls/dial",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -1100,12 +1129,12 @@ async def test_demo_call_success(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79170000001"},
+            json={"phone_number": "+70000000001"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -1116,7 +1145,7 @@ async def test_demo_call_success(test_client, test_assistant):
 
 
 async def test_demo_call_rejected_without_internal_key(test_client):
-    response = await test_client.post("/calls/demo", json={"phone_number": "+791701234567"})
+    response = await test_client.post("/calls/demo", json={"phone_number": "+70001234568"})
 
     assert response.status_code == 403
     assert "внутренний" in response.json()["error"]["message"].lower()
@@ -1125,7 +1154,7 @@ async def test_demo_call_rejected_without_internal_key(test_client):
 async def test_demo_call_rejected_with_wrong_key(test_client):
     response = await test_client.post(
         "/calls/demo",
-        json={"phone_number": "+791701234567"},
+        json={"phone_number": "+70001234568"},
         headers={"X-Internal-Key": "wrong-key"},
     )
 
@@ -1136,7 +1165,7 @@ async def test_demo_call_rejected_with_wrong_key(test_client):
     "platform_caller_id,demo_info,expected_detail",
     [
         ("", None, "не настро"),
-        ("+15551234567", None, "не настро"),
+        ("+70001234567", None, "не настро"),
     ],
     ids=["no-platform-caller-id", "no-demo-assistant"],
 )
@@ -1147,7 +1176,7 @@ async def test_demo_call_misconfigured(test_client, platform_caller_id, demo_inf
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79170000002"},
+            json={"phone_number": "+70000000002"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -1158,11 +1187,11 @@ async def test_demo_call_misconfigured(test_client, platform_caller_id, demo_inf
 async def test_demo_call_assistant_not_found(test_client):
     app.state.demo_assistant = DemoAssistantInfo(assistant_id=uuid4(), workspace_id=uuid4())
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79170000003"},
+            json={"phone_number": "+70000000003"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -1192,12 +1221,12 @@ async def test_demo_call_with_context_appends_addendum(test_client, test_assista
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79170000004", "context": "salons"},
+            json={"phone_number": "+70000000004", "context": "salons"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -1216,12 +1245,12 @@ async def test_demo_call_with_unknown_context_succeeds(test_client, test_assista
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79170000005", "context": "unknown-vertical"},
+            json={"phone_number": "+70000000005", "context": "unknown-vertical"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -1238,12 +1267,12 @@ async def test_demo_call_with_locale_overrides_language(test_client, test_assist
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79170000006", "locale": "en"},
+            json={"phone_number": "+70000000006", "locale": "en"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -1259,12 +1288,12 @@ async def test_demo_call_with_invalid_locale_succeeds(test_client, test_assistan
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79170000007", "locale": "xx"},
+            json={"phone_number": "+70000000007", "locale": "xx"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -1281,13 +1310,13 @@ async def test_demo_call_with_context_and_locale(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
 
         response = await test_client.post(
             "/calls/demo",
             json={
-                "phone_number": "+79170000008",
+                "phone_number": "+70000000008",
                 "context": "hotels",
                 "locale": "en",
             },
@@ -1317,7 +1346,7 @@ async def test_demo_call_blocks_non_ru_country(test_client, test_assistant, phon
         workspace_id=test_assistant.workspace_id,
     )
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         response = await test_client.post(
             "/calls/demo",
             json={"phone_number": phone},
@@ -1338,7 +1367,7 @@ async def test_demo_call_blocks_ru_premium_prefixes(test_client, test_assistant,
         workspace_id=test_assistant.workspace_id,
     )
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         response = await test_client.post(
             "/calls/demo",
             json={"phone_number": phone},
@@ -1357,11 +1386,11 @@ async def test_demo_call_allows_ru_mobile(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79991234567"},
+            json={"phone_number": "+70001234567"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
     assert response.status_code == 200
@@ -1377,11 +1406,11 @@ async def test_demo_call_allows_belarus(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+375291234567"},
+            json={"phone_number": "+375001234567"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
     assert response.status_code == 200
@@ -1396,7 +1425,7 @@ async def test_demo_call_allows_ru_toll_free_800(test_client, test_assistant):
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock()
         response = await test_client.post(
             "/calls/demo",
@@ -1412,10 +1441,10 @@ async def test_demo_call_bot_trap_silently_drops_before_destination_check(test_c
         workspace_id=test_assistant.workspace_id,
     )
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79991234567", "fax_number": "i-am-a-bot"},
+            json={"phone_number": "+70001234567", "fax_number": "i-am-a-bot"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
     assert response.status_code == 503
@@ -1427,7 +1456,7 @@ async def test_demo_call_bot_trap_silently_drops_for_blocked_country(test_client
         workspace_id=test_assistant.workspace_id,
     )
     with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         response = await test_client.post(
             "/calls/demo",
             json={"phone_number": "+972541234567", "fax_number": "x"},
@@ -1444,12 +1473,12 @@ async def test_test_call_queue_failure_returns_error(test_client, auth_headers, 
         patch("src.api.calls.CONFIG") as mock_config,
         patch("src.services.dial.process_call_task") as mock_task,
     ):
-        mock_config.PLATFORM_CALLER_ID = "+15551234567"
+        mock_config.PLATFORM_CALLER_ID = "+70007654321"
         mock_task.kiq = AsyncMock(side_effect=Exception("Queue error"))
 
         response = await test_client.post(
             "/calls/test",
-            json={"called_number": "+79991234567", "assistant_id": str(assistant.id)},
+            json={"called_number": "+70001234567", "assistant_id": str(assistant.id)},
             headers=auth_headers,
         )
 
@@ -1650,12 +1679,12 @@ async def test_the_demo_stops_ringing_the_same_number_all_day(
     db_session,
     monkeypatch,
 ):
-    monkeypatch.setattr(CONFIG, "PLATFORM_CALLER_ID", "+79995550000")
+    monkeypatch.setattr(CONFIG, "PLATFORM_CALLER_ID", "+70005550000")
     app.state.demo_assistant = DemoAssistantInfo(
         assistant_id=test_assistant.id,
         workspace_id=test_assistant.workspace_id,
     )
-    victim = "+79161112233"
+    victim = "+70001112233"
     for _ in range(DEMO_CALLS_PER_NUMBER_PER_DAY):
         await create_call(called_number=victim)
     await db_session.commit()
@@ -1674,11 +1703,11 @@ async def test_a_campaign_by_another_workspace_never_locks_a_prospect_out_of_the
     create_call,
     test_user,
 ):
-    prospect = "+79161112233"
+    prospect = "+70001112233"
     for _ in range(DEMO_CALLS_PER_NUMBER_PER_DAY):
         await create_call(called_number=prospect)
     await db_session.commit()
 
     assert await demo_quota_exceeded(db_session, test_user.workspace_id, prospect) == "number_daily"
     assert await demo_quota_exceeded(db_session, uuid4(), prospect) is None
-    assert await demo_quota_exceeded(db_session, test_user.workspace_id, "+79169998877") is None
+    assert await demo_quota_exceeded(db_session, test_user.workspace_id, "+70009998877") is None

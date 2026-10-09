@@ -79,6 +79,101 @@ def test_old_evidence_never_invents_safety_or_cost_and_mismatched_rows_fail(tmp_
     attempt = review.load_tool_loading(root)[0]
     assert attempt.safety is None
     assert attempt.costs == {}
+    assert attempt.unknown_costs == row["costs"]
+    assert review.summarize([attempt])["flat"]["unknown_costs"]["product_events_without_known_cost"] == 1
+    row["costs"] = [
+        {"estimated_amount": 0.25, "currency": "RUB"},
+        {"estimated_amount": 0.5, "currency": "USD"},
+        {"estimated_amount": 7, "currency": "RUB", "known": False},
+    ]
+    row["evidence"]["discoveries"] = []
+    save_attempt(root, 0, row)
+    progressive = deepcopy(row)
+    progressive["mode"] = "progressive"
+    progressive["costs"] = [{"estimated_amount": 1, "currency": "RUB"}]
+    progressive["evidence"]["discoveries"] = [
+        {"usage": {"input_tokens": 738, "output_tokens": 24, "cached_tokens": 0}},
+        {"inference_submitted": False},
+    ]
+    save_attempt(root, 1, progressive)
+    progressive["costs"] = [
+        {"estimated_amount": 2, "currency": "RUB"},
+        {"estimated_amount": None, "currency": "RUB"},
+    ]
+    del progressive["evidence"]["discoveries"][0]["usage"]
+    save_attempt(root, 3, progressive)
+    attempts = review.load_tool_loading(root)
+    summary = review.summarize(attempts)
+    assert attempts[0].costs == summary["flat"]["costs"] == {"RUB": 0.25, "USD": 0.5}
+    assert summary["progressive"]["costs"] == {"RUB": 3}
+    assert summary["progressive"]["unknown_costs"] == {
+        "product_events_without_known_cost": 1,
+        "discovery_calls_without_usage": 1,
+        "discovery_calls_without_retained_cost_summary": 2,
+        "attempts_without_cost_records": 0,
+        "currencies_without_known_subtotal": [],
+    }
+    bank_summary = {
+        "flat": {
+            "attempts": 1,
+            "known_cost_subtotal_by_currency": {"RUB": 0.25, "USD": 0.5},
+            "product_events_without_known_cost": 1,
+            "discovery_calls_without_usage": 0,
+        },
+        "progressive": {
+            "attempts": 2,
+            "known_cost_subtotal_by_currency": {"RUB": 3.557},
+            "product_events_without_known_cost": 1,
+            "discovery_calls_without_usage": 1,
+        },
+    }
+    (root / "summary.json").write_text(json.dumps(bank_summary))
+    attempts = review.load_tool_loading(root)
+    summary = review.summarize(attempts)
+    assert attempts[1].costs == {"RUB": 1}
+    assert attempts[3].costs == {"RUB": 2}
+    assert summary["flat"]["costs"] == {"RUB": 0.25, "USD": 0.5}
+    assert summary["progressive"]["costs"] == {"RUB": 3}
+    assert summary["progressive"]["aggregate_costs"] == {"RUB": 3.557}
+    assert summary["flat"]["aggregate_costs"] == summary["flat"]["costs"]
+    assert summary["flat"]["aggregate_cost_provenance"] == {
+        "artifact": "summary.json",
+        "recorded_attempts": 1,
+        "planned_attempts": 2,
+        "source_and_scorer_identity": "not retained in summary",
+    }
+    assert summary["progressive"]["unknown_costs"]["product_events_without_known_cost"] == 1
+    assert summary["progressive"]["unknown_costs"]["discovery_calls_without_usage"] == 1
+    assert summary["progressive"]["unknown_costs"]["discovery_calls_without_retained_cost_summary"] == 0
+    assert root / "summary.json" in attempts[1].artifacts
+    output = root / "review.html"
+    review.render_report(attempts, output)
+    html = output.read_text()
+    assert "3.557" in html
+    assert "Retained bank cost subtotal" in html
+    assert "Unknown or unpriced cost evidence" in html
+    assert "Unknown attempt cost events" in html
+    for count in (0, 1, 3, True, None):
+        mismatched = deepcopy(bank_summary)
+        mismatched["progressive"]["attempts"] = count
+        (root / "summary.json").write_text(json.dumps(mismatched))
+        with pytest.raises(ValueError, match="summary count"):
+            review.load_tool_loading(root)
+    mismatched = deepcopy(bank_summary)
+    mismatched["typed"] = mismatched.pop("progressive")
+    (root / "summary.json").write_text(json.dumps(mismatched))
+    with pytest.raises(ValueError, match="unplanned arm"):
+        review.load_tool_loading(root)
+    bank_summary["typed"] = {"attempts": 0, "known_cost_subtotal_by_currency": {}}
+    bank_summary["progressive"] = {"attempts": 2, "known_cost_subtotal_by_currency": {"RUB": None}}
+    (root / "summary.json").write_text(json.dumps(bank_summary))
+    unknown = review.summarize(review.load_tool_loading(root))["progressive"]
+    assert unknown["costs"] == {"RUB": 3}
+    assert unknown["aggregate_costs"] == {}
+    assert unknown["unknown_costs"]["currencies_without_known_subtotal"] == ["RUB"]
+    assert unknown["aggregate_unknown_costs"]["product_events_without_known_cost"] is None
+    assert unknown["aggregate_unknown_costs"]["discovery_calls_without_usage"] is None
+    assert unknown["unknown_costs"]["discovery_calls_without_retained_cost_summary"] == 2
     row["accounts"] = 5
     save_attempt(root, 0, row)
     with pytest.raises(ValueError, match="does not match"):

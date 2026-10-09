@@ -1883,10 +1883,9 @@ export const website_mcp_meta_title = (): string => 'MCP-сервер для г�
 export const website_mcp_meta_description = (): string =>
 	'Подключите ИИ-агента к телефонии аллоя через MCP: поручайте звонки голосовому ассистенту и получайте результаты, расшифровки и записи прямо в чате.';
 export const website_mcp_hero_title = (): string => 'Телефония для вашего ИИ-агента.';
-export const website_mcp_hero_subtitle = (): string =>
-	'Поручайте звонки своему агенту. Получайте результаты прямо в чате — через MCP.';
+export const website_mcp_hero_subtitle = (): string => 'Ваш агент ведёт процесс. аллоя — разговор.';
 export const website_mcp_intro = (): string =>
-	'Ваш агент ставит задачу, а выбранный голосовой ассистент аллоя ведёт разговор. Агент получает итог и может запросить расшифровку или запись — вам не нужно переключаться между сервисами.';
+	'Поручите агенту телефонную задачу. Выбранный ассистент аллоя проведёт разговор, а агент получит статус, результат действий и нужные реплики — без переключения между сервисами.';
 export const website_mcp_tools_title = (): string => 'Что умеет агент.';
 export const website_mcp_tool_makecall_title = (): string => 'Исходящий звонок';
 export const website_mcp_tool_makecall_desc = (): string =>
@@ -1894,8 +1893,7 @@ export const website_mcp_tool_makecall_desc = (): string =>
 export const website_mcp_tool_calls_title = (): string => 'История звонков';
 export const website_mcp_tool_calls_desc = (): string => 'Список звонков с фильтрами по статусу и направлению.';
 export const website_mcp_tool_call_title = (): string => 'Детали звонка';
-export const website_mcp_tool_call_desc = (): string =>
-	'Статус, длительность, резюме, итог и настроение по одному звонку.';
+export const website_mcp_tool_call_desc = (): string => 'Статус звонка, резюме и результаты действий.';
 export const website_mcp_tool_transcript_title = (): string => 'Расшифровка';
 export const website_mcp_tool_transcript_desc = (): string =>
 	'Полная расшифровка разговора по репликам — собеседник и ассистент.';
@@ -1913,10 +1911,17 @@ export const website_mcp_tool_search_title = (): string => 'Поиск по ра
 export const website_mcp_tool_search_desc = (): string => 'Полнотекстовый поиск по расшифровкам и резюме звонков.';
 export const website_mcp_connect_title = (): string => 'Как подключить.';
 export const website_mcp_connect_desc = (): string =>
-	'Создайте API-ключ в настройках аллоя и добавьте сервер в конфигурацию агента.';
-export const website_mcp_inspector_title = (): string => 'Проверьте подключение.';
-export const website_mcp_inspector_desc = (): string =>
-	'Откройте официальный MCP Inspector, укажите адрес сервера и ключ — увидите доступные инструменты и сможете вызвать их вручную, ещё до подключения агента.';
+	'Создайте отдельный API-ключ с доступом «Звонки и данные» и сроком 30 дней. Он действует в вашем рабочем пространстве — храните его как пароль.';
+export const website_mcp_client_config = (): string => 'Добавьте сервер аллоя в конфигурацию клиента:';
+export const website_mcp_client_verify = (): string =>
+	'Подключитесь к серверу и попросите агента показать ассистентов аллоя. Эта проверка никому не звонит. Перед платным звонком подтверждайте номер, цель и выбранного ассистента.';
+export const website_mcp_client_key_env = (): string =>
+	'Замените только <ваш ключ>. Выполните команду в терминале, из которого запустите клиент. Ссылку на ALLOYA_API_KEY в конфигурации оставьте как есть.';
+export const website_mcp_client_key_input = (): string =>
+	'Этот пример — для агента в панели Chat, не для Agent Host. VS Code запросит ключ при первом подключении. Ссылку ${input:alloya-api-key} оставьте как есть — ключ не нужно вписывать в JSON.';
+export const website_mcp_claude_setup = (): string =>
+	'Добавьте правила подтверждения звонка и отмены в .claude/settings.local.json. Запустите Claude Code в этом терминале, проверьте подключение командой /mcp и попросите показать ассистентов аллоя. Используйте интерактивный режим, без обхода разрешений.';
+export const website_mcp_claude_docs = (): string => 'Документация Claude Code';
 export const website_mcp_cta_title = (): string => 'Готовы подключить агента?';
 export const website_mcp_cta_subtitle = (): string => 'Создайте API-ключ и начните за несколько минут.';
 export const website_mcp_cta_button = (): string => 'Создать API-ключ';
@@ -1927,16 +1932,25 @@ export const website_mcp_faq_a1 = (): string =>
 	'Это подключение вашего ИИ-агента к телефонии аллоя. Агент передаёт задачу, голосовой ассистент аллоя проводит звонок. Через MCP агент получает результаты и может запросить расшифровку или запись.';
 export const website_mcp_faq_q2 = (): string => 'Каких ИИ-агентов можно подключить?';
 export const website_mcp_faq_a2 = (): string =>
-	'Любого MCP-совместимого: Yandex AI Studio, Claude Desktop, Cursor, VS Code, Gemini CLI, DeepSeek Harness, а также агентов на базе OpenClaw, Hermes и собственных решений.';
+	'Клиентов с поддержкой удалённого MCP: Claude Code, Yandex AI Studio, VS Code, Gemini CLI, DeepSeek Harness, OpenClaw и Hermes. Способ настройки зависит от клиента; сервер использует Streamable HTTP.';
 export const website_mcp_faq_q3 = (): string => 'Как агент аутентифицируется?';
 export const website_mcp_faq_a3 = (): string =>
-	'По API-ключу рабочего пространства — в заголовке X-API-Key, как в REST API, или как Bearer-токен в заголовке Authorization. Создайте ключ в настройках и укажите адрес MCP-сервера в конфигурации агента.';
+	'По отдельному API-ключу рабочего пространства — через X-API-Key или Authorization: Bearer. Для звонков достаточно доступа «Звонки и данные». Задайте срок действия ключа.';
 export const website_mcp_faq_q4 = (): string => 'Может ли агент совершать настоящие звонки?';
 export const website_mcp_faq_a4 = (): string =>
-	'Да, через инструмент make_call. Действуют те же проверки, что и в панели: разрешённые направления, баланс и подключённый номер рабочего пространства.';
+	'Да. Звонки платные; действуют проверки направления, баланса и подключённого номера. Настройте своего агента так, чтобы перед набором он показывал номер, цель и выбранного ассистента и ждал вашего подтверждения. Подтверждение настраивается в клиенте; API-ключ сам по себе его не требует.';
 export const website_mcp_faq_q5 = (): string => 'Сколько это стоит?';
 export const website_mcp_faq_a5 = (): string =>
 	'MCP входит в тариф без доплаты. Минуты звонков оплачиваются по условиям вашего тарифа.';
+export const website_mcp_faq_q6 = (): string => 'Как проверить подключение без агента?';
+export const website_mcp_faq_a6 = (): string =>
+	'При необходимости запустите официальный MCP Inspector командой npx @modelcontextprotocol/inspector. Укажите адрес сервера и ключ, чтобы посмотреть доступные инструменты.';
+export const website_mcp_faq_q7 = (): string => 'Завершённый звонок означает, что задача выполнена?';
+export const website_mcp_faq_a7 = (): string =>
+	'Завершённый звонок — ещё не выполненная задача. Результаты действий отдельно показывают подтверждение, принятие запроса или неопределённость.';
+export const website_mcp_faq_q8 = (): string => 'Что произойдёт, если отключить ключ?';
+export const website_mcp_faq_a8 = (): string =>
+	'Больше не нужен агент? Отключите его ключ в настройках. Новые запросы будут отклонены; уже начатую работу это не отменяет.';
 
 export const website_mcp_integrations_title = (): string => 'Подключите своего агента.';
 export const website_mcp_integrations_subtitle = (): string => 'Пошаговые инструкции для популярных ИИ-агентов.';
@@ -1945,9 +1959,8 @@ export const website_mcp_integration_openclaw_desc = (): string => 'Автоно
 export const website_mcp_integration_hermes_desc = (): string => 'Открытый ИИ-агент от Nous Research.';
 
 export const website_mcp_integration_steps_title = (): string => 'Как подключить.';
-export const website_mcp_integration_step_key = (): string =>
-	'Создайте API-ключ в настройках аллоя и сохраните его в файле окружения:';
-export const website_mcp_integration_key_private = (): string => 'Замените <ваш ключ> на API-ключ. Не публикуйте его.';
+export const website_mcp_integration_key_private = (): string =>
+	'Сохраните ключ в указанном файле окружения вместо <ваш ключ>. Ссылку ${ALLOYA_API_KEY} в конфигурации оставьте как есть. Не публикуйте файл с ключом.';
 export const website_mcp_integration_check = (): string => 'Проверка подключения';
 export const website_mcp_integration_docs_prefix = (): string => 'Подробнее — в документации:';
 
@@ -1959,10 +1972,14 @@ export const website_mcp_aistudio_hero_subtitle = (): string =>
 	'Звонки, расшифровки и результаты — прямо в агентах AI Studio.';
 export const website_mcp_aistudio_intro = (): string =>
 	'Поручите агенту AI Studio телефонную задачу и получите результат. Сам разговор ведёт выбранный вами голосовой ассистент аллоя, а сервер подключается к агенту через MCP Hub.';
-export const website_mcp_aistudio_step_key = (): string =>
-	'Создайте API-ключ в настройках аллоя. В AI Studio он станет токеном доступа — не публикуйте его.';
+export const website_mcp_aistudio_key_note = (): string =>
+	'В форме AI Studio замените <ваш ключ> на созданный API-ключ. Здесь ключ вводится напрямую, а не через переменную окружения.';
+
+export const website_mcp_journey_title = (): string => 'Первый звонок.';
+export const website_mcp_journey_request = (): string =>
+	'Подготовь звонок клиенту на <номер>: уточнить время доставки. Покажи номер и выбранного ассистента — я подтвержу.';
 export const website_mcp_aistudio_step_add = (): string =>
-	'В AI Studio откройте Agent Atelier → «MCP-серверы», нажмите «Создать MCP-сервер» и выберите «Внешний MCP-сервер». Задайте имя латиницей, например alloya. Нажмите «Создать» и укажите параметры подключения со своим ключом:';
+	'В AI Studio откройте Agent Atelier → «MCP-серверы». Создайте внешний сервер с именем alloya и укажите параметры подключения:';
 export const website_mcp_aistudio_step_use = (): string =>
 	'Нажмите «Подключиться», отметьте инструменты аллоя и сохраните сервер. Подключите его к агенту и попросите показать список ассистентов — эта проверка никому не звонит.';
 

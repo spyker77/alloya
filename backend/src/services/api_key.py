@@ -96,6 +96,7 @@ class APIKeyService:
             result = await self.db.execute(
                 select(APIKey).where(
                     APIKey.id == UUID(data["id"]),
+                    APIKey.key_hash == key_hash,
                     APIKey.is_active,
                     or_(APIKey.expires_at.is_(None), APIKey.expires_at > utcnow()),
                 )
@@ -111,7 +112,7 @@ class APIKeyService:
         if not api_key:
             return None
 
-        if api_key.expires_at and api_key.expires_at < utcnow():
+        if api_key.expires_at and api_key.expires_at <= utcnow():
             api_key.is_active = False
             await self.db.commit()
             logger.info(f"API key {api_key.id} expired and deactivated")
@@ -150,7 +151,7 @@ class APIKeyService:
         if not api_key:
             return None
 
-        await self._invalidate_cache(api_key.key_hash)
+        previous_hash = api_key.key_hash
 
         plain_key = self.generate_api_key()
         api_key.key_hash = self.hash_key(plain_key)
@@ -158,6 +159,7 @@ class APIKeyService:
         api_key.rotated_at = utcnow()
 
         await self.db.commit()
+        await self._invalidate_cache(previous_hash)
 
         logger.info(f"Rotated API key {api_key.id}")
         return api_key, plain_key
@@ -167,17 +169,19 @@ class APIKeyService:
         if not api_key:
             return False
 
-        await self._invalidate_cache(api_key.key_hash)
-
         api_key.is_active = False
         await self.db.commit()
+        await self._invalidate_cache(api_key.key_hash)
 
         logger.info(f"Deactivated API key {api_key.id}")
         return True
 
     async def _invalidate_cache(self, key_hash: str) -> None:
         cache_key = f"{API_KEY_CACHE_PREFIX}{key_hash}"
-        await self.redis.delete(cache_key)
+        try:
+            await self.redis.delete(cache_key)
+        except RedisError:
+            logger.warning("API-key cache invalidation failed — database state remains authoritative")
 
 
 async def get_api_key_service(db: AsyncSession = Depends(get_db), redis: Redis = Depends(get_redis)) -> APIKeyService:

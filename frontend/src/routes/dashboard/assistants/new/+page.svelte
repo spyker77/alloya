@@ -6,7 +6,7 @@
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { dashboardRoleMessages } from '$lib/i18n/lookups-dashboard';
 	import { goto } from '$app/navigation';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import { createAssistant, uploadAvatar } from '$lib/api/generated';
 	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import type { AssistantCreate, RoleDefinitionResponse as RoleDefinition, BuiltinToolEnum } from '$lib/api/generated';
@@ -30,6 +30,9 @@
 	import { getErrorMessage } from '$lib/utils';
 	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { registerAssistantDraftTools, type AssistantDraft } from '$lib/components/assistant-form/webmcp';
+	import { auth } from '$lib/stores/auth.svelte';
+	import { WorkspaceRoleEnum } from '$lib/api/generated';
 
 	let { data } = $props();
 
@@ -56,14 +59,20 @@
 
 	let assistantFormRef: AssistantForm;
 	let appliedRole: RoleDefinition | null = null;
+	let draftReady = $state(false);
+	let disposed = false;
 
-	function applyRole(role: RoleDefinition) {
-		if (createAction.isPending || appliedRole?.role === role.role) return;
+	function applyRoleContent(role: RoleDefinition) {
 		appliedRole = role;
 		selectedRole = role.role as AgentRole;
 		systemPrompt = role.default_prompt;
 		firstMessage = role.default_first_message || '';
 		sendFirstMessage = role.default_first_message_mode === FirstMessageMode.ASSISTANT_SPEAKS_FIRST;
+	}
+
+	function applyRole(role: RoleDefinition) {
+		if (createAction.isLoading || appliedRole?.role === role.role) return;
+		applyRoleContent(role);
 
 		voice = coerceVoice(role.default_voice);
 		const proposedAmplua = (role.default_amplua as YandexAmpluaType | undefined) ?? defaultAmpluaForVoice(voice);
@@ -73,6 +82,7 @@
 	}
 
 	interface FormSnapshot {
+		selectedRole: AgentRole;
 		name: string;
 		description: string;
 		systemPrompt: string;
@@ -95,6 +105,7 @@
 
 	function takeSnapshot(): FormSnapshot {
 		return {
+			selectedRole,
 			name,
 			description,
 			systemPrompt,
@@ -125,12 +136,65 @@
 			applyRole(defaultRole);
 		}
 		unsavedTracker.capture();
+		draftReady = true;
 	});
+
+	onDestroy(() => {
+		disposed = true;
+		draftReady = false;
+		createAction.reset();
+	});
+
+	$effect(() => {
+		if (!draftReady || !document.modelContext || window.top !== window || !canPrepareDraft()) return;
+		return registerAssistantDraftTools(document.modelContext, {
+			roles,
+			available: canPrepareDraft,
+			read: () => ({
+				fingerprint: JSON.stringify(takeSnapshot()),
+				draft: {
+					role: selectedRole,
+					name,
+					description,
+					system_prompt: systemPrompt,
+					first_message: firstMessage,
+					send_first_message: sendFirstMessage
+				}
+			}),
+			apply: applyBrowserDraft,
+			inspect: () => assistantFormRef.inspect()
+		});
+	});
+
+	function canPrepareDraft() {
+		return (
+			draftReady &&
+			auth.state.hasWorkspace &&
+			auth.activeRole !== null &&
+			auth.activeRole !== WorkspaceRoleEnum.VIEWER &&
+			!createAction.isLoading
+		);
+	}
+
+	async function applyBrowserDraft(patch: Partial<AssistantDraft>) {
+		if (patch.role !== undefined && patch.role !== selectedRole) {
+			const role = roles.find((role) => role.role === patch.role);
+			if (!role) throw new Error('Role unavailable');
+			applyRoleContent(role);
+		}
+		if (patch.name !== undefined) name = patch.name;
+		if (patch.description !== undefined) description = patch.description;
+		if (patch.system_prompt !== undefined) systemPrompt = patch.system_prompt;
+		if (patch.first_message !== undefined) firstMessage = patch.first_message;
+		if (patch.send_first_message !== undefined) sendFirstMessage = patch.send_first_message;
+		await tick();
+	}
 
 	let stagedAvatar = $state<File | null>(null);
 
 	const createAction = createResource(
-		async () => {
+		async (signal) => {
+			const avatar = stagedAvatar;
 			const payload: AssistantCreate = {
 				name,
 				description: description || null,
@@ -153,33 +217,44 @@
 				enabled_mcp_connection_ids: selectedMcpConnectionIds
 			};
 
-			const created = await createAssistant({ body: payload, throwOnError: true });
-			reachGoal(MetrikaGoal.AssistantCreated);
+			const created = await createAssistant({ body: payload, signal, throwOnError: true });
+			signal.throwIfAborted();
 
-			if (stagedAvatar) {
+			if (avatar) {
 				try {
 					await uploadAvatar({
 						path: { assistant_id: created.id },
-						body: { file: stagedAvatar },
+						body: { file: avatar },
+						signal,
 						throwOnError: true
 					});
 				} catch {
+					signal.throwIfAborted();
 					toast.error(m.assistants_avatar_createuploadfailed());
 				}
 			}
 
+			signal.throwIfAborted();
+			reachGoal(MetrikaGoal.AssistantCreated);
 			unsavedTracker.release();
 			toast.success(m.toasts_assistantcreated());
 			goto('/dashboard/assistants');
+			return created;
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_failedtocreate()), toast: true }
 	);
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
+		if (!draftReady || createAction.isLoading) return;
+		draftReady = false;
 		const isValid = await assistantFormRef.validate();
-		if (!isValid) return;
-		await createAction.run();
+		if (disposed) return;
+		if (!isValid) {
+			draftReady = true;
+			return;
+		}
+		if (!(await createAction.run()) && !disposed) draftReady = true;
 	}
 </script>
 
@@ -201,7 +276,7 @@
 						type="button"
 						onclick={() => applyRole(role)}
 						aria-pressed={selectedRole === role.role}
-						disabled={createAction.isPending}
+						disabled={!draftReady || createAction.isLoading}
 						class="selection-surface group relative flex flex-col items-start rounded-lg p-4 text-left"
 					>
 						<div
@@ -232,6 +307,7 @@
 				seed={name || 'alloya-new'}
 				size="lg"
 				bind:file={stagedAvatar}
+				disabled={createAction.isLoading || createAction.data !== null}
 			/>
 		{/snippet}
 
@@ -255,18 +331,18 @@
 			bind:selectedIntegrationConnectionIds
 			bind:selectedMcpConnectionIds
 			selectedRoleKey={selectedRole}
-			disabled={createAction.isLoading}
+			disabled={createAction.isLoading || createAction.data !== null}
 			{profileSlot}
 		/>
 
 		<ActionGroup layout="stack">
-			<Button type="submit" disabled={createAction.isLoading}>
+			<Button type="submit" disabled={!draftReady || createAction.isLoading}>
 				{#if createAction.isLoading}
 					<Spinner />
 				{/if}
 				{m.assistants_createassistant()}
 			</Button>
-			<Button variant="outline" href="/dashboard/assistants" disabled={createAction.isLoading}
+			<Button variant="outline" href="/dashboard/assistants" disabled={!draftReady || createAction.isLoading}
 				>{m.common_cancel()}</Button
 			>
 		</ActionGroup>

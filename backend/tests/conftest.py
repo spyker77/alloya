@@ -1030,8 +1030,8 @@ async def create_call(db_session, test_user):
         target_user = owner or test_user
         data = {
             "direction": CallDirectionEnum.OUTGOING,
-            "called_number": "+1234567890",
-            "outgoing_number": "+0987654321",
+            "called_number": "+70001234567",
+            "outgoing_number": "+70007654321",
             "status": CallStatusEnum.COMPLETED,
             "workspace_id": target_user.workspace_id,
             "currency": CurrencyEnum.RUB,
@@ -1106,7 +1106,7 @@ async def calls_with_data(create_call, test_assistant):
     ]
     calls = []
     for i, spec in enumerate(call_specs):
-        call = await create_call(called_number=f"+123456789{i}", assistant_id=test_assistant.id, **spec)
+        call = await create_call(called_number=f"+7000123456{i}", assistant_id=test_assistant.id, **spec)
         calls.append(call)
     return calls
 
@@ -1698,7 +1698,7 @@ def basic_auth_header():
 
 def _phone_number_defaults(**overrides) -> dict:
     data = {
-        "phone_number": f"+1415555{str(uuid4().int)[:4]}",
+        "phone_number": f"+7000{uuid4().int % 10_000_000:07d}",
         "friendly_name": f"Test Number {uuid4()}",
         "provider": TelephonyProviderEnum.LIVEKIT,
         "capabilities": {"voice": True, "sms": False},

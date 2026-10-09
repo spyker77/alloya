@@ -113,6 +113,7 @@ class Call(AbstractBase):
     )
     call_sid: Mapped[str | None] = mapped_column(String(100), nullable=True)
     client_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    dial_request: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),

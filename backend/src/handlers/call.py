@@ -25,7 +25,6 @@ from src.ai.prompt_assembler import (
     DTMF_IVR_HINT,
     call_context_block,
     callback_context_block,
-    prepend_handoff_preamble,
 )
 from src.enums.billing import CostCategoryEnum
 from src.enums.campaign import ScheduleTypeEnum
@@ -453,7 +452,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         confidence: float | None = None,
     ) -> None:
         self.assistant_config = target_config
-        self.system_message = prepend_handoff_preamble(call_system_message(target_config, self.call))
+        self.system_message = call_system_message(target_config, self.call)
         self.realtime = get_voice_provider()
         self.active_assistant_id = target_config.assistant_id
         self.tools_executor.retarget()

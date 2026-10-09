@@ -457,6 +457,17 @@
 		</div>
 		<Card>
 			<CardContent class="space-y-4 p-6">
+				<div class="copy-reveal flex min-w-0 items-start gap-4">
+					<blockquote class="min-w-0 flex-1 text-base leading-relaxed">
+						{websiteMessages.website_mcp_journey_request()}
+					</blockquote>
+					<CopyButton
+						text={websiteMessages.website_mcp_journey_request()}
+						variant="ghost"
+						size="icon"
+						class="text-muted-foreground shrink-0"
+					/>
+				</div>
 				<CodeBlock code="npx @modelcontextprotocol/inspector" language="bash" label="MCP Inspector" variant="inline" />
 				<div class="flex min-w-0 items-center gap-2">
 					<code class="min-w-0 flex-1 font-mono text-sm break-all">**21*+70001234567#</code>

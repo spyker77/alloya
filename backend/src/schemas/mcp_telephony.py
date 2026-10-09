@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -7,9 +8,11 @@ from src.enums.telephony import (
     CallDirectionEnum,
     CallOutcomeEnum,
     CallStatusEnum,
+    EndCallReasonEnum,
     PhoneNumberStatusEnum,
     SentimentEnum,
 )
+from src.schemas.call import ActionOutcome
 
 
 class CallSummary(BaseModel):
@@ -25,21 +28,55 @@ class CallSummary(BaseModel):
 
 
 class TranscriptTurn(BaseModel):
-    speaker: Literal["caller", "assistant"] = Field(description="Who spoke this turn.")
+    speaker: Literal["caller", "assistant", "operator"] = Field(
+        description="Who spoke this turn; operator is the employee after a human transfer."
+    )
     text: str = Field(description="What was said in this turn.")
+    sequence: int = Field(ge=0, description="Original position in the call timeline, shared with action receipts.")
     interrupted: bool = Field(default=False, description="The turn was cut off, so the text may be incomplete.")
 
 
+class CallActionReceipt(ActionOutcome):
+    sequence: int = Field(ge=0, description="Original position in the call timeline; gaps are normal.")
+    created_at: datetime = Field(description="When the action event was recorded, in UTC.")
+
+
+class UnavailableActionReceipt(BaseModel):
+    sequence: int = Field(ge=0, description="Original position of an action whose historical receipt is unavailable.")
+    created_at: datetime = Field(description="When the unavailable action event was recorded, in UTC.")
+
+
 class CallDetail(CallSummary):
+    client_reference: str | None = Field(description="Workspace-scoped retry identity, retained with the call.")
+    end_call_reason: EndCallReasonEnum | None = Field(
+        description="Recorded termination reason, not proof that the customer's goal succeeded."
+    )
     outcome: CallOutcomeEnum | None = Field(
         description=(
-            "Classified outcome, null until the call is analyzed. 'analysis_failed' means the conversation "
+            "Classified outcome, null when unavailable, including before analysis. 'analysis_failed' means the conversation "
             "happened but could not be classified."
         )
     )
     sentiment: SentimentEnum | None = Field(description="Caller sentiment, null until the call is analyzed.")
+    actions: list[CallActionReceipt] = Field(
+        description=(
+            "Chronological recorded public integration/MCP action receipts, always included, independently of "
+            "analysis and include_transcript. 'read' is retrieval; 'confirmed' confirms the operation, not caller "
+            "authorization or overall goal completion; 'accepted' is accepted without confirmed completion; 'unknown' "
+            "is unconfirmed; 'declined' is not performed; 'blocked' is not sent; 'readback_required' needs confirmed "
+            "details. Later events do not automatically supersede earlier operations. Empty actions do not prove "
+            "nothing happened; check unavailable_actions too."
+        )
+    )
+    unavailable_actions: list[UnavailableActionReceipt] = Field(
+        description=(
+            "Recorded SYSTEM/ACTION events with unavailable or malformed receipts, always included without raw "
+            "content or invented outcomes. Merge with actions and optional speech by original sequence for chronology."
+        )
+    )
     transcript: list[TranscriptTurn] | None = Field(
-        default=None, description="Conversation turns — present only when requested with include_transcript."
+        default=None,
+        description="Public speech, present only when include_transcript or transcript_sequences is requested.",
     )
     recording_url: str | None = Field(
         default=None,
@@ -57,14 +94,17 @@ class AssistantInfo(BaseModel):
 
 
 class CallPlaced(BaseModel):
-    call_id: str = Field(description="UUID of the queued call — poll get_call for its status.")
-    status: str = Field(description="Initial status: 'queued' (runs now) or 'scheduled' (runs at the requested time).")
+    call_id: str = Field(description="UUID of the registered call — poll get_call for its status.")
+    client_reference: str = Field(description="Workspace-scoped retry identity of this call.")
+    status: CallStatusEnum = Field(
+        description="Recorded lifecycle status, including running or terminal states on replay."
+    )
     message: str = Field(description="Human-readable confirmation.")
 
 
 class CallCancelled(BaseModel):
     call_id: str = Field(description="UUID of the cancelled call.")
-    status: str = Field(description="Resulting status — 'cancelled'.")
+    status: CallStatusEnum = Field(description="Resulting status — 'cancelled'.")
     message: str = Field(description="Human-readable confirmation.")
 
 

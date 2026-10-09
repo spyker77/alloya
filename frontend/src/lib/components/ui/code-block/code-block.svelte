@@ -61,7 +61,7 @@
 
 <div
 	class={cn(
-		'code-block min-w-0',
+		'code-block copy-reveal min-w-0',
 		variant === 'block'
 			? 'surface border-surface-border shadow-soft-lg rounded-3xl border p-6 sm:p-8'
 			: 'flex items-center gap-2 rounded-lg py-1 pr-1 pl-3',
@@ -94,14 +94,5 @@
 
 	.code-block :global(.token.comment) {
 		color: var(--color-muted-foreground);
-	}
-
-	@media (hover: hover) and (pointer: fine) {
-		@media not (any-pointer: coarse) {
-			.code-block:not(:hover):not(:focus-within) :global([data-copied='false']) {
-				opacity: 0;
-				pointer-events: none;
-			}
-		}
 	}
 </style>

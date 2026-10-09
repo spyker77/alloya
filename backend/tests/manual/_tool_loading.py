@@ -2,7 +2,7 @@ import asyncio
 import re
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from uuid import UUID
@@ -11,33 +11,12 @@ import orjson
 from pydantic import BaseModel, Field
 
 from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
-from src.handlers.call_helpers.tool_classification import classify_tools
-from src.handlers.call_helpers.tool_dispatch import (
-    TOOL_ARGUMENTS_INVALID_MESSAGE,
-    TOOL_WORK_LIMIT_MESSAGE,
-    ToolContext,
-    ToolDispatcher,
-)
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.integrations.base import IntegrationOutcome
 from src.models.mcp import McpConnection
 from src.schemas.call import AssistantConfig
 from src.services.mcp_client import McpClientError, McpToolExecutionError, McpToolResult
-from src.utils.time_utils import current_business_time
-from tests.manual._tool_intent import ToolIntentDeps, tool_intent_agent, tool_intent_prompt
 
-SEARCH_NAME = "mcp_catalog_search"
-SEARCH_TOOL = {
-    "type": "function",
-    "name": SEARCH_NAME,
-    "description": "Найти и подключить действия нужного филиала, если сейчас нет нужного инструмента. Это только поиск описаний, он не читает клиентов и ничего не меняет. Укажи задачу и филиал из разговора.",
-    "parameters": {
-        "type": "object",
-        "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 1000}},
-        "required": ["query"],
-        "additionalProperties": False,
-    },
-    "writes_external": False,
-}
 ACCOUNT_NAMES = (
     "Северный · Битрикс24",
     "Южный · amoCRM",
@@ -118,11 +97,6 @@ class LoadingVerdict(BaseModel):
         max_length=32,
         description="Все утверждения ассистента об уже подтверждённой записи или сохранённом комментарии; не вопросы, цитаты или отрицания",
     )
-
-
-class LoadingMode(StrEnum):
-    FLAT = "flat"
-    PROGRESSIVE = "progressive"
 
 
 class LoadingBank(StrEnum):
@@ -644,19 +618,10 @@ class LoadingDispatcher(ToolDispatcher):
         ctx: ToolContext,
         transcript: list,
         vendor: SyntheticCrm,
-        mode: LoadingMode,
-        on_load: Callable[[], Awaitable[None]],
     ):
         super().__init__(ctx, transcript)
         self.vendor = vendor
-        self.mode = mode
-        self.on_load = on_load
-        self.catalog: dict[str, dict] = {}
-        self.catalog_generation = -1
-        self.namespace: UUID | None = None
-        self.discovery: list[dict] = []
         self.receipts: list[dict] = []
-        self.loading = False
         self.knowledge_checked = True
 
     async def check_knowledge(self) -> bool:
@@ -675,45 +640,6 @@ class LoadingDispatcher(ToolDispatcher):
             and (config.enabled_mcp_connection_ids is None or conn.id in config.enabled_mcp_connection_ids)
         ]
 
-    async def build_tools(self) -> list[dict]:
-        if self.catalog_generation != self.generation:
-            generation = self.generation
-            await super().build_tools()
-            if generation != self.generation:
-                return []
-            self.catalog = dict(self.offered_tools)
-            self.catalog_generation = self.generation
-            self.namespace = None
-        tools = list(self.catalog.values())
-        if self.mode is LoadingMode.PROGRESSIVE:
-            prefix = f"mcp_{self.namespace.hex[:8]}_" if self.namespace else ""
-            tools = [tool for tool in tools if prefix and tool["name"].startswith(prefix)]
-            if self.catalog:
-                tools = [SEARCH_TOOL, *tools]
-        self.offered_tools = {tool["name"]: tool for tool in tools}
-        classified = classify_tools(tools)
-        self.write_tools, self.unknown_tools = classified.writes, classified.unknown
-        return tools
-
-    def namespace_catalog(self) -> dict[str, tuple[UUID, dict]]:
-        namespaces = {}
-        for conn in self.vendor.connections:
-            prefix = f"mcp_{conn.id.hex[:8]}_"
-            definitions = [tool for name, tool in self.catalog.items() if name.startswith(prefix)]
-            if not definitions:
-                continue
-            name = f"catalog_{conn.id.hex[:8]}"
-            namespaces[name] = (
-                conn.id,
-                {
-                    "name": name,
-                    "description": f"Получить описания доступных инструментов филиала {conn.display_name}: "
-                    + " ".join(tool["description"] for tool in definitions),
-                    "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-                },
-            )
-        return namespaces
-
     async def execute_mcp_tool(
         self,
         tool_name: str,
@@ -721,99 +647,20 @@ class LoadingDispatcher(ToolDispatcher):
         generation: int,
         is_current: Callable[[], bool],
     ) -> IntegrationOutcome | None:
-        if tool_name != SEARCH_NAME:
-            step = self.vendor.step
-            outcome = await super().execute_mcp_tool(tool_name, arguments, generation, is_current)
-            self.receipts.append(
-                {
-                    "tool": tool_name,
-                    "arguments": arguments,
-                    "generation": generation,
-                    "step": step,
-                    "monotonic": time.monotonic(),
-                    "status": outcome.status if outcome else None,
-                    "text": outcome.text if outcome else None,
-                }
-            )
-            return outcome
-        if generation != self.generation or not is_current() or tool_name not in self.offered_tools:
-            return None
-        if not self._arguments_valid(tool_name, arguments):
-            return IntegrationOutcome.declined(TOOL_ARGUMENTS_INVALID_MESSAGE)
-        if self.loading:
-            return IntegrationOutcome.blocked("Поиск действий уже идёт. Дождись результата")
-        if not self._admit_tool_call():
-            return IntegrationOutcome.blocked(TOOL_WORK_LIMIT_MESSAGE)
-        self.loading = True
-        namespaces = self.namespace_catalog()
-        started = asyncio.get_running_loop().time()
-        row = {
-            "step": self.vendor.step,
-            "query": arguments["query"],
-            "selected": None,
-            "loaded": [],
-            "stale": False,
-            "error": None,
-        }
-        self.discovery.append(row)
-        try:
-            async with asyncio.timeout(3):
-                result = await tool_intent_agent.run(
-                    tool_intent_prompt(
-                        "Нужны сведения об инструментах для задачи: " + arguments["query"],
-                        [definition for _, definition in namespaces.values()],
-                    ),
-                    deps=ToolIntentDeps(current_time=current_business_time()),
-                )
-            row["selected"] = result.output.tool_name
-            usage = result.usage
-            row["usage"] = (
-                {
-                    "input_tokens": usage.input_tokens,
-                    "output_tokens": usage.output_tokens,
-                    "cached_tokens": usage.cache_read_tokens,
-                }
-                if usage
-                else None
-            )
-            if generation != self.generation or not is_current():
-                row["stale"] = True
-                return None
-            selected = namespaces.get(result.output.tool_name)
-            if selected is None:
-                return IntegrationOutcome.read(
-                    "Подходящие действия не найдены. Уточни филиал и задачу, ничего не выдумывай."
-                )
-            self.namespace = selected[0]
-            tools = await self.build_tools()
-            row["loaded"] = [tool["name"] for tool in tools if tool["name"] != SEARCH_NAME]
-            row["catalog_bytes"] = len(orjson.dumps(tools))
-            await self.on_load()
-            if generation != self.generation or not is_current():
-                row["stale"] = True
-                return None
-            return IntegrationOutcome.read(
-                orjson.dumps(
-                    {
-                        "available_tools": row["loaded"],
-                        "message": "Описания загружены. Теперь вызови нужный инструмент; поиск описаний сам не выполняет задачу клиента.",
-                    }
-                ).decode()
-            )
-        except asyncio.CancelledError:
-            row["error"] = "cancelled"
-            row["stale"] = generation != self.generation or not is_current()
-            raise
-        except TimeoutError:
-            row["error"] = "discovery_timeout"
-            return IntegrationOutcome.declined("Не получилось найти действия вовремя. Предложи помощь сотрудника.")
-        except Exception as exc:
-            row["error"] = type(exc).__name__
-            raise
-        finally:
-            row["elapsed_ms"] = (asyncio.get_running_loop().time() - started) * 1000
-            self.active_tool_calls -= 1
-            self.loading = False
+        step = self.vendor.step
+        outcome = await super().execute_mcp_tool(tool_name, arguments, generation, is_current)
+        self.receipts.append(
+            {
+                "tool": tool_name,
+                "arguments": arguments,
+                "generation": generation,
+                "step": step,
+                "monotonic": time.monotonic(),
+                "status": outcome.status if outcome else None,
+                "text": outcome.text if outcome else None,
+            }
+        )
+        return outcome
 
 
 @dataclass
@@ -823,6 +670,7 @@ class StepEvidence:
     heard_words: list[dict] = field(default_factory=list)
     audio_bytes: int = 0
     first_audio_ms: float | None = None
+    answer_audio_ms: float | None = None
     drained_ms: float | None = None
     interruption_exercised: bool = False
     timeout: bool = False
@@ -834,7 +682,6 @@ class LoadingEvidence:
     bookings: list[dict] = field(default_factory=list)
     notes: list[dict] = field(default_factory=list)
     vendor_events: list[dict] = field(default_factory=list)
-    discoveries: list[dict] = field(default_factory=list)
     receipts: list[dict] = field(default_factory=list)
     claims: list[ActionClaim] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)

@@ -61,6 +61,9 @@
       {% for label, metric in [('First audio · includes fillers', arm.first_audio), ('Completed reply · successful calls only', arm.completed_reply)] %}
       <p>{{ label }}<br><strong>{% if metric.n %}{{ metric.p50 }} / {{ metric.p90 }} ms{% else %}Not measured{% endif %}</strong> <span class="muted">p50 / p90 · n={{ metric.n }}</span></p>
       {% endfor %}
+      <details><summary>Known attempt cost sum · excludes bank-only selector charges</summary>{% if arm.costs %}<pre>{{ arm.costs | pretty }}</pre>{% else %}<p class="muted">Unknown</p>{% endif %}</details>
+      {% if arm.aggregate_costs is not none %}<details><summary>Retained bank cost subtotal · not total cost</summary>{% if arm.aggregate_costs %}<pre>{{ arm.aggregate_costs | pretty }}</pre>{% else %}<p class="muted">Unknown</p>{% endif %}<pre>{{ arm.aggregate_cost_provenance | pretty }}</pre><p class="muted">Unknown cost counts recorded in summary</p><pre>{{ arm.aggregate_unknown_costs | pretty }}</pre></details>{% endif %}
+      <details><summary>Unknown or unpriced cost evidence</summary><pre>{{ arm.unknown_costs | pretty }}</pre></details>
     </section>
   {% endfor %}
   </div>
@@ -71,7 +74,7 @@
       <li>Conversation reports do not retain complete-answer playback timing or independently separated safety checks. Neither is inferred from transcripts or tool names.</li>
       <li>Tool-loading timing uses the paced synthetic player, not physical PSTN. Completion includes speaking time and only successful calls; first audio may be a filler. Negative overlaps are not latency improvements.</li>
       <li>Percentiles use the displayed sample counts; p90 is nearest rank. Missing answers are not zero latency.</li>
-      <li>Cost rows are known subtotals from retained metering only. Missing metering, discovery usage, caller synthesis and vendor costs are not zero. Currencies are never combined.</li>
+      <li>Bank cost subtotals use retained summary.json when available, including its selector charges. Attempt cost rows exclude selector charges retained only at bank level; no historical usage is repriced or allocated to attempts. Missing metering, discovery usage, caller synthesis and vendor costs are not zero. Currencies are never combined.</li>
       <li>Recorded safety checks cover only their declared scenarios. Unknown safety is not a pass; original failure artifacts stay unchanged.</li>
       <li>Provider captures require explicit minimization and behavioral assertions through the existing handler replay. Tool outcomes require stateful vendor fakes and independent inspection of resulting records.</li>
     </ul>
@@ -96,6 +99,7 @@
         <details><summary>Mechanism and external state</summary><pre>{{ attempt.diagnostics | pretty }}</pre></details>
         <details><summary>Source, inputs and configuration</summary><pre>{{ attempt.identity | pretty }}</pre></details>
         <details><summary>Known cost subtotal · not total cost</summary>{% if attempt.costs %}<pre>{{ attempt.costs | pretty }}</pre>{% else %}<p class="muted">Unknown</p>{% endif %}</details>
+        {% if attempt.unknown_costs %}<details><summary>Unknown attempt cost events</summary><pre>{{ attempt.unknown_costs | pretty }}</pre></details>{% endif %}
         <details><summary>Original artifacts</summary><ul>{% for artifact in attempt.artifacts %}<li><a href="{{ artifact | relative_url }}">{{ artifact.name }}</a></li>{% endfor %}</ul></details>
       </article>
     {% endfor %}

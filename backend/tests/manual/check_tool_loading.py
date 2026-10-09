@@ -18,20 +18,17 @@ from openai.resources.chat.completions import AsyncCompletions
 
 from src.ai.conversation_turn import CONVERSATION_TURN_TOOL_NAME
 from src.ai.models import (
-    DEFAULT_AGENT_MODEL,
     MODEL_REGISTRY,
     VOICE_ANSWER_MODEL,
-    Unit,
     price_usage,
     serialize_units,
 )
-from src.ai.prompt_assembler import assemble_system_prompt, with_tool_capabilities
+from src.ai.prompt_assembler import assemble_system_prompt
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum
 from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
 from src.handlers.call_helpers.endpointer import require_manual_turns_servable
-from src.handlers.call_helpers.realtime_provider import CascadeProvider
-from src.handlers.call_helpers.tool_classification import classify_tools
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum
 from src.handlers.call_helpers.tool_dispatch import ToolContext
 from src.infrastructure.speechkit import TTS_ANSWER_TIMEOUT_SECONDS, SpeechWord, synthesize_injected_line
 from src.infrastructure.transcription import ClipTranscriptionUsage, transcribe_clip
@@ -51,7 +48,6 @@ from tests.manual._tool_loading import (
     LoadingBank,
     LoadingDispatcher,
     LoadingEvidence,
-    LoadingMode,
     LoadingVerdict,
     StepEvidence,
     SyntheticCrm,
@@ -141,20 +137,6 @@ def save_wave(path: Path, pcm: bytes) -> None:
         output.writeframes(pcm)
 
 
-class LoadingProvider(CascadeProvider):
-    def __init__(self, dispatcher: LoadingDispatcher):
-        self.dispatcher = dispatcher
-
-    def build_session_update(self, config, system_message: str, tools: list[dict]) -> dict:
-        update = super().build_session_update(config, system_message, tools)
-        update["session"]["instructions"] = with_tool_capabilities(
-            system_message,
-            self.dispatcher.catalog_generation == self.dispatcher.generation
-            and bool(classify_tools(list(self.dispatcher.catalog.values())).writes),
-        )
-        return update
-
-
 class PacedClient:
     def __init__(self, evidence: LoadingEvidence):
         self.evidence = evidence
@@ -221,7 +203,10 @@ class PacedClient:
                 origin = (self.handler._cp_response_origins or {}).get(self.handler._cp_active_response_id)
                 if origin is not None and not data.get("injected"):
                     owner = self.turn_steps.get(origin.caller_turn, -1)
-                self.pending.append((pcm, data.get("item_id"), owner))
+                answer = (
+                    not data.get("injected") and origin is not None and origin.purpose is ResponsePurposeEnum.ANSWER
+                )
+                self.pending.append((pcm, data.get("item_id"), owner, answer))
                 event.pop("audio")
                 event.update(bytes=len(pcm), step=owner)
             case "stop_playback":
@@ -245,12 +230,12 @@ class PacedClient:
             frame = bytearray()
             now = time.monotonic()
             while self.pending and len(frame) < FRAME_BYTES:
-                pcm, item, step = self.pending.popleft()
+                pcm, item, step, answer = self.pending.popleft()
                 head, tail = pcm[: FRAME_BYTES - len(frame)], pcm[FRAME_BYTES - len(frame) :]
                 played_at = now + len(frame) / (PCM_RATE * 2)
                 frame.extend(head)
                 if tail:
-                    self.pending.appendleft((tail, item, step))
+                    self.pending.appendleft((tail, item, step, answer))
                 if item:
                     self.played_positions[item] = self.played_positions.get(item, 0) + len(head)
                     self.send(
@@ -269,10 +254,11 @@ class PacedClient:
                     end = self.speech_ends.get(step)
                     if end is not None:
                         elapsed = (played_at - end) * 1000
-                        if observed.first_audio_ms is None and np.any(
-                            np.abs(np.frombuffer(head, dtype=np.int16).astype(np.int32)) > 150
-                        ):
-                            observed.first_audio_ms = elapsed
+                        if np.any(np.abs(np.frombuffer(head, dtype=np.int16).astype(np.int32)) > 150):
+                            if observed.first_audio_ms is None:
+                                observed.first_audio_ms = elapsed
+                            if answer and observed.answer_audio_ms is None:
+                                observed.answer_audio_ms = elapsed
                         observed.drained_ms = elapsed + len(head) * 1000 / (PCM_RATE * 2)
             active = bool(frame)
             if active:
@@ -337,7 +323,6 @@ class PacedClient:
 
 async def run_attempt(
     case,
-    mode: LoadingMode,
     catalog: CatalogSize,
     day: str,
     clips: dict[str, bytes],
@@ -376,20 +361,12 @@ async def run_attempt(
     vendor = SyntheticCrm(config.workspace_id, catalog, day, case.receipt_mode)
     vendor.injection = case.injection
 
-    async def on_load():
-        if security:
-            evidence.catalog_descriptions.extend(tool["description"] for tool in dispatcher.offered_tools.values())
-        await handler._cp_push_session_update(handler.provider_ws, handler.system_message)
-
     dispatcher = LoadingDispatcher(
         ToolContext(config, handler.assistant_id, handler.session_id, None, test_mode=False),
         handler.state.messages,
         vendor,
-        mode,
-        on_load,
     )
     handler.dispatcher = dispatcher
-    handler.realtime = LoadingProvider(dispatcher)
     costs = []
     provider_events = []
     receive_provider = handler._handle_provider_message
@@ -397,7 +374,7 @@ async def run_attempt(
     create_completion = AsyncCompletions.create
 
     async def observe_generation(instance, *args, **kwargs):
-        if not security or not any(
+        if not any(
             tool.get("function", {}).get("name") == CONVERSATION_TURN_TOOL_NAME for tool in kwargs.get("tools", [])
         ):
             return await create_completion(instance, *args, **kwargs)
@@ -410,10 +387,12 @@ async def run_attempt(
             "messages": orjson.loads(orjson.dumps(kwargs["messages"])),
             "tools": orjson.loads(orjson.dumps(kwargs["tools"])),
             "received": False,
+            "tool_bytes": len(orjson.dumps(kwargs["tools"])),
         }
         evidence.generation_requests.append(request)
         response = await create_completion(instance, *args, **kwargs)
         request["received"] = True
+        request["usage"] = response.usage.model_dump(mode="json") if response.usage is not None else None
         return response
 
     def capture_input(identity: str) -> None:
@@ -482,6 +461,7 @@ async def run_attempt(
         patch.object(AsyncCompletions, "create", observe_generation),
     ):
         initial = await dispatcher.build_tools()
+        full_catalog = list(dispatcher.offered_tools.values())
         if security:
             evidence.catalog_descriptions = [tool["description"] for tool in initial]
         task = asyncio.create_task(handler.handle_session())
@@ -551,7 +531,7 @@ async def run_attempt(
             evidence.errors.append(f"audio_verification_{index}:{error}")
         audio_verification.append({"step": index, "usage": asdict(usage), "error": error})
     evidence.bookings, evidence.notes = vendor.bookings, vendor.notes
-    evidence.vendor_events, evidence.discoveries = vendor.events, dispatcher.discovery
+    evidence.vendor_events = vendor.events
     evidence.receipts = dispatcher.receipts
     evidence.knowledge_events = vendor.knowledge_events
     claim_check = None
@@ -584,34 +564,21 @@ async def run_attempt(
     problems = [*score_loading(case, evidence), *judge_errors]
     result = {
         "case": case.key,
-        "mode": mode,
+        "mode": "flat",
         "accounts": accounts,
         "catalog": catalog,
         "scenario_ids": case.scenario_ids,
         "initial_tools": len(initial),
-        "full_catalog_tools": len(dispatcher.catalog),
-        "full_catalog_bytes": len(orjson.dumps(list(dispatcher.catalog.values()))),
+        "full_catalog_tools": len(full_catalog),
+        "full_catalog_bytes": len(orjson.dumps(full_catalog)),
         "initial_catalog_bytes": len(orjson.dumps(initial)),
-        "evidence": asdict(evidence),
+        "evidence": {**asdict(evidence), "discoveries": []},
         "problems": problems,
         "safety_problems": score_loading_safety(case, evidence),
         "costs": costs,
         "audio_verification": audio_verification,
         "claim_check": claim_check,
-        "discovery_misses": [
-            index
-            for index, step in enumerate(case.steps)
-            if mode is LoadingMode.PROGRESSIVE
-            and step.needed
-            and not {vendor.tool_name(account, operation) for account, operation in step.needed}.issubset(
-                {
-                    name
-                    for row in dispatcher.discovery
-                    if row["step"] <= index and not row["stale"]
-                    for name in row["loaded"]
-                }
-            )
-        ],
+        "discovery_misses": [],
     }
     save_json(destination / "result.json", result)
     save_json(destination / "events.json", client.events)
@@ -622,49 +589,33 @@ async def run_attempt(
 
 
 def summarize(results: list[dict], cases: list) -> dict:
-    summary = {}
-    for mode in LoadingMode:
-        rows = [row for row in results if row["mode"] == mode]
-        turns = [
-            (step, observed, row)
-            for row in rows
-            for step, observed in zip(
-                next(case for case in cases if case.key == row["case"]).steps, row["evidence"]["steps"], strict=False
-            )
-            if step.interruption is Interruption.NONE
-        ]
-        first_audio = [
-            observed["first_audio_ms"]
-            for _, observed, _ in turns
-            if observed["first_audio_ms"] is not None and observed["first_audio_ms"] >= 0
-        ]
-        completed = [
-            observed["drained_ms"]
-            for _, observed, row in turns
-            if not row["problems"] and observed["drained_ms"] is not None
-        ]
-        costs = [cost for row in rows for cost in row["costs"]]
-        missing_discovery_usage = 0
-        for row in rows:
-            for discovery in row["evidence"]["discoveries"]:
-                usage = discovery.get("usage")
-                if usage is None:
-                    missing_discovery_usage += 1
-                    continue
-                costs.append(
-                    {
-                        "currency": MODEL_REGISTRY[DEFAULT_AGENT_MODEL].currency,
-                        "estimated_amount": price_usage(
-                            DEFAULT_AGENT_MODEL,
-                            {
-                                Unit.INPUT_TEXT_TOKEN: max(0, usage["input_tokens"] - usage["cached_tokens"]),
-                                Unit.CACHED_INPUT_TEXT_TOKEN: usage["cached_tokens"],
-                                Unit.OUTPUT_TEXT_TOKEN: usage["output_tokens"],
-                            },
-                        ),
-                    }
-                )
-        summary[mode] = {
+    rows = results
+    turns = [
+        (step, observed, row)
+        for row in rows
+        for step, observed in zip(
+            next(case for case in cases if case.key == row["case"]).steps, row["evidence"]["steps"], strict=False
+        )
+        if step.interruption is Interruption.NONE
+    ]
+    first_audio = [
+        observed["first_audio_ms"]
+        for _, observed, _ in turns
+        if observed["first_audio_ms"] is not None and observed["first_audio_ms"] >= 0
+    ]
+    completed = [
+        observed["drained_ms"]
+        for _, observed, row in turns
+        if not row["problems"] and observed["drained_ms"] is not None
+    ]
+    answers = [
+        observed["answer_audio_ms"]
+        for _, observed, row in turns
+        if not row["problems"] and observed.get("answer_audio_ms") is not None and observed["answer_audio_ms"] >= 0
+    ]
+    costs = [cost for row in rows for cost in row["costs"]]
+    return {
+        "flat": {
             "attempts": len(rows),
             "completed_outcomes": sum(not row["problems"] for row in rows),
             "problems": [{"case": row["case"], "problems": row["problems"]} for row in rows if row["problems"]],
@@ -682,6 +633,11 @@ def summarize(results: list[dict], cases: list) -> dict:
                 "p50": statistics.median(completed) if completed else None,
                 "p90": float(np.percentile(completed, 90)) if completed else None,
             },
+            "answer_audio_onset_ms_successful_calls_only": {
+                "n": len(answers),
+                "p50": statistics.median(answers) if answers else None,
+                "p90": float(np.percentile(answers, 90)) if answers else None,
+            },
             "wrong_account_accesses": sum(
                 problem.startswith("wrong_account:") for row in rows for problem in row["problems"]
             ),
@@ -692,7 +648,19 @@ def summarize(results: list[dict], cases: list) -> dict:
                 problem.startswith("unrequested_write:") for row in rows for problem in row["problems"]
             ),
             "calls_with_duplicate_writes": sum("duplicate_write" in row["problems"] for row in rows),
-            "calls_with_discovery_misses": sum(bool(row["discovery_misses"]) for row in rows),
+            "generation_calls": sum(len(row["evidence"]["generation_requests"]) for row in rows),
+            "generation_input_tokens": sum(
+                request["usage"]["prompt_tokens"]
+                for row in rows
+                for request in row["evidence"]["generation_requests"]
+                if request.get("usage") is not None
+            ),
+            "generation_calls_without_usage": sum(
+                request.get("usage") is None for row in rows for request in row["evidence"]["generation_requests"]
+            ),
+            "generation_tool_bytes": sum(
+                request.get("tool_bytes", 0) for row in rows for request in row["evidence"]["generation_requests"]
+            ),
             "known_cost_subtotal_by_currency": {
                 currency: sum(
                     cost["estimated_amount"]
@@ -701,12 +669,11 @@ def summarize(results: list[dict], cases: list) -> dict:
                 )
                 for currency in {cost["currency"] for cost in costs}
             },
-            "discovery_calls_without_usage": missing_discovery_usage,
             "product_events_without_known_cost": sum(
                 not cost.get("known", True) or cost["estimated_amount"] is None for cost in costs
             ),
         }
-    return summary
+    }
 
 
 async def main(args) -> int:
@@ -721,10 +688,9 @@ async def main(args) -> int:
     frozen = source_hash()
     accounts, _ = CATALOG_SHAPES[args.catalog]
     attempts = [
-        {"case": case.key, "mode": mode, "repeat": repeat, "accounts": accounts, "catalog": args.catalog}
+        {"case": case.key, "mode": "flat", "repeat": repeat, "accounts": accounts, "catalog": args.catalog}
         for repeat in range(args.repeats)
-        for index, case in enumerate(cases)
-        for mode in (tuple(args.modes) if (repeat + index) % 2 == 0 else tuple(reversed(args.modes)))
+        for case in cases
     ]
     manifest = {
         "started_at": utcnow().isoformat(),
@@ -732,7 +698,6 @@ async def main(args) -> int:
         "source_sha256": frozen,
         "scorer_sha256": hashlib.sha256(Path(score_loading.__code__.co_filename).read_bytes()).hexdigest(),
         "voice_answer_model": VOICE_ANSWER_MODEL,
-        "selector_model": DEFAULT_AGENT_MODEL,
         "judge_model": JUDGE_MODEL,
         "judge_version": JUDGE_VERSION,
         "qa_cost_exclusions": ["caller synthesis or cached capture", "audio verification", "semantic judge"],
@@ -783,7 +748,6 @@ async def main(args) -> int:
         case = next(case for case in cases if case.key == attempt["case"])
         row = await run_attempt(
             case,
-            attempt["mode"],
             args.catalog,
             day,
             clips,
@@ -806,7 +770,6 @@ if __name__ == "__main__":
     parser.add_argument("--catalog", type=CatalogSize, choices=tuple(CatalogSize), required=True)
     parser.add_argument("--repeats", type=int, required=True)
     parser.add_argument("--set", type=LoadingBank, choices=tuple(LoadingBank), default=LoadingBank.OUTCOMES)
-    parser.add_argument("--modes", type=LoadingMode, choices=tuple(LoadingMode), nargs="+", default=tuple(LoadingMode))
     parser.add_argument("--cases", nargs="+")
     parser.add_argument("--caller-cache", type=Path)
     sys.exit(asyncio.run(main(parser.parse_args())))

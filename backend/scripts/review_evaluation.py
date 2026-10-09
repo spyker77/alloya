@@ -37,6 +37,8 @@ class Attempt:
     first_audio_ms: list[float] = field(default_factory=list)
     completed_reply_ms: list[float] = field(default_factory=list)
     costs: dict = field(default_factory=dict)
+    unknown_costs: list[dict] = field(default_factory=list)
+    bank_cost_summary: dict | None = None
     identity: dict = field(default_factory=dict)
     artifacts: list[Path] = field(default_factory=list)
 
@@ -71,6 +73,8 @@ def finite_ms(value) -> bool:
 def load_tool_loading(root: Path) -> list[Attempt]:
     manifest_path = child_path(root, "manifest.json")
     manifest = read_json(manifest_path)
+    summary_path = child_path(root, "summary.json")
+    cost_summaries = read_json(summary_path) if summary_path.is_file() else {}
     cases = {case["key"]: case for case in manifest["cases"]}
     attempts = []
     seen = set()
@@ -87,6 +91,7 @@ def load_tool_loading(root: Path) -> list[Attempt]:
             key,
             repeat,
             AttemptStatus.INCOMPLETE if directory.exists() else AttemptStatus.UNSTARTED,
+            bank_cost_summary=cost_summaries.get(arm),
             identity={
                 "source_sha256": manifest.get("source_sha256"),
                 "scorer_sha256": manifest.get("scorer_sha256"),
@@ -99,7 +104,7 @@ def load_tool_loading(root: Path) -> list[Attempt]:
                 "case_sha256": fingerprint(case),
                 "caller_pcm_sha256": manifest.get("caller_pcm_sha256"),
             },
-            artifacts=[manifest_path],
+            artifacts=[manifest_path, summary_path] if cost_summaries else [manifest_path],
         )
         attempts.append(attempt)
         if not path.exists():
@@ -144,13 +149,28 @@ def load_tool_loading(root: Path) -> list[Attempt]:
                 attempt.completed_reply_ms.append(observed["drained_ms"])
         for cost in row["costs"]:
             amount, currency = cost.get("estimated_amount"), cost.get("currency")
-            if currency and finite_ms(amount):
+            if cost.get("known", True) and currency and finite_ms(amount):
                 attempt.costs[currency] = attempt.costs.get(currency, 0) + amount
+            else:
+                attempt.unknown_costs.append(cost)
         attempt.artifacts.extend(
             artifact
             for name in ("result.json", "events.json", "provider.json", "history.json", "played.wav")
             if (artifact := child_path(directory, name)).is_file()
         )
+    planned_arms = {attempt.arm for attempt in attempts}
+    for arm, summary in cost_summaries.items():
+        if arm not in planned_arms:
+            if summary.get("attempts") != 0 or summary.get("known_cost_subtotal_by_currency"):
+                raise ValueError(f"Cost summary includes an unplanned arm: {arm}")
+            continue
+        recorded = sum(
+            attempt.arm == arm and attempt.status not in (AttemptStatus.INCOMPLETE, AttemptStatus.UNSTARTED)
+            for attempt in attempts
+        )
+        count = summary.get("attempts")
+        if not isinstance(count, int) or isinstance(count, bool) or count != recorded:
+            raise ValueError(f"Cost summary count does not match recorded attempts: {arm}")
     return attempts
 
 
@@ -229,6 +249,34 @@ def summarize(attempts: list[Attempt]) -> dict:
     for arm in dict.fromkeys(attempt.arm for attempt in attempts):
         rows = [attempt for attempt in attempts if attempt.arm == arm]
         counts = Counter(row.status for row in rows)
+        bank_cost_summary = next((row.bank_cost_summary for row in rows if row.bank_cost_summary is not None), None)
+        costs = {}
+        for row in rows:
+            for currency, amount in row.costs.items():
+                costs[currency] = costs.get(currency, 0) + amount
+        discoveries = [discovery for row in rows for discovery in row.diagnostics.get("discoveries", [])]
+        submitted = [discovery for discovery in discoveries if discovery.get("inference_submitted") is not False]
+        unknown_costs = {
+            "product_events_without_known_cost": sum(len(row.unknown_costs) for row in rows),
+            "discovery_calls_without_usage": sum(discovery.get("usage") is None for discovery in submitted),
+            "discovery_calls_without_retained_cost_summary": len(submitted),
+            "attempts_without_cost_records": sum(not row.costs and not row.unknown_costs for row in rows),
+            "currencies_without_known_subtotal": [],
+        }
+        aggregate_costs = None
+        aggregate_unknown_costs = None
+        if bank_cost_summary is not None:
+            aggregate_costs = {}
+            for currency, amount in bank_cost_summary.get("known_cost_subtotal_by_currency", {}).items():
+                if currency and finite_ms(amount):
+                    aggregate_costs[currency] = amount
+                else:
+                    unknown_costs["currencies_without_known_subtotal"].append(currency)
+            aggregate_unknown_costs = {
+                name: bank_cost_summary.get(name)
+                for name in ("product_events_without_known_cost", "discovery_calls_without_usage")
+            }
+            unknown_costs["discovery_calls_without_retained_cost_summary"] = 0 if aggregate_costs else len(submitted)
         arms[arm] = {
             "planned": len(rows),
             "counts": {status: counts[status] for status in AttemptStatus},
@@ -236,6 +284,18 @@ def summarize(attempts: list[Attempt]) -> dict:
             "safety_unknown": sum(row.safety is None for row in rows),
             "first_audio": distribution([value for row in rows for value in row.first_audio_ms]),
             "completed_reply": distribution([value for row in rows for value in row.completed_reply_ms]),
+            "costs": costs,
+            "aggregate_costs": aggregate_costs,
+            "aggregate_unknown_costs": aggregate_unknown_costs,
+            "aggregate_cost_provenance": {
+                "artifact": "summary.json",
+                "recorded_attempts": bank_cost_summary["attempts"],
+                "planned_attempts": len(rows),
+                "source_and_scorer_identity": "not retained in summary",
+            }
+            if bank_cost_summary is not None
+            else None,
+            "unknown_costs": unknown_costs,
         }
     return arms
 

@@ -534,8 +534,9 @@ async def test_web_injected_clip_stops_once_the_leg_is_hanging_up(monkeypatch):
     assert handler.send_to_browser.await_count < 10
 
 
-async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
-    handler = make_openai_web_handler()
+async def test_web_a_real_caller_transcript_aborts_the_clip():
+    clock = DrivenClock()
+    handler = make_openai_web_handler(clock=clock)
     handler.send_to_browser = AsyncMock(return_value=True)
     handler.state.messages = []
     handler._launch_control_decision = MagicMock()
@@ -544,6 +545,7 @@ async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
 
     async def caller_speaks_after_two_chunks(seconds_):
         if handler.send_to_browser.await_count == 2:
+            clock.on_wait = None
             await handler._handle_provider_message(
                 {
                     "type": "conversation.item.input_audio_transcription.completed",
@@ -551,10 +553,11 @@ async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
                 }
             )
 
-    monkeypatch.setattr("asyncio.sleep", caller_speaks_after_two_chunks)
+    clock.on_wait = caller_speaks_after_two_chunks
     await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN)
 
     assert handler._cp_self_speech_aborted is True
+    assert clock.on_wait is None
     assert handler.send_to_browser.await_count < 10
     assert [msg.content for msg in handler.state.messages] == ["стоп, а сколько стоит маникюр"]
 

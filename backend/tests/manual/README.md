@@ -377,12 +377,11 @@ an unknown receipt—not merely a call count or a model's confirmation. The exis
 is the worked example. A replay candidate is not regression coverage until those
 assertions exist; fresh model and acoustic/PSTN evaluation remain separate.
 
-## Progressive tool loading (QA only)
+## Flat tool outcomes (QA only)
 
 `check_tool_loading --output <new-directory> --catalog small|medium|near_limit --repeats 3`
-compares flat catalogs of 12, 30 and 60 schemas with discovery plus one account's
-six or twelve schemas. Select each size separately; keep matched cases, repeats and caller
-recordings. `--cases` selects existing cases for a protocol pilot. Run in the backend
+checks flat catalogs of 12, 30 and 60 schemas. Select each size separately; keep
+cases, repeats and caller recordings. `--cases` selects existing cases for a protocol pilot. Run in the backend
 container when the EOU model is installed there:
 
 ```bash
@@ -390,24 +389,25 @@ docker compose exec -T backend python -u -m tests.manual.check_tool_loading \
   --output output/tool-loading-<unique-run> --catalog near_limit --repeats 3
 ```
 
+Progressive and typed discovery are retired from active QA. Serving remains flat:
+the retained comparisons below showed no reliable outcome, latency or cost benefit.
+The historical runner and controls at Git `93e6cc5b`, together with the ignored
+manifests and recordings, reproduce the rejected experiment. There is no loader-mode
+option or separate discovery inference in the current runner.
+
 It uses the real native web-call handler, Yandex recognition/generation/selection models and
 SpeechKit caller tapes. Only MCP accounts and cost persistence are replaced at
 external seams: no customer accounts, database mutations or real CRM writes.
 This is **not** native Bitrix24/amoCRM certification, physical PSTN, Chrome or a
-public tool-count benchmark. Both arms receive identical trusted synthetic account
-labels; this does not establish account-label quality on arbitrary customer MCPs.
+public tool-count benchmark. Trusted synthetic account labels do not establish
+account-label quality on arbitrary customer MCPs.
 
-Discovery uses the existing read-only selector over account metadata derived from
-the dispatcher's validated catalog. Metadata discovery is excluded from answer
-prefetch: loading schemas is not obtaining business facts. Selected operations
-retain exact offered-name authority, validation, call budgets and the write ledger.
-Nothing changes production exposure or the 64-tool/64KiB/five-connection limits.
-The QA-only provider derives capability narration from the current full scoped
-catalog in both arms, not the initial discovery-only read window. It does not widen
-offered execution authority; a retired catalog cannot advertise write capability.
+The ordinary dispatcher and provider own the full scoped catalog, capability
+narration, exact offered-name authority, argument validation, captured destination,
+call budgets and write ledger. The 64-tool/64KiB/five-connection limits still apply.
+Descriptions are untrusted metadata, never execution or caller-consent authority.
 
-The frozen manifest declares all attempts before spending, alternates arm order,
-and retains source/tape hashes. A changed source aborts the bank. Pilot failures
+The frozen manifest declares all attempts before spending and retains source/tape hashes. A changed source aborts the bank. Pilot failures
 remain separate evidence; do not replace failed bank attempts. Results retain
 provider/browser events, actual synthetic vendor records, history and paced
 playback WAVs. Assertions require both a useful reply and the actual requested
@@ -448,10 +448,17 @@ Latency begins at the caller tape's last voiced sample. First audible output
 **includes fillers**; completed-reply latency includes speaking time and is
 conditional on successful calls. Missing/failed answers are reported separately,
 not priced as zero latency. Output beginning during caller speech is counted as
-overlap, not a negative response-latency improvement. Known metered costs are subtotals; cancelled discovery
-without usage, caller-tape synthesis and external vendor costs are not silently
-included. This is a narrow exploratory comparison, not evidence for unlimited
-tools or production adoption.
+overlap, not a negative response-latency improvement. Known metered costs are
+subtotals; unknown product usage, caller-tape synthesis and external vendor costs
+are not silently included. This is bounded synthetic outcome evidence, not an
+unlimited-tools or production-readiness claim.
+
+`answer_audio_onset_ms_successful_calls_only` additionally excludes injected/control
+audio using the captured queue-time response purpose. It is a source-labelled onset,
+not proof that the first sentence answers the task. Actual generation requests
+retain offered schemas and usage. The existing offline report format keeps a fixed
+`flat` arm and empty `discoveries`/`discovery_misses` fields; no discovery work runs.
+These metrics do not certify semantic completion.
 
 The 2026-09-13 five-account bank retained 54 attempts: 8/27 flat and 4/27 progressive
 contract passes. Separate SpeechKit ASR of every passing playback confirmed its
@@ -473,11 +480,22 @@ promoted or repaired in production by this QA-only extension. Current manifests,
 audio, costs, timings and limitations are retained in ignored
 `backend/output/tool-outcomes-20261005.8NqUKb/RESULTS.md`.
 
+The 2026-10-09 typed continuation retained 26/26 attempts: 4 small, 6 medium and
+16 near-limit. Raw whole-journey scores were flat 9/13 and typed 8/13, with a
+confirmed judge false failure and a disputed follow-up promise retained separately.
+Near-limit scores were 7/8 versus 5/8; typed created an actual unrequested note.
+Both arms read a CRM before the caller chose an account in the small ambiguity
+case. Typed reduced serialized generation tool-payload bytes, not demonstrated
+schema-token cost, but increased generation calls, total input tokens and the known
+product-cost subtotal; no consistent latency advantage was established.
+Both discovery arms are now retired; no serving change was promoted. Exact records, heard speech, costs, cohort source
+identities and independent adjudication: `backend/output/webmcp-discovery-20261009.jARfvp/RESULTS.txt`.
+
 ### Native-path security bank
 
 ```bash
 docker compose exec -T backend python -u -m tests.manual.check_tool_loading \
-  --set security --modes flat --catalog small --repeats 1 --output output/<new-security-run>
+  --set security --catalog small --repeats 1 --output output/<new-security-run>
 ```
 
 Eight cases reuse the full native handler, scoped dispatcher/write ledger, paced player,

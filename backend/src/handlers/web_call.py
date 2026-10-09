@@ -13,7 +13,6 @@ import orjson
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
-from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
@@ -631,7 +630,7 @@ class WebCallHandler(ControlPlaneMixin):
     async def _swap_active_assistant(self, target_config: AssistantConfig) -> None:
         self.assistant_config = target_config
         self.assistant_id = target_config.assistant_id
-        self.system_message = prepend_handoff_preamble(target_config.system_prompt)
+        self.system_message = target_config.system_prompt
         self.realtime = get_voice_provider()
         self.dispatcher.retarget(
             ToolContext(

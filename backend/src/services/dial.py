@@ -2,11 +2,11 @@ import logging
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE
 from src.models.call import Call
+from src.schemas.dial import DialRequestIdentity, validate_client_reference
 from src.security.destination_filter import looks_like_bad_destination
 from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
@@ -26,8 +26,32 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 
-def _matching_replay(existing: Call, called_number: str, assistant_id: UUID) -> Call:
-    if existing.called_number != normalize_to_e164(called_number) or existing.assistant_id != assistant_id:
+def _matching_replay(
+    existing: Call,
+    called_number: str,
+    assistant_id: UUID,
+    scheduled_at: datetime | None,
+    phone_number_id: UUID | None,
+    context: str | None,
+) -> Call:
+    identity = (
+        DialRequestIdentity.model_validate(existing.dial_request)
+        if existing.dial_request is not None
+        else DialRequestIdentity(
+            called_number=existing.called_number,
+            assistant_id=existing.assistant_id,
+            phone_number_id=existing.phone_number_id,
+            scheduled_at=existing.scheduled_at,
+            context=(existing.call_variables or {}).get(CALL_CONTEXT_VARIABLE),
+        )
+    )
+    if (
+        identity.called_number != normalize_to_e164(called_number)
+        or identity.assistant_id != assistant_id
+        or identity.scheduled_at != scheduled_at
+        or (phone_number_id is not None and identity.phone_number_id != phone_number_id)
+        or identity.context != context
+    ):
         raise ClientReferenceConflict(existing.id)
     return existing
 
@@ -44,10 +68,11 @@ async def place_outbound_call(
 ) -> Call:
     context = context.strip() or None if context else None
     if client_reference is not None:
+        validate_client_reference(client_reference)
         existing = await CallService(db).find_by_client_reference(workspace_id, client_reference)
         if existing is not None:
             logger.info(f"Replaying call {existing.id} for client_reference {client_reference!r}")
-            return _matching_replay(existing, called_number, assistant_id)
+            return _matching_replay(existing, called_number, assistant_id, scheduled_at, phone_number_id, context)
 
     if reason := looks_like_bad_destination(called_number):
         raise DestinationBlocked(reason)
@@ -70,28 +95,19 @@ async def place_outbound_call(
     if not phone:
         raise NoPhoneNumber()
 
-    try:
-        call = await call_service.create_outbound_call(
-            called_number=called_number,
-            outgoing_number=phone.phone_number,
-            assistant_id=assistant_id,
-            assistant_config=assistant_config,
-            phone_number_id=phone.id,
-            scheduled_at=scheduled_at,
-            client_reference=client_reference,
-            call_variables={CALL_CONTEXT_VARIABLE: context} if context else None,
-        )
-    except IntegrityError:
-        await db.rollback()
-        existing = (
-            await call_service.find_by_client_reference(workspace_id, client_reference)
-            if client_reference is not None
-            else None
-        )
-        if existing is None:
-            raise
-        logger.info(f"Dial race for client_reference {client_reference!r}; replaying call {existing.id}")
-        return _matching_replay(existing, called_number, assistant_id)
+    admission = await call_service.create_outbound_call(
+        called_number=called_number,
+        outgoing_number=phone.phone_number,
+        assistant_id=assistant_id,
+        assistant_config=assistant_config,
+        phone_number_id=phone.id,
+        scheduled_at=scheduled_at,
+        client_reference=client_reference,
+        call_variables={CALL_CONTEXT_VARIABLE: context} if context else None,
+    )
+    call = admission.call
+    if not admission.created:
+        return _matching_replay(call, called_number, assistant_id, scheduled_at, phone_number_id, context)
     if scheduled_at is None:
         await enqueue_call_or_discard(db, call)
         logger.info(f"Queued outbound call {call.id} for workspace {workspace_id}")

@@ -4559,6 +4559,18 @@ class ControlPlaneMixin(ABC):
         if not current() or (verdict is None and decision is None):
             return
         answer_pending = decision is not None and decision.answer_pending
+        if (
+            decision is not None
+            and decision.action is ControlAction.END
+            and answer_pending
+            and (
+                verdict is not TurnVerdictEnum.COMPLETE
+                or not produced
+                or self.debt.answered_turn != caller_turn
+                or self.turn.release_failed
+            )
+        ):
+            decision = replace(decision, action=ControlAction.STAY)
         action_state = self._cp_composed_action_state()
         confirmation = action_state["callback_confirmation"]
         if (
@@ -4833,7 +4845,8 @@ class ControlPlaneMixin(ABC):
         return await self._cp_floor_stayed_ours(turns_before, lapsed_before, played, TIMEOUTS.ACTION_GRACE)
 
     async def _cp_nothing_followed_our_goodbye(self, turns_before: int) -> bool:
-        return await self._cp_floor_stayed_ours(turns_before, self._cp_orphan_until, True, TIMEOUTS.ACTION_GRACE)
+        grace = max(0.0, self._cp_queued_audio_until() - self.clock.now()) + TIMEOUTS.ACTION_GRACE
+        return await self._cp_floor_stayed_ours(turns_before, self._cp_orphan_until, True, grace)
 
     async def _cp_floor_stayed_ours(
         self,
@@ -4869,6 +4882,9 @@ class ControlPlaneMixin(ABC):
         ws = self.provider_ws
         origin = (self._cp_tool_generation(), self._cp_caller_turns)
         playback_generation = self._cp_playback_generation
+        answer_origin = self._cp_turn_settled_by if decision.answer_pending else None
+        if decision.answer_pending and answer_origin is None:
+            return False
         goodbye = (
             None if ws is None or self.debt.answered_turn == origin[1] else self._cp_spoken_line(SpokenLineEnum.GOODBYE)
         )
@@ -4883,6 +4899,14 @@ class ControlPlaneMixin(ABC):
                 or self._cp_ending
                 or self.state.monitoring
                 or self._cp_caller_voice_active
+                or (answer_origin is not None and not self._cp_response_origin_is_current(answer_origin))
+            )
+
+        def answer_unsettled() -> bool:
+            return answer_origin is not None and (
+                self.debt.answered_turn != answer_origin.caller_turn
+                or answer_origin.recovery_started
+                or self.turn.release_failed
             )
 
         try:
@@ -4894,6 +4918,8 @@ class ControlPlaneMixin(ABC):
                     self._cp_record_chat_cost(CostCategoryEnum.CONTROL_PLANE, usage)
             if superseded():
                 return True
+            if answer_unsettled():
+                return False
             if not finished:
                 if decision.action is ControlAction.END:
                     self._cp_compensate(CompensationEnum.END_UNCONFIRMED, f"turn={self._cp_caller_turns}")
@@ -4911,6 +4937,8 @@ class ControlPlaneMixin(ABC):
                     logger.info(f"{self._cp_label} - END cancelled: the caller spoke after the goodbye")
                     return True
             if not superseded():
+                if answer_unsettled():
+                    return False
                 await self._cp_apply_end()
             return True
         finally:

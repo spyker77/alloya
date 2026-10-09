@@ -80,6 +80,7 @@ it('retains a named keyboard scroll target and an icon-sized copy button in both
 	for (const variant of ['block', 'inline'] as const) {
 		const target = render('a'.repeat(300), 'bash', variant);
 		const container = target.querySelector<HTMLElement>('.code-block')!;
+		expect(container.classList.contains('copy-reveal')).toBe(true);
 		if (variant === 'inline') {
 			expect([...container.classList].filter((name) => name.startsWith('bg-'))).toEqual([]);
 		} else {
@@ -144,10 +145,11 @@ it('reports a rejected clipboard write without showing success', async () => {
 	expect(button.getAttribute('aria-label')).toBe(m.common_copy());
 });
 
-it('does not attach code-block visibility rules to standalone copy actions', () => {
+it('does not attach optional-copy visibility rules to standalone copy actions', () => {
 	mounted.push(mount(CopyButton, { target: document.body, props: { text: 'payment-link', showLabel: true } }));
 	flushSync();
 	const button = document.querySelector('button')!;
 	expect(button.closest('.code-block')).toBeNull();
+	expect(button.closest('.copy-reveal')).toBeNull();
 	expect(button.textContent?.trim()).toBe(m.common_copy());
 });

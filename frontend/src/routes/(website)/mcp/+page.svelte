@@ -15,7 +15,6 @@
 		Bot,
 		Search,
 		Hash,
-		Terminal,
 		ArrowRight
 	} from '@lucide/svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -25,10 +24,11 @@
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import FaqSection from '$lib/components/website/FaqSection.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import { CodeBlock } from '$lib/components/ui/code-block';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
+	import McpCallJourney from '$lib/components/website/McpCallJourney.svelte';
+	import McpSetupSteps from '$lib/components/website/McpSetupSteps.svelte';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
-	import { MCP_INTEGRATIONS, MCP_CLIENT_CONFIGS } from '$lib/data/mcp-integrations';
+	import { MCP_INTEGRATIONS, MCP_CLIENT_CONFIGS, CLAUDE_CALL_APPROVAL } from '$lib/data/mcp-integrations';
 	import { mcpIntegrationMessages } from '$lib/i18n/lookups-website';
 
 	const tools = [
@@ -83,8 +83,6 @@
 	let activeConfig = $state(MCP_CLIENT_CONFIGS[0].id);
 	const active = $derived(MCP_CLIENT_CONFIGS.find((c) => c.id === activeConfig) ?? MCP_CLIENT_CONFIGS[0]);
 
-	const inspectorCmd = 'npx @modelcontextprotocol/inspector';
-
 	const integrations = MCP_INTEGRATIONS.map((i) => ({
 		slug: i.slug,
 		name: i.name,
@@ -96,7 +94,10 @@
 		{ q: m.website_mcp_faq_q2, a: m.website_mcp_faq_a2 },
 		{ q: m.website_mcp_faq_q3, a: m.website_mcp_faq_a3 },
 		{ q: m.website_mcp_faq_q4, a: m.website_mcp_faq_a4 },
-		{ q: m.website_mcp_faq_q5, a: m.website_mcp_faq_a5 }
+		{ q: m.website_mcp_faq_q5, a: m.website_mcp_faq_a5 },
+		{ q: m.website_mcp_faq_q6, a: m.website_mcp_faq_a6 },
+		{ q: m.website_mcp_faq_q7, a: m.website_mcp_faq_a7 },
+		{ q: m.website_mcp_faq_q8, a: m.website_mcp_faq_a8 }
 	];
 
 	const faqJsonLd = buildFaqJsonLd(faq.map((e) => ({ question: e.q(), answer: e.a() })));
@@ -155,29 +156,38 @@
 			{#snippet title()}{m.website_mcp_connect_title()}{/snippet}
 		</SectionHeading>
 		<div class="mx-auto max-w-3xl">
-			<p class="text-muted-foreground mb-6 text-center text-base leading-relaxed">{m.website_mcp_connect_desc()}</p>
-
 			<TabNavigation tabs={configTabs} activeTab={activeConfig} onTabChange={(id) => (activeConfig = id)} />
-			<CodeBlock code={active.code} language={active.language} label={active.hint} variant="block" class="mt-4" />
-
-			<div class="surface border-surface-border shadow-soft mt-6 rounded-3xl border p-6 sm:p-8">
-				<div class="flex items-start gap-4">
-					<div class="bg-primary/10 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl">
-						<Terminal class="text-primary h-6 w-6" aria-hidden="true" />
-					</div>
-					<div class="min-w-0 flex-1">
-						<h3 class="text-foreground text-lg font-semibold">{m.website_mcp_inspector_title()}</h3>
-						<p class="text-muted-foreground mt-1 text-sm leading-relaxed">{m.website_mcp_inspector_desc()}</p>
-						<CodeBlock
-							code={inspectorCmd}
-							language="bash"
-							label={m.website_mcp_inspector_title()}
-							variant="inline"
-							class="mt-4"
-						/>
-					</div>
-				</div>
+			<div class="mt-8">
+				<McpSetupSteps
+					steps={[
+						active.keySetup === null
+							? { text: m.website_mcp_connect_desc(), note: m.website_mcp_client_key_input() }
+							: {
+									text: m.website_mcp_connect_desc(),
+									code: { ...active.keySetup, language: 'bash' },
+									note: m.website_mcp_client_key_env()
+								},
+						{
+							text: m.website_mcp_client_config(),
+							code: { value: active.code, language: active.language, hint: active.hint }
+						},
+						activeConfig === 'claude-code'
+							? {
+									text: m.website_mcp_claude_setup(),
+									code: { value: CLAUDE_CALL_APPROVAL, language: 'json', hint: '.claude/settings.local.json' }
+								}
+							: { text: m.website_mcp_client_verify() }
+					]}
+				/>
 			</div>
+			{#if activeConfig === 'claude-code'}
+				<a
+					href="https://code.claude.com/docs/en/mcp"
+					target="_blank"
+					rel="noopener noreferrer"
+					class="text-primary mt-4 inline-block text-sm hover:underline">{m.website_mcp_claude_docs()}</a
+				>
+			{/if}
 		</div>
 	</div>
 </Section>
@@ -210,6 +220,8 @@
 		</div>
 	</div>
 </Section>
+
+<McpCallJourney />
 
 <FaqSection
 	heading={m.website_mcp_faq_title()}

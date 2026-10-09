@@ -909,6 +909,17 @@ html {
 	}
 }
 
+@utility copy-reveal {
+	@media (hover: hover) and (pointer: fine) {
+		@media not (any-pointer: coarse) {
+			&:not(:hover):not(:focus-within) [data-copied='false'] {
+				opacity: 0;
+				pointer-events: none;
+			}
+		}
+	}
+}
+
 @utility website-container {
 	--website-gutter: 1rem;
 	max-width: 90rem; /* 1440px */

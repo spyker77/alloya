@@ -12189,13 +12189,15 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 255
+                "maxLength": 255,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Client Reference"
+            "title": "Client Reference",
+            "description": "Workspace-scoped retry identity, retained with the call. Reuse only for the same request."
           },
           "context": {
             "anyOf": [

@@ -923,7 +923,7 @@ const WEBSITE_MCP_INTEGRATION = {
 		heroTitle: m.website_mcp_aistudio_hero_title,
 		heroSubtitle: m.website_mcp_aistudio_hero_subtitle,
 		intro: m.website_mcp_aistudio_intro,
-		stepKey: m.website_mcp_aistudio_step_key,
+		stepKey: m.website_mcp_connect_desc,
 		stepAdd: m.website_mcp_aistudio_step_add,
 		stepUse: m.website_mcp_aistudio_step_use
 	},
@@ -934,7 +934,7 @@ const WEBSITE_MCP_INTEGRATION = {
 		heroTitle: m.website_mcp_openclaw_hero_title,
 		heroSubtitle: m.website_mcp_openclaw_hero_subtitle,
 		intro: m.website_mcp_openclaw_intro,
-		stepKey: m.website_mcp_integration_step_key,
+		stepKey: m.website_mcp_connect_desc,
 		stepAdd: m.website_mcp_openclaw_step_add,
 		stepUse: m.website_mcp_openclaw_step_use
 	},
@@ -945,7 +945,7 @@ const WEBSITE_MCP_INTEGRATION = {
 		heroTitle: m.website_mcp_hermes_hero_title,
 		heroSubtitle: m.website_mcp_hermes_hero_subtitle,
 		intro: m.website_mcp_hermes_intro,
-		stepKey: m.website_mcp_integration_step_key,
+		stepKey: m.website_mcp_connect_desc,
 		stepAdd: m.website_mcp_hermes_step_add,
 		stepUse: m.website_mcp_hermes_step_use
 	}

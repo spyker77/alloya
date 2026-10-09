@@ -7,15 +7,19 @@ import pytest
 from fastapi import FastAPI
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.shared.exceptions import MCPError
 from mcp.types import ToolAnnotations
+from sqlalchemy import event, select
 
 from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE
 from src.enums.assistant import AgentRoleEnum
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallOutcomeEnum,
     CallStatusEnum,
+    MessageKindEnum,
     PhoneNumberSourceEnum,
     PhoneNumberStatusEnum,
     SentimentEnum,
@@ -38,10 +42,14 @@ from src.mcp_server import (
     workspace_tool,
 )
 from src.models.call import Call
+from src.models.message import Message
 from src.security.auth import resolve_workspace_from_api_key
 from src.services.api_key import APIKeyService
+from src.services.call import CallService
+from src.services.call_state import claim_call_for_dialing
 from src.services.dial import NoPhoneNumber
 from src.services.do_not_call import OPT_OUT_REASON_CALLER_REQUEST, record_do_not_call
+from src.services.mcp_schema import LocalToolValidator, validate_tool_schema
 from src.utils.time_utils import utcnow
 
 
@@ -53,6 +61,8 @@ from src.utils.time_utils import utcnow
         ("get_call", "status", CallStatusEnum),
         ("get_call", "outcome", CallOutcomeEnum),
         ("get_call", "sentiment", SentimentEnum),
+        ("make_call", "status", CallStatusEnum),
+        ("cancel_call", "status", CallStatusEnum),
         ("list_phone_numbers", "status", PhoneNumberStatusEnum),
         ("list_assistants", "role", AgentRoleEnum),
     ],
@@ -118,8 +128,8 @@ async def test_list_calls_is_workspace_scoped(create_call, create_test_user, tes
             email_verified=True,
         )
     )
-    mine = await create_call(called_number="+79990000001")
-    foreign = await create_call(owner=await create_test_user(), called_number="+79990000002")
+    mine = await create_call(called_number="+70000000001")
+    foreign = await create_call(owner=await create_test_user(), called_number="+70000000002")
 
     out = await list_calls(limit=50)
     ids = {c.id for c in out}
@@ -238,7 +248,7 @@ async def test_make_call_queues_and_persists(test_assistant, create_phone_number
     await create_phone_number()
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
-        result = await make_call(called_number="+79991234567", assistant_id=str(test_assistant.id))
+        result = await make_call(called_number="+70001234567", assistant_id=str(test_assistant.id))
 
     assert result.status == "queued"
     mock_task.kiq.assert_awaited_once_with(result.call_id)
@@ -265,7 +275,7 @@ async def test_make_call_context_reaches_the_assistant_briefing(
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
         result = await make_call(
-            called_number="+79991234567",
+            called_number="+70001234567",
             assistant_id=str(test_assistant.id),
             context="Заказ №123 готов, доставка в пятницу — сообщить клиенту.",
         )
@@ -342,9 +352,9 @@ async def test_search_calls_finds_a_conversation_by_its_words(create_call, creat
             email_verified=True,
         )
     )
-    hit = await create_call(called_number="+79990001111")
+    hit = await create_call(called_number="+70000001111")
     await create_message(hit.id, speaker=SpeakerEnum.CALLER, content="жалуюсь на доставку заказа", sequence=0)
-    other = await create_call(called_number="+79990002222")
+    other = await create_call(called_number="+70000002222")
     await create_message(other.id, speaker=SpeakerEnum.CALLER, content="хочу записаться на стрижку", sequence=0)
 
     out = await search_calls("доставка заказа")
@@ -362,8 +372,8 @@ async def test_list_calls_since_filters_out_older_calls(create_call, test_user, 
             email_verified=True,
         )
     )
-    old = await create_call(called_number="+79990003333")
-    fresh = await create_call(called_number="+79990004444")
+    old = await create_call(called_number="+70000003333")
+    fresh = await create_call(called_number="+70000004444")
     cutoff = utcnow() - timedelta(hours=1)
     await db_session.execute(
         Call.__table__.update().where(Call.id == old.id).values(created_at=cutoff - timedelta(days=2))
@@ -385,9 +395,9 @@ async def test_list_phone_numbers_scopes_and_flags_dialability(create_phone_numb
             email_verified=True,
         )
     )
-    mine = await create_phone_number(phone_number="+79001110001")
-    forwarding = await create_phone_number(phone_number="+79001110002", source=PhoneNumberSourceEnum.BYOC_FORWARDING)
-    foreign = await create_phone_number(owner=await create_test_user(), phone_number="+79001110003")
+    mine = await create_phone_number(phone_number="+70001110001")
+    forwarding = await create_phone_number(phone_number="+70001110002", source=PhoneNumberSourceEnum.BYOC_FORWARDING)
+    foreign = await create_phone_number(owner=await create_test_user(), phone_number="+70001110003")
 
     out = await list_phone_numbers()
 
@@ -406,12 +416,12 @@ async def test_make_call_dials_from_the_chosen_number(test_assistant, create_pho
             email_verified=True,
         )
     )
-    await create_phone_number(phone_number="+79001110001")
-    second = await create_phone_number(phone_number="+79001110002")
+    await create_phone_number(phone_number="+70001110001")
+    second = await create_phone_number(phone_number="+70001110002")
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
         result = await make_call(
-            called_number="+79991234567",
+            called_number="+70001234567",
             assistant_id=str(test_assistant.id),
             phone_number_id=str(second.id),
         )
@@ -428,10 +438,10 @@ async def test_make_call_names_the_bad_phone_number_id(test_assistant, create_ph
             email_verified=True,
         )
     )
-    await create_phone_number(phone_number="+79001110001")
+    await create_phone_number(phone_number="+70001110001")
 
     with pytest.raises(ValueError, match="list_phone_numbers"):
-        await make_call(called_number="+79991234567", assistant_id=str(test_assistant.id), phone_number_id=str(uuid4()))
+        await make_call(called_number="+70001234567", assistant_id=str(test_assistant.id), phone_number_id=str(uuid4()))
 
 
 async def test_make_call_blocks_foreign_destination(test_assistant, test_user):
@@ -456,7 +466,7 @@ async def test_make_call_names_a_number_that_asked_not_to_be_called(
     db_session,
 ):
     await create_phone_number(source=PhoneNumberSourceEnum.PROVIDER_RENTED)
-    await record_do_not_call(db_session, test_user.workspace_id, "+79161234567", None, OPT_OUT_REASON_CALLER_REQUEST)
+    await record_do_not_call(db_session, test_user.workspace_id, "+70001234571", None, OPT_OUT_REASON_CALLER_REQUEST)
     await db_session.commit()
     _principal_ctx.set(
         McpPrincipal(
@@ -468,7 +478,7 @@ async def test_make_call_names_a_number_that_asked_not_to_be_called(
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
         with pytest.raises(ValueError, match="asked not to be called"):
-            await make_call(called_number="+79161234567", assistant_id=test_assistant.id)
+            await make_call(called_number="+70001234571", assistant_id=test_assistant.id)
     mock_task.kiq.assert_not_awaited()
 
 
@@ -497,7 +507,7 @@ async def test_make_call_rejects_foreign_assistant(create_assistant, create_test
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
         with pytest.raises(ValueError, match="not found"):
-            await make_call(called_number="+79991234567", assistant_id=str(foreign.id))
+            await make_call(called_number="+70001234567", assistant_id=str(foreign.id))
     mock_task.kiq.assert_not_awaited()
 
 
@@ -512,7 +522,7 @@ async def test_make_call_requires_a_phone_number(test_assistant, test_user):
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
         with pytest.raises(ValueError, match="No connected phone"):
-            await make_call(called_number="+79991234567", assistant_id=str(test_assistant.id))
+            await make_call(called_number="+70001234567", assistant_id=str(test_assistant.id))
     mock_task.kiq.assert_not_awaited()
 
 
@@ -531,7 +541,7 @@ async def test_make_call_blocked_when_billing_disallows(test_assistant, create_p
     ):
         mock_task.kiq = AsyncMock()
         with pytest.raises(ValueError, match="cannot place calls right now") as exc_info:
-            await make_call(called_number="+79991234567", assistant_id=str(test_assistant.id))
+            await make_call(called_number="+70001234567", assistant_id=str(test_assistant.id))
         assert "no balance" not in str(exc_info.value)
     mock_task.kiq.assert_not_awaited()
 
@@ -548,7 +558,7 @@ async def test_make_call_schedules_for_future(test_user, test_assistant, create_
     with patch("src.services.dial.process_call_task") as task:
         task.kiq = AsyncMock()
         placed = await make_call(
-            called_number="+79991234567",
+            called_number="+70001234567",
             assistant_id=str(test_assistant.id),
             scheduled_at=utcnow() + timedelta(days=1),
         )
@@ -567,7 +577,7 @@ async def test_make_call_rejects_past_schedule(test_user, test_assistant, create
     await create_phone_number()
     with pytest.raises(ValueError, match="future"):
         await make_call(
-            called_number="+79991234567",
+            called_number="+70001234567",
             assistant_id=str(test_assistant.id),
             scheduled_at=utcnow() - timedelta(hours=1),
         )
@@ -604,11 +614,240 @@ async def _api_key(db_session, test_user) -> str:
     return plain
 
 
-async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, create_phone_number):
+async def test_get_call_protocol_preserves_public_action_evidence(
+    db_session,
+    test_user,
+    create_call,
+    create_message,
+    create_test_user,
+    request,
+):
+    call = await create_call(status=CallStatusEnum.PROCESSING, summary=None)
+    empty = await create_call(summary="Запись подтверждена со слов собеседника")
+    foreign = await create_call(owner=await create_test_user())
+    assistant_id = uuid4()
+    receipt = {
+        "assistant_id": str(assistant_id),
+        "assistant_name": "Продажи до передачи",
+        "tool_name": "crm_create_booking",
+        "outcome": "accepted",
+        "summary": "Запрос принят",
+    }
+    rows = []
+    expected = []
+    unavailable = []
+    for index, status in reversed(list(enumerate(IntegrationOutcomeStatusEnum))):
+        sequence = 10 + index * 2
+        safe = {**receipt, "outcome": status.value}
+        if status is IntegrationOutcomeStatusEnum.UNKNOWN:
+            safe.pop("assistant_id")
+        row = await create_message(
+            call.id,
+            sequence=sequence,
+            speaker=SpeakerEnum.SYSTEM,
+            kind=MessageKindEnum.ACTION,
+            content="private provider result",
+            action_outcome={**safe, "legacy_ref": "private provider reference"},
+        )
+        rows.append(row)
+        expected.append(
+            {
+                "sequence": sequence,
+                "created_at": row.created_at.isoformat().replace("+00:00", "Z"),
+                **safe,
+                "assistant_id": safe.get("assistant_id"),
+            }
+        )
+    for sequence, value in (
+        (30, None),
+        (32, {**receipt, "summary": "x" * 501}),
+        (34, {**receipt, "outcome": "booked"}),
+    ):
+        row = await create_message(
+            call.id,
+            sequence=sequence,
+            speaker=SpeakerEnum.SYSTEM,
+            kind=MessageKindEnum.ACTION,
+            content="private malformed result",
+            action_outcome=value,
+        )
+        rows.append(row)
+        unavailable.append(
+            {
+                "sequence": sequence,
+                "created_at": row.created_at.isoformat().replace("+00:00", "Z"),
+            }
+        )
+    for sequence, speaker, kind in (
+        (1, SpeakerEnum.SYSTEM, MessageKindEnum.INTERNAL),
+        (3, SpeakerEnum.CALLER, MessageKindEnum.INTERNAL),
+        (5, SpeakerEnum.ASSISTANT, MessageKindEnum.INTERNAL),
+        (7, SpeakerEnum.CALLER, MessageKindEnum.ACTION),
+        (9, SpeakerEnum.ASSISTANT, MessageKindEnum.ACTION),
+    ):
+        await create_message(
+            call.id,
+            sequence=sequence,
+            speaker=speaker,
+            kind=kind,
+            content="private counterfeit",
+            action_outcome=receipt,
+        )
+    await create_message(
+        call.id,
+        sequence=2,
+        speaker=SpeakerEnum.CALLER,
+        content="Я сказал, что запись подтверждена",
+        action_outcome=receipt,
+    )
+    await create_message(call.id, sequence=4, speaker=SpeakerEnum.ASSISTANT, content="Ответ прерван", interrupted=True)
+    await create_message(call.id, sequence=6, speaker=SpeakerEnum.OPERATOR, content="Отвечает сотрудник")
+    await create_message(
+        foreign.id,
+        sequence=0,
+        speaker=SpeakerEnum.SYSTEM,
+        kind=MessageKindEnum.ACTION,
+        content="foreign receipt",
+        action_outcome={**receipt, "assistant_name": "foreign assistant"},
+    )
+    await db_session.commit()
+    before = [(row.sequence, row.content, dict(row.action_outcome) if row.action_outcome else None) for row in rows]
     app = FastAPI()
     app.mount("/mcp", build_mcp_app())
     key = await _api_key(db_session, test_user)
-    await create_phone_number()
+    call_reads = []
+    loaded_messages = []
+    connection = db_session.sync_session.bind
+
+    def call_read(connection, cursor, statement, parameters, context, many):
+        if "FROM calls" in statement or "FROM messages" in statement:
+            call_reads.append(statement)
+
+    def loaded_message(row, context):
+        loaded_messages.append(row.sequence)
+
+    def refreshed_message(row, context, attributes):
+        loaded_message(row, context)
+
+    event.listen(connection, "before_cursor_execute", call_read)
+    event.listen(Message, "load", loaded_message)
+    event.listen(Message, "refresh", refreshed_message)
+    request.addfinalizer(lambda: event.remove(connection, "before_cursor_execute", call_read))
+    request.addfinalizer(lambda: event.remove(Message, "load", loaded_message))
+    request.addfinalizer(lambda: event.remove(Message, "refresh", refreshed_message))
+
+    async with (
+        telephony_mcp.session_manager.run(),
+        _http_client(app, {"Authorization": f"Bearer {key}"}) as http_client,
+        streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        tools = await session.list_tools()
+        for tool in tools.tools:
+            validate_tool_schema(tool.input_schema)
+            if tool.output_schema is not None:
+                validate_tool_schema(tool.output_schema)
+        schema = next(tool for tool in tools.tools if tool.name == "get_call").output_schema
+        assert set(schema["$defs"]["IntegrationOutcomeStatusEnum"]["enum"]) == {
+            status.value for status in IntegrationOutcomeStatusEnum
+        }
+        for include_transcript in (False, True):
+            call_reads.clear()
+            loaded_messages.clear()
+            result = await session.call_tool(
+                "get_call", {"call_id": str(call.id), "include_transcript": include_transcript}
+            )
+            assert result.is_error is False
+            assert list(LocalToolValidator(schema).iter_errors(result.structured_content)) == []
+            payload = result.structured_content["result"]
+            assert payload["summary"] is None
+            assert payload["outcome"] is None
+            assert payload["actions"] == sorted(expected, key=lambda row: row["sequence"])
+            assert payload["unavailable_actions"] == unavailable
+            assert "private" not in result.model_dump_json()
+            assert "foreign" not in result.model_dump_json()
+            assert payload["recording_url"] is None
+            assert len(call_reads) == 2 and all(
+                f"calls.{column}" not in statement
+                for statement in call_reads
+                for column in ("assistant_config", "assistant_config_history", "call_variables", "dial_request")
+            )
+            assert sorted(loaded_messages) == sorted(
+                [row["sequence"] for row in expected + unavailable] + ([2, 4, 6] if include_transcript else [])
+            )
+            assert payload["transcript"] == (
+                [
+                    {
+                        "speaker": "caller",
+                        "text": "Я сказал, что запись подтверждена",
+                        "sequence": 2,
+                        "interrupted": False,
+                    },
+                    {"speaker": "assistant", "text": "Ответ прерван", "sequence": 4, "interrupted": True},
+                    {"speaker": "operator", "text": "Отвечает сотрудник", "sequence": 6, "interrupted": False},
+                ]
+                if include_transcript
+                else None
+            )
+        result = await session.call_tool("get_call", {"call_id": str(empty.id)})
+        assert result.is_error is False
+        assert result.structured_content["result"]["actions"] == []
+        assert result.structured_content["result"]["unavailable_actions"] == []
+        for include_transcript in (False, True):
+            call_reads.clear()
+            loaded_messages.clear()
+            selected = await session.call_tool(
+                "get_call",
+                {
+                    "call_id": str(call.id),
+                    "include_transcript": include_transcript,
+                    "transcript_sequences": [5, 4, 4, 6, 999],
+                },
+            )
+            assert selected.is_error is False
+            assert [turn["sequence"] for turn in selected.structured_content["result"]["transcript"]] == [4, 6]
+            assert selected.structured_content["result"]["transcript"][-1]["speaker"] == "operator"
+            assert "private" not in selected.model_dump_json()
+            assert selected.structured_content["result"]["recording_url"] is None
+            assert selected.structured_content["result"]["actions"] == sorted(expected, key=lambda row: row["sequence"])
+            assert len(call_reads) == 2
+            assert sorted(loaded_messages) == sorted([row["sequence"] for row in expected + unavailable] + [4, 6])
+        for sequences in ([], [-1], list(range(51))):
+            invalid = await session.call_tool("get_call", {"call_id": str(call.id), "transcript_sequences": sequences})
+            assert invalid.is_error is True
+        for call_id in (foreign.id, uuid4()):
+            result = await session.call_tool("get_call", {"call_id": str(call_id), "include_transcript": True})
+            assert result.is_error is False
+            assert result.structured_content["result"] is None
+    for row in rows:
+        await db_session.refresh(row)
+    assert [(row.sequence, row.content, row.action_outcome) for row in rows] == before
+
+
+@pytest.mark.parametrize("key_end", ["revoked", "expired"])
+async def test_mcp_protocol_end_to_end(
+    db_session,
+    test_user,
+    test_assistant,
+    create_phone_number,
+    test_client,
+    auth_headers,
+    key_end,
+):
+    app = FastAPI()
+    app.mount("/mcp", build_mcp_app())
+    created_key = await test_client.post(
+        "/api-keys",
+        headers=auth_headers,
+        json={"name": "alloya MCP QA", "expires_in_days": 30, "role": "member"},
+    )
+    assert created_key.status_code == 201
+    key_data = created_key.json()
+    key = key_data["key"]
+    assert key_data["role"] == "member"
+    assert key_data["expires_at"] is not None
+    phone = await create_phone_number()
 
     async with telephony_mcp.session_manager.run():
         async with (
@@ -624,26 +863,96 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
             assistants = await session.call_tool("list_assistants", {})
             assert assistants.is_error is False
             assert test_assistant.name in assistants.content[0].text
+            numbers = await session.call_tool("list_phone_numbers", {})
+            assert numbers.is_error is False
+            assert str(phone.id) in numbers.content[0].text
 
             with patch("src.services.dial.process_call_task") as task:
                 task.kiq = AsyncMock()
-                placed = await session.call_tool(
-                    "make_call", {"called_number": "+79991234567", "assistant_id": str(test_assistant.id)}
-                )
-            assert placed.is_error is False
-            assert "queued" in placed.content[0].text
-            task.kiq.assert_awaited_once()
+                arguments = {
+                    "called_number": "+70001234567",
+                    "assistant_id": str(test_assistant.id),
+                    "client_reference": "workflow:order-42:notify",
+                    "context": "Заказ №42 готов",
+                }
+                placed = await session.call_tool("make_call", arguments)
+                assert placed.is_error is False
+                assert "queued" in placed.content[0].text
+                call = await db_session.get_one(Call, UUID(placed.structured_content["call_id"]))
+                call_id = call.id
+                assert call.client_reference == arguments["client_reference"]
+                call.status = CallStatusEnum.COMPLETED
+                await db_session.commit()
+                with patch("src.mcp_server.utcnow", return_value=utcnow() + timedelta(days=2)):
+                    replay = await session.call_tool("make_call", arguments)
+                assert replay.is_error is False
+                assert replay.structured_content["call_id"] == str(call.id)
+                assert replay.structured_content["status"] == "completed"
+                assert replay.structured_content["client_reference"] == arguments["client_reference"]
+                rest = await test_client.post("/calls/dial", headers={"X-API-Key": key}, json=arguments)
+                assert rest.status_code == 200
+                assert rest.json()["call_id"] == str(call_id)
+                assert rest.json()["status"] == "completed"
+                detail = await session.call_tool("get_call", {"call_id": str(call_id)})
+                assert detail.is_error is False
+                evidence = detail.structured_content["result"]
+                assert evidence["status"] == "completed"
+                assert evidence["outcome"] is None
+                assert evidence["actions"] == []
+                assert evidence["unavailable_actions"] == []
+                changed = await session.call_tool("make_call", arguments | {"context": "Заказ отменён"})
+                assert changed.is_error is True
+                for reference in ("", "   ", "x" * 256):
+                    invalid = await session.call_tool("make_call", arguments | {"client_reference": reference})
+                    assert invalid.is_error is True
+                task.kiq.assert_awaited_once_with(str(call_id))
 
             blocked = await session.call_tool(
-                "make_call", {"called_number": "+12025551234", "assistant_id": str(test_assistant.id)}
+                "make_call", {"called_number": "+12025551234", "assistant_id": arguments["assistant_id"]}
             )
             assert blocked.is_error is True
 
-        async with _http_client(app, {"Authorization": f"Bearer {key}"}) as bad_host_client:
-            resp = await bad_host_client.post(
-                "/mcp/", headers={"Host": "evil.example"}, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}
+            async with _http_client(app, {"Authorization": f"Bearer {key}"}) as bad_host_client:
+                resp = await bad_host_client.post(
+                    "/mcp/",
+                    headers={"Host": "evil.example"},
+                    json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                )
+            assert resp.status_code == 421
+
+            if key_end == "revoked":
+                revoked = await test_client.delete(f"/api-keys/{key_data['id']}", headers=auth_headers)
+                assert revoked.status_code == 204
+            retirement_time = utcnow() + timedelta(days=31) if key_end == "expired" else utcnow()
+            fresh_arguments = arguments | {"client_reference": "workflow:order-43:notify"}
+            with (
+                patch("src.services.api_key.utcnow", return_value=retirement_time),
+                patch("src.services.dial.process_call_task") as denied_task,
+            ):
+                denied_task.kiq = AsyncMock()
+                with pytest.raises(MCPError, match="Server returned an error response"):
+                    await session.call_tool("list_calls", {})
+                with pytest.raises(MCPError, match="Server returned an error response"):
+                    await session.call_tool("make_call", fresh_arguments)
+                refused = await http_client.post(
+                    "/mcp/",
+                    json={
+                        "jsonrpc": "2.0",
+                        "id": 100,
+                        "method": "tools/call",
+                        "params": {"name": "make_call", "arguments": fresh_arguments},
+                    },
+                )
+                assert refused.status_code == 401
+                denied_task.kiq.assert_not_awaited()
+            assert (
+                await db_session.scalar(
+                    select(Call).where(Call.client_reference == fresh_arguments["client_reference"])
+                )
+                is None
             )
-        assert resp.status_code == 421
+            await db_session.refresh(call)
+            assert call.status is CallStatusEnum.COMPLETED
 
         with pytest.raises(Exception):  # noqa: B017 — any failure is acceptable; the point is it does NOT connect
             async with (
@@ -652,6 +961,37 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
                 ClientSession(read, write) as session,
             ):
                 await session.initialize()
+
+
+async def test_mcp_cancellation_does_not_claim_it_stopped_a_claimed_dial(
+    test_user,
+    create_call,
+    monkeypatch,
+    fresh_session_db,
+):
+    _principal_ctx.set(McpPrincipal(test_user.workspace_id, WorkspaceRoleEnum.OWNER, True))
+    pending = await create_call(status=CallStatusEnum.QUEUED)
+    original = CallService.cancel_call
+
+    async def claim_before_cancel(service, call):
+        assert await claim_call_for_dialing(service.db, call.id)
+        return await original(service, call)
+
+    monkeypatch.setattr(CallService, "cancel_call", claim_before_cancel)
+    with pytest.raises(ValueError, match="cancellation did not stop dialing"):
+        await cancel_call(pending.id)
+
+
+async def test_unverified_member_can_cancel_but_not_place_a_call(test_user, create_call):
+    _principal_ctx.set(McpPrincipal(test_user.workspace_id, WorkspaceRoleEnum.MEMBER, False))
+    pending = await create_call(status=CallStatusEnum.SCHEDULED)
+    cancelled = await cancel_call(pending.id)
+    assert cancelled.status is CallStatusEnum.CANCELLED
+    with pytest.raises(PermissionError, match="confirmed its email"):
+        await make_call(called_number="+70005556677", assistant_id=uuid4(), client_reference="cannot-spend")
+    _principal_ctx.set(McpPrincipal(test_user.workspace_id, WorkspaceRoleEnum.VIEWER, True))
+    with pytest.raises(PermissionError, match="read-only"):
+        await cancel_call(pending.id)
 
 
 async def test_the_key_the_rest_api_reads_from_x_api_key_opens_an_mcp_session(db_session, test_user):
@@ -681,7 +1021,7 @@ async def test_a_demoted_key_can_no_longer_place_calls(test_user):
     )
 
     with pytest.raises(PermissionError) as exc_info:
-        await make_call(called_number="+79991234567", assistant_id=uuid4())
+        await make_call(called_number="+70001234567", assistant_id=uuid4())
 
     assert "read-only" in str(exc_info.value)
 
@@ -705,7 +1045,7 @@ async def test_member_and_above_may_still_call(test_user, role):
         patch("src.mcp_server.place_outbound_call", new=AsyncMock(side_effect=NoPhoneNumber())),
         pytest.raises(Exception) as exc_info,
     ):
-        await make_call(called_number="+79991234567", assistant_id=uuid4())
+        await make_call(called_number="+70001234567", assistant_id=uuid4())
 
     assert not isinstance(exc_info.value, PermissionError)
 
@@ -762,7 +1102,7 @@ async def test_mcp_refuses_to_dial_for_an_unconfirmed_account(test_user):
     )
 
     with pytest.raises(PermissionError, match="email"):
-        await make_call(called_number="+79001234567", assistant_id=str(uuid4()))
+        await make_call(called_number="+70001234569", assistant_id=str(uuid4()))
 
 
 async def test_mcp_reads_stay_open_for_an_unconfirmed_account(test_user):
@@ -814,8 +1154,8 @@ async def test_a_retried_make_call_does_not_place_a_second_real_call(test_assist
     await create_phone_number()
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
-        first = await make_call(called_number="+79991234567", assistant_id=test_assistant.id)
-        second = await make_call(called_number="+79991234567", assistant_id=test_assistant.id)
+        first = await make_call(called_number="+70001234567", assistant_id=test_assistant.id)
+        second = await make_call(called_number="+70001234567", assistant_id=test_assistant.id)
 
     assert first.call_id == second.call_id
     mock_task.kiq.assert_awaited_once()
@@ -832,8 +1172,8 @@ async def test_a_different_number_is_never_folded_into_the_replay(test_assistant
     await create_phone_number()
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
-        first = await make_call(called_number="+79991234567", assistant_id=test_assistant.id)
-        other = await make_call(called_number="+79991234599", assistant_id=test_assistant.id)
+        first = await make_call(called_number="+70001234567", assistant_id=test_assistant.id)
+        other = await make_call(called_number="+70001234599", assistant_id=test_assistant.id)
 
     assert first.call_id != other.call_id
     assert mock_task.kiq.await_count == 2
@@ -853,7 +1193,7 @@ async def test_an_unexpected_failure_never_reaches_the_model_verbatim(test_user,
         patch("src.mcp_server.place_outbound_call", AsyncMock(side_effect=RuntimeError(secret))),
         pytest.raises(ValueError) as raised,
     ):
-        await make_call(called_number="+79991234567", assistant_id=str(test_assistant.id))
+        await make_call(called_number="+70001234567", assistant_id=str(test_assistant.id))
 
     assert secret not in str(raised.value)
     assert "workspace secret" not in str(raised.value)

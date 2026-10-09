@@ -10,6 +10,7 @@ const TOUCH_BUMPED: Record<string, string> = {
 	'row-actions/row-actions.svelte': 'icon actions were 36px and sat 4px from a destructive delete',
 	'email-list-input/email-list-input.svelte': 'recipient removal was a bare 16px icon',
 	'mobile-sort-selector/mobile-sort-selector.svelte': 'the sort control was 36px on every list page',
+	'tab-navigation/tab-navigation.svelte': 'text-only client tabs were 38px on touch as well as mouse',
 	'segmented-control/segmented-control.svelte':
 		'segments were 32px tall in all 11 usages — height comes from py-1.5, not from the container width'
 };

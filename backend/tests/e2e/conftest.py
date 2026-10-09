@@ -18,6 +18,7 @@ from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum
 from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
+from src.handlers.call_helpers.messages import TOOL_RESULT_PREVIEW_LIMIT
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, LiveKitSipTrunkManager
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.infrastructure.db import engine
@@ -726,7 +727,8 @@ class WriteRun:
 
 def _tape_is_exhausted(timeline: list[tuple[SpeakerEnum, str]]) -> bool:
     contents = [content for _, content in timeline]
-    return any(CAP_REACHED_MESSAGE in c for c in contents) and any(ORDER_TURNS[-1] in c for c in contents)
+    cap_preview = CAP_REACHED_MESSAGE[:TOOL_RESULT_PREVIEW_LIMIT]
+    return any(cap_preview in c for c in contents) and any(ORDER_TURNS[-1] in c for c in contents)
 
 
 def _tool_in_flight(timeline: list[tuple[SpeakerEnum, str]]) -> bool:

@@ -66,6 +66,20 @@ def test_answer_generation_cannot_override_the_team_selector():
     assert "target_index" not in conversation_turn_schema(ConversationSpeechEnum.REQUIRED)["properties"]
 
 
+def test_a_final_question_has_a_valid_answer_before_ending_without_side_actions():
+    for permission in ConversationSpeechEnum:
+        value = _turn(action="end", speech="По воскресеньям клиника закрыта.")
+        turn = ConversationTurn.model_validate(value, context={"speech_permission": permission})
+        assert turn.outcome().answer_pending
+        assert turn.action is ControlAction.END
+        assert turn.speech == value["speech"]
+        assert Draft202012Validator(conversation_turn_schema(permission)).is_valid(value)
+        for change in ({"speech": ""}, {"intent": "other"}, {"actions": ["schedule_callback"]}):
+            with pytest.raises(ValidationError):
+                ConversationTurn.model_validate(value | change, context={"speech_permission": permission})
+            assert not Draft202012Validator(conversation_turn_schema(permission)).is_valid(value | change)
+
+
 def test_the_wire_schema_expresses_the_same_silent_control_boundary():
     validator = Draft202012Validator(conversation_turn_schema(ConversationSpeechEnum.REQUIRED))
     for control in (

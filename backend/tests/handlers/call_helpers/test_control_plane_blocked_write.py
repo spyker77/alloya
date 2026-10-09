@@ -5,7 +5,7 @@ import orjson
 import pytest
 
 from src.ai.prompt_assembler import ROUTING_DISABLED_INSTRUCTION, build_call_facts_section
-from src.enums.integration import IntegrationProviderEnum
+from src.enums.integration import IntegrationOutcomeStatusEnum, IntegrationProviderEnum
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.provider import (
     ACCEPTED_ACTION_INSTRUCTIONS,
@@ -168,6 +168,11 @@ async def test_typed_outcomes_keep_truthful_follow_up_instructions_on_both_legs(
             expected["response"] = {"tool_choice": "none", "instructions": instructions}
         assert _follow_up_turn(ws) == expected
         assert directed_requests(_sent_frames(ws)) == [instructions]
+        if outcome.status is IntegrationOutcomeStatusEnum.UNKNOWN:
+            directive = _follow_up_turn(ws)["response"]["instructions"]
+            assert "Перевод человеку предлагай только если он доступен в этом звонке" in directive
+            assert "Не обещай проверку, уведомление или дальнейшую работу сотрудников" in directive
+            assert "Предложи проверить результат с сотрудником" not in directive
 
 
 async def test_a_read_result_allows_the_next_tool_without_claiming_a_write():

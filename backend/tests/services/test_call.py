@@ -149,9 +149,9 @@ async def test_list_calls_keeps_read_work_page_bounded_without_loading_call_evid
 
 async def test_list_calls_filter_by_search(test_user, create_call, db_session):
     call_service = CallService(db_session)
-    await create_call(called_number="+1111111111")
-    await create_call(called_number="+2222222222")
-    await create_call(called_number="+1111333333")
+    await create_call(called_number="+70001111111")
+    await create_call(called_number="+70002222222")
+    await create_call(called_number="+70001111333")
     await db_session.commit()
 
     calls, total = await call_service.list_calls_for_workspace(test_user.workspace_id, search="1111")
@@ -257,21 +257,23 @@ async def test_create_outbound_call(create_assistant, assistant_config_factory, 
     call_service = CallService(db_session)
     assistant = await create_assistant()
     assistant_config = assistant_config_factory()
-    phone = await create_phone_number(phone_number="+1555000111")
+    phone = await create_phone_number(phone_number="+70005000111")
 
-    call = await call_service.create_outbound_call(
-        called_number="+1234567890",
-        outgoing_number="+1555000111",
+    admission = await call_service.create_outbound_call(
+        called_number="+70001234567",
+        outgoing_number="+70005000111",
         assistant_id=assistant.id,
         assistant_config=assistant_config,
         phone_number_id=phone.id,
     )
+    assert admission.created is True
+    call = admission.call
     await db_session.commit()
 
     assert call.id is not None
     assert call.assistant_id == assistant.id
-    assert call.called_number == "+1234567890"
-    assert call.outgoing_number == "+1555000111"
+    assert call.called_number == "+70001234567"
+    assert call.outgoing_number == "+70005000111"
     assert call.phone_number_id == phone.id
     assert call.direction == CallDirectionEnum.OUTGOING
     assert call.status == CallStatusEnum.QUEUED
@@ -287,11 +289,11 @@ async def test_create_incoming_call(
     call_service = CallService(db_session)
     assistant = await create_assistant()
     assistant_config = assistant_config_factory()
-    phone = await create_phone_number(phone_number="+1234567890")
+    phone = await create_phone_number(phone_number="+70001234567")
 
     call = await call_service.create_incoming_call(
-        called_number="+1234567890",
-        calling_number="+0987654321",
+        called_number="+70001234567",
+        calling_number="+70007654321",
         call_sid="CA_TEST_INCOMING",
         assistant_id=assistant.id,
         assistant_config=assistant_config,
@@ -313,7 +315,7 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
         voice="vera",
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
-        forward_phone_number="+1234567890",
+        forward_phone_number="+70001234567",
         enabled_builtin_tools=["transfer"],
         role_type="sales_agent",
         transcript_email_recipients=["admin@example.com"],
@@ -330,7 +332,7 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
     assert config.voice == "vera"
     assert config.first_message == "Hello!"
     assert config.first_message_mode == "assistant-speaks-first"
-    assert config.forward_phone_number == "+1234567890"
+    assert config.forward_phone_number == "+70001234567"
     assert config.enabled_builtin_tools == ["transfer"]
     assert HUMAN_TRANSFER_HINT in config.system_prompt
     assert NO_HUMAN_TRANSFER_RULE not in config.system_prompt
@@ -346,7 +348,7 @@ async def test_disabling_transfer_retains_the_destination_without_granting_new_a
     replace_role,
 ):
     assistant = await create_assistant(
-        forward_phone_number="+79991234567",
+        forward_phone_number="+70001234567",
         enabled_builtin_tools=[BuiltinToolEnum.TRANSFER],
         role_type=AgentRoleEnum.SALES_AGENT,
     )
@@ -365,18 +367,18 @@ async def test_disabling_transfer_retains_the_destination_without_granting_new_a
     assert updated is not None
     await db_session.refresh(updated, ["forward_phone_number", "enabled_builtin_tools", "role_type"])
 
-    assert updated.forward_phone_number == "+79991234567"
+    assert updated.forward_phone_number == "+70001234567"
     assert updated.enabled_builtin_tools == []
     assert updated.role_type == (AgentRoleEnum.SUPPORT_AGENT if replace_role else AgentRoleEnum.SALES_AGENT)
     config = await service.load_assistant_config(assistant.id, test_user.workspace_id)
     assert config is not None
-    assert config.forward_phone_number == "+79991234567"
+    assert config.forward_phone_number == "+70001234567"
     assert config.enabled_builtin_tools == []
     assert HUMAN_TRANSFER_HINT not in config.system_prompt
     assert NO_HUMAN_TRANSFER_RULE in config.system_prompt
 
     prepared_capture = await service.prepare_assistant_config(captured)
-    assert prepared_capture.forward_phone_number == "+79991234567"
+    assert prepared_capture.forward_phone_number == "+70001234567"
     assert prepared_capture.enabled_builtin_tools == [BuiltinToolEnum.TRANSFER]
     assert HUMAN_TRANSFER_HINT in prepared_capture.system_prompt
     assert NO_HUMAN_TRANSFER_RULE not in prepared_capture.system_prompt
@@ -432,12 +434,12 @@ async def test_hangup_call_provider_failure(create_call, db_session):
 async def test_process_inbound_call_success(create_assistant, create_phone_number, test_user, db_session):
     call_service = CallService(db_session)
     assistant = await create_assistant()
-    phone = await create_phone_number(phone_number="+14155550200", assistant_id=assistant.id)
+    phone = await create_phone_number(phone_number="+70005550200", assistant_id=assistant.id)
     await db_session.commit()
 
     result = await call_service.process_inbound_call(
-        called_number="+14155550200",
-        calling_number="+19998887777",
+        called_number="+70005550200",
+        calling_number="+70008887777",
         call_sid="CA_INBOUND_SLOT_TEST",
     )
 
@@ -454,10 +456,10 @@ async def test_process_inbound_call_is_idempotent_on_webhook_replay(
 ):
     call_service = CallService(db_session)
     assistant = await create_assistant()
-    await create_phone_number(phone_number="+14155550210", assistant_id=assistant.id)
+    await create_phone_number(phone_number="+70005550210", assistant_id=assistant.id)
     await db_session.commit()
 
-    args = {"called_number": "+14155550210", "calling_number": "+19998887777", "call_sid": "CA_REPLAY_TEST"}
+    args = {"called_number": "+70005550210", "calling_number": "+70008887777", "call_sid": "CA_REPLAY_TEST"}
     first = await call_service.process_inbound_call(**args)
     second = await call_service.process_inbound_call(**args)
 
@@ -470,8 +472,8 @@ async def test_process_inbound_call_is_idempotent_on_webhook_replay(
 async def test_process_inbound_call_unknown_number(db_session):
     call_service = CallService(db_session)
     result = await call_service.process_inbound_call(
-        called_number="+19999999999",
-        calling_number="+19998887777",
+        called_number="+70009999999",
+        calling_number="+70008887777",
         call_sid="CA_UNKNOWN_NUMBER",
     )
 
@@ -480,13 +482,13 @@ async def test_process_inbound_call_unknown_number(db_session):
 
 
 async def test_process_inbound_call_on_an_unclaimed_pool_number(create_phone_number, db_session):
-    phone = await create_phone_number(phone_number="+19995550001", status=PhoneNumberStatusEnum.ACTIVE)
+    phone = await create_phone_number(phone_number="+70005550001", status=PhoneNumberStatusEnum.ACTIVE)
     phone.workspace_id = None
     await db_session.commit()
 
     result = await CallService(db_session).process_inbound_call(
-        called_number="+19995550001",
-        calling_number="+19998887777",
+        called_number="+70005550001",
+        calling_number="+70008887777",
         call_sid="CA_UNCLAIMED",
     )
 
@@ -498,15 +500,15 @@ async def test_process_inbound_call_inactive_number(create_assistant, create_pho
     call_service = CallService(db_session)
     assistant = await create_assistant()
     await create_phone_number(
-        phone_number="+14155550202",
+        phone_number="+70005550202",
         assistant_id=assistant.id,
         status=PhoneNumberStatusEnum.RELEASED,
     )
     await db_session.commit()
 
     result = await call_service.process_inbound_call(
-        called_number="+14155550202",
-        calling_number="+19998887777",
+        called_number="+70005550202",
+        calling_number="+70008887777",
         call_sid="CA_INACTIVE_NUMBER",
     )
 
@@ -516,12 +518,12 @@ async def test_process_inbound_call_inactive_number(create_assistant, create_pho
 
 async def test_process_inbound_call_no_assistant(create_phone_number, test_user, db_session):
     call_service = CallService(db_session)
-    await create_phone_number(phone_number="+14155550203", assistant_id=None)
+    await create_phone_number(phone_number="+70005550203", assistant_id=None)
     await db_session.commit()
 
     result = await call_service.process_inbound_call(
-        called_number="+14155550203",
-        calling_number="+19998887777",
+        called_number="+70005550203",
+        calling_number="+70008887777",
         call_sid="CA_NO_ASSISTANT",
     )
 
@@ -532,13 +534,13 @@ async def test_process_inbound_call_no_assistant(create_phone_number, test_user,
 async def test_process_inbound_call_billing_inactive(create_assistant, create_phone_number, test_user, db_session):
     call_service = CallService(db_session)
     assistant = await create_assistant()
-    await create_phone_number(phone_number="+14155550204", assistant_id=assistant.id)
+    await create_phone_number(phone_number="+70005550204", assistant_id=assistant.id)
     await db_session.commit()
 
     with patch("src.services.call.can_workspace_make_calls", AsyncMock(return_value=(False, "no active subscription"))):
         result = await call_service.process_inbound_call(
-            called_number="+14155550204",
-            calling_number="+19998887777",
+            called_number="+70005550204",
+            calling_number="+70008887777",
             call_sid="CA_BILLING_INACTIVE",
         )
 
@@ -568,8 +570,8 @@ async def test_get_outbound_call_for_bridge_non_uuid_returns_none(db_session):
 
 def _outbound_call(workspace_id, assistant_id):
     return CallService.build_outbound_call(
-        called_number="+79991234567",
-        outgoing_number="+74951234567",
+        called_number="+70001234567",
+        outgoing_number="+70001234570",
         assistant_id=assistant_id,
         team_id=None,
         assistant_config={},
@@ -636,7 +638,7 @@ async def test_a_blocked_inbound_call_is_recorded_not_silently_dropped(
     with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(False, "Баланс исчерпан."))):
         result = await service.process_inbound_call(
             called_number=phone.phone_number,
-            calling_number="+79995550000",
+            calling_number="+70005550000",
             call_sid="CA_blocked_1",
         )
 
@@ -657,7 +659,7 @@ async def test_a_blocked_call_is_recorded_once_per_sid(db_session, test_user, cr
         for _ in range(2):
             await service.process_inbound_call(
                 called_number=phone.phone_number,
-                calling_number="+79995550000",
+                calling_number="+70005550000",
                 call_sid="CA_blocked_2",
             )
 

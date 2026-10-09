@@ -13,9 +13,16 @@ from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 
 from src.ai.control import CONTROL_TIMEOUT, ControlOutcome
-from src.ai.prompt_assembler import ROUTING_DISABLED_INSTRUCTION
+from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE, ROUTING_DISABLED_INSTRUCTION
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import ControlAction, MessageKindEnum, SideActionEnum, SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import (
+    CallDirectionEnum,
+    ControlAction,
+    MessageKindEnum,
+    SideActionEnum,
+    SpeakerEnum,
+    TurnPlacementEnum,
+)
 from src.handlers import call as call_module
 from src.handlers.call import PROVIDER_SESSION_CLOSED_MESSAGE
 from src.handlers.call_helpers import cascade as cascade_module
@@ -4209,6 +4216,13 @@ async def test_composed_handoff_changes_authority_without_an_announcement(make_l
     h = leg.h
     h.realtime = CascadeProvider()
     h._cp_play_reengagement = AsyncMock(return_value=True)
+    if leg.name != "web":
+        h.call.direction = CallDirectionEnum.OUTGOING
+        h.call.parent_call_id = B_ID
+        h.call.call_variables = {
+            CALL_CONTEXT_VARIABLE: "Уточнить удобное время доставки заказа",
+            "callback_notes": "Собеседник просил перезвонить после обеда",
+        }
 
     await leg.route(B_REF)
 
@@ -4217,6 +4231,15 @@ async def test_composed_handoff_changes_authority_without_an_announcement(make_l
     h._cp_play_reengagement.assert_not_awaited()
     assert _routing_audio_bytes(leg) == 0
     assert not any(message.speaker is SpeakerEnum.ASSISTANT for message in h.state.messages)
+    if leg.name == "web":
+        assert h.system_message == h.assistant_config.system_prompt
+    else:
+        assert h.system_message.startswith(h.assistant_config.system_prompt + "\n\n")
+        assert "Уточнить удобное время доставки заказа" in h.system_message
+        assert "Собеседник просил перезвонить после обеда" in h.system_message
+        assert "ОБРАТНЫЙ звонок" in h.system_message
+        assert "## Голосовое меню (IVR)" in h.system_message
+    assert leg.session_updates()[-1]["session"]["instructions"].startswith(h.system_message)
     await leg.session_updated()
     assert leg.reply_driven()
 

@@ -15,13 +15,23 @@ export interface McpIntegration {
 
 export const MCP_API_KEY_ENV = 'ALLOYA_API_KEY="<ваш ключ>"';
 
+export const CLAUDE_CALL_APPROVAL = `{
+  "permissions": {
+    "defaultMode": "default",
+    "ask": [
+      "mcp__alloya__make_call",
+      "mcp__alloya__cancel_call"
+    ]
+  }
+}`;
+
 export const MCP_INTEGRATIONS: McpIntegration[] = [
 	{
 		slug: 'yandex-ai-studio',
 		name: 'Yandex AI Studio',
 		i18nKey: 'aistudio',
 		envHint: null,
-		configHint: 'MCP Hub → Внешний MCP-сервер',
+		configHint: 'Agent Atelier → MCP-серверы',
 		configLanguage: 'yaml',
 		configCode: `URL: https://alloya.ru/mcp
 Транспорт: Streamable HTTP
@@ -82,19 +92,22 @@ export interface McpClientConfig {
 	hint: string;
 	code: string;
 	language: CodeLanguage;
+	keySetup: { value: string; hint: string } | null;
 }
 
 export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
 	{
-		id: 'claude-desktop',
-		label: 'Claude Desktop',
-		hint: 'claude_desktop_config.json',
+		id: 'claude-code',
+		label: 'Claude Code',
+		hint: '.mcp.json',
 		language: 'json',
+		keySetup: { value: `export ${MCP_API_KEY_ENV}`, hint: 'Bash / zsh перед запуском Claude Code' },
 		code: `{
   "mcpServers": {
     "alloya": {
+      "type": "http",
       "url": "https://alloya.ru/mcp",
-      "headers": { "Authorization": "Bearer <ваш ключ>" }
+      "headers": { "Authorization": "Bearer \${ALLOYA_API_KEY}" }
     }
   }
 }`
@@ -104,12 +117,21 @@ export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
 		label: 'VS Code',
 		hint: '.vscode/mcp.json',
 		language: 'json',
+		keySetup: null,
 		code: `{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "alloya-api-key",
+      "description": "API-ключ аллоя",
+      "password": true
+    }
+  ],
   "servers": {
     "alloya": {
       "type": "http",
       "url": "https://alloya.ru/mcp",
-      "headers": { "Authorization": "Bearer <ваш ключ>" }
+      "headers": { "Authorization": "Bearer \${input:alloya-api-key}" }
     }
   }
 }`
@@ -119,13 +141,15 @@ export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
 		label: 'Gemini CLI',
 		hint: 'Терминал',
 		language: 'bash',
-		code: 'gemini mcp add --transport http --header "Authorization: Bearer <ваш ключ>" alloya https://alloya.ru/mcp'
+		keySetup: { value: `export ${MCP_API_KEY_ENV}`, hint: 'Bash / zsh перед запуском Gemini CLI' },
+		code: "gemini mcp add --transport http --header 'Authorization: Bearer ${ALLOYA_API_KEY}' alloya https://alloya.ru/mcp"
 	},
 	{
 		id: 'deepseek-harness',
 		label: 'DeepSeek Harness',
 		hint: 'cordis.yml',
 		language: 'yaml',
+		keySetup: { value: `export ${MCP_API_KEY_ENV}`, hint: 'Bash / zsh перед запуском DeepSeek Harness' },
 		code: `- id: mcp-alloya
   name: '@deepseek-ai/dsh-mcp-client'
   config:
@@ -133,6 +157,6 @@ export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
     transport: streamable-http
     url: https://alloya.ru/mcp
     headers:
-      Authorization: 'Bearer <ваш ключ>'`
+      Authorization: !!js '\`Bearer \${process.env.ALLOYA_API_KEY}\`'`
 	}
 ];

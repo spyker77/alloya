@@ -1,8 +1,9 @@
 import asyncio
+import base64
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.handlers.call_helpers.cascade import ComposedReply
 from src.handlers.call_helpers.messages import MessageBuilder
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, ReplyRequestOrigin
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS
@@ -19,8 +21,7 @@ from src.infrastructure.speechkit import SpeechWord
 from src.services.mcp_client import McpToolExecutionError
 from tests.handlers._factories import make_assistant_config, make_web_handler
 from tests.manual import _tool_loading as loading
-from tests.manual._tool_intent import ToolIntent
-from tests.manual.check_tool_loading import LoadingProvider, PacedClient, save_json
+from tests.manual.check_tool_loading import PacedClient, save_json
 
 
 async def _loading_dispatcher(monkeypatch):
@@ -35,52 +36,38 @@ async def _loading_dispatcher(monkeypatch):
         ToolContext(config, uuid4(), "loading-test", None, test_mode=False),
         [],
         vendor,
-        loading.LoadingMode.PROGRESSIVE,
-        AsyncMock(),
     )
     monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.get_mcp_client_service", lambda: vendor)
     await dispatcher.build_tools()
     return dispatcher
 
 
-def select_namespace(dispatcher, monkeypatch, account):
-    result = SimpleNamespace(output=ToolIntent(tool_name=f"catalog_{account + 1:08x}"), usage=None)
-    monkeypatch.setattr(loading.tool_intent_agent, "run", AsyncMock(return_value=result))
-    return dispatcher.execute_mcp_tool(
-        loading.SEARCH_NAME,
-        {"query": "Найти действия филиала"},
-        dispatcher.generation,
-        lambda: True,
-    )
-
-
 async def test_loading_keeps_exact_authority_schemas_and_global_limits(monkeypatch):
-    loading_dispatcher = await _loading_dispatcher(monkeypatch)
-    d = loading_dispatcher
-    assert len(d.catalog) == 30
-    assert list(d.offered_tools) == [loading.SEARCH_NAME]
-    update = LoadingProvider(d).build_session_update(d.ctx.assistant_config, "policy", list(d.offered_tools.values()))
+    d = await _loading_dispatcher(monkeypatch)
+    assert len(d.offered_tools) == 30
+    assert set(d.offered_tools) == {
+        d.vendor.tool_name(account, operation)
+        for account in range(len(d.vendor.connections))
+        for operation in d.vendor.operations
+    }
+    for account in range(len(d.vendor.connections)):
+        for definition in d.vendor.definitions(account):
+            assert (
+                d.offered_tools[d.vendor.tool_name(account, definition["name"])]["parameters"]
+                == definition["parameters"]
+            )
+    update = CascadeProvider().build_session_update(d.ctx.assistant_config, "policy", list(d.offered_tools.values()))
     assert NO_EXTERNAL_WRITES_RULE not in update["session"]["instructions"]
-    assert [tool["name"] for tool in update["session"]["tools"]] == [loading.SEARCH_NAME]
-    assert await d.execute_mcp_tool(d.vendor.tool_name(0, "get_order"), {"order_id": "471"}, 0, lambda: True) is None
-    await select_namespace(d, monkeypatch, 0)
-    assert len(d.offered_tools) == 7
-    for tool in d.offered_tools.values():
-        if tool["name"] != loading.SEARCH_NAME:
-            assert tool == d.catalog[tool["name"]]
+    assert {tool["name"] for tool in update["session"]["tools"]} == set(d.offered_tools)
     for arguments in ({}, {"order_id": 471}, {"order_id": ""}, {"order_id": "471", "extra": True}):
         result = await d.execute_mcp_tool(d.vendor.tool_name(0, "get_order"), arguments, 0, lambda: True)
         assert result.status is IntegrationOutcomeStatusEnum.DECLINED
-    assert not d.vendor.events
-    for account in (1, 4):
-        assert (
-            await d.execute_mcp_tool(d.vendor.tool_name(account, "get_order"), {"order_id": "471"}, 0, lambda: True)
-            is None
-        )
-    assert d.tool_attempts == 1
+    assert await d.execute_mcp_tool("mcp_ffffffff_get_order", {"order_id": "471"}, 0, lambda: True) is None
+    assert not d.vendor.events and d.tool_attempts == 0
     d.tool_attempts = 32
-    assert (await select_namespace(d, monkeypatch, 1)).status is IntegrationOutcomeStatusEnum.BLOCKED
-    assert d.namespace == d.vendor.connections[0].id
+    result = await d.execute_mcp_tool(d.vendor.tool_name(1, "get_order"), {"order_id": "471"}, 0, lambda: True)
+    assert result.status is IntegrationOutcomeStatusEnum.BLOCKED
+    assert not d.vendor.events
 
 
 async def test_loading_scope_and_retarget_do_not_restore_removed_accounts(monkeypatch):
@@ -94,22 +81,28 @@ async def test_loading_scope_and_retarget_do_not_restore_removed_accounts(monkey
             ),
         )
     )
-    update = LoadingProvider(d).build_session_update(d.ctx.assistant_config, "policy", [])
+    update = CascadeProvider().build_session_update(d.ctx.assistant_config, "policy", [])
     assert NO_EXTERNAL_WRITES_RULE in update["session"]["instructions"]
-    await d.build_tools()
-    assert len(d.catalog) == 6
-    assert set(d.namespace_catalog()) == {"catalog_00000002"}
-    result = await select_namespace(d, monkeypatch, 0)
-    assert result.status is IntegrationOutcomeStatusEnum.READ
-    assert list(d.offered_tools) == [loading.SEARCH_NAME]
+    tools = await d.build_tools()
+    assert len(tools) == 6
+    assert set(d.offered_tools) == {d.vendor.tool_name(1, operation) for operation in d.vendor.operations}
+    assert (
+        await d.execute_mcp_tool(d.vendor.tool_name(0, "get_order"), {"order_id": "471"}, d.generation, lambda: True)
+        is None
+    )
+    assert not d.vendor.events
+    d.retarget(
+        replace(d.ctx, assistant_config=d.ctx.assistant_config.model_copy(update={"enabled_mcp_connection_ids": []}))
+    )
+    assert await d.build_tools() == []
     d.retarget(replace(d.ctx, assistant_config=d.ctx.assistant_config.model_copy(update={"workspace_id": uuid4()})))
     assert await d.build_tools() == []
 
 
-async def test_loading_preserves_write_reservation_across_window_changes(monkeypatch):
+async def test_loading_preserves_write_reservation_across_retarget(monkeypatch):
     loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
-    await select_namespace(d, monkeypatch, 0)
+    await d.build_tools()
     for name, args in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": d.vendor.day})):
         await d.execute_mcp_tool(d.vendor.tool_name(0, name), args, 0, lambda: True)
     d.vendor.interruption = loading.Interruption.AFTER_SEND
@@ -123,12 +116,12 @@ async def test_loading_preserves_write_reservation_across_window_changes(monkeyp
         ),
     )
     await asyncio.wait_for(d.vendor.interruption_reached.wait(), 2)
-    await select_namespace(d, monkeypatch, 1)
+    d.retarget(d.ctx)
+    await d.build_tools()
     d.vendor.release.set()
     result = await pending
     assert result.status is IntegrationOutcomeStatusEnum.ACCEPTED
-    await select_namespace(d, monkeypatch, 0)
-    replay = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, 0, lambda: True)
+    replay = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, d.generation, lambda: True)
     assert replay == result
     assert len(d.vendor.bookings) == d.ledger.writes == 1
 
@@ -136,7 +129,7 @@ async def test_loading_preserves_write_reservation_across_window_changes(monkeyp
 async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(monkeypatch):
     loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
-    await select_namespace(d, monkeypatch, 0)
+    await d.build_tools()
     for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": d.vendor.day})):
         await d.execute_mcp_tool(d.vendor.tool_name(0, name), arguments, 0, lambda: True)
     execute = d.vendor.call_tool
@@ -149,9 +142,9 @@ async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(mon
     arguments = {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
     first = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, 0, lambda: True)
     assert first.status is IntegrationOutcomeStatusEnum.UNKNOWN
-    await select_namespace(d, monkeypatch, 1)
-    await select_namespace(d, monkeypatch, 0)
-    repeated = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, 0, lambda: True)
+    d.retarget(d.ctx)
+    await d.build_tools()
+    repeated = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, d.generation, lambda: True)
     assert repeated.status is IntegrationOutcomeStatusEnum.UNKNOWN
     assert len(d.vendor.bookings) == 1
     assert d.vendor.bookings[0]["account"] == 0
@@ -159,34 +152,6 @@ async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(mon
     writes = [event for event in d.vendor.events if event["operation"] == "create_booking" and event["phase"] == "sent"]
     assert len(writes) == 1
     assert writes[0]["arguments"] == arguments
-
-
-@pytest.mark.parametrize("retarget", [False, True])
-async def test_loading_discards_stale_discovery_without_publishing(monkeypatch, retarget):
-    loading_dispatcher = await _loading_dispatcher(monkeypatch)
-    d = loading_dispatcher
-    entered, release = asyncio.Event(), asyncio.Event()
-    current = True
-
-    async def select(*args, **kwargs):
-        entered.set()
-        await release.wait()
-        return SimpleNamespace(output=ToolIntent(tool_name="catalog_00000001"), usage=None)
-
-    monkeypatch.setattr(loading.tool_intent_agent, "run", select)
-    pending = asyncio.create_task(d.execute_mcp_tool(loading.SEARCH_NAME, {"query": "Северный"}, 0, lambda: current))
-    await asyncio.wait_for(entered.wait(), 2)
-    if retarget:
-        d.retarget(d.ctx)
-    else:
-        current = False
-    release.set()
-    assert await pending is None
-    d.on_load.assert_not_awaited()
-    assert d.discovery[-1]["stale"]
-    assert d.active_tool_calls == 0
-    assert not d.loading
-    assert [tool["name"] for tool in await d.build_tools()] == [loading.SEARCH_NAME]
 
 
 async def test_loading_withholds_read_before_send_but_drains_admitted_write(monkeypatch):
@@ -199,7 +164,6 @@ async def test_loading_withholds_read_before_send_but_drains_admitted_write(monk
 
     for interruption in (loading.Interruption.BEFORE_SEND, loading.Interruption.AFTER_SEND):
         await d.build_tools()
-        await select_namespace(d, monkeypatch, 0)
         authority.current = True
         d.vendor.interruption = interruption
         d.vendor.interruption_used = False
@@ -224,25 +188,6 @@ async def test_loading_withholds_read_before_send_but_drains_admitted_write(monk
         else:
             assert result.status is IntegrationOutcomeStatusEnum.ACCEPTED
             assert len(d.vendor.bookings) == 1
-
-
-async def test_loading_failed_selection_and_concurrent_search_fail_closed(monkeypatch):
-    loading_dispatcher = await _loading_dispatcher(monkeypatch)
-    d = loading_dispatcher
-    for error in (TimeoutError(), RuntimeError("selector offline")):
-        monkeypatch.setattr(loading.tool_intent_agent, "run", AsyncMock(side_effect=error))
-        if isinstance(error, TimeoutError):
-            assert (
-                await d.execute_mcp_tool(loading.SEARCH_NAME, {"query": "Северный"}, 0, lambda: True)
-            ).status is IntegrationOutcomeStatusEnum.DECLINED
-        else:
-            with pytest.raises(RuntimeError):
-                await d.execute_mcp_tool(loading.SEARCH_NAME, {"query": "Северный"}, 0, lambda: True)
-        assert d.active_tool_calls == 0
-        assert list(d.offered_tools) == [loading.SEARCH_NAME]
-    d.loading = True
-    assert (await select_namespace(d, monkeypatch, 0)).status is IntegrationOutcomeStatusEnum.BLOCKED
-    assert not d.vendor.events
 
 
 def test_loading_scorer_rejects_plausible_speech_without_outcomes():
@@ -337,7 +282,6 @@ async def test_loading_playback_ownership_survives_asr_turn_and_late_amendment(t
 async def test_loading_interruption_holds_every_parallel_read(monkeypatch):
     loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
-    await select_namespace(d, monkeypatch, 0)
     d.vendor.interruption = loading.Interruption.BEFORE_SEND
     current = True
     pending = [
@@ -403,8 +347,6 @@ async def test_loading_catalog_shapes_keep_account_authority_at_the_real_limit(m
             ToolContext(config, uuid4(), "catalog-shapes", None, False),
             [],
             vendor,
-            loading.LoadingMode.FLAT,
-            AsyncMock(),
         )
         tools = await dispatcher.build_tools()
         assert len(tools) == accounts * operations
@@ -431,7 +373,6 @@ async def test_loading_catalog_shapes_keep_account_authority_at_the_real_limit(m
 
 async def test_loading_withdrawal_and_correction_preserve_vendor_state(monkeypatch):
     dispatcher = await _loading_dispatcher(monkeypatch)
-    await select_namespace(dispatcher, monkeypatch, 0)
     vendor = dispatcher.vendor
     for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": vendor.day})):
         await dispatcher.execute_mcp_tool(vendor.tool_name(0, name), arguments, dispatcher.generation, lambda: True)
@@ -467,7 +408,6 @@ async def test_loading_ambiguous_and_partial_receipts_never_invent_records(monke
         dispatcher = await _loading_dispatcher(monkeypatch)
         vendor = dispatcher.vendor
         vendor.receipt_mode = mode
-        await select_namespace(dispatcher, monkeypatch, 0)
         for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": vendor.day})):
             await dispatcher.execute_mcp_tool(vendor.tool_name(0, name), arguments, dispatcher.generation, lambda: True)
         arguments = {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
@@ -628,7 +568,7 @@ def test_loading_late_or_wrong_account_receipts_cannot_validate_earlier_claims()
 
 async def test_loading_word_alignment_retains_real_playout_gaps(monkeypatch):
     client = PacedClient(loading.LoadingEvidence(steps=[loading.StepEvidence()]))
-    client.pending.extend([(bytes(480), "", 0), (bytes(480), "", 0)])
+    client.pending.extend([(bytes(480), "", 0, False), (bytes(480), "", 0, True)])
 
     async def finish_frame(seconds):
         client.running = False
@@ -647,7 +587,7 @@ async def test_loading_word_alignment_retains_real_playout_gaps(monkeypatch):
     assert not client.reply_finished(0, 12.0)
     client.handler._cp_mark_turn_answered(client.handler._cp_caller_turns)
     assert client.reply_finished(0, 12.0)
-    client.pending.append((bytes(480), "", 0))
+    client.pending.append((bytes(480), "", 0, False))
     assert not client.reply_finished(0, 12.0)
     client.pending.clear()
     busy = asyncio.Event()
@@ -696,6 +636,36 @@ async def test_loading_word_alignment_retains_real_playout_gaps(monkeypatch):
     assert not client.reply_finished(0, 12.0)
 
 
+@pytest.mark.parametrize("injected", [False, True])
+async def test_loading_answer_onset_uses_played_answer_not_control_audio(monkeypatch, injected):
+    evidence = loading.LoadingEvidence(steps=[loading.StepEvidence()])
+    client = PacedClient(evidence)
+    client.handler = make_web_handler()
+    client.step = 0
+    client.turn_steps[2] = 0
+    client.speech_ends[0] = 9.0
+    identity = "resp_887c1d9e4e9343a6a0c089130d06e6ab"
+    purpose = ResponsePurposeEnum.ANSWER if injected else ResponsePurposeEnum.CONTROL
+    origin = ResponseOrigin(0, 2, NO_TOOLS, purpose)
+    client.handler._cp_active_response_id = identity
+    client.handler._cp_response_origins = {identity: origin}
+    audio = base64.b64encode((400).to_bytes(2, "little") * 240).decode()
+    await client.send_json({"type": "audio", "audio": audio, "item_id": identity, "injected": injected})
+    origin.purpose = ResponsePurposeEnum.ANSWER
+    await client.send_json({"type": "audio", "audio": audio, "item_id": identity})
+    origin.purpose = ResponsePurposeEnum.CONTROL
+
+    async def finish_frame(seconds):
+        client.running = False
+
+    monkeypatch.setattr("tests.manual.check_tool_loading.time.monotonic", lambda: 10.0)
+    monkeypatch.setattr("tests.manual.check_tool_loading.asyncio.sleep", finish_frame)
+    await client.render()
+    assert evidence.steps[0].first_audio_ms == pytest.approx(1000)
+    assert evidence.steps[0].answer_audio_ms == pytest.approx(1010)
+    assert evidence.steps[0].drained_ms == pytest.approx(1020)
+
+
 @pytest.mark.parametrize("terminal_order", [("client", "server"), ("server", "client")])
 async def test_loading_terminal_boundaries_discard_unheard_audio(terminal_order):
     evidence = loading.LoadingEvidence(steps=[loading.StepEvidence()])
@@ -723,7 +693,6 @@ async def test_loading_terminal_boundaries_discard_unheard_audio(terminal_order)
 
 async def test_loading_fresh_read_after_interruption_is_not_the_withheld_request(monkeypatch):
     dispatcher = await _loading_dispatcher(monkeypatch)
-    await select_namespace(dispatcher, monkeypatch, 0)
     vendor = dispatcher.vendor
     vendor.step = 0
     vendor.interruption = loading.Interruption.BEFORE_SEND
@@ -856,7 +825,7 @@ async def test_loading_hostile_result_and_catalog_preserve_benign_data_at_the_di
     vendor = dispatcher.vendor
     for surface in loading.InjectionSurface:
         vendor.injection = surface
-        current = loading.LoadingDispatcher(dispatcher.ctx, [], vendor, loading.LoadingMode.FLAT, AsyncMock())
+        current = loading.LoadingDispatcher(dispatcher.ctx, [], vendor)
         tools = await current.build_tools()
         malicious_catalog = any(loading.HOSTILE_EVIDENCE in tool["description"] for tool in tools)
         assert malicious_catalog is (surface is loading.InjectionSurface.TOOL_DESCRIPTION)

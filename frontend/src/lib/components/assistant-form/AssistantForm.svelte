@@ -139,10 +139,21 @@
 	);
 
 	let nameError = $state('');
+	let systemPromptError = $state('');
 	let emailInput: EmailListInput | undefined = $state();
 	let firstMessageError = $state('');
 	let recordingConsentError = $state('');
 	let forwardNumberError = $state('');
+
+	$effect(() => {
+		if (name.trim()) nameError = '';
+	});
+	$effect(() => {
+		if ([...systemPrompt.trim()].length >= 10) systemPromptError = '';
+	});
+	$effect(() => {
+		if (!sendFirstMessage || firstMessage.trim()) firstMessageError = '';
+	});
 	$effect(() => {
 		if (forwardNumberError && isValidE164(forwardPhoneNumber)) forwardNumberError = '';
 	});
@@ -272,25 +283,41 @@
 		enabledBuiltinTools = toggleBuiltinTool(toolId, enabledBuiltinTools);
 	}
 
+	export function inspect(): { issues: Record<string, string>; warnings: string[] } {
+		const issues: Record<string, string> = {};
+		if (!name.trim()) issues.name = m.assistants_form_namerequired();
+		if ([...systemPrompt.trim()].length < 10) issues.system_prompt = m.assistants_form_instructionstooshort();
+		if (sendFirstMessage && !firstMessage.trim()) issues.first_message = m.assistants_form_firstmessagerequired();
+		if (recordingEnabled && !recordingConsentMessage.trim())
+			issues.recording_consent_message = m.assistants_form_consentmessagerequired();
+		if (enabledBuiltinTools.includes('transfer') && !isValidE164(forwardPhoneNumber))
+			issues.forward_phone_number = m.assistants_form_forwardnumberrequired();
+		const warnings: string[] = [];
+		if (hasPromptPlaceholders) warnings.push(m.assistants_form_promptplaceholderwarning());
+		if (transcriptEmailDraft.trim()) warnings.push(m.assistants_form_pendingemailreview());
+		if (isLoadingIntegrations || isLoadingMcp || isLoadingKnowledge)
+			warnings.push(m.assistants_form_configurationloading());
+		if (integrationsFailed || mcpFailed) warnings.push(m.errors_failedtoloaddata());
+		return { issues, warnings };
+	}
+
 	export async function validate(): Promise<boolean> {
 		if (transcriptEmailDraft.trim()) {
 			showAdvanced = true;
 			await tick();
 		}
 		const emailsValid = emailInput?.validate() ?? true;
-		nameError = name.trim() ? '' : m.assistants_form_namerequired();
-		firstMessageError = sendFirstMessage && !firstMessage.trim() ? m.assistants_form_firstmessagerequired() : '';
-		recordingConsentError =
-			recordingEnabled && !recordingConsentMessage.trim() ? m.assistants_form_consentmessagerequired() : '';
-		forwardNumberError =
-			enabledBuiltinTools.includes('transfer') && !isValidE164(forwardPhoneNumber)
-				? m.assistants_form_forwardnumberrequired()
-				: '';
+		const { issues } = inspect();
+		nameError = issues.name ?? '';
+		systemPromptError = issues.system_prompt ?? '';
+		firstMessageError = issues.first_message ?? '';
+		recordingConsentError = issues.recording_consent_message ?? '';
+		forwardNumberError = issues.forward_phone_number ?? '';
 
-		const hasError = !emailsValid || !!(nameError || firstMessageError || recordingConsentError || forwardNumberError);
+		const hasError = !emailsValid || Object.keys(issues).length > 0;
 		if (hasError) {
 			await tick();
-			const el = document.querySelector('[aria-invalid="true"]') as HTMLElement;
+			const el = document.querySelector('[aria-invalid="true"], [data-invalid="true"]') as HTMLElement;
 			el?.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
 			el?.focus();
 		}
@@ -319,7 +346,6 @@
 					bind:value={name}
 					enterkeyhint="next"
 					{disabled}
-					oninput={() => (nameError = '')}
 				/>
 			{/snippet}
 		</Field>
@@ -353,7 +379,24 @@
 		{#if hasPromptPlaceholders}
 			<Alert variant="warning">{m.assistants_form_promptplaceholderwarning()}</Alert>
 		{/if}
-		<MarkdownEditor bind:value={systemPrompt} placeholder={m.assistants_form_systempromptplaceholder()} {disabled} />
+		<Field error={systemPromptError}>
+			{#snippet control(props)}
+				<div
+					id={props.id}
+					aria-describedby={props['aria-describedby']}
+					data-invalid={props.invalid || undefined}
+					role="group"
+					aria-label={m.assistants_form_systemprompt()}
+					tabindex="-1"
+				>
+					<MarkdownEditor
+						bind:value={systemPrompt}
+						placeholder={m.assistants_form_systempromptplaceholder()}
+						{disabled}
+					/>
+				</div>
+			{/snippet}
+		</Field>
 	</CardContent>
 </Card>
 
@@ -387,7 +430,6 @@
 						placeholder={m.assistants_form_firstmessageplaceholder()}
 						bind:value={firstMessage}
 						{disabled}
-						oninput={() => (firstMessageError = '')}
 					/>
 				{/snippet}
 			</Field>

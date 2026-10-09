@@ -27,7 +27,7 @@ function formProps(): ComponentProps<typeof AssistantForm> {
 	return {
 		name: 'Saved name',
 		description: '',
-		systemPrompt: '',
+		systemPrompt: '## Роль\nПомогай клиентам',
 		voice: api.YandexVoiceEnum.DENIS,
 		amplua: api.YandexAmpluaEnum.NEUTRAL,
 		sendFirstMessage: false,
@@ -92,6 +92,52 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	if (nativeScrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', nativeScrollIntoView);
 	else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+});
+
+it('inspects missing configuration without committing a pending email, expanding sections or moving focus', async () => {
+	const props = {
+		...formProps(),
+		name: '',
+		sendFirstMessage: true,
+		recordingEnabled: true,
+		enabledBuiltinTools: [api.BuiltinToolEnum.TRANSFER],
+		systemPrompt: 'ЗАПОЛНИТЕ перед запуском',
+		transcriptEmailDraft: 'pending@example.com',
+		showAdvanced: false
+	};
+	const form = mount(AssistantForm, { target, props });
+	component = form;
+	flushSync();
+	await vi.waitFor(() => expect(api.listMcpConnections).toHaveBeenCalled());
+	await vi.waitFor(() => expect(form.inspect().warnings).not.toContain(m.assistants_form_configurationloading()));
+	flushSync();
+	const before = target.innerHTML;
+	const focused = document.activeElement;
+	expect(form.inspect()).toMatchObject({
+		issues: {
+			name: m.assistants_form_namerequired(),
+			first_message: m.assistants_form_firstmessagerequired(),
+			recording_consent_message: m.assistants_form_consentmessagerequired(),
+			forward_phone_number: m.assistants_form_forwardnumberrequired()
+		},
+		warnings: [m.assistants_form_promptplaceholderwarning(), m.assistants_form_pendingemailreview()]
+	});
+	flushSync();
+	expect(target.innerHTML).toBe(before);
+	expect(document.activeElement).toBe(focused);
+	expect(props.transcriptEmailDraft).toBe('pending@example.com');
+	expect(props.transcriptEmails).toEqual([]);
+});
+
+it('reports missing instructions through inspection and the normal save validation', async () => {
+	const form = mount(AssistantForm, { target, props: { ...formProps(), systemPrompt: '😀'.repeat(5) } });
+	component = form;
+	flushSync();
+	expect(form.inspect().issues.system_prompt).toBeTruthy();
+	expect(await form.validate()).toBe(false);
+	flushSync();
+	expect(target.querySelector('[data-invalid="true"]')?.getAttribute('role')).toBe('group');
+	expect(target.querySelector('[role="alert"]')?.textContent).toContain(form.inspect().issues.system_prompt);
 });
 
 it('keeps advanced settings and integration setup free of action diagnostics', async () => {

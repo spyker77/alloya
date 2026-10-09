@@ -48,7 +48,7 @@ uv lock                       # Update uv.lock after changes
 ## App structure (high level)
 
 - `src/main.py` — App setup, lifespan startup/shutdown hooks
-- `src/mcp_server.py` — Telephony MCP server (FastMCP) for external AI agents, mounted at `/mcp`; API-key auth (`X-API-Key` or Bearer), workspace-scoped tools — `make_call`, `list_calls`, `get_call` (with optional transcript/recording), `list_assistants`
+- `src/mcp_server.py` — Telephony MCP server for external AI agents, mounted at `/mcp`; API-key auth (`X-API-Key` or Bearer), workspace-scoped tools — `make_call`, `cancel_call`, `list_calls`, `get_call`, `search_calls`, `list_assistants`, `list_phone_numbers`. `make_call.client_reference` provides retained retry identity shared with REST; conflicts reject changed parameters and replay returns actual typed lifecycle status. `get_call` always includes public integration/MCP `actions` and malformed-event positions in `unavailable_actions`; full or selected speech and signed recordings remain opt-in. Merge evidence by sequence; employee speech stays attributed. Transport completion, accepted operations and business success remain distinct. No internal prompts or raw provider content is returned; see [machine-consumer contracts](../docs/actions.md#execution-authority-and-outcomes)
 - `src/api/` — REST and WebSocket endpoints (auth, assistants, calls, campaigns, knowledge, analytics, integrations, billing, phone numbers, webhooks)
 - `src/ai/` — PydanticAI agents (sentiment, mood, outcome) + tool definitions
 - `src/handlers/` — Call handlers (LiveKit media over Exolve SIP, behind a unified TelephonyProvider seam ↔ Yandex Realtime bridge)

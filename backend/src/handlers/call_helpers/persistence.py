@@ -18,6 +18,8 @@ CALL_MANAGED_COLUMNS = frozenset(
         "created_at",
         "updated_at",
         "turn_tape",
+        "client_reference",
+        "dial_request",
         "recording_key",
         "recording_peaks",
         "recording_duration",

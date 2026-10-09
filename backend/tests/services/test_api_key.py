@@ -1,9 +1,12 @@
 from datetime import timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from redis.exceptions import RedisError
 
-from src.services.api_key import APIKeyService
+from src.infrastructure.db import db_context
+from src.services.api_key import API_KEY_CACHE_PREFIX, API_KEY_CACHE_TTL, APIKeyService
 from src.utils.time_utils import utcnow
 
 
@@ -124,7 +127,9 @@ async def test_validate_api_key_deactivated(db_session, redis_client, test_user)
     assert validated is None
 
 
-async def test_validate_api_key_expired(redis_client, test_user, db_session):
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("elapsed", [timedelta(), timedelta(days=1)])
+async def test_validate_api_key_expired(redis_client, test_user, db_session, monkeypatch, cached, elapsed):
     api_key_service = APIKeyService(db_session, redis_client)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
@@ -132,29 +137,13 @@ async def test_validate_api_key_expired(redis_client, test_user, db_session):
         expires_in_days=1,
         created_by_user_id=test_user.user.id,
     )
-    api_key.expires_at = utcnow() - timedelta(days=1)
-    await db_session.commit()
-
-    validated = await api_key_service.validate_api_key(plain_key)
-
-    assert validated is None
-
-
-async def test_validate_api_key_cache_hit_rejects_expired(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
-    api_key, plain_key = await api_key_service.create_api_key(
-        test_user.workspace_id,
-        "Cache Then Expire",
-        expires_in_days=1,
-        created_by_user_id=test_user.user.id,
-    )
-
-    assert await api_key_service.validate_api_key(plain_key) is not None
-
-    api_key.expires_at = utcnow() - timedelta(days=1)
-    await db_session.commit()
-
+    if cached:
+        assert await api_key_service.validate_api_key(plain_key) is not None
+    now = api_key.expires_at + elapsed
+    monkeypatch.setattr("src.services.api_key.utcnow", lambda: now)
     assert await api_key_service.validate_api_key(plain_key) is None
+    await db_session.refresh(api_key)
+    assert api_key.is_active is False
 
 
 async def test_get_api_key_by_id(db_session, redis_client, test_user):
@@ -324,6 +313,54 @@ async def test_deactivate_api_key(db_session, redis_client, test_user):
     success = await api_key_service.deactivate_api_key(api_key.id, test_user.workspace_id)
 
     assert success is True
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+async def test_key_retirement_survives_cache_failure(
+    db_session,
+    redis_client,
+    test_user,
+    monkeypatch,
+    fresh_session_db,
+    rotate,
+):
+    service = APIKeyService(db_session, redis_client)
+    key, secret = await service.create_api_key(test_user.workspace_id, "Cache failure", test_user.user.id)
+    assert await service.validate_api_key(secret) is not None
+    monkeypatch.setattr(redis_client, "delete", AsyncMock(side_effect=RedisError("Cache unavailable")))
+    if rotate:
+        result = await service.rotate_api_key(key.id, test_user.workspace_id)
+        assert result is not None
+        replacement = result[1]
+    else:
+        assert await service.deactivate_api_key(key.id, test_user.workspace_id)
+    async with db_context() as independent:
+        validator = APIKeyService(independent, redis_client)
+        assert await validator.validate_api_key(secret) is None
+        if rotate:
+            assert await validator.validate_api_key(replacement) is not None
+
+
+async def test_a_rotated_secret_cannot_reenter_through_late_cache_repopulation(
+    db_session,
+    redis_client,
+    test_user,
+    fresh_session_db,
+):
+    service = APIKeyService(db_session, redis_client)
+    key, secret = await service.create_api_key(test_user.workspace_id, "Rotation ordering", test_user.user.id)
+    assert await service.validate_api_key(secret) is not None
+    cache_key = f"{API_KEY_CACHE_PREFIX}{service.hash_key(secret)}"
+    cached = await redis_client.get(cache_key)
+    assert cached is not None
+    result = await service.rotate_api_key(key.id, test_user.workspace_id)
+    assert result is not None
+    async with db_context() as independent:
+        validator = APIKeyService(independent, redis_client)
+        assert await validator.validate_api_key(secret) is None
+        await redis_client.set(cache_key, cached, ex=API_KEY_CACHE_TTL)
+        assert await validator.validate_api_key(secret) is None
+        assert await validator.validate_api_key(result[1]) is not None
 
 
 async def test_hash_key_consistency(db_session, redis_client):

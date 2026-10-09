@@ -123,6 +123,10 @@ export const assistants_form_message = (): string => 'Сообщение';
 export const assistants_form_name = (): string => 'Имя';
 export const assistants_form_nameplaceholder = (): string => 'например, Алекс из поддержки';
 export const assistants_form_namerequired = (): string => 'Введите имя ассистента';
+export const assistants_form_pendingemailreview = (): string => 'Проверьте адрес почты перед сохранением';
+export const assistants_form_configurationloading = (): string => 'Настройки ещё загружаются';
+export const assistants_form_instructionstooshort = (): string =>
+	'Добавьте инструкции для ассистента — не меньше 10 символов';
 export const assistants_form_recording = (): string => 'Запись разговора';
 export const assistants_form_recordingconsentmessage = (): string => 'Сообщение о согласии';
 export const assistants_form_recordingconsentmessageplaceholder = (): string =>

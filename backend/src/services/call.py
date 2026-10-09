@@ -7,11 +7,12 @@ from uuid import UUID
 
 from fastapi import Depends
 from sqlalchemy import Float, and_, case, func, literal, null, or_, select, text, true, tuple_, union_all, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, selectinload
 
-from src.ai.prompt_assembler import assemble_system_prompt
+from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE, assemble_system_prompt
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
@@ -42,6 +43,7 @@ from src.schemas.call import (
     QueueStatus,
     TeammateRef,
 )
+from src.schemas.dial import DialRequestIdentity
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
 from src.services.call_state import cancel_pending_call, terminalize_call
@@ -102,6 +104,12 @@ class InboundCallResult:
     error_message: str | None = None
 
 
+@dataclass(frozen=True)
+class OutboundCallCreation:
+    call: Call
+    created: bool
+
+
 class CallService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -117,6 +125,56 @@ class CallService:
                 Call.id == call_id,
                 Call.workspace_id == workspace_id,
             )
+        )
+        return result.scalar_one_or_none()
+
+    async def get_call_evidence_for_workspace(
+        self,
+        call_id: UUID,
+        workspace_id: UUID,
+        include_transcript: bool,
+        transcript_sequences: list[int] | None,
+    ) -> Call | None:
+        messages = and_(Message.speaker == SpeakerEnum.SYSTEM, Message.kind == MessageKindEnum.ACTION)
+        if include_transcript or transcript_sequences is not None:
+            speech = and_(
+                Message.kind == MessageKindEnum.SPEECH,
+                Message.speaker.in_((SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT, SpeakerEnum.OPERATOR)),
+            )
+            if transcript_sequences is not None:
+                speech = and_(speech, Message.sequence.in_(transcript_sequences))
+            messages = or_(messages, speech)
+        result = await self.db.execute(
+            select(Call)
+            .where(Call.id == call_id, Call.workspace_id == workspace_id)
+            .options(
+                load_only(
+                    Call.id,
+                    Call.direction,
+                    Call.called_number,
+                    Call.status,
+                    Call.duration,
+                    Call.created_at,
+                    Call.summary,
+                    Call.client_reference,
+                    Call.end_call_reason,
+                    Call.outcome,
+                    Call.sentiment,
+                    Call.recording_key,
+                    raiseload=True,
+                ),
+                selectinload(Call.messages.and_(messages)).load_only(
+                    Message.sequence,
+                    Message.created_at,
+                    Message.speaker,
+                    Message.kind,
+                    Message.action_outcome,
+                    Message.content,
+                    Message.interrupted,
+                    raiseload=True,
+                ),
+            )
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 
@@ -214,10 +272,12 @@ class CallService:
 
     async def find_by_client_reference(self, workspace_id: UUID, client_reference: str) -> Call | None:
         result = await self.db.execute(
-            select(Call).where(
+            select(Call)
+            .where(
                 Call.workspace_id == workspace_id,
                 Call.client_reference == client_reference,
             )
+            .execution_options(populate_existing=True)
         )
         return result.scalars().first()
 
@@ -231,7 +291,7 @@ class CallService:
         scheduled_at: datetime | None = None,
         client_reference: str | None = None,
         call_variables: dict | None = None,
-    ) -> Call:
+    ) -> OutboundCallCreation:
         billing_currency = (await self.db.get_one(Workspace, assistant_config.workspace_id)).billing_currency
 
         call = self.build_outbound_call(
@@ -247,9 +307,36 @@ class CallService:
             client_reference=client_reference,
             call_variables=call_variables,
         )
-        self.db.add(call)
+        values = {
+            column.key: getattr(call, column.key) for column in Call.__table__.columns if column.key in vars(call)
+        }
+        if client_reference is not None:
+            values["dial_request"] = DialRequestIdentity(
+                called_number=call.called_number,
+                assistant_id=assistant_id,
+                phone_number_id=phone_number_id,
+                scheduled_at=scheduled_at,
+                context=(call_variables or {}).get(CALL_CONTEXT_VARIABLE),
+            ).model_dump(mode="json")
+        inserted = (
+            await self.db.execute(
+                pg_insert(Call)
+                .values(values)
+                .on_conflict_do_nothing(
+                    index_elements=[Call.workspace_id, Call.client_reference],
+                    index_where=Call.client_reference.is_not(None),
+                )
+                .returning(Call)
+            )
+        ).scalar_one_or_none()
         await self.db.commit()
 
+        if inserted is None:
+            existing = await self.find_by_client_reference(assistant_config.workspace_id, client_reference)
+            if existing is None:
+                raise CallSetupError()
+            return OutboundCallCreation(existing, False)
+        call = inserted
         if not scheduled_at:
             await self.session_service.acquire_slot(
                 call_id=call.id,
@@ -258,7 +345,7 @@ class CallService:
             )
 
         logger.info(f"Created outbound call {call.id}" + (f", scheduled for {scheduled_at}" if scheduled_at else ""))
-        return call
+        return OutboundCallCreation(call, True)
 
     async def record_rejected_call(
         self,

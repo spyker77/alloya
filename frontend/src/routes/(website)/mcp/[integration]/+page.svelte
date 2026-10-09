@@ -21,7 +21,7 @@
 		intro={msgs.intro()}
 		steps={[
 			it.envHint === null
-				? { text: msgs.stepKey() }
+				? { text: msgs.stepKey(), note: m.website_mcp_aistudio_key_note() }
 				: {
 						text: msgs.stepKey(),
 						code: { value: MCP_API_KEY_ENV, language: 'bash', hint: it.envHint },

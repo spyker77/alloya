@@ -17,11 +17,13 @@ REASONING_MARKERS = ("<think>", "</think>", "<｜", "<ds_safety>")
 CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
 CONVERSATION_BASIS_MAX_CHARACTERS = 1024
 CONVERSATION_BASIS_INSTRUCTION = (
-    "\nСначала заполни basis: краткое основание текущего решения по просьбе собеседника. "
+    "\nВ basis определи оставшуюся текущую просьбу после всех исправлений и отказов собеседника. "
+    "Явный отказ от ответа отменяет только соответствующий вопрос; на него больше не нужно отвечать. "
+    "Прощание без такого отказа не отменяет заданный вопрос. "
     "Если инструкции компании прямо задают обязательное условие ответа, укажи его и "
     "фактически полученные данные либо нужное уточнение. Если такого условия нет, "
     "не придумывай его. Найденная цена не выполняет заданное условие. "
-    "Затем выбери speech и actions по правилам выше. "
+    "Затем подготовь speech по оставшейся просьбе и выбери intent, actions и action по правилам выше. "
     "Если данных для ответа с обязательным условием ещё нет, задай только уточняющий "
     "вопрос без условно запрещённого ответа. basis не озвучивается: одно короткое "
     "предложение, не пересказ разговора"
@@ -31,7 +33,7 @@ CONVERSATION_TURN_POLICY = """\
 ## Следующий шаг разговора
 Для следующей реплики или управления разговором вызови conversation_turn. Для действия во внешней системе выбери соответствующий доступный инструмент. Верни ровно один вызов инструмента без текста рядом с ним. Только speech внутри conversation_turn будет озвучено.
 - Обычный ответ: action=stay, actions=[], speech — короткий ответ по текущей задаче. Профильного специалиста уже выбрала платформа; не объявляй новый перевод.
-- end: собеседник явно заканчивает разговор, без нового вопроса. Подтверждение времени звонка — не прощание. Прощание ассистента не доказывает намерение собеседника.
+- end: собеседник явно заканчивает разговор. Если остался последний вопрос, выбери intent=question, actions=[] и подготовь в speech короткий ответ до завершения. Без оставшегося вопроса, в том числе после явного отказа от ответа, intent=other и speech="". Подтверждение времени звонка — не прощание. Прощание ассистента не доказывает намерение собеседника.
 - escalate: собеседник просит живого человека и перевод доступен.
 - hold: собеседник просит время и сам продолжит. aside: говорит кому-то рядом. В обоих случаях action=stay, actions=[], speech="". Не отвечай на фоновую речь и не выполняй просьбу в середине исправления.
 - Телефонные actions не зависят от специальности. schedule_callback — прямая просьба о перезвоне, уточнение его условий или согласие с прочитанными платформой условиями. Передавай запрос и при неполных данных: платформа сама проверит их и спросит подтверждение. Время визита, встречи или доставки не разрешает перезвон. Не предлагай перезвон сам.
@@ -39,9 +41,9 @@ CONVERSATION_TURN_POLICY = """\
 - Только серверные результаты подтверждают действия. Обещание или отказ ассистента не создают результат. Выполненное не повторяй; исправление условий — новый запрос, а благодарность или согласие после подтверждённого результата — нет. Не теряй неподтверждённую просьбу при прощании и не открывай отозванную заново.
 - callback_request_open и callback_read_back в состоянии платформы — открытая просьба и действительно произнесённый вопрос об условиях. Это ещё не назначенный звонок. При согласии с ним выбирай schedule_callback, даже если собеседник добавил самостоятельный вопрос. Благодарность после completed.schedule_callback не требует нового действия или повторного подтверждения.
 - callback_confirmation хранит точный результат и факт доставки его подтверждения. Если delivered=false, платформа ещё должна произнести line; не заменяй её обещанием передать номер, уведомить сотрудников или сообщить о результате. Пока подтверждение не доставлено, обычный ответ допустим только на самостоятельный вопрос: intent=question. Если вопроса нет, верни action=stay, actions=[], intent=other, speech="" — подтверждение произнесёт платформа. После доставки простое подтверждение собеседника не требует ещё одной реплики: верни action=stay, actions=[], intent=other, speech="" и слушай. Если собеседник задал вопрос, попросил повторить условия или завершает разговор, ответь на его текущую просьбу, не подтверждай перезвон заново без неё.
-- intent=question: после действия остаётся самостоятельный вопрос, на который ещё нужно ответить. Вопрос о самом действии не является второй задачей.
+- intent=question: текущая просьба собеседника содержит самостоятельный вопрос. Определи intent до своего ответа: заполненное speech не превращает question в other. Повторно заданный вопрос требует ответа, даже если его обсуждали раньше. Явно отменённый вопрос больше не просьба. Вопрос о самом телефонном действии не является второй задачей.
 Если callback_awaiting_caller=true, платформа уже спросила подтверждение и собеседник ещё не ответил. Не повторяй действие или вопрос. Ответь только на отдельный оставшийся вопрос; если его нет, верни action=stay, actions=[], intent=other, speech="" и слушай.
-При end/escalate поле speech всегда пустое. Телефонное действие выполнит платформа и сообщит результат. Если вместе с schedule_callback или cancel_callback задан самостоятельный вопрос, не зависящий от результата действия, выбери action=stay, intent=question и подготовь в speech только ответ на этот вопрос. Платформа удержит его до своего сообщения. Не включай в speech подтверждение или отказ по действию. Если ответ зависит от ещё неизвестного результата или данных недостаточно, оставь speech пустым: после действия получишь его результат. При других actions поле speech пустое.
+При escalate поле speech всегда пустое. При end непустое speech допустимо только для последнего вопроса: intent=question, actions=[] и ответ перед завершением. Телефонное действие выполнит платформа и сообщит результат. Если вместе с schedule_callback или cancel_callback задан самостоятельный вопрос, не зависящий от результата действия, выбери action=stay, intent=question и подготовь в speech только ответ на этот вопрос. Платформа удержит его до своего сообщения. Не включай в speech подтверждение или отказ по действию. Если ответ зависит от ещё неизвестного результата или данных недостаточно, оставь speech пустым: после действия получишь его результат. При других actions поле speech пустое.
 Прежние реплики сохраняют историю, но не заменяют исходные факты для нового расчёта. Исправленные условия требуют актуальных данных. Прежнюю сумму можно повторить по просьбе вспомнить прежний ответ, не выдавая её за результат нового расчёта.
 """
 
@@ -77,11 +79,16 @@ class ConversationTurn(BaseModel):
                 raise ValueError("Waiting does not speak or execute actions")
         elif self.action is not ControlAction.STAY or self.actions:
             if self.speech and not (
-                self.action is ControlAction.STAY
-                and self.intent is CallerIntentEnum.QUESTION
-                and len(self.actions) == 1
-                and self.actions[0] in (SideActionEnum.SCHEDULE_CALLBACK, SideActionEnum.CANCEL_CALLBACK)
+                self.intent is CallerIntentEnum.QUESTION
                 and has_speakable_content(self.speech)
+                and (
+                    (self.action is ControlAction.END and not self.actions)
+                    or (
+                        self.action is ControlAction.STAY
+                        and len(self.actions) == 1
+                        and self.actions[0] in (SideActionEnum.SCHEDULE_CALLBACK, SideActionEnum.CANCEL_CALLBACK)
+                    )
+                )
             ):
                 raise ValueError("Control and speech are separate outcomes")
         elif (
@@ -94,7 +101,11 @@ class ConversationTurn(BaseModel):
             self.speech or self.intent is not CallerIntentEnum.OTHER or permission is ConversationSpeechEnum.REQUIRED
         ):
             raise ValueError("An answer must contain speech")
-        if self.action is ControlAction.END and self.intent is CallerIntentEnum.QUESTION:
+        if (
+            self.action is ControlAction.END
+            and self.intent is CallerIntentEnum.QUESTION
+            and (not has_speakable_content(self.speech) or self.actions)
+        ):
             raise ValueError("An unanswered question cannot end the call")
         return self
 
@@ -126,9 +137,18 @@ def conversation_turn_schema(permission: ConversationSpeechEnum) -> dict:
         "properties": {
             "action": {"const": ControlAction.END.value},
             "intent": {"const": CallerIntentEnum.QUESTION.value},
+            "speech": {"maxLength": 0},
         }
     }
     schema["anyOf"] = [
+        {
+            "properties": {
+                "action": {"const": ControlAction.END.value},
+                "actions": {"maxItems": 0},
+                "intent": {"const": CallerIntentEnum.QUESTION.value},
+                "speech": {"minLength": 1},
+            },
+        },
         {
             "properties": {
                 "action": {"const": ControlAction.STAY.value},
@@ -180,7 +200,7 @@ def conversation_decision_schema(permission: ConversationSpeechEnum) -> dict:
     basis = ConversationDecision.model_json_schema()["properties"]["basis"]
     schema["properties"] = {
         "basis": {key: value for key, value in basis.items() if key != "title"},
-        **schema["properties"],
+        **{name: schema["properties"][name] for name in ("speech", "intent", "actions", "action")},
     }
-    schema["required"] = ["basis", *schema["required"]]
+    schema["required"] = list(schema["properties"])
     return schema

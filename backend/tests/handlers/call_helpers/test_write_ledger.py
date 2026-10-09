@@ -164,7 +164,11 @@ async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
 ):
     integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
-    outcomes = [IntegrationOutcome.written(f"Готово {i}.", str(i)) for i in range(10)]
+    outcomes = [
+        IntegrationOutcome.written("Запись подтверждена", "1"),
+        IntegrationOutcome.accepted("Запрос принят", "2"),
+        IntegrationOutcome.unknown("Подтверждение не получено", "3"),
+    ]
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=outcomes)) as vendor:
         results = [
@@ -178,10 +182,13 @@ async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
         ]
 
     assert vendor.await_count == MAX_WRITES_PER_CALL
-    assert all(r.wrote for r in results[:MAX_WRITES_PER_CALL])
+    assert [r.status for r in results[:MAX_WRITES_PER_CALL]] == [outcome.status for outcome in outcomes]
+    assert dispatcher.ledger.writes == MAX_WRITES_PER_CALL
     for refused in results[MAX_WRITES_PER_CALL:]:
         assert refused.wrote is False
-        assert "сотрудник" in refused.text
+        assert "лимит" in refused.text.lower()
+        assert "остальное сделает" not in refused.text
+        assert "сделано максимум" not in refused.text
 
 
 async def test_the_cap_does_not_block_reads(

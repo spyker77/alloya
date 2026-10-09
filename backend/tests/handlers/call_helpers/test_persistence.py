@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.enums.telephony import CallSessionStatusEnum
 from src.handlers.call_helpers.persistence import persist_call_record, persist_recording, persist_turn_tape
@@ -10,6 +10,19 @@ from src.models.call_session import CallSession
 
 async def test_persisting_the_call_record_never_erases_the_turn_tape(create_call, db_session):
     call = await create_call()
+    identity = {
+        "called_number": call.called_number,
+        "assistant_id": None,
+        "phone_number_id": None,
+        "scheduled_at": None,
+        "context": "Заказ №42 готов",
+    }
+    await db_session.execute(
+        update(Call).where(Call.id == call.id).values(dial_request=identity, client_reference="workflow:persisted:42"),
+        execution_options={"synchronize_session": False},
+    )
+    assert call.dial_request is None
+    assert call.client_reference is None
     db_session.add(CallSession(call_id=call.id, workspace_id=call.workspace_id, status=CallSessionStatusEnum.ACTIVE))
     await db_session.commit()
     call.billed_cost = None
@@ -34,6 +47,8 @@ async def test_persisting_the_call_record_never_erases_the_turn_tape(create_call
                 Call.recording_duration,
                 Call.billed_cost,
                 Call.cost_details,
+                Call.dial_request,
+                Call.client_reference,
             ).where(Call.id == call.id)
         )
     ).one()
@@ -42,6 +57,8 @@ async def test_persisting_the_call_record_never_erases_the_turn_tape(create_call
     assert (stored.recording_key, stored.recording_peaks, stored.recording_duration) == (key, [0.2, 0.8], 3.5)
     assert stored.billed_cost is None
     assert stored.cost_details == {"usage": "unknown"}
+    assert stored.dial_request == identity
+    assert stored.client_reference == "workflow:persisted:42"
 
 
 async def test_recording_adoption_replays_its_key_and_refuses_another_owner(committed_handler):

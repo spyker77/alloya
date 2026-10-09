@@ -3003,7 +3003,12 @@ async def test_callback_readback_revocation_cannot_release_old_speech_or_a_fallb
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("interleave", [False, True])
-async def test_callback_readback_keeps_its_owned_row_when_a_tool_finishes_during_playback(make_leg, interleave):
+@pytest.mark.parametrize("queued_seconds", [0, 20])
+async def test_callback_readback_keeps_its_owned_row_when_a_tool_finishes_during_playback(
+    make_leg,
+    interleave,
+    queued_seconds,
+):
     clock = DrivenClock()
     leg = make_leg(clock=clock)
     h = leg.h
@@ -3022,6 +3027,27 @@ async def test_callback_readback_keeps_its_owned_row_when_a_tool_finishes_during
     )
     h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(bytes(24000), ()))
     inserted = False
+    playback = SpeechPlayback(24000)
+    playback.sent(bytes(48000 * queued_seconds), clock.now())
+    queued_until = playback.queued_until
+    h._cp_response_origins = {
+        "resp_before_callback": ResponseOrigin(
+            h._cp_tool_generation(),
+            1,
+            h._cp_tools,
+            ResponsePurposeEnum.ANSWER,
+            playback=playback,
+        )
+    }
+    h._cp_hold_through_playback()
+    emitted_at = []
+    send = h._cp_send_audio_chunk
+
+    async def emit(pcm, rate):
+        emitted_at.append(clock.now())
+        return await send(pcm, rate)
+
+    h._cp_send_audio_chunk = emit
 
     async def on_wait(seconds):
         nonlocal inserted
@@ -3033,6 +3059,7 @@ async def test_callback_readback_keeps_its_owned_row_when_a_tool_finishes_during
 
     clock.on_wait = on_wait
     await h._cp_ask_owed_callback_confirmation(1)
+    assert queued_until <= emitted_at[0] <= queued_until + TIMEOUTS.SILENCE_CHECK_INTERVAL
     h.state.messages.append(MessageInput(SpeakerEnum.CALLER, "Да, верно"))
     extracted = ExtractedCallback(
         request_turn=2,
@@ -5860,6 +5887,152 @@ async def test_parity_an_end_the_caller_has_not_finished_leaves_a_dead_reply_to_
     ended.assert_not_awaited()
     assert leg.h._cp_drain_compensations().get("end_unconfirmed") == 1
     assert len(_reply_requests(leg)) == 1
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("verdict", [TurnVerdictEnum.TRUNCATED, TurnVerdictEnum.EMPTY, TurnVerdictEnum.COMPLETE])
+async def test_a_final_question_cannot_hang_up_before_its_answer_is_settled(make_leg, verdict, caller_finished):
+    leg = make_leg(clock=DrivenClock())
+    h = leg.h
+    h._cp_caller_turns = 1
+    leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "По воскресеньям работаете? Спасибо, до свидания.")])
+    complete = verdict is TurnVerdictEnum.COMPLETE
+    answer = "По воскресеньям клиника закрыта." if complete else "По воскресеньям"
+    origin = await _native_control_origin(
+        leg, ControlOutcome(ControlAction.END, None, None, intent=CallerIntentEnum.QUESTION)
+    )
+    if complete:
+        await h._cp_commit_assistant_turn(answer, None, False)
+        h._cp_mark_turn_answered(h._cp_caller_turns)
+        h._cp_turn_settled_by = origin
+    await h._cp_apply_control_tail(
+        False,
+        verdict is not TurnVerdictEnum.EMPTY,
+        verdict,
+        answer if verdict is not TurnVerdictEnum.EMPTY else "",
+        origin,
+    )
+    assert leg.ended() is complete
+    if complete:
+        assert await leg.assistant_lines() == [answer]
+        assert caller_finished.await_count == 1
+    else:
+        caller_finished.assert_not_awaited()
+        assert len(_reply_requests(leg)) == 1
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "seconds, stop",
+    [
+        (2, "none"),
+        (20, "none"),
+        (2, "check"),
+        (2, "grace"),
+        (20, "grace"),
+        (2, "full"),
+        (2, "replace_check"),
+        (2, "replace_grace"),
+    ],
+)
+async def test_final_answer_end_rechecks_playback_through_check_and_grace(
+    make_leg,
+    seconds,
+    stop,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+    caller_finished,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    for name in ("_cp_commit_response_history", "_cp_persist_audio_history"):
+        if name in vars(h):
+            delattr(h, name)
+    h._cp_caller_turns = 1
+    if leg.name == "telephony":
+        h.lifecycle_manager.terminate_call = AsyncMock(return_value=True)
+    h.state.waiting_for_initial_greeting = False
+    await h._cp_commit_caller_turn("По воскресеньям работаете? Спасибо, до свидания.", TurnPlacementEnum.NEW_TURN)
+    response_id = f"resp_final_answer_{seconds}_{stop}"
+    answer = "По воскресеньям клиника закрыта."
+    checked = False
+    stopped = False
+
+    async def recognize(pcm, rate, usage):
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
+        yield (SpeechWord("По", 0, 100), SpeechWord("воскресеньям", 100, 400))
+        usage.completed = True
+
+    monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+
+    async def report_change():
+        nonlocal stopped
+        stopped = True
+        if stop.startswith("replace"):
+            await _lifecycle_event(leg, native_response_created(h, "resp_replacement_answer"))
+        else:
+            h.clock.advance(seconds if stop == "full" else 0.5)
+            h._cp_on_playback_position(f"item_{response_id}", seconds * 1000 if stop == "full" else 500, True)
+
+    async def check(prompt, usage):
+        nonlocal checked
+        checked = True
+        if stop in ("check", "full", "replace_check"):
+            await report_change()
+        return SimpleNamespace(output=CallEnding(finished=True), usage=RunUsage())
+
+    async def on_wait(delay):
+        if checked and stop in ("grace", "replace_grace") and not stopped:
+            await report_change()
+
+    caller_finished.side_effect = check
+    h.clock.on_wait = on_wait
+    h._cp_spawn_control_tail = type(h)._cp_spawn_control_tail.__get__(h)
+    await _lifecycle_event(leg, native_response_created(h, response_id))
+    audio = _lifecycle_audio(response_id)
+    audio["delta"] = base64.b64encode(b"\x01\x00" * 24000 * seconds).decode()
+    await _lifecycle_event(leg, audio)
+    origin = h._cp_response_origins[response_id]
+    queued_until = origin.playback.queued_until
+    done = _lifecycle_done(response_id, answer)
+    done["control"] = {"action": "end", "target": None, "actions": [], "intent": "question"}
+    await _lifecycle_event(leg, done)
+    await h._cp_await_tail()
+    if leg.name == "telephony" and h.tasks.hangup_playback is not None:
+        await h.tasks.hangup_playback
+    await h._cp_drain_history()
+    interrupted = stop in ("check", "grace")
+    replaced = stop.startswith("replace")
+    assert leg.ended() is not (interrupted or replaced)
+    assert caller_finished.await_count == 1
+    if not replaced:
+        assert (h.debt.answered_turn == h._cp_caller_turns) is not interrupted
+    else:
+        assert not h._cp_response_origin_is_current(origin)
+    assert (await leg.assistant_lines()) == ["По воскресеньям" if interrupted else answer]
+    if stop == "none":
+        assert h.clock.now() >= queued_until + TIMEOUTS.ACTION_GRACE
+    if seconds == 20 and interrupted:
+        h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
+        await h._cp_tick_response_debt()
+        assert len(_reply_requests(leg)) == 1
+        await _lifecycle_event(leg, native_response_created(h, "resp_replacement_answer"))
+        await _lifecycle_event(leg, _lifecycle_audio("resp_replacement_answer"))
+        replacement_answer = "Уточню: по воскресеньям приёма нет."
+        done = _lifecycle_done("resp_replacement_answer", replacement_answer)
+        done["control"] = {"action": "stay", "target": None, "actions": [], "intent": "question"}
+        await _lifecycle_event(leg, done)
+        await h._cp_await_tail()
+        await h._cp_drain_history()
+        assert not leg.ended()
+        assert h.debt.answered_turn == h._cp_caller_turns
+        assert await leg.assistant_lines() == ["По воскресеньям" if interrupted else answer, replacement_answer]
+    await _assert_lifecycle_history(
+        leg,
+        db_session,
+        [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+    )
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
