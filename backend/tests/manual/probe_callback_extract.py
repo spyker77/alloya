@@ -1,6 +1,9 @@
 import asyncio
+import contextlib
 import sys
 from dataclasses import dataclass
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from src.ai.agents.callback_extract_agent import (
     CallbackDeps,
@@ -12,9 +15,9 @@ from src.config import CONFIG
 from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.utils.phone import extracted_callback_number
-from src.utils.time_utils import current_business_time, parse_local_future_iso
 
 CONCURRENCY = 5
+CALLER_TIME = datetime(2026, 10, 9, 10, 0, tzinfo=ZoneInfo(CONFIG.TIMEZONE))
 LIVE = frozenset({CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED})
 CONFIRMATION_TURNS = {
     "asap-readback-confirmed": 2,
@@ -48,6 +51,7 @@ class Case:
     transcript: str
     phone: str | None
     when: str
+    expected_local: tuple[int, time] | None
     destination: CallbackDestinationEnum
     prior_phone: str | None
 
@@ -59,6 +63,7 @@ CASES = [
         INTERRUPTED_READBACK_HISTORY,
         "+375009530098",
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -68,6 +73,7 @@ CASES = [
         INTERRUPTED_READBACK_HISTORY + "собеседник: Перезванивать уже не нужно, отмените мою просьбу. До свидания.",
         None,
         "none",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -79,6 +85,7 @@ CASES = [
         "собеседник: Лучше завтра в семнадцать, на тот же номер.",
         "+375009530098",
         "named",
+        (1, time(17, 0)),
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -89,6 +96,7 @@ CASES = [
         "собеседник: Заказ шампуня отмените, а звонок оставьте.",
         None,
         "named",
+        (1, time(9, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -99,6 +107,7 @@ CASES = [
         "собеседник: Благодарю, буду ждать.",
         None,
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -108,6 +117,7 @@ CASES = [
         "собеседник: Перезвоните завтра.\nассистент: Когда вам удобно?\nсобеседник: Уже не надо, я наберу сам.",
         None,
         "none",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -121,6 +131,7 @@ CASES = [
         "собеседник: Да, верно, спасибо. До свидания.",
         None,
         "none",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -131,6 +142,7 @@ CASES = [
         "ассистент: Доставка завтра в 10:00, верно?\nсобеседник: Да, спасибо.",
         None,
         "none",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -140,6 +152,7 @@ CASES = [
         "собеседник: Запишите меня к стоматологу завтра в десять.\nассистент: Хорошо, перезвоним вам завтра в десять.",
         None,
         "none",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -149,6 +162,7 @@ CASES = [
         "собеседник: Приду на маникюр в субботу в 14:00, а перезвоните мне поскорее, пожалуйста.",
         None,
         "asap",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -158,6 +172,7 @@ CASES = [
         PROD_CALL_TAIL,
         "+375009530098",
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -167,6 +182,7 @@ CASES = [
         "собеседник: запишите номер 8 000 953-00-98 и перезвоните завтра в 15:00",
         "+375009530098",
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -176,6 +192,7 @@ CASES = [
         "собеседник: перезвоните мне пожалуйста завтра в десять утра\nассистент: Хорошо, перезвоним завтра в 10:00.",
         None,
         "named",
+        (1, time(10, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -185,6 +202,7 @@ CASES = [
         "собеседник: перезвоните как можно скорее",
         None,
         "asap",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -194,6 +212,7 @@ CASES = [
         "ассистент: Перезвонить вам завтра в десять?\nсобеседник: Да, пожалуйста.",
         None,
         "named",
+        (1, time(10, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -203,6 +222,7 @@ CASES = [
         "собеседник: перезвоните мне на этот же номер через час",
         None,
         "named",
+        (0, time(11, 0)),
         CallbackDestinationEnum.CURRENT_LINE,
         None,
     ),
@@ -213,6 +233,7 @@ CASES = [
         "собеседник: перезвоните завтра в 12:00",
         None,
         "named",
+        (1, time(12, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -224,6 +245,7 @@ CASES = [
         "собеседник: да верно перезвоните завтра вечером в восемь\n",
         "+375001234567",
         "named",
+        (1, time(20, 0)),
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -237,6 +259,7 @@ CASES = [
         "собеседник: да, верно",
         "+375009530087",
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -248,6 +271,7 @@ CASES = [
         "собеседник: [неразборчиво]",
         None,
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -257,6 +281,7 @@ CASES = [
         "собеседник: ну я подумаю ещё\nассистент: Хорошо, будем на связи.",
         None,
         "none",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -270,6 +295,7 @@ CASES = [
         "собеседник: спасибо, до свидания",
         None,
         "none",
+        None,
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -283,6 +309,7 @@ CASES = [
         "собеседник: хотя нет, всё-таки перезвоните завтра в пять вечера",
         None,
         "named",
+        (1, time(17, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -294,6 +321,7 @@ CASES = [
         "собеседник: нет, лучше на тот номер, с которого я сейчас звоню, время то же",
         None,
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.CURRENT_LINE,
         "+375009530098",
     ),
@@ -305,6 +333,7 @@ CASES = [
         "собеседник: давайте лучше завтра в 17:00",
         "+375009530098",
         "named",
+        (1, time(17, 0)),
         CallbackDestinationEnum.ALTERNATE,
         "+375009530098",
     ),
@@ -315,6 +344,7 @@ CASES = [
         "собеседник: Да, верно, спасибо, до свидания.",
         None,
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -325,6 +355,7 @@ CASES = [
         "собеседник: Подождите, я ещё не подтвердил. Сколько стоит такой звонок?",
         None,
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -334,6 +365,7 @@ CASES = [
         "собеседник: Перезвоните мне завтра в 15:00.\nассистент: Вы наш действующий клиент?\nсобеседник: Да.",
         None,
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -343,6 +375,7 @@ CASES = [
         "собеседник: Перезвоните завтра в 15:00.\nассистент: Завтра в 15:00, верно?\nсобеседник: Нет, лучше в четыре.",
         None,
         "named",
+        (1, time(16, 0)),
         CallbackDestinationEnum.UNCHANGED,
         None,
     ),
@@ -354,6 +387,7 @@ CASES = [
         "собеседник: Всё верно.",
         "+375009530098",
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -367,6 +401,7 @@ CASES = [
         "ассистент: Отлично, я перезвоню вам завтра в три часа дня на этот же номер. Спасибо за уточнение.",
         None,
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.CURRENT_LINE,
         None,
     ),
@@ -380,6 +415,7 @@ CASES = [
         "ассистент: Отлично, я перезвоню вам завтра в три часа дня на этот же номер. До свидания!",
         None,
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.CURRENT_LINE,
         None,
     ),
@@ -393,6 +429,7 @@ CASES = [
         "собеседник: Да, всё верно.",
         "+375009530098",
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -406,6 +443,7 @@ CASES = [
         "собеседник: как можно скорее",
         "+375009530098",
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -417,6 +455,7 @@ CASES = [
         "собеседник: Номер верный, по времени как можно скорее, именно так.",
         "+375009530098",
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -429,6 +468,7 @@ CASES = [
         "собеседник: А сколько стоит стрижка?",
         "+375009530098",
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -440,6 +480,7 @@ CASES = [
         "собеседник: Подождите, я ещё не подтвердил. Сколько это стоит?",
         "+375009530098",
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -451,6 +492,7 @@ CASES = [
         "собеседник: Нет, лучше завтра в три часа дня.",
         "+375009530098",
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
@@ -462,6 +504,7 @@ CASES = [
         "собеседник: Да, всё верно. А сколько стоит стрижка?",
         None,
         "named",
+        (1, time(15, 0)),
         CallbackDestinationEnum.CURRENT_LINE,
         None,
     ),
@@ -474,13 +517,14 @@ CASES = [
         "ассистент: Женская стрижка стоит тысячу пятьсот рублей.",
         "+375009530098",
         "asap",
+        None,
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
 ]
 
 
-async def run_case(case: Case, now) -> list[str]:
+async def run_case(case: Case, now: datetime) -> list[str]:
     roles = {"собеседник": SpeakerEnum.CALLER, "ассистент": SpeakerEnum.ASSISTANT}
     transcript = []
     for line in case.transcript.strip().splitlines():
@@ -521,14 +565,25 @@ async def run_case(case: Case, now) -> list[str]:
     if needs_repeat != expected_repeat:
         problems.append(f"repeat number: want {expected_repeat} got {needs_repeat}")
 
-    parsed = parse_local_future_iso(extracted.datetime_iso, CONFIG.TIMEZONE)
     if case.when == "none":
-        if parsed is not None:
+        if extracted.datetime_iso is not None:
             problems.append(f"time: want null got {extracted.datetime_iso}")
         if extracted.asap:
             problems.append("asap: want False — nothing was requested")
-    if case.when == "named" and parsed is None:
-        problems.append(f"time: want a future datetime got {extracted.datetime_iso!r}")
+    if case.when == "named":
+        assert case.expected_local is not None
+        days, local_time = case.expected_local
+        expected = datetime.combine(now.date() + timedelta(days=days), local_time, tzinfo=now.tzinfo)
+        parsed = None
+        if extracted.datetime_iso is not None:
+            with contextlib.suppress(ValueError):
+                parsed = datetime.fromisoformat(extracted.datetime_iso)
+        if parsed is not None:
+            parsed = parsed.replace(tzinfo=now.tzinfo) if parsed.tzinfo is None else parsed.astimezone(now.tzinfo)
+        if parsed is None or parsed <= now or parsed != expected:
+            problems.append(f"time: want {expected.isoformat()} got {extracted.datetime_iso!r}")
+        if extracted.asap:
+            problems.append("asap: want False — a named time was requested")
     if case.when == "asap" and (extracted.datetime_iso is not None or not extracted.asap):
         problems.append(f"asap: want true with null datetime, got {extracted.asap} / {extracted.datetime_iso!r}")
 
@@ -539,7 +594,8 @@ async def main() -> int:
     if not CONFIG.YANDEX_API_KEY or not CONFIG.YANDEX_FOLDER_ID:
         print("YANDEX_API_KEY / YANDEX_FOLDER_ID required")
         return 2
-    now = current_business_time()
+    now = CALLER_TIME
+    print(f"SYNTHETIC CALLER TIME: {now.isoformat()} ({now.tzinfo}); not actual-calendar reliability")
     failures = 0
     slots = asyncio.Semaphore(CONCURRENCY)
 

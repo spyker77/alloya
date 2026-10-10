@@ -95,13 +95,12 @@ describe('PCMPlayer', () => {
 		const chunk = makeBase64Pcm(new Array(8000).fill(0));
 		player.play(chunk, 'reply_1');
 		lastContext.currentTime = 2;
-		expect(player.position()).toEqual({ itemId: 'reply_1', playedMs: 1000 });
 		player.play(chunk, 'reply_1');
 		lastContext.currentTime = 2.5;
-		expect(player.stop()).toEqual({ itemId: 'reply_1', playedMs: 1500 });
+		expect(player.stop()).toEqual([{ itemId: 'reply_1', playedMs: 1500 }]);
 		player.play(chunk, 'reply_2');
 		lastContext.currentTime = 2.75;
-		expect(player.position()).toEqual({ itemId: 'reply_2', playedMs: 250 });
+		expect(player.stop()).toEqual([{ itemId: 'reply_2', playedMs: 250 }]);
 	});
 
 	it('lazily creates an AudioContext on first play with the requested sample rate', () => {

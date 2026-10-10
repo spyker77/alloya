@@ -273,6 +273,86 @@ async def test_audio_queued_at_close_is_sent_before_the_stream_finishes():
     assert caller.finished.is_set()
 
 
+@pytest.mark.parametrize("source", [AudioSourceEnum.CALLER, AudioSourceEnum.OPERATOR])
+@pytest.mark.parametrize("by_audio", [False, True])
+@pytest.mark.parametrize("retirement_started", [False, True])
+@pytest.mark.parametrize("failed_open", [False, True])
+async def test_close_drains_admitted_audio_across_planned_rotation(
+    monkeypatch,
+    source,
+    by_audio,
+    retirement_started,
+    failed_open,
+):
+    if by_audio:
+        monkeypatch.setattr(handover_transcript, "STREAM_ROTATION_SECONDS", len(FRAME) / BYTES_PER_SECOND)
+    sending = asyncio.Event()
+    release_send = asyncio.Event()
+    retiring = asyncio.Event()
+    release_finish = asyncio.Event()
+    tail = b"\x03\x04" * 320
+
+    class RecognizedStream(RecordingStream):
+        async def __aiter__(self):
+            await self.finished.wait()
+            for pcm in self.written:
+                yield TranscriptUpdate("первая реплика" if pcm == FRAME else "последние слова", True)
+
+    class PausedStream(RecognizedStream):
+        async def send(self, pcm16):
+            await super().send(pcm16)
+            sending.set()
+            await release_send.wait()
+
+        async def finish(self):
+            retiring.set()
+            await release_finish.wait()
+            await super().finish()
+
+    first, second = PausedStream(), RecognizedStream()
+    sink = []
+    transcriber = transcriber_for(sink, [first, second])
+    if failed_open:
+        monkeypatch.setattr(handover_transcript, "OPEN_RETRY_SECONDS", 0.0)
+        open_stream = transcriber.transcriber.open
+
+        def fail_once(sample_rate, timeout):
+            monkeypatch.setattr(transcriber.transcriber, "open", open_stream)
+            raise RuntimeError("initial recognition open failed")
+
+        monkeypatch.setattr(transcriber.transcriber, "open", fail_once)
+    closing = None
+    try:
+        transcriber.feed(source, FRAME)
+        await asyncio.wait_for(sending.wait(), 1.0)
+        leg = transcriber.legs[source]
+        assert leg.open_attempts == (2 if failed_open else 1)
+        if not by_audio:
+            leg.rotate_at = asyncio.get_running_loop().time() - 1
+        transcriber.feed(source, tail)
+        if retirement_started:
+            release_send.set()
+            await asyncio.wait_for(retiring.wait(), 1.0)
+        closing = asyncio.create_task(transcriber.aclose())
+        assert await eventually(lambda: leg.closing)
+        release_send.set()
+        release_finish.set()
+    finally:
+        release_send.set()
+        release_finish.set()
+        if closing is not None:
+            await closing
+        else:
+            await transcriber.aclose()
+
+    assert first.written + second.written == [FRAME, tail]
+    assert leg.queued_bytes == 0
+    assert leg.open_attempts == (3 if failed_open else 2)
+    speaker = handover_transcript.TRANSCRIBED_LEGS[source]
+    assert sink == [(speaker, "первая реплика", True), (speaker, "последние слова", True)]
+    assert transcriber.billed_seconds() == len(transcriber.transcriber.opened) * STT_BILLING_BLOCK_SECONDS
+
+
 async def test_a_wedged_stream_cannot_hold_finalize_hostage(monkeypatch):
     sink = []
     monkeypatch.setattr(handover_transcript, "CLOSE_TIMEOUT_SECONDS", 0.05)

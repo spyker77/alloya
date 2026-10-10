@@ -14,7 +14,7 @@ WIRE_CAPABILITY_METHODS = ("polls_channel",)
 
 BALANCE_FIELD = "credit_balance"
 CYCLE_DEBIT_FIELD = "cycle_debit_minor"
-CYCLE_ANCHOR_FIELD = "usage_cycle_start"
+CYCLE_FIELDS = ("usage_cycle_start", "cycle_bundle_credit_seconds")
 STATUS_FIELD = "status"
 PERIOD_FIELDS = ("current_period_start", "current_period_end", "previous_plan_id", "previous_plan")
 RENTAL_CLOCK_FIELD = "next_charged_at"
@@ -250,7 +250,7 @@ def partner_close_write_sites() -> list[Site]:
 
 
 def usage_cycle_write_sites() -> list[Site]:
-    return _writes_to(CYCLE_ANCHOR_FIELD, skip=skips_nothing)
+    return [site for field in CYCLE_FIELDS for site in _writes_to(field, skip=skips_nothing)]
 
 
 def plan_row_write_sites() -> list[Site]:

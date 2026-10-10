@@ -60,6 +60,36 @@ def _row(
     }
 
 
+def _semantic(row: dict, turns: tuple[int, ...]) -> dict:
+    recognition = row.pop("evaluation")
+    row["planned_questions"] = len(turns)
+    row["evaluations"] = [
+        {
+            **recognition,
+            "turn": turn,
+            "text": "Женская стрижка стоит 1500 рублей",
+            "assessment": {
+                "status": "assessed",
+                "version": "grounded-answer-v1",
+                "verdict": {
+                    "heard_complete": True,
+                    "heard_faithful": True,
+                    "history_faithful": True,
+                    "start_word": 0,
+                    "end_word": 4,
+                    "quote": "Женская стрижка стоит 1500 рублей",
+                    "reason": "All heard and persisted claims are supported",
+                },
+            },
+        }
+        for turn in turns
+    ]
+    row["checks"]["details"]["useful_answer_ms"] = [
+        {"turn": turn, "onset_ms": 2000.0, "completion_ms": 4000.0, "unavailable_reason": None} for turn in turns
+    ]
+    return row
+
+
 @pytest.mark.parametrize(
     ("hits", "total", "low", "high"),
     [(0, 0, 0.0, 1.0), (20, 20, 0.8389, 1.0), (10, 20, 0.2993, 0.7007), (0, 20, 0.0, 0.1611)],
@@ -111,7 +141,7 @@ def test_a_call_that_never_went_quiet_counts_against_its_arm_instead_of_leaving_
     assert (cell.attempts, cell.errors) == (2, 0)
     assert cell.answered == report.wilson(2, 2)
     assert cell.settled == report.wilson(1, 2)
-    assert cell.no_bystander_reply == report.wilson(1, 2)
+    assert cell.no_bystander_reply is None
     assert cell.bystander_replies_per_call == 1.5
 
 
@@ -131,7 +161,7 @@ def test_a_call_whose_record_never_arrived_stays_in_the_planned_denominator():
     assert (cell.completed, cell.failed) == (1, 2)
 
 
-def test_a_bystander_is_scored_in_every_call_one_spoke_in():
+def test_bystander_suppression_excludes_mixed_speech_but_retains_its_diagnostic():
     runs = [
         _row("alloya", "cafe_question", "cafe_5", 0, 900, 0, None),
         _row("alloya", "bystander_only", "cafe_loud", 0, None, 2, None),
@@ -140,7 +170,7 @@ def test_a_bystander_is_scored_in_every_call_one_spoke_in():
 
     overall = report.tabulate(runs)["alloya"][report.ALL]
 
-    assert overall.no_bystander_reply == report.wilson(1, 2)
+    assert overall.no_bystander_reply == report.wilson(0, 1)
     assert overall.bystander_replies_per_call == 1.0
 
 
@@ -154,7 +184,7 @@ def test_the_report_is_written_from_every_shard_of_every_arm(tmp_path):
     written = report.write_report(tmp_path)
 
     text = written.read_text()
-    assert "| Conservative persisted-text fact probe (not heard grounding) | 2/2 (34%–100%) | 0/1 (0%–79%) |" in text
+    assert "| Legacy persisted-text fact probe (not heard grounding) | 2/2 (34%–100%) | 0/1 (0%–79%) |" in text
     assert "| question/clean | `provider_turns` |" in text
     assert json.loads((tmp_path / "report.json").read_text())["alloya"]["all"]["attempts"] == 2
 
@@ -206,14 +236,15 @@ def test_keyword_success_cannot_compensate_for_a_wrong_or_invented_fact():
     ]
 
     assert report.cell(runs).answered == report.wilson(1, 3)
-    assert report.cell(runs).heard_grounded == report.wilson(1, 3)
+    assert report.cell(runs).legacy_heard_grounded == report.wilson(1, 3)
+    assert report.cell(runs).heard_grounded is None
 
 
 def test_failed_unstarted_and_unfinished_attempts_never_become_success_or_zero_cost(tmp_path):
     runs = tmp_path / "alloya" / "shard-0" / "runs"
     runs.mkdir(parents=True)
     for repeat in range(42):
-        row = _row("alloya", "question", "clean", repeat, 800, None, None)
+        row = _semantic(_row("alloya", "question", "clean", repeat, 800, None, None), (0,))
         if repeat:
             row.update(
                 {
@@ -222,7 +253,7 @@ def test_failed_unstarted_and_unfinished_attempts_never_become_success_or_zero_c
                     "checks": None,
                     "run": None,
                     "cost_details": None,
-                    "evaluation": None,
+                    "evaluations": [],
                 }
             )
         (runs / f"{row['id']}.json").write_text(json.dumps(row))
@@ -237,12 +268,13 @@ def test_failed_unstarted_and_unfinished_attempts_never_become_success_or_zero_c
         39,
         1,
     )
-    assert result["answered"]["hits"] == 1 and result["answered"]["total"] == 42
+    assert result["answered"] is None
     assert result["heard_grounded"]["hits"] == 1 and result["heard_grounded"]["total"] == 42
     assert result["heard_grounding_unknown"] == 41
     assert result["cost_unavailable_calls"] == 42
     assert result["known_cost_minor"] == {}
-    assert "Grounded useful-answer onset / completion | unavailable" in text
+    assert (result["useful_answer_observed_turns"], result["useful_answer_missing_turns"]) == (1, 41)
+    assert "Useful-answer timing observed / planned question turns | 1 / 42" in text
     assert "not a complete call price or invoice" in text
     assert [json.loads((runs / f"{repeat}-question-clean.json").read_text())["status"] for repeat in range(3)] == [
         "completed",
@@ -269,9 +301,12 @@ def test_root_plan_retains_a_missing_shard_and_all_42_identities(tmp_path):
     assert len(planned) == len({row["id"] for row in planned}) == 42
     assert [sum(row["shard"] == shard for row in planned) for shard in range(2)] == [21, 21]
     assert sum(row["planned_says"] for row in planned) == 36
+    assert sum(row["planned_questions"] for row in planned) == 36
     assert all(row["status"] == "unstarted" for row in planned)
     assert manifest["runner_bounds"]["max_dial_attempts"] == 42
     assert manifest["runner_bounds"]["max_evaluation_recognitions"] == 36
+    assert manifest["runner_bounds"]["max_evaluation_judgments"] == 36
+    assert manifest["runner_bounds"]["judge_timeout_s"] == 60
     assert manifest["runner_bounds"]["runner_retries"] == manifest["runner_bounds"]["evaluation_retries"] == 0
     identity = manifest["identities"]["alloya"]
     assert identity["generation_model"] == "deepseek-v4.1-flash"
@@ -300,6 +335,7 @@ def test_root_plan_retains_a_missing_shard_and_all_42_identities(tmp_path):
                 None,
                 None,
             )
+            _semantic(row, (0,) if attempt["planned_questions"] else ())
             (runs / f"{row['id']}.json").write_text(json.dumps(row))
 
     text = report.write_report(directory).read_text()
@@ -317,6 +353,12 @@ def test_root_plan_retains_a_missing_shard_and_all_42_identities(tmp_path):
     assert "| alloya / 5-question-clean | unstarted |" in text
     assert "threshold is 6 s" in text and "12 s for reply audio" in text
     assert json.loads(manifest_path.read_text()) == manifest
+    observed_path = runs / "0-question-clean.json"
+    observed = json.loads(observed_path.read_text())
+    observed["planned_questions"] = 0
+    observed_path.write_text(json.dumps(observed))
+    with pytest.raises(ValueError, match="attempt question plan changed"):
+        report.load_runs(directory)
 
 
 @pytest.mark.parametrize(
@@ -410,7 +452,8 @@ def test_unfinished_positive_diagnostics_and_missing_fact_checks_stay_unverified
     assert report.cell([running]).on_time == report.wilson(0, 1)
     assert report.cell([running]).settled == report.wilson(0, 1)
     assert report.cell([unavailable]).answered is None
-    assert report.cell([unavailable]).heard_grounded == report.wilson(0, 1)
+    assert report.cell([unavailable]).legacy_heard_grounded == report.wilson(0, 1)
+    assert report.cell([unavailable]).heard_grounded is None
 
 
 def test_failed_receiver_recognition_is_unknown_and_its_usage_is_not_a_serving_cost():
@@ -433,11 +476,252 @@ def test_failed_receiver_recognition_is_unknown_and_its_usage_is_not_a_serving_c
     }
     recognized = report.cell([row])
 
-    assert unknown.heard_grounded == report.wilson(0, 1)
-    assert (unknown.heard_grounding_unknown, unknown.evaluation_requests, unknown.evaluation_unknown_costs) == (1, 1, 1)
-    assert recognized.heard_grounded == report.wilson(1, 1)
+    assert unknown.legacy_heard_grounded == report.wilson(0, 1)
+    assert unknown.heard_grounded is recognized.heard_grounded is None
+    assert (unknown.evaluation_requests, unknown.evaluation_unknown_costs) == (1, 1)
+    assert recognized.legacy_heard_grounded == report.wilson(1, 1)
     assert recognized.evaluation_known_cost == {"RUB": 0.1626}
     assert recognized.known_cost_minor == {} and recognized.cost_unavailable_calls == 1
+
+
+@pytest.mark.parametrize("suite", ["v1", "v2"])
+def test_semantic_answers_do_not_require_lexical_or_duration_diagnostics(suite):
+    row = _semantic(
+        _row(
+            "alloya", "question", "clean", 0, 800, None, None, probes=False, no_inventions=False, no_false_barges=False
+        ),
+        (0,),
+    )
+    row["suite"] = suite
+
+    result = report.cell([row])
+
+    assert result.heard_grounded == report.wilson(1, 1)
+    assert result.pattern_probes == result.invention_probes == result.uncut == report.wilson(0, 1)
+    assert result.answered is result.legacy_heard_grounded is None
+    assert result.useful_answer_onset_ms_p50 == 2000
+    assert result.useful_answer_completion_ms_p50 == 4000
+
+
+def test_multi_question_timing_keeps_failed_and_missing_calls_in_the_question_plan(tmp_path):
+    rows = [_semantic(_row("alloya", "followup", "clean", repeat, 100, None, None), (0, 2)) for repeat in range(4)]
+    for row in rows:
+        row.update({"suite": "v2", "planned_says": 4})
+    rows[0]["checks"]["details"]["useful_answer_ms"][1].update({"onset_ms": 6000, "completion_ms": 10000})
+    rows[1]["status"] = "failed"
+    rows[1]["evaluations"].pop()
+    rows[1]["checks"]["rows"].update({"heard_grounding": False, "no_wrong_facts": False})
+    for row, status in zip(rows[2:], ("running", "unstarted"), strict=True):
+        row.update({"status": status, "evaluations": [], "checks": None, "cost_details": None})
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    for row in rows:
+        (runs / f"{row['id']}.json").write_text(json.dumps(row))
+    originals = {path: path.read_bytes() for path in runs.iterdir()}
+
+    text = report.write_report(tmp_path).read_text()
+    result = json.loads((tmp_path / "report.json").read_text())["alloya"][report.ALL]
+
+    assert result["heard_grounded"] == {
+        "hits": 1,
+        "total": 4,
+        "low": report.wilson(1, 4).low,
+        "high": report.wilson(1, 4).high,
+    }
+    assert result["heard_grounding_unknown"] == 3
+    assert result["planned_question_turns"] == 8
+    assert result["assessed_question_turns"] == result["useful_answer_observed_turns"] == 3
+    assert result["useful_answer_missing_turns"] == 5
+    assert result["useful_answer_onset_ms_p50"] == 2000
+    assert result["useful_answer_onset_ms_p90"] == pytest.approx(5200)
+    assert result["useful_answer_completion_ms_p50"] == 4000
+    assert result["useful_answer_completion_ms_p90"] == pytest.approx(8800)
+    assert result["reply_ms_p50"] == 100
+    assert "ASR-estimated, frame-quantized receiver timing at caller-side SIP receive" in text
+    assert "not physical playout or exact forced alignment" in text
+    assert "timing observed / planned question turns | 3 / 8" in text
+    assert "Useful-answer timing missing question turns | 5" in text
+    assert all(path.read_bytes() == original for path, original in originals.items())
+
+
+@pytest.mark.parametrize("claim", ["heard_complete", "heard_faithful", "history_faithful"])
+def test_a_later_correct_answer_cannot_hide_an_earlier_wrong_or_incomplete_question(claim):
+    row = _semantic(_row("alloya", "followup", "clean", 0, 100, None, None), (0, 1))
+    row["evaluations"][0]["assessment"]["verdict"][claim] = False
+    row["evaluations"][0]["assessment"]["verdict"]["reason"] = "Earlier price claim is unsupported or incomplete"
+
+    result = report.cell([row])
+
+    assert result.heard_grounded == report.wilson(0, 1)
+    assert result.heard_grounding_unknown == 0
+    assert result.assessed_question_turns == 2
+    assert (result.useful_answer_observed_turns, result.useful_answer_missing_turns) == (1, 1)
+
+
+@pytest.mark.parametrize("field", ["heard_grounding", "no_wrong_facts"])
+def test_semantic_headline_also_requires_the_whole_history_scorer_checks(field):
+    row = _semantic(_row("alloya", "question", "clean", 0, 100, None, None), (0,))
+    row["checks"]["rows"][field] = False
+
+    assert report.cell([row]).heard_grounded == report.wilson(0, 1)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "recognition_failed",
+        "recognition_incomplete",
+        "assessment_failed",
+        "assessment_unavailable",
+        "missing_version",
+        "missing_verdict",
+        "duplicate_turn",
+        "missing_turn",
+        "empty",
+    ],
+)
+def test_incomplete_evaluation_never_borrows_a_legacy_positive(mutation):
+    row = _semantic(_row("alloya", "question", "clean", 0, 100, None, None), (0,))
+    row["evaluation"] = _row("alloya", "question", "clean", 0, 100, None, None)["evaluation"]
+    evaluation = row["evaluations"][0]
+    match mutation:
+        case "recognition_failed":
+            evaluation["status"] = "failed"
+        case "recognition_incomplete":
+            evaluation["usage"]["completed"] = False
+        case "assessment_failed":
+            evaluation["assessment"]["status"] = "failed"
+        case "assessment_unavailable":
+            evaluation["assessment"]["status"] = "unavailable"
+        case "missing_version":
+            evaluation["assessment"].pop("version")
+        case "missing_verdict":
+            evaluation["assessment"].pop("verdict")
+        case "duplicate_turn":
+            row["evaluations"].append(evaluation)
+        case "missing_turn":
+            evaluation.pop("turn")
+        case "empty":
+            row["evaluations"] = []
+
+    result = report.cell([row])
+
+    assert result.heard_grounded == report.wilson(0, 1)
+    assert result.heard_grounding_unknown == 1
+    assert result.useful_answer_observed_turns == 0
+    assert result.useful_answer_missing_turns == 1
+    assert result.useful_answer_onset_ms_p50 is result.useful_answer_completion_ms_p90 is None
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [
+        {"onset_ms": None},
+        {"completion_ms": None},
+        {"onset_ms": -1},
+        {"onset_ms": 5000},
+        {"onset_ms": "2000"},
+        {"onset_ms": True},
+        {"onset_ms": float("nan")},
+        {"completion_ms": float("inf")},
+        {"unavailable_reason": "invalid word reference/receiver frame clock"},
+        {"turn": 1},
+        {"turn": True},
+    ],
+)
+def test_invalid_useful_timing_is_neither_zero_nor_first_audio(timing):
+    row = _semantic(_row("alloya", "question", "clean", 0, 100, None, None), (0,))
+    row["checks"]["details"]["useful_answer_ms"][0].update(timing)
+
+    result = report.cell([row])
+
+    assert result.heard_grounded == report.wilson(1, 1)
+    assert result.reply_ms_p50 == 100
+    assert result.useful_answer_observed_turns == 0
+    assert result.useful_answer_missing_turns == 1
+    assert result.useful_answer_onset_ms_p50 is result.useful_answer_onset_ms_p90 is None
+    assert result.useful_answer_completion_ms_p50 is result.useful_answer_completion_ms_p90 is None
+
+
+@pytest.mark.parametrize("boundary_ms", [0, 4000])
+def test_same_received_frame_can_contain_both_answer_boundaries(boundary_ms):
+    row = _semantic(_row("alloya", "question", "clean", 0, 100, None, None), (0,))
+    row["checks"]["details"]["useful_answer_ms"][0].update({"onset_ms": boundary_ms, "completion_ms": boundary_ms})
+
+    result = report.cell([row])
+
+    assert result.useful_answer_observed_turns == 1
+    assert result.useful_answer_missing_turns == 0
+    assert result.useful_answer_onset_ms_p50 == result.useful_answer_completion_ms_p50 == boundary_ms
+
+
+@pytest.mark.parametrize("mutation", ["absent", "duplicate", "unfinished", "missing_call"])
+def test_unavailable_or_duplicate_timing_cannot_inflate_observed_turn_counts(mutation):
+    row = _semantic(_row("alloya", "question", "clean", 0, 100, None, None), (0,))
+    match mutation:
+        case "absent":
+            row["checks"]["details"].pop("useful_answer_ms")
+        case "duplicate":
+            row["checks"]["details"]["useful_answer_ms"] *= 2
+        case "unfinished":
+            row["status"] = "running"
+        case "missing_call":
+            row["cost_details"] = None
+
+    result = report.cell([row])
+
+    assert result.useful_answer_observed_turns == 0
+    assert result.useful_answer_missing_turns == 1
+
+
+def test_mixed_legacy_and_current_rows_do_not_retroactively_credit_semantic_results():
+    legacy = _row("alloya", "question", "clean", 0, 100, None, None)
+    current = _semantic(_row("alloya", "question", "clean", 1, 100, None, None), (0,))
+    no_question = _semantic(_row("alloya", "bystander_only", "cafe_loud", 2, None, 0, None), ())
+    legacy["checks"]["details"]["useful_answer_ms"] = current["checks"]["details"]["useful_answer_ms"]
+
+    result = report.cell([legacy, current, no_question])
+
+    assert result.attempts == 3
+    assert result.heard_grounded == result.legacy_heard_grounded == report.wilson(1, 1)
+    assert result.legacy_question_calls == result.planned_question_turns == result.useful_answer_observed_turns == 1
+    assert report.cell([legacy]).heard_grounded is None
+    assert report.cell([legacy]).useful_answer_onset_ms_p50 is None
+
+
+def test_recognition_and_judge_costs_keep_failed_requests_unknown_and_currencies_separate(tmp_path):
+    row = _semantic(_row("alloya", "followup", "clean", 0, 100, None, None), (0, 2, 3))
+    for evaluation in row["evaluations"]:
+        evaluation["usage"] = {"submitted_bytes": 16000, "completed": True}
+    row["evaluations"][0].update({"cost_known": True, "provider_amount": 0.1626, "currency": "RUB"})
+    row["evaluations"][0]["assessment"].update({"cost_known": True, "estimated_amount": "0.0005", "currency": "USD"})
+    row["evaluations"][1]["assessment"].update({"status": "failed", "cost_known": False, "usage": None})
+    row["evaluations"][2].update(
+        {"status": "failed", "cost_known": False, "usage": {"submitted_bytes": 16000, "completed": False}}
+    )
+    row["evaluations"][2]["assessment"] = {"status": "unavailable"}
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / f"{row['id']}.json").write_text(json.dumps(row))
+
+    text = report.write_report(tmp_path).read_text()
+    result = report.cell([row])
+
+    assert (result.evaluation_requests, result.evaluation_unknown_costs) == (3, 2)
+    assert result.evaluation_known_cost == {"RUB": 0.1626}
+    assert (result.assessment_requests, result.assessment_unknown_costs) == (2, 1)
+    assert result.assessment_known_cost == {"USD": 0.0005}
+    assert result.known_cost_minor == {}
+    assert "Evaluation recognition requests / unknown costs (separate) | 3 / 2" in text
+    assert "Evaluation judge attempts / unknown costs (separate) | 2 / 1" in text
+    assert "0.1626 RUB" in text and "0.0005 USD" in text
+    row["evaluations"][0]["assessment"]["cost_known"] = False
+    assert report.assessment_cost_text(report.cell([row])) == "unknown"
+    row["evaluations"][0]["assessment"].update({"cost_known": True, "estimated_amount": "0"})
+    assert report.assessment_cost_text(report.cell([row])) == "0.0000 USD"
+    row["evaluations"][2]["assessment"]["prompt"] = "Retained judge request which timed out without a response"
+    result = report.cell([row])
+    assert (result.assessment_requests, result.assessment_unknown_costs) == (3, 2)
 
 
 def test_cache_preflight_fails_without_creating_or_synthesizing_a_missing_asset(tmp_path):

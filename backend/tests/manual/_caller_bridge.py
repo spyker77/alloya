@@ -134,6 +134,9 @@ DIRECTOR_PREAMBLE = (
 FREE_BASE = (
     "Ты — клиент, звонишь в организацию по телефону. Говори по-русски, естественно и коротко, по одной реплике за раз, "
     f"как в живом разговоре. {NO_REGREET}Не выдумывай факты об организации. "
+    "Задание описывает твоё поведение, а не текст для озвучивания. Произноси только реплики, обращённые к собеседнику; "
+    "не читай инструкции, ремарки и обозначения пауз. Если нужно ждать, не выдавай аудиоответ. "
+    "Ожидание не отменяет ответы, уточнения и перебивания, предусмотренные твоим заданием. "
 )
 FREE_PREAMBLE = f"{FREE_BASE}Достигнув своей цели — попрощайся и вызови hang_up."
 FREE_PREAMBLE_NO_HANGUP = (
@@ -546,6 +549,7 @@ async def bridge_run(
     caller_pcm = bytearray()
     turn_chunks: asyncio.Queue[bytes | CallerHangUp | None] = asyncio.Queue()
     turn_pcm = bytearray()
+    playback_generation = 0
     caller_text = bytearray()
     delegations: dict[str, str] = {}
     state = {
@@ -771,6 +775,7 @@ async def bridge_run(
                         terminate({"type": "server_error", "source": "caller", "frame": m})
 
     async def recv_gemini() -> None:
+        nonlocal playback_generation
         async for raw in ws_b:
             m = json.loads(raw if isinstance(raw, str) else raw.decode())
             t = time.monotonic()
@@ -778,10 +783,17 @@ async def bridge_run(
                 run.caller_usage.append(m["usageMetadata"])
             content = m.get("serverContent") or {}
             for part in (content.get("modelTurn") or {}).get("parts", []):
-                data = (part.get("inlineData") or {}).get("data")
+                data = (part.get("inlineData") or {}).pop("data", None)
                 if data:
                     turn_chunks.put_nowait(base64.b64decode(data))
                     state["queued_audio_chunks"] += 1
+            run.caller_events.append({**m, "at": t})
+            if content.get("interrupted"):
+                playback_generation += 1
+                while not turn_chunks.empty():
+                    turn_chunks.get_nowait()
+                state["queued_audio_chunks"] = 0
+                turn_pcm.clear()
             transcript = (content.get("outputTranscription") or {}).get("text")
             if transcript:
                 caller_text.extend(transcript.encode())
@@ -844,13 +856,17 @@ async def bridge_run(
 
     async def stream_to_a(pcm: bytes) -> float:
         last = time.monotonic()
+        generation = playback_generation
         state["stream_audio_bytes"] = len(pcm)
         for i in range(0, len(pcm), FRAME_BYTES):
+            if generation != playback_generation:
+                break
             chunk = pcm[i : i + FRAME_BYTES].ljust(FRAME_BYTES, b"\x00")
             await call.send(audio_frame(chunk))
             state["stream_audio_bytes"] -= min(FRAME_BYTES, len(pcm) - i)
             last = time.monotonic()
             await asyncio.sleep(FRAME_MS / 1000)
+        state["stream_audio_bytes"] = 0
         return last
 
     async def caller_say(cue: str) -> bytes:
@@ -880,14 +896,19 @@ async def bridge_run(
 
     async def drain_turned() -> None:
         turn_has_audio = False
+        generation = playback_generation
         while not state["ended"]:
             chunk = await turn_chunks.get()
+            if generation != playback_generation:
+                turn_has_audio = False
+                generation = playback_generation
             if isinstance(chunk, CallerHangUp):
                 if turn_has_audio:
                     tail = telephony_degrade(bytes(turn_pcm), snr_db) if telephony else bytes(turn_pcm)
                     turn_pcm.clear()
                     await stream_to_a(tail)
-                    await call.send_silence(TRAILING_SILENCE_S)
+                    if generation == playback_generation:
+                        await stream_to_a(bytes(int(TRAILING_SILENCE_S * PCM_RATE) * 2))
                 chunk.flushed.set()
                 await ended.wait()
                 return
@@ -905,7 +926,8 @@ async def bridge_run(
                 turn_pcm.clear()
                 turn_has_audio = False
                 await stream_to_a(tail)
-                await call.send_silence(TRAILING_SILENCE_S)
+                if generation == playback_generation:
+                    await stream_to_a(bytes(int(TRAILING_SILENCE_S * PCM_RATE) * 2))
 
     async def caller_turn(cue: str) -> bytes:
         pcm = await caller_say(cue)
@@ -960,14 +982,15 @@ async def bridge_run(
     try:
         async with (
             asyncio.timeout(BRIDGE_WALL_CLOCK_S),
-            web_call(bearer_token(auth), assistant_id) as call,
             websockets.connect(url_b, additional_headers=headers_b, max_size=None) as ws_b,
+            web_call(bearer_token(auth), assistant_id) as call,
         ):
             call.hooks.append(observe_assistant)
             call.send_hooks.append(observe_caller)
             await send_b(caller.start_frame(instructions, free))
             if caller.turned:
                 first = json.loads(await asyncio.wait_for(ws_b.recv(), timeout=GEMINI_SETUP_TIMEOUT))
+                run.caller_events.append({**first, "at": time.monotonic()})
                 if "setupComplete" not in first:
                     run.error = "gemini setup failed"
                     terminate({"type": "setup_failure", "frame": first})

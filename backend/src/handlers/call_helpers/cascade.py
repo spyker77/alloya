@@ -252,15 +252,23 @@ class CascadeSession:
         if consumed is not None:
             await consumed.wait()
 
-    def admit_prepared(self, reply: ComposedReply) -> bool:
+    def prepared_answer(self) -> PreparedAnswer | None:
+        reply = self.reply
         if (
-            not self.current(reply)
+            reply is None
+            or not self.current(reply)
             or reply.pending_answer is None
             or reply.configuration != self.configuration
             or reply.anchored != tuple(self.anchored)
         ):
+            return None
+        return reply.pending_answer
+
+    def admit_prepared(self, reply: ComposedReply) -> bool:
+        pending = self.prepared_answer()
+        if self.reply is not reply or pending is None:
             raise StaleReply()
-        _, deferred = self.admit_turn(reply.pending_answer.turn.model_dump_json())
+        _, deferred = self.admit_turn(pending.turn.model_dump_json())
         return not deferred
 
     async def emit_prepared(self, reply: ComposedReply, event: dict) -> bool:
@@ -315,12 +323,18 @@ class CascadeSession:
                 )
                 if (
                     previous is not None
-                    and previous.pending_answer is not None
+                    and not reply.request
+                    and not reply.settled_at_request
                     and self.current(previous)
-                    and previous.pending_answer.origin == reply.origin
                     and previous.configuration == reply.configuration
                     and previous.anchored == reply.anchored
-                    and reply.request == {"tool_choice": "none", "continue_answer": True}
+                ):
+                    reply.request = copy.deepcopy(previous.request)
+                if (
+                    previous is not None
+                    and (pending := self.prepared_answer()) is not None
+                    and pending.origin == reply.origin
+                    and event.get("response", {}) == {"tool_choice": "none", "continue_answer": True}
                 ):
                     confirmation = self.host._cp_composed_action_state()["callback_confirmation"]
                     if confirmation is None or confirmation["delivered"]:
@@ -333,13 +347,7 @@ class CascadeSession:
                     and previous.configuration == reply.configuration
                     and previous.anchored == reply.anchored
                 ):
-                    reply.request["instructions"] = (
-                        reply.request.get("instructions", "")
-                        + "\nИсправь формат предыдущей отклонённой попытки по схеме conversation_turn. "
-                        "Она не была произнесена и не выполнила действий. "
-                        "Сохрани текущую просьбу собеседника и состояние платформы. Ошибки проверки: "
-                        + previous.validation_feedback.errors
-                    ).strip()
+                    reply.validation_feedback = previous.validation_feedback
                 self.reply = reply
                 reply.task = asyncio.create_task(self.respond(reply))
                 self.replies.add(reply.task)
@@ -764,7 +772,15 @@ class CascadeSession:
             inputs.append({"role": "user", "content": f"{CONTEXT_PREFIX} {evidence}"})
         if not inputs:
             inputs.append({"role": "user", "content": "Начни разговор с заданной первой реплики."})
-        if directive := reply.request.get("instructions"):
+        directive = reply.request.get("instructions", "")
+        if feedback := reply.validation_feedback:
+            reply.validation_feedback = None
+            directive = (
+                directive + "\nИсправь формат предыдущей отклонённой попытки по схеме conversation_turn. "
+                "Она не была произнесена и не выполнила действий. "
+                "Сохрани текущую просьбу собеседника и состояние платформы. Ошибки проверки: " + feedback.errors
+            ).strip()
+        if directive:
             inputs.append({"role": "developer", "content": directive})
         inputs = bounded_inputs(inputs)
         if not inputs:
@@ -813,7 +829,7 @@ class CascadeSession:
             ],
             tool_choice="required",
             parallel_tool_calls=False,
-            reasoning_effort="none",
+            reasoning_effort="low" if functions else "none",
             max_tokens=CASCADE_REPLY_MAX_TOKENS,
             store=False,
         )

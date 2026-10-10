@@ -166,3 +166,45 @@ it('places a turn published after the reply that interrupted it at its own seque
 	const text = document.body.textContent ?? '';
 	expect(text.indexOf('Ответ, который перебили')).toBeLessThan(text.indexOf('Перебиваю'));
 });
+
+it.each(['stop_playback', 'user_speaking'])(
+	'reports every queued item before inactivity on %s, before and after the second item starts',
+	(stop) => {
+		const audio = btoa('\0'.repeat(48_000));
+		for (const elapsed of [0.25, 1.25]) {
+			sent.length = 0;
+			emit({ type: 'audio', audio, item_id: 'first' });
+			const ctx = contexts[1];
+			const started = ctx.currentTime;
+			emit({ type: 'audio', audio, item_id: 'next' });
+			ctx.currentTime = started + elapsed;
+			emit({ type: stop, speaking: true });
+			expect(sent).toEqual([
+				{ type: 'playback', active: true },
+				{ type: 'playback_position', item_id: 'first', played_ms: elapsed < 1 ? 250 : 1000, stopped: true },
+				{ type: 'playback_position', item_id: 'next', played_ms: elapsed < 1 ? 0 : 250, stopped: true },
+				{ type: 'playback', active: false }
+			]);
+		}
+	}
+);
+
+it('keeps the queue active through item boundaries and reports all naturally heard audio', () => {
+	const audio = btoa('\0'.repeat(48_000));
+	emit({ type: 'audio', audio, item_id: 'first' });
+	emit({ type: 'audio', audio, injected: true });
+	emit({ type: 'audio', audio, item_id: 'next' });
+	const ctx = contexts[1];
+	ctx.currentTime = 2;
+	ctx.sources[0].onended?.();
+	expect(sent).toEqual([{ type: 'playback', active: true }]);
+	ctx.currentTime = 4;
+	ctx.sources[1].onended?.();
+	ctx.sources[2].onended?.();
+	expect(sent).toEqual([
+		{ type: 'playback', active: true },
+		{ type: 'playback_position', item_id: 'first', played_ms: 1000, stopped: false },
+		{ type: 'playback_position', item_id: 'next', played_ms: 1000, stopped: false },
+		{ type: 'playback', active: false }
+	]);
+});

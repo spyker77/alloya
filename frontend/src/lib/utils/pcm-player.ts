@@ -9,17 +9,22 @@ export interface PlaybackPosition {
 	playedMs: number;
 }
 
+interface ScheduledPlayback {
+	itemId: string | null;
+	startTime: number;
+	samples: number;
+	playedSamples: number;
+}
+
 export class PCMPlayer {
 	private audioContext: AudioContext | null = null;
 	private gainNode: GainNode | null = null;
 	private readonly sampleRate: number;
 	private nextStartTime = 0;
 	private sources: AudioBufferSourceNode[] = [];
-	private currentItemId: string | null = null;
-	private utteranceStartTime = 0;
-	private itemPlayedSeconds = 0;
+	private playbacks: ScheduledPlayback[] = [];
 
-	onUtteranceEnd: ((position: PlaybackPosition) => void) | null = null;
+	onUtteranceEnd: ((positions: PlaybackPosition[]) => void) | null = null;
 	onUtteranceStart: (() => void) | null = null;
 
 	constructor(options: PCMPlayerOptions) {
@@ -62,44 +67,71 @@ export class PCMPlayer {
 			source.connect(gain);
 
 			const now = ctx.currentTime;
-			const idle = this.nextStartTime < now;
-			const itemChanged = itemId !== this.currentItemId;
-			if (itemChanged || (idle && itemId === null)) {
-				this.itemPlayedSeconds = 0;
-			} else if (idle) {
-				this.itemPlayedSeconds += Math.max(0, this.nextStartTime - this.utteranceStartTime);
+			const drained = this.sources.length === 0;
+			const idle = this.nextStartTime <= now;
+			let previous = this.playbacks.at(-1);
+			if (drained) {
+				this.playbacks =
+					previous?.itemId === itemId && itemId !== null
+						? [
+								{
+									itemId,
+									startTime: now,
+									samples: 0,
+									playedSamples: this.playbacks.reduce(
+										(total, playback) =>
+											total + (playback.itemId === itemId ? playback.playedSamples + playback.samples : 0),
+										0
+									)
+								}
+							]
+						: [];
+				previous = this.playbacks.at(-1);
 			}
-			if (idle) {
-				this.nextStartTime = now;
+			const startTime = Math.max(now, this.nextStartTime);
+			source.start(startTime);
+			if (previous && previous.itemId === itemId) {
+				if (idle) {
+					previous.playedSamples += previous.samples;
+					previous.samples = 0;
+					previous.startTime = startTime;
+				}
+				previous.samples += pcm16.length;
+			} else {
+				this.playbacks.push({ itemId, startTime, samples: pcm16.length, playedSamples: 0 });
 			}
-			if (idle || itemChanged || this.nextStartTime === 0) {
-				this.currentItemId = itemId;
-				this.utteranceStartTime = this.nextStartTime;
-				this.onUtteranceStart?.();
-			}
-			source.start(this.nextStartTime);
-			this.nextStartTime += audioBuffer.duration;
+			this.nextStartTime = startTime + audioBuffer.duration;
 			this.sources.push(source);
 			source.onended = () => {
+				if (!this.sources.includes(source)) return;
 				this.sources = this.sources.filter((s) => s !== source);
 				if (this.sources.length === 0 && this.audioContext && this.nextStartTime > 0) {
-					this.onUtteranceEnd?.(this.position());
+					this.onUtteranceEnd?.(this.positions());
 				}
 			};
+			if (drained || idle) this.onUtteranceStart?.();
 		} catch (error) {
 			console.error('PCMPlayer: failed to play audio chunk:', error);
 		}
 	}
 
-	position(): PlaybackPosition {
-		if (!this.audioContext || this.nextStartTime === 0) {
-			return { itemId: this.currentItemId, playedMs: 0 };
+	private positions(): PlaybackPosition[] {
+		const now = this.audioContext?.currentTime ?? 0;
+		const items = new Map<string | null, { played: number; total: number }>();
+		for (const playback of this.playbacks) {
+			const item = items.get(playback.itemId) ?? { played: 0, total: 0 };
+			item.played +=
+				playback.playedSamples + Math.max(0, Math.min(playback.samples, (now - playback.startTime) * this.sampleRate));
+			item.total += playback.playedSamples + playback.samples;
+			items.set(playback.itemId, item);
 		}
-		const playhead = Math.min(this.audioContext.currentTime, this.nextStartTime);
-		return {
-			itemId: this.currentItemId,
-			playedMs: Math.max(0, Math.round((this.itemPlayedSeconds + playhead - this.utteranceStartTime) * 1000))
-		};
+		return [...items].map(([itemId, item]) => ({
+			itemId,
+			playedMs: Math.min(
+				Math.round((item.played * 1000) / this.sampleRate),
+				Math.floor((item.total * 1000) / this.sampleRate)
+			)
+		}));
 	}
 
 	get remainingPlaybackSeconds(): number {
@@ -107,8 +139,8 @@ export class PCMPlayer {
 		return Math.max(0, this.nextStartTime - this.audioContext.currentTime);
 	}
 
-	stop(): PlaybackPosition {
-		const position = this.position();
+	stop(): PlaybackPosition[] {
+		const positions = this.positions();
 		for (const source of this.sources) {
 			try {
 				source.onended = null;
@@ -117,9 +149,8 @@ export class PCMPlayer {
 		}
 		this.sources = [];
 		this.nextStartTime = 0;
-		this.currentItemId = null;
-		this.itemPlayedSeconds = 0;
-		return position;
+		this.playbacks = [];
+		return positions;
 	}
 
 	set volume(value: number) {
@@ -133,10 +164,7 @@ export class PCMPlayer {
 	}
 
 	destroy(): void {
-		this.sources = [];
-		this.nextStartTime = 0;
-		this.currentItemId = null;
-		this.itemPlayedSeconds = 0;
+		this.stop();
 		if (this.audioContext) {
 			this.audioContext.close();
 			this.audioContext = null;

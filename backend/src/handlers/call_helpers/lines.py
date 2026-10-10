@@ -16,7 +16,6 @@ MAX_LENGTH_FAREWELL_LINE = (
 IDLE_REENGAGE_LINE = "Вы ещё на связи? Я вас слушаю."
 IDLE_FAREWELL_LINE = "Не слышу вас — если что, перезвоните. Всего доброго!"
 HOLD_REASSURE_LINE = "Не торопитесь, я на связи."
-ASIDE_CHECK_LINE = "Простите, это вы мне?"
 TOOL_FILLER_LINES = (
     "Секунду, уточняю.",
     "Минутку, сейчас посмотрю.",

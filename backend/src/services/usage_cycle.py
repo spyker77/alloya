@@ -52,6 +52,10 @@ def bundle_seconds_used(subscription: Subscription, now: datetime) -> int:
     return 0 if is_stale(subscription, now) else subscription.cycle_bundle_seconds_used
 
 
+def bundle_credit_seconds(subscription: Subscription, now: datetime) -> int:
+    return 0 if is_stale(subscription, now) else (subscription.cycle_bundle_credit_seconds or 0)
+
+
 def boundary_inside_this_cycle(subscription: Subscription, now: datetime) -> bool:
     boundary = subscription.current_period_start
     return (
@@ -82,11 +86,15 @@ def prepaid_share_of_cycle(subscription: Subscription, plan: BillingPlan, now: d
 
 
 def cycle_allowance_seconds(subscription: Subscription, plan: BillingPlan, now: datetime) -> int:
-    return plan.included_minutes * 60 - prepaid_share_of_cycle(subscription, plan, now)
+    return (
+        plan.included_minutes * 60
+        - prepaid_share_of_cycle(subscription, plan, now)
+        + bundle_credit_seconds(subscription, now)
+    )
 
 
 def settled_bundle_seconds(subscription: Subscription, now: datetime) -> int:
-    used = bundle_seconds_used(subscription, now)
+    used = bundle_seconds_used(subscription, now) - bundle_credit_seconds(subscription, now)
     if not boundary_inside_this_cycle(subscription, now):
         return used
     return used + prepaid_share_of_cycle(subscription, subscription.plan, now)
@@ -110,6 +118,7 @@ def start_usage_cycle(subscription: Subscription, at: datetime, anchor_day: int)
     subscription.usage_anchor_day = anchor_day
     subscription.usage_cycle_start = at
     subscription.cycle_bundle_seconds_used = 0
+    subscription.cycle_bundle_credit_seconds = 0
     subscription.cycle_debit_minor = 0
 
 
@@ -133,3 +142,4 @@ def rebase_cycle_bundle(subscription: Subscription, cycle: SubscriptionUsageCycl
     stored = max(0, used_seconds)
     cycle.bundle_adjustment_seconds += stored - subscription.cycle_bundle_seconds_used
     subscription.cycle_bundle_seconds_used = stored
+    subscription.cycle_bundle_credit_seconds = max(0, -used_seconds)

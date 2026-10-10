@@ -11,6 +11,7 @@ services:
 
   e2e-runner:
     environment:
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       KNOWLEDGE_BACKEND: vector_store
       NOISE_BANK_ARM: ${NOISE_BANK_ARM:-alloya}
       NOISE_BANK_FIRST_REPEAT: ${NOISE_BANK_FIRST_REPEAT:-0}

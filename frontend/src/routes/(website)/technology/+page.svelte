@@ -94,7 +94,7 @@
 	];
 </script>
 
-<PageMeta title={m.website_technology_meta_title()} description={m.website_technology_meta_description(bystander)} />
+<PageMeta title={m.website_technology_meta_title()} description={m.website_technology_meta_description()} />
 
 <PageHero title={m.website_technology_hero_title()} subtitle={m.website_technology_hero_subtitle()} />
 

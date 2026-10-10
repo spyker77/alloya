@@ -23,7 +23,7 @@ alloya is a Russian voice-AI SaaS for SMBs. Founder-led and bootstrapped: favor 
 
 ## Code and copy
 
-- No private module/class/function docstrings or explanatory code comments. Descriptions belong only on public FastAPI/MCP/agent tools and schema fields. Keep machine-read directives.
+- No private module/class/function docstrings or explanatory code comments. Descriptions belong only on public FastAPI/MCP/agent tools and schema fields. Keep machine-read directives and standard Alembic revision headers, which supply migration history metadata.
 - Flat ORM models; no helper property between fields. Derived domain behavior belongs in its owning service/read helper.
 - No keyword-only `*` parameters. Domain behavior/mode arguments are required; no stringly/callable defaults hiding behavior. Framework transport defaults are different.
 - Module constants are public `UPPER_CASE`. Bounded domain states use enums; omissions in mappings/matches must fail loudly.

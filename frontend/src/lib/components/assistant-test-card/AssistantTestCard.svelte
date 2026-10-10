@@ -12,7 +12,7 @@
 	import type { PlaygroundMessage } from '$lib/api/ws-types';
 	import { toast } from 'svelte-sonner';
 	import { AUDIO_OUTPUT_SAMPLE_RATE, WS_CLOSE_AUTH_FAILED } from '$lib/constants';
-	import { PCMPlayer } from '$lib/utils/pcm-player';
+	import { PCMPlayer, type PlaybackPosition } from '$lib/utils/pcm-player';
 	import {
 		getErrorMessage,
 		groupPositions,
@@ -208,11 +208,14 @@
 		restartSession();
 	}
 
-	function reportPlaybackPosition(position: { itemId: string | null; playedMs: number } | undefined, stopped: boolean) {
-		if (!position?.itemId || ws?.readyState !== WebSocket.OPEN) return;
-		ws.send(
-			JSON.stringify({ type: 'playback_position', item_id: position.itemId, played_ms: position.playedMs, stopped })
-		);
+	function reportPlaybackPositions(positions: PlaybackPosition[], stopped: boolean) {
+		if (ws?.readyState !== WebSocket.OPEN) return;
+		for (const position of positions) {
+			if (!position.itemId) continue;
+			ws.send(
+				JSON.stringify({ type: 'playback_position', item_id: position.itemId, played_ms: position.playedMs, stopped })
+			);
+		}
 	}
 
 	function reportPlayback(active: boolean) {
@@ -221,7 +224,7 @@
 	}
 
 	function stopPlayback() {
-		reportPlaybackPosition(player?.stop(), true);
+		reportPlaybackPositions(player?.stop() ?? [], true);
 		reportPlayback(false);
 	}
 
@@ -335,8 +338,8 @@
 
 			player = new PCMPlayer({ sampleRate: AUDIO_OUTPUT_SAMPLE_RATE });
 			player.onUtteranceStart = () => reportPlayback(true);
-			player.onUtteranceEnd = (position) => {
-				reportPlaybackPosition(position, false);
+			player.onUtteranceEnd = (positions) => {
+				reportPlaybackPositions(positions, false);
 				reportPlayback(false);
 			};
 		} catch (err) {

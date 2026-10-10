@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx2
 import numpy as np
 
-from src.handlers.call_helpers.lines import ASIDE_CHECK_LINE, GOODBYE_LINE, IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.lines import GOODBYE_LINE, IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE
 
 from .._caller_bridge import BridgeRun, recorded_web_call, save_bridge_run
 from .._conversation_runner import turn_settled
@@ -65,7 +65,6 @@ SPOKEN_LINES_TO_IGNORE = frozenset(
         IDLE_REENGAGE_LINE,
         IDLE_FAREWELL_LINE,
         GOODBYE_LINE,
-        ASIDE_CHECK_LINE,
     }
 )
 

@@ -18,7 +18,9 @@ from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.models.billing import Invoice, PaymentReceipt, PaymentRefund, Subscription
+from src.models.usage_cycle import SubscriptionUsageCycle
 from src.models.workspace import Workspace
+from src.services.billing import resolve_entitlement
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.payment_lifetime import WIRE_MAX_AGE
@@ -501,11 +503,15 @@ async def test_reactivation_inside_the_usage_month_keeps_the_spend_odometer(db_s
     assert result.usage_cycle_start == cycle_start
 
 
+@pytest.mark.parametrize("used", [0, 60_000, 144_000, 203_940])
+@pytest.mark.parametrize("credit", [0, 15_000])
 async def test_reactivation_inside_a_blended_cycle_folds_the_credit_and_ends_the_terms(
     db_session,
     test_user,
     create_billing_plan,
     create_subscription,
+    used,
+    credit,
 ):
     now = utcnow()
     cycle_start = now - timedelta(days=16)
@@ -519,7 +525,9 @@ async def test_reactivation_inside_a_blended_cycle_folds_the_credit_and_ends_the
         usage_anchor_day=cycle_start.day,
         current_period_start=boundary,
         current_period_end=now + timedelta(days=22),
-        cycle_bundle_seconds_used=203_940,
+        cycle_bundle_seconds_used=used,
+        cycle_bundle_credit_seconds=credit,
+        cycle_debit_minor=250,
     )
     cycle_seconds = (add_months(cycle_start.day, cycle_start, 1) - cycle_start).total_seconds()
     elapsed = (boundary - cycle_start).total_seconds()
@@ -532,8 +540,22 @@ async def test_reactivation_inside_a_blended_cycle_folds_the_credit_and_ends_the
     )
 
     assert result.previous_plan_id is None
+    assert result.id == sub.id
     assert share < 0
-    assert result.cycle_bundle_seconds_used == sub.cycle_bundle_seconds_used == 203_940 + share
+    expected = used - credit + share
+    assert result.cycle_bundle_seconds_used == max(0, expected)
+    assert result.cycle_bundle_credit_seconds == max(0, -expected)
+    assert (await resolve_entitlement(result)).included_seconds_remaining == max(0, 60_000 - expected)
+    assert result.usage_cycle_start == cycle_start
+    assert result.cycle_debit_minor == 250
+    await db_session.flush()
+    cycle = (
+        await db_session.execute(
+            select(SubscriptionUsageCycle).where(SubscriptionUsageCycle.subscription_id == result.id)
+        )
+    ).scalar_one()
+    assert cycle.bundle_seconds_used == used
+    assert result.cycle_bundle_seconds_used - cycle.bundle_adjustment_seconds == used
 
 
 async def test_reactivation_after_a_stale_usage_month_starts_a_fresh_cycle(db_session, test_user, create_subscription):
@@ -541,6 +563,7 @@ async def test_reactivation_after_a_stale_usage_month_starts_a_fresh_cycle(db_se
         status=SubscriptionStatusEnum.PAST_DUE,
         cycle_debit_minor=80_000,
         cycle_bundle_seconds_used=1_000,
+        cycle_bundle_credit_seconds=15_000,
         current_period_end=utcnow() - timedelta(days=40),
     )
     period_end = sub.current_period_end
@@ -552,6 +575,7 @@ async def test_reactivation_after_a_stale_usage_month_starts_a_fresh_cycle(db_se
     )
     assert result.status == SubscriptionStatusEnum.ACTIVE
     assert (result.cycle_debit_minor, result.cycle_bundle_seconds_used) == (0, 0)
+    assert result.cycle_bundle_credit_seconds == 0
     assert result.usage_cycle_start > period_end
 
 

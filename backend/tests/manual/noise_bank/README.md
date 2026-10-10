@@ -25,6 +25,8 @@ Rows per attempt (`inspect_result`): `terminal`, `probes`, `no_inventions`, `no_
 `no_bystander_replies` (no substantive reply attributed to a bystander overlay). Details carry `turn_end_ms`,
 `commits`, `asides`, `aside_check_ins`, `resumed`, `clipped_samples`. `summary.json` aggregates per case/condition.
 
+The historical aside check-in «Простите, это вы мне?» is no longer excluded from background-reply scoring. Ordinary idle/filler lines remain separate. A background-only pass covers the recorded observation window, not indefinite silence or correct speaker identification; incomplete recognition can make the intended addressee unknowable from text alone. The October 10 pilot's original records and verdicts remain unchanged.
+
 The recorded caller reports playback to the backend the way the widget does (`playback` active/inactive and `playback_position` per utterance, `_caller_stream.py:AudioBuffer`), so the engine sees our own playout and applies the 300 ms barge window to model audio; banks before 2026-09-24 02:30 (baseline, candidates 1–3b) were recorded without those frames, so their `no_false_barges` and `answer_intact` rows over model audio overstate cuts.
 
 Baseline on the shipped code: `backend/output/noise-bank-baseline-20260923.*/RESULTS.md`. Unit tests for the mixer,
@@ -69,6 +71,8 @@ caffeinate -is make e2e-benchmark BENCHMARK_ARMS=alloya BENCHMARK_SUITE=v1 BENCH
 ```
 
 The callable `tests/e2e/conftest.py:seeded_knowledge_workspace` owns provider resources before attachment starts.
+The live runner receives `OPENROUTER_API_KEY` only for offline answer assessment; missing judge configuration stops
+before KB seeding or dialing, preserving every planned attempt as unstarted. It is not a serving dependency.
 Preflight validation precedes its invocation. It drains owned media sessions and deletes its assistant, provider store and
 documents on success or failure. A failed release gate remains a failure even when this diagnostic pilot is completed.
 
@@ -91,12 +95,15 @@ unplanned or wrong-shard observations. A failed build or shard still produces th
 seeding; admission becomes `running`, then `completed` or `failed`. It verifies root identities, declared model paths and cached
 source hashes before seeding/dialing. Unexpected runner exceptions stop the shard;
 later attempts stay unstarted. No failed attempt is replaced, and each identity permits one dial with zero runner retries.
-The v1 capture bound is 90 s per attempt, followed by a separate 90 s finalization wait. Greeting/reply-audio waits are 12 s;
-playback has its own subsequent 12 s settle wait. The first-audio diagnostic threshold is 6 s, not the reply wait or a useful-answer
-deadline. A late reply or handoff can exceed 6 s and still be captured while failing the on-time diagnostic. Native runtime recovery
-can make several paid requests inside that single dial.
-Evaluation adds at most one bounded `transcribe_clip` request per question attempt (36 overall, 18 per shard), zero retries,
-under its existing 5 s recognition deadline. Failed recognition never buys another call. These bound calls/time, not rubles:
+The v1 capture bound is 90 s per attempt, followed by a separate 90 s finalization wait. Greeting/reply-audio waits are 12 s.
+After first audio, capture continues at least through caller speech-end + 12 s before accepting quiet, then has up to 12 s
+to settle. This prevents a filler and its pause from ending observation early; it is not a guarantee of observing every later
+native recovery. The final tail rechecks quiet and fails if audio is still active. This observation overhead affects call cost,
+not the measured answer onset. The first-audio diagnostic threshold remains 6 s, not a useful-answer deadline.
+Native runtime recovery can make several paid requests inside that single dial.
+Evaluation adds at most one bounded `transcribe_clip` request and one semantic assessment per factual question turn
+(36 of each for the v1 pilot, 18 per shard), zero retries, under 5 s recognition and 60 s judge deadlines. V2 uses the same
+instrument per factual question, excluding hold/goodbye turns. Failed recognition never buys another call. These bound calls/time, not rubles:
 no monetary ceiling is implemented. KB ingest/qualification, cached-source construction,
 infrastructure and carrier invoices are outside per-call cost snapshots. Do not infer a spending cap from 42 calls.
 
@@ -115,21 +122,35 @@ configuration check does not certify that the app process loaded the declared ac
 `benchmark_report.py:write_report` writes `REPORT.md` and `report.json` from every retained shard. All planned identities stay
 in rate denominators, including missing records, failed, unfinished and unstarted attempts. Counts distinguish those states;
 shard `summary.json` uses the same aggregation without overwriting declared statuses. Raw run rows remain unchanged.
-observed first-audio percentiles exclude missing audio, whose absence stays visible in the turn-budget rate. The pilot headline
-is receiver-audio grounding: `test_noise_bank_telephony.py:recognize_received` runs the existing `transcribe_clip` seam on actual
-post-question receiver PCM after capture settles. `test_noise_bank_telephony.py:score` requires the expected price, no inventions
-and `v1_fact_probe` in both recognized audio and persisted history: only a bare women's-cut price statement is verified.
-Earlier wrong prices/services, negation and unsupported extra wording fail even if a later sentence contains 1500. Missing,
-empty, incomplete or failed recognition stays unknown and fails heard-grounding; no replacement call or recognition retry.
-This conservative fixture scorer can reject valid paraphrases, greetings, extra sentences or offers; it is not general semantic certification. The six
-bystander-only attempts retain suppression/audio metrics separately. Historical/v2 rows without receiver recognition are unverified.
+Observed first-audio percentiles exclude missing audio, whose absence stays visible in the turn-budget rate. The headline
+requires independent recognition of actual receiver PCM and whole-answer factual assessment. `test_noise_bank_telephony.py:recognize_received`
+retains final words and their times. `_answer.py:assess_answer` uses the existing QA judge, never the serving conversation path,
+to assess all recognized speech and all persisted assistant claims in that question's window against the frozen KB. Earlier or
+later invented facts fail even when the final price is correct. Harmless wording, politeness, equivalent units and corrective
+negation are assessed by meaning, not a vocabulary whitelist. Missing, incomplete or failed recognition/assessment remains
+unknown, not a pass. A model verdict is fallible: retain versioned inputs, raw responses, usage, adverse and benign controls.
+The six bystander-only attempts retain suppression/audio metrics separately. Old lexical results remain labelled legacy;
+rescoring never overwrites their original rows or denominator. Keyword, duration and run-count checks are diagnostics, not
+semantic or word-aligned proof; they do not gate the new grounded-answer result or attempt verdict. A pause may split one
+faithful answer into several audible runs without any extra generated reply. Actual repeated speech remains a separate
+conversation-quality finding; this instrument does not certify its absence by counting acoustic runs.
+Mixed-café reply attribution is likewise a keyword/window proxy, not a reason to reject a semantically valid paraphrase.
+The separate bystander-only suppression guard still gates its calls; the report does not mix these denominators.
 
-First audio is receiver energy after caller speech end and may be a filler, control notice or the tail of a talk-over greeting.
-It is not a useful answer. Grounded useful-answer onset and completion are explicitly unavailable: neither persisted timestamps
-nor recognized final text establishes word onset in caller audio. Duration-based cut and stray-audio checks remain heuristics.
-Retain `caller.wav`, actual receiver `assistant.wav`, post-question `heard_answer.wav`, recognized text/PCM hash and evaluation
-usage in `evaluation.json`, application `recording.mp3` when available and `turn_tape.json`. Inspect disputed facts in these
-artifacts, never promote a keyword score to heard-answer success.
+First audio may be filler, control speech or a greeting tail. Useful-answer onset/completion instead use the first complete
+answer-bearing clause selected by exact inclusive word references, including necessary qualifiers. An earlier wrong claim
+invalidates the result, rather than selecting the later correction as a fast success. The whole recognized clip must have
+valid monotonic times; references and exact quotations must match. `capture_answers` retains per-frame sample offsets and
+receipt clocks in `receiver_timing.json`; `useful_answer_timing` maps each word boundary to the containing frame's receipt time.
+Gaps between received frames are not compressed into clip time. These are ASR-estimated, frame-quantized receiver times,
+not exact acoustic alignment or physical-device playout. Caller speech-end is the existing paced-send estimate. Invalid/missing
+mapping or premature speech yields null timing, not zero or first audio. Reports show onset/completion p50/p90 separately and
+their observed/planned question-turn denominator. Timing can remain unknown for a factually correct answer.
+
+Retain `caller.wav`, receiver `assistant.wav`, per-turn `heard_answer_<index>.wav`, `receiver_timing.json`, recognized text/words,
+PCM hashes and assessment in `evaluation_<index>.json`, application `recording.mp3` when available and `turn_tape.json`.
+Capture starts at caller onset to retain early misleading speech, ending at the next caller onset; greetings are not useful
+answer clauses. Inspect disputed facts and timings in these artifacts rather than treating model judgments as guarantees.
 
 Each attempt retains call identity, captured assistant configuration and raw `CostEvent` rows with amount, currency, source,
 detail and snapshot time, including post-call analysis if present. Reported known subtotals exclude customer charges and keep
@@ -141,7 +162,8 @@ not a reliability certificate.
 Evaluation recognition retains submitted/sent bytes and terminal completion even on partial failure. Its separate provider
 estimate uses the current streaming-STT tariff and block rounding only after completed usage; incomplete usage stays unknown.
 It is not inserted into serving CostEvents and cannot be described as product delivery cost. The report shows serving and
-evaluation subtotals separately. The one-arm pilot measures absolute native performance; no EOU-versus-provider contrast follows.
+evaluation subtotals separately. Judge costs are separate SDK estimates when available; missing usage/cost stays unknown.
+The one-arm pilot measures absolute native performance; no EOU-versus-provider contrast follows.
 
 `BENCHMARK_SUITE` picks the suite (`v2` by default; `make e2e-noisebank` stays on `v1`). **v1** is the bank above:
 one recorded question in one voice, seven case/conditions. **v2** (`tests/e2e/_benchmark_bank.py`) attaches its richer

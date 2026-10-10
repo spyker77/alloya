@@ -10,7 +10,7 @@ Code/copy rules and shared UI patterns live here. Voice, financial and external-
 
 ## Conventions (house style — non-negotiable)
 
-- **No docstrings outside public surfaces, no comments.** Module, class and function docstrings are diluting text in an AI-native codebase; only a public surface may carry a description — FastAPI route functions (OpenAPI), MCP tool functions, `@agent.tool` functions, schema fields. `make backend-lint` runs `detect_private_docstrings.py`; keep machine-read directives (`noqa`, `type:`, `pragma`) only.
+- **No docstrings outside public surfaces, no comments.** Module, class and function docstrings are diluting text in an AI-native codebase; only a public surface may carry a description — FastAPI route functions (OpenAPI), MCP tool functions, `@agent.tool` functions, schema fields. `make backend-lint` runs `detect_private_docstrings.py`; keep machine-read directives (`noqa`, `type:`, `pragma`). Preserve standard Alembic revision headers: Alembic consumes their descriptions in migration history and logs, and `alembic/script.py.mako` defines their format.
 
 - **Cite code as `file.py:symbol`, never `file.py:123`.** This repo refactors constantly, so a line number is wrong within days and quietly sends the next reader to the wrong place. BILLING.md carried 30 of them and every one had drifted.
 

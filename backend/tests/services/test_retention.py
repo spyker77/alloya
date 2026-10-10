@@ -4,17 +4,19 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import Select, event, insert, select, update
+from sqlalchemy import Delete, Select, event, insert, select, update
 
 from src.ai.self_improve import build_enhanced_prompt
 from src.config import CONFIG
 from src.enums.assistant import AssistantGuidelineStatusEnum, FirstMessageModeEnum
 from src.enums.billing import BalanceReasonEnum, InvoiceStatusEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum
+from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.enums.telephony import CALL_TERMINAL_STATUSES, CallSessionStatusEnum, CallStatusEnum, SpeakerEnum
 from src.handlers import call as call_module
 from src.handlers.call_helpers.audio import CallRecorder, CallRecording
+from src.handlers.call_helpers.persistence import persist_recording
 from src.infrastructure.db import db_context
 from src.infrastructure.storage import delete_file, get_file, recording_storage_key
 from src.models.assistant import Assistant
@@ -31,9 +33,10 @@ from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.usage_cycle import SubscriptionUsageCycle
 from src.models.user import User
 from src.models.workspace import Workspace
+from src.services import compliance as compliance_module
 from src.services import retention as retention_module
 from src.services.call_session import HANDLER_ID, CallSessionService
-from src.services.compliance import ActiveCallsPreventDeletion
+from src.services.compliance import ActiveCallsPreventDeletion, retry_pending_external_deletions
 from src.services.demo import DEMO_WORKSPACE_SLUG
 from src.services.financial_retention import (
     FinancialObligationsUnresolved,
@@ -114,19 +117,40 @@ async def test_purge_expired_calls_keeps_retry_handle_when_recording_delete_fail
 
     purged = await RetentionService(db_session).purge_expired_calls(retention_days=365)
 
-    assert purged == 0
-    assert mock_delete_file.await_count == min(recorded_count, MAX_DELETE_FAILURES)
+    assert purged == min(recorded_count, MAX_DELETE_FAILURES)
+    assert mock_delete_file.await_count == purged
+    deferred_keys = {args.args[0] for args in mock_delete_file.await_args_list}
     retained = (await db_session.execute(select(Call.id, Call.recording_key).where(Call.id.in_(call_ids)))).all()
-    assert set(retained) == {(call.id, call.recording_key) for call in calls}
+    assert set(retained) == {(call.id, call.recording_key) for call in calls if call.recording_key not in deferred_keys}
+    pending = list(await db_session.scalars(select(PendingExternalDeletion)))
+    assert {(row.kind, row.reference, row.workspace_id, row.attempts) for row in pending} == {
+        (ExternalObjectKindEnum.STORAGE_OBJECT, key, assistant.workspace_id, 1) for key in deferred_keys
+    }
+    assert all(row.last_error == "storage unavailable" and row.next_attempt_at > utcnow() for row in pending)
+    for call in calls:
+        assert await get_file(call.recording_key) is not None
     retained_guidelines = list(
         await db_session.scalars(select(AssistantGuideline.id).where(AssistantGuideline.source_call_id.in_(call_ids)))
     )
-    assert len(retained_guidelines) == recorded_count * len(AssistantGuidelineStatusEnum)
+    assert len(retained_guidelines) == (recorded_count - purged) * len(AssistantGuidelineStatusEnum)
     await db_session.refresh(assistant)
-    assert assistant.enhanced_system_prompt == expected_prompt
+    assert assistant.enhanced_system_prompt == (
+        build_enhanced_prompt(assistant.system_prompt, [private_text] * (recorded_count - purged))
+        if recorded_count > purged
+        else None
+    )
 
     monkeypatch.setattr("src.services.retention.delete_file", delete_file)
-    assert await RetentionService(db_session).purge_expired_calls(retention_days=365) == recorded_count
+    assert await RetentionService(db_session).purge_expired_calls(retention_days=365) == recorded_count - purged
+    await db_session.execute(update(PendingExternalDeletion).values(next_attempt_at=utcnow() - timedelta(seconds=1)))
+    await db_session.commit()
+    assert await retry_pending_external_deletions(db_session) == {
+        "due": purged,
+        "finished": purged,
+        "failed": 0,
+        "alerted": 0,
+    }
+    assert list(await db_session.scalars(select(PendingExternalDeletion.id))) == []
     assert (await db_session.execute(select(Call.id).where(Call.id.in_(call_ids)))).scalars().all() == []
     remaining_guidelines = list(
         await db_session.scalars(select(AssistantGuideline.id).where(AssistantGuideline.assistant_id == assistant.id))
@@ -138,18 +162,27 @@ async def test_purge_expired_calls_keeps_retry_handle_when_recording_delete_fail
         assert await get_file(call.recording_key) is None
 
 
-@pytest.mark.parametrize("recorded", [False, True])
+@pytest.mark.parametrize("recorded,failed_count", [(False, 0), (True, 0), (True, 2 * MAX_DELETE_FAILURES)])
 @pytest.mark.parametrize("many_workspaces", [False, True])
 @pytest.mark.parametrize("learned", [False, True])
 async def test_retention_database_work_grows_by_bounded_batches(
     committed_billing_database,
     monkeypatch,
     recorded,
+    failed_count,
     many_workspaces,
     learned,
 ):
-    deletion = AsyncMock()
+    objects, failed_keys = set(), set()
+
+    async def delete_recording(key):
+        if key in failed_keys:
+            raise OSError("permanent object failure")
+        objects.remove(key)
+
+    deletion = AsyncMock(side_effect=delete_recording)
     monkeypatch.setattr(retention_module, "delete_file", deletion)
+    monkeypatch.setattr(compliance_module, "delete_file", deletion)
     cutoff = utcnow() - timedelta(days=365)
     async with db_context() as db:
         workspace = Workspace(name="Retention query growth", slug=f"retention-{uuid4().hex}")
@@ -183,12 +216,15 @@ async def test_retention_database_work_grows_by_bounded_batches(
     engine = committed_billing_database.sync_engine
     workspace_ids = [workspace_id]
     for count in (1, PURGE_BATCH_SIZE + 1, 2 * PURGE_BATCH_SIZE + 1):
-        call_ids = [uuid4() for _ in range(count)]
-        assistant_ids = [uuid4() for _ in range(count)] if learned else [None] * count
+        total_count = count + failed_count
+        call_ids = sorted(uuid4() for _ in range(total_count))
+        assistant_ids = [uuid4() for _ in range(total_count)] if learned else [None] * total_count
         keys = [recording_storage_key(call_id) for call_id in call_ids]
+        objects = set(keys) if recorded else set()
+        failed_keys = set(keys[:failed_count])
         async with db_context() as db:
-            if many_workspaces and len(workspace_ids) < count:
-                added = [uuid4() for _ in range(count - len(workspace_ids))]
+            if many_workspaces and len(workspace_ids) < total_count:
+                added = [uuid4() for _ in range(total_count - len(workspace_ids))]
                 await db.execute(
                     insert(Workspace),
                     [
@@ -197,7 +233,7 @@ async def test_retention_database_work_grows_by_bounded_batches(
                     ],
                 )
                 workspace_ids.extend(added)
-            owners = workspace_ids[:count] if many_workspaces else [workspace_id] * count
+            owners = workspace_ids[:total_count] if many_workspaces else [workspace_id] * total_count
             if learned:
                 await db.execute(
                     insert(Assistant),
@@ -227,7 +263,7 @@ async def test_retention_database_work_grows_by_bounded_batches(
                         "called_number": "+70000000000",
                         "outgoing_number": "+70000000001",
                         "status": CallStatusEnum.COMPLETED,
-                        "created_at": cutoff - timedelta(days=1, seconds=index),
+                        "created_at": cutoff - timedelta(days=1) + timedelta(seconds=index),
                         "recording_key": keys[index] if recorded else None,
                         "assistant_config": {"instructions": "Синтетическая инструкция " * 100},
                     }
@@ -277,17 +313,19 @@ async def test_retention_database_work_grows_by_bounded_batches(
         event.listen(engine, "commit", count_commit)
         deletion.reset_mock()
         try:
-            async with db_context() as db:
-                purged = await RetentionService(db).purge_calls_before(
-                    cutoff, None if many_workspaces else workspace_id
-                )
+            purged_counts = []
+            for _ in range(failed_count // MAX_DELETE_FAILURES + 1):
+                async with db_context() as db:
+                    purged_counts.append(
+                        await RetentionService(db).purge_calls_before(cutoff, None if many_workspaces else workspace_id)
+                    )
         finally:
             event.remove(engine, "before_cursor_execute", count_statement)
             event.remove(engine, "commit", count_commit)
 
-        assert purged == count
-        batches = (count + PURGE_BATCH_SIZE - 1) // PURGE_BATCH_SIZE
-        assert queries <= (14 if learned else 8) * batches + 1, (count, queries)
+        assert purged_counts == [MAX_DELETE_FAILURES] * (failed_count // MAX_DELETE_FAILURES) + [count]
+        batches = (count + PURGE_BATCH_SIZE - 1) // PURGE_BATCH_SIZE + failed_count // MAX_DELETE_FAILURES
+        assert queries <= (14 if learned else 8) * batches + failed_count + 1, (count, queries)
         assert commits <= 3 * batches + 1, (count, commits)
         assert projections
         assert all(
@@ -308,7 +346,8 @@ async def test_retention_database_work_grows_by_bounded_batches(
             for projection in projections
         ), projections
         assert {args.args[0] for args in deletion.await_args_list} == (set(keys) if recorded else set())
-        assert deletion.await_count == (count if recorded else 0)
+        assert deletion.await_count == (total_count if recorded else 0)
+        assert objects == failed_keys
         async with db_context() as db:
             assert (await db.execute(select(Call.id).where(Call.workspace_id.in_(workspace_ids)))).scalars().all() == [
                 fresh_id
@@ -325,8 +364,126 @@ async def test_retention_database_work_grows_by_bounded_batches(
                 prompts = list(
                     await db.scalars(select(Assistant.enhanced_system_prompt).where(Assistant.id.in_(assistant_ids)))
                 )
-                assert len(prompts) == count
+                assert len(prompts) == total_count
                 assert set(prompts) == {None}
+            pending = list(await db.scalars(select(PendingExternalDeletion)))
+            assert {(row.reference, row.workspace_id, row.attempts) for row in pending} == {
+                (key, owner, 1) for key, owner in zip(keys[:failed_count], owners[:failed_count], strict=True)
+            }
+            for row in pending:
+                row.next_attempt_at = utcnow() - timedelta(seconds=1)
+            await db.commit()
+        if failed_count:
+            async with db_context() as db:
+                assert await retry_pending_external_deletions(db) == {
+                    "due": failed_count,
+                    "finished": 0,
+                    "failed": failed_count,
+                    "alerted": 0,
+                }
+                pending = list(await db.scalars(select(PendingExternalDeletion)))
+                assert {row.reference for row in pending} == failed_keys
+                assert all(row.attempts == 2 and row.next_attempt_at > utcnow() for row in pending)
+                assert objects == failed_keys
+                for row in pending:
+                    row.next_attempt_at = utcnow() - timedelta(seconds=1)
+                await db.commit()
+            failed_keys.clear()
+            async with db_context() as db:
+                assert (await retry_pending_external_deletions(db))["finished"] == failed_count
+                assert list(await db.scalars(select(PendingExternalDeletion.id))) == []
+            assert objects == set()
+
+
+@pytest.mark.parametrize("failure_point", ["deferral", "call_delete"])
+async def test_retention_failed_recording_custody_and_erasure_roll_back_together(
+    committed_billing_database,
+    monkeypatch,
+    failure_point,
+):
+    private_text = "Синтетические личные данные"
+    cutoff = utcnow() - timedelta(days=365)
+    async with db_context() as db:
+        workspace = Workspace(name="Retention rollback", slug=f"retention-{uuid4().hex}")
+        db.add(workspace)
+        await db.flush()
+        assistant = Assistant(
+            workspace_id=workspace.id,
+            name="Retention rollback",
+            system_prompt="Помоги собеседнику",
+            enhanced_system_prompt=build_enhanced_prompt("Помоги собеседнику", [private_text]),
+            voice="sofia",
+            first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
+            recording_enabled=True,
+        )
+        db.add(assistant)
+        await db.flush()
+        call_id = uuid4()
+        key = recording_storage_key(call_id)
+        db.add(
+            Call(
+                id=call_id,
+                workspace_id=workspace.id,
+                assistant_id=assistant.id,
+                called_number="+70000000000",
+                outgoing_number="+70000000001",
+                status=CallStatusEnum.COMPLETED,
+                created_at=cutoff - timedelta(days=1),
+                recording_key=key,
+            )
+        )
+        await db.flush()
+        db.add(
+            AssistantGuideline(
+                workspace_id=workspace.id,
+                assistant_id=assistant.id,
+                source_call_id=call_id,
+                guideline=private_text,
+                reason=private_text,
+                excerpt_turns=[{"speaker": "caller", "text": private_text}],
+                status=AssistantGuidelineStatusEnum.ACTIVE,
+            )
+        )
+        await db.commit()
+        workspace_id, assistant_id, prompt = workspace.id, assistant.id, assistant.enhanced_system_prompt
+
+    unlocked = []
+
+    async def failed_storage(reference):
+        async with db_context() as db:
+            await db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update(nowait=True))
+            await db.execute(select(Call.id).where(Call.id == call_id).with_for_update(nowait=True))
+        unlocked.append(reference)
+        raise OSError("storage unavailable")
+
+    monkeypatch.setattr(retention_module, "delete_file", failed_storage)
+
+    async def failed_deferral(*args, **kwargs):
+        await compliance_module.defer_external_deletion(*args, **kwargs)
+        raise RuntimeError("erasure transaction failed")
+
+    if failure_point == "deferral":
+        monkeypatch.setattr(retention_module, "defer_external_deletion", failed_deferral, raising=False)
+    with pytest.raises(RuntimeError, match="erasure transaction failed"):
+        async with db_context() as db:
+            execute = db.execute
+
+            async def failed_call_delete(statement, *args, **kwargs):
+                result = await execute(statement, *args, **kwargs)
+                if isinstance(statement, Delete) and statement.table.name == Call.__tablename__:
+                    raise RuntimeError("erasure transaction failed")
+                return result
+
+            if failure_point == "call_delete":
+                monkeypatch.setattr(db, "execute", failed_call_delete)
+            await RetentionService(db).purge_calls_before(cutoff, workspace_id)
+
+    assert unlocked == [key]
+    async with db_context() as db:
+        assert (await db.execute(select(Call.recording_key).where(Call.id == call_id))).scalar_one() == key
+        assert list(await db.scalars(select(AssistantGuideline.guideline))) == [private_text]
+        assert (await db.scalar(select(Assistant.enhanced_system_prompt).where(Assistant.id == assistant_id))) == prompt
+        assert list(await db.scalars(select(PendingExternalDeletion.id))) == []
 
 
 @pytest.mark.parametrize("recorded", [False, True])
@@ -395,10 +552,12 @@ async def test_retention_keeps_old_scheduled_queued_and_processing_calls(
 
 
 @pytest.mark.parametrize("adoption_first", [True, False])
+@pytest.mark.parametrize("storage_fails", [True, False])
 async def test_retention_and_recording_adoption_cannot_leave_an_orphan_in_either_order(
     committed_handler,
     monkeypatch,
     adoption_first,
+    storage_fails,
 ):
     handler = committed_handler
     handler.call.status = CallStatusEnum.COMPLETED
@@ -432,6 +591,8 @@ async def test_retention_and_recording_adoption_cannot_leave_an_orphan_in_either
             await db.commit()
         assert await get_file(reference) == recording.mp3
         deleted_keys.append(reference)
+        if storage_fails:
+            raise OSError("storage unavailable")
         return await delete_file(reference)
 
     async def purge():
@@ -492,10 +653,18 @@ async def test_retention_and_recording_adoption_cannot_leave_an_orphan_in_either
         assert ended.status is CallSessionStatusEnum.ENDED
     assert await purge() == 1
     assert deleted_keys == [key]
-    assert await get_file(key) is None
+    assert await get_file(key) == (recording.mp3 if storage_fails else None)
+    assert not await persist_recording(handler.call, key, recording.peaks, recording.duration)
     async with db_context() as db:
         assert (await db.execute(select(Call.id).where(Call.id == handler.call.id))).scalar_one_or_none() is None
+        pending = list(await db.scalars(select(PendingExternalDeletion)))
+        assert {row.reference for row in pending} == ({key} if storage_fails else set())
+        for row in pending:
+            row.next_attempt_at = utcnow() - timedelta(seconds=1)
+        await db.commit()
+        assert (await retry_pending_external_deletions(db))["finished"] == int(storage_fails)
         assert (await db.execute(select(PendingExternalDeletion.id))).scalars().all() == []
+    assert await get_file(key) is None
 
 
 async def test_purge_expired_calls_noop_when_none_expired(db_session, create_call, monkeypatch):

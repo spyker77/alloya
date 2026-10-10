@@ -187,10 +187,7 @@ async def test_downgrade_does_not_emit_paid_conversion(
         current_period_end=now + timedelta(days=25),
     )
 
-    result = await PaymentService(db_session).change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=cheaper.id,
-    )
+    result = await PaymentService(db_session).change_plan(workspace_id=test_user.workspace_id, new_plan_id=cheaper.id)
     assert result.scheduled_change is not None
 
     paid_conversions = (
@@ -518,10 +515,7 @@ async def test_change_plan_clears_scheduled_cancel(
     await db_session.flush()
 
     service = PaymentService(db_session)
-    await service.change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=new_plan.id,
-    )
+    await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=new_plan.id)
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.cancel_at_period_end is False
@@ -539,10 +533,7 @@ async def test_change_plan_same_plan_same_interval_rejected(
 
     service = PaymentService(db_session)
     with pytest.raises(SamePlanSelected):
-        await service.change_plan(
-            workspace_id=test_user.workspace_id,
-            new_plan_id=plan.id,
-        )
+        await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=plan.id)
 
 
 async def test_change_plan_no_subscription_rejected(
@@ -556,10 +547,7 @@ async def test_change_plan_no_subscription_rejected(
     service = PaymentService(db_session)
 
     with pytest.raises(ActiveSubscriptionNotFound):
-        await service.change_plan(
-            workspace_id=test_user.workspace_id,
-            new_plan_id=plan.id,
-        )
+        await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=plan.id)
 
 
 async def test_renewal_fully_covered_by_credit_skips_charge(
@@ -658,10 +646,7 @@ async def test_change_plan_to_inactive_plan_rejected(
 
     service = PaymentService(db_session)
     with pytest.raises(PlanChangeTargetUnavailable):
-        await service.change_plan(
-            workspace_id=test_user.workspace_id,
-            new_plan_id=inactive_plan.id,
-        )
+        await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=inactive_plan.id)
 
 
 async def test_change_plan_rejects_trialing_subscription(
@@ -676,10 +661,7 @@ async def test_change_plan_rejects_trialing_subscription(
 
     service = PaymentService(db_session)
     with pytest.raises(ActiveSubscriptionNotFound):
-        await service.change_plan(
-            workspace_id=test_user.workspace_id,
-            new_plan_id=new_plan.id,
-        )
+        await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=new_plan.id)
 
 
 async def test_paid_upgrade_debits_balance_and_keeps_period(
@@ -703,10 +685,7 @@ async def test_paid_upgrade_debits_balance_and_keeps_period(
     await db_session.flush()
 
     service = PaymentService(db_session)
-    result = await service.change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=new_plan.id,
-    )
+    result = await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=new_plan.id)
 
     assert 40_000 <= result.amount_charged <= 60_000
     assert 40_000 <= result.credit_applied <= 60_000
@@ -753,13 +732,14 @@ async def test_compute_plan_change_quote_upgrade_math(
     assert quote.shortfall == 50_000
 
 
-@time_machine.travel(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False)
 async def test_paid_upgrade_exact_balance_boundary(
     db_session,
     test_user,
     create_billing_plan,
     create_subscription,
+    time_machine,
 ):
+    time_machine.move_to(utcnow(), tick=False)
     old_plan = await create_billing_plan(slug="up-exact-old", monthly_price=100_000)
     new_plan = await create_billing_plan(slug="up-exact-new", monthly_price=200_000)
     now = utcnow()
@@ -772,10 +752,7 @@ async def test_paid_upgrade_exact_balance_boundary(
     await db_session.flush()
 
     service = PaymentService(db_session)
-    result = await service.change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=new_plan.id,
-    )
+    result = await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=new_plan.id)
 
     assert result.amount_charged == 100_000
     assert result.credit_applied == 100_000
@@ -783,13 +760,14 @@ async def test_paid_upgrade_exact_balance_boundary(
     assert refreshed.scalar_one().credit_balance == 0
 
 
-@time_machine.travel(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False)
 async def test_paid_upgrade_one_kopeck_short_rejected(
     db_session,
     test_user,
     create_billing_plan,
     create_subscription,
+    time_machine,
 ):
+    time_machine.move_to(utcnow(), tick=False)
     old_plan = await create_billing_plan(slug="up-short-old", monthly_price=100_000)
     new_plan = await create_billing_plan(slug="up-short-new", monthly_price=200_000)
     now = utcnow()
@@ -803,10 +781,7 @@ async def test_paid_upgrade_one_kopeck_short_rejected(
 
     service = PaymentService(db_session)
     with pytest.raises(InsufficientPlanChangeBalance):
-        await service.change_plan(
-            workspace_id=test_user.workspace_id,
-            new_plan_id=new_plan.id,
-        )
+        await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=new_plan.id)
 
     refreshed = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
     updated = refreshed.scalar_one()
@@ -826,10 +801,7 @@ async def test_paid_upgrade_zero_balance_rejected(
 
     service = PaymentService(db_session)
     with pytest.raises(InsufficientPlanChangeBalance):
-        await service.change_plan(
-            workspace_id=test_user.workspace_id,
-            new_plan_id=new_plan.id,
-        )
+        await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=new_plan.id)
 
 
 async def test_list_invoices_returns_newest_first(
@@ -1055,10 +1027,7 @@ async def test_check_renewals_ignores_future_subscriptions(db_session, create_su
 
 
 async def test_check_renewals_ignores_cancelled_subscriptions(db_session, create_subscription):
-    await create_subscription(
-        status=SubscriptionStatusEnum.CANCELLED,
-        current_period_end=utcnow() + timedelta(hours=1),
-    )
+    await create_subscription(status=SubscriptionStatusEnum.CANCELLED, current_period_end=utcnow() + timedelta(hours=1))
     await db_session.commit()
 
     with patch.object(process_subscription_renewal_task, "kiq", new_callable=AsyncMock) as mock_kiq:
@@ -1187,10 +1156,7 @@ async def test_plan_change_invoice_is_always_finalized(
     )
 
     service = PaymentService(db_session)
-    await service.change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=new_plan.id,
-    )
+    await service.change_plan(workspace_id=test_user.workspace_id, new_plan_id=new_plan.id)
 
     invoice_result = await db_session.execute(select(Invoice).where(Invoice.workspace_id == test_user.workspace_id))
     invoice = invoice_result.scalar_one()
@@ -1269,10 +1235,7 @@ async def test_a_late_upgrade_grants_only_the_share_of_the_bundle_it_paid_for(
     )
     await db_session.flush()
 
-    await PaymentService(db_session).change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=new_plan.id,
-    )
+    await PaymentService(db_session).change_plan(workspace_id=test_user.workspace_id, new_plan_id=new_plan.id)
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     granted = new_plan.included_minutes * 60 - updated.cycle_bundle_seconds_used

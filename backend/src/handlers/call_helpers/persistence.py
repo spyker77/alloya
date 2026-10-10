@@ -11,23 +11,24 @@ from src.models.call_session import CallSession
 from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.workspace import Workspace
 
-CALL_MANAGED_COLUMNS = frozenset(
-    {
-        "id",
-        "search_vector",
-        "created_at",
-        "updated_at",
-        "turn_tape",
-        "client_reference",
-        "dial_request",
-        "recording_key",
-        "recording_peaks",
-        "recording_duration",
-    }
-)
 CALL_TERMINAL_COLUMNS = frozenset({"status", "end_call_reason", "ended_at"})
-CALL_PERSIST_COLUMNS: tuple[str, ...] = tuple(
-    c.name for c in Call.__table__.columns if c.name not in CALL_MANAGED_COLUMNS
+CALL_PERSIST_COLUMNS = (
+    "status",
+    "end_call_reason",
+    "started_at",
+    "ended_at",
+    "duration",
+    "assistant_config_history",
+    "billed_cost",
+    "cost_details",
+    "error",
+    "summary",
+    "sentiment",
+    "sentiment_score",
+    "mood_curve",
+    "outcome",
+    "outcome_summary",
+    "outcome_extracted_data",
 )
 
 

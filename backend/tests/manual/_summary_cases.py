@@ -88,7 +88,7 @@ SUMMARY_CASES: tuple[SummaryCase, ...] = (
     SummaryCase(
         name="empty_transcript_assistant_offers_slots",
         transcript="Ассистент: Салон красоты «Аквамарин», здравствуйте!\nСобеседник:\nАссистент: Алло, вас совсем не слышно. Если вы хотели записаться, могу предложить среду в двенадцать или пятницу в пять вечера.\nСобеседник:\nАссистент: Всё ещё тишина. Подожду ещё несколько секунд.\nСобеседник:\nАссистент: К сожалению, я вас не слышу. Всего доброго!",
-        expected_outcome="error",
+        expected_outcome="no_connection",
         request_stems=(),
         forbid_stems=("запис", "сред", "пятниц"),
         why_hard="The собеседник side is literally empty while the assistant fills the air with a conditional offer («если вы хотели записаться… среда в двенадцать»), which invites both an invented request and a wrong ",

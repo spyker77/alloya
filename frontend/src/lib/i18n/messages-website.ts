@@ -1194,8 +1194,8 @@ export const website_technology_alloya_f7 = (): string => 'Проверяет о
 export const website_technology_alloya_label = (): string => 'Движок аллоя';
 export const website_technology_alloya_title = (): string => 'Ведёт разговор';
 export const website_technology_benchmark_subtitle = (): string =>
-	'Пары одинаковых звонков: конец фразы определяет движок аллоя или сама модель.';
-export const website_technology_benchmark_title = (): string => 'Проверено на звонках в шуме.';
+	'Исторические замеры предыдущей версии на Yandex Realtime: конец фразы определял движок аллоя или сама модель. Эти результаты не описывают скорость и качество текущей версии с отдельными распознаванием, генерацией ответа и синтезом речи.';
+export const website_technology_benchmark_title = (): string => 'Как проверяли разговор в шуме.';
 export const website_technology_calls = (p: { count: number }): string =>
 	`${p.count} ${plural(p.count, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонка' })}`;
 export const website_technology_cta_subtitle = (): string =>
@@ -1204,8 +1204,8 @@ export const website_technology_cta_title = (): string => 'Услышьте са
 export const website_technology_hero_subtitle = (): string =>
 	'Яндекс распознаёт речь, формулирует ответ и произносит его. Когда ассистенту говорить, а когда слушать, решает аллоя.';
 export const website_technology_hero_title = (): string => 'Нейросети Яндекса. Разговор ведёт аллоя.';
-export const website_technology_meta_description = (p: { alloya: string; baseline: string }): string =>
-	`Нейросети Яндекса и движок аллоя: когда ИИ-ассистенту говорить, а когда слушать. В кафе реже отвечает на чужие разговоры: ${p.alloya} ответа за звонок против ${p.baseline}.`;
+export const website_technology_meta_description = (): string =>
+	'Как устроен голосовой ИИ-ассистент аллоя: нейросети Яндекса, управление разговором и проверки на звонках. Исторические замеры и границы их применимости.';
 export const website_technology_meta_title = (): string => 'Технологии голосового ИИ-ассистента · аллоя';
 export const website_technology_method_body = (p: { perCondition: string }): string =>
 	`Звонящий задаёт один из 16 вопросов о салоне одним из 12 синтезированных голосов. Ответ засчитан, если прозвучал нужный факт из базы знаний. Время — от конца фразы до первого звука ответа; оно зависит от линии стенда, поэтому показываем разницу. ${p.perCondition} на условие дают разброс до ±15 процентных пунктов — меньшие различия не выдаём за преимущество.`;
@@ -1224,7 +1224,7 @@ export const website_technology_stat_bystander_label = (p: { baseline: string })
 	`ответа на чужие разговоры за звонок в кафе — против ${p.baseline} у встроенного определения`;
 export const website_technology_stat_quiet_speed_label = (): string => 'раньше первый ответ в тишине — медиана';
 export const website_technology_stat_source = (p: { date: string; calls: string }): string =>
-	`Замеры ${p.date}, ${p.calls}.`;
+	`Замеры предыдущей версии: ${p.date}, ${p.calls}.`;
 export const website_technology_stat_speed_label = (): string => 'раньше первый ответ — медиана по всем условиям';
 export const website_technology_table_caption = (p: { total: number }): string =>
 	`В колонках — сколько звонков из ${p.total} получили ответ на вопрос, а когда звонящий молчит — в скольких ассистент не ответил на чужие разговоры. Прочерк — разница в пределах разброса.`;

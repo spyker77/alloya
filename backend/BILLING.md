@@ -89,32 +89,48 @@ difference; the usage anchor and spend odometer survive it, and no fresh monthly
 The shared calculation lives in `usage_cycle.py:elapsed_share_of_delta`. A funded tariff boundary
 inside a usage month is carried on the ALLOWANCE, never on the odometer:
 `usage_cycle.py:cycle_allowance_seconds` blends the two tariffs by the elapsed share at that
-boundary, so the entitlement is `new*(1-e) + old*e` and `bundle_seconds_used` stays a plain
-non-negative record of consumption. The used side cannot hold it: the odometer is non-negative by
-database constraint (`ck_subscriptions_cycle_bundle_seconds_nonneg`), so carrying the blend there
-needed a clamp at zero, which silently forfeited the outgoing tariff's elapsed share for any
-customer who had consumed less than it. The blend stays live for the rest of that usage month —
+boundary, so the allowance is `new*(1-e) + old*e` before any carried credit. Consumption remains
+non-negative. The blend stays live for the rest of that usage month —
 `previous_plan_id` is the record that funds it, and a financial write reads it without ending it.
 Only a live plan write ends it: an immediate upgrade (`payment_plan_change.py:change_plan`) and a
 plan purchase (`payment_settlement.py:_activate_or_create_subscription`) settle the outstanding
-share into the odometer through `usage_cycle.py:settled_bundle_seconds` and then clear the terms,
-so a second tariff change inside one usage month composes instead of double-counting. That carry is
-SIGNED — a customer who consumed less than the credit owes a negative balance to the next change,
-and clamping it there would forfeit exactly what the allowance side exists to preserve. The clamp
-belongs at the one place that stores the number, `usage_cycle.py:rebase_cycle_bundle`, so the
-residue a storable odometer cannot express is bounded by what the incoming tariff's own share
-already covers. `test_subscription_lifecycle.py:test_every_live_plan_write_decides_the_prepaid_blend`
-holds every live-plan write to preserving or settling the terms, and
-`test_scheduled_plan_change.py:test_an_upgrade_inside_the_blended_cycle_keeps_every_funded_second`
-pins the arithmetic across an odometer that is below, at and above the credit. The history keeps actual
-consumption separate from `bundle_adjustment_seconds`, so old call snapshots retain their shared
-grant and rate. Capture uses its single post-lock instant for the tariff, included allowance,
+share through `usage_cycle.py:settled_bundle_seconds` before clearing the terms. This calculation
+subtracts the current cycle's `cycle_bundle_credit_seconds` from its live used counter, then adds
+the prepaid share and, for an immediate change, the elapsed allowance delta. Only this intermediate
+is signed. `usage_cycle.py:rebase_cycle_bundle` stores its positive part as used seconds and its
+negative part as non-negative allowance credit. Discarding the negative part loses funded seconds:
+the incoming bundle does not bound or replace that entitlement. At a half-month change, unused old
+Росток (1,000 minutes) to new Росток (500) retains 750 minutes; old Дерево (3,000) to Оазис (2,500)
+retains 2,750. Direction follows monthly price, so both can be immediate changes despite fewer minutes.
+
+The credit is seconds, not wallet cash or a second monthly grant. Entitlement adds it to the current
+allowance. Consumption increments the live used counter and historical consumption; it does not
+also decrement the credit. A later change subtracts and replaces the existing credit, so repeated
+changes compose without minting or forfeiting seconds. Early renewal and current-cycle recovery
+retain it. Stale-cycle reads ignore it; `usage_cycle.py:start_usage_cycle` clears it on rollover or a
+fresh grant. `test_subscription_lifecycle.py:test_every_live_plan_write_decides_the_prepaid_blend`
+holds live-plan writes to the existing owners; the scheduled-plan-change and checkout-recovery
+keepers exercise consumption below, at and above the rebase credit.
+
+History keeps actual, non-negative consumption separate from signed `bundle_adjustment_seconds`.
+Rebasing changes the adjustment only by the change in the stored live used counter; credit is not
+historical consumption. New calls capture historical consumption plus remaining entitlement,
+including credit. Old call snapshots keep their grant and rate, and duplicate capture changes neither.
+No call or history column is added. Capture uses its single post-lock instant for the tariff, included allowance,
 spend cap and paid/grace/hold expiry (`billing.py:is_paid_through`). A queued stream request has
 not yet acquired billing terms; capture is not a historical-timestamp API.
 If the monthly anchor coincides with the tariff boundary, the regular rollover supplies the new
 month; it does not rebase the preceding month's consumption into the new one. A later rollover
 preserves adjusted history for late settlements without moving the new month's bundle or spend.
 No boundary adjustment changes wallet cash.
+
+Migration `c2f7a9d41e60` adds non-negative credit with a zero default. Old code ignores it, so
+the first release needs the one-time [maintenance cutover](../helm/README.md#billing-credit-cutover)
+before its migration; normal rolling deployment is not safe. This is an operator procedure, not
+an automated Helm check. With nonzero credit, use a forward repair: retaining the column does not
+make old code safe, and downgrade refuses to drop funded credit under a table lock. Never zero
+credit merely to enable rollback. The migration does not reconstruct previously discarded credit;
+any historical correction needs the original terms, transition timing and usage evidence.
 
 `CAPPED_SPEND_REASONS` includes call charges, rental charges and rental refunds. Top-ups, subscription
 fees, tariff-change movements and refund clawbacks do not move this odometer. `spend_cap` is a

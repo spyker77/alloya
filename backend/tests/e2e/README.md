@@ -67,9 +67,16 @@ after their calls close, it removes its assistant store and knowledge documents 
 the normal services, including on assertion failure. Container teardown alone cannot
 clean provider-side resources. `_kb_probe.py:hits` reuses spoken-number parsing for
 numeric targets; digit substrings and different Russian inflections are not price evidence.
-The noise-bank scorer uses that same matcher for answer, background-reply and
-short-answer attribution. Its duration and run-count checks remain proxies, not
-word-aligned proof of complete speech or causally identified background replies.
+The noise-bank scorer retains that matcher for pattern/background diagnostics.
+Grounded answers instead require whole-claim semantic assessment of independently
+recognized receiver audio and persisted history. Its exact answer-clause references map
+ASR word times to retained receiver frame clocks for separate useful onset/completion.
+These are frame-quantized receiver estimates, not physical playout or perfect alignment.
+Missing recognition, assessment or frame provenance cannot become a latency sample.
+Duration and run-count checks remain proxies, not word-aligned proof of complete speech
+or causally identified background replies. Observation cannot settle before the existing
+response window ends merely because a filler stopped. See the noise-bank guide for bounds,
+versioned scorer calibration, unknown-cost treatment and historical result separation.
 Its plan/scorer/fake-recognition controls run in the ordinary isolated backend
 suite; only the real SIP journey carries the `e2e` marker and spends credits.
 `_kb_probe.py:heard_answer` waits for post-question receiver audio to settle and recognizes

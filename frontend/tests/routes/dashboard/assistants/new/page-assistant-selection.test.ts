@@ -33,6 +33,7 @@ vi.mock('$lib/api/generated', async (original) => ({
 	listVoices: vi.fn().mockResolvedValue(['sofia', 'vera', 'denis']),
 	listMcpConnections: vi.fn().mockResolvedValue({ items: [] }),
 	createAssistant: vi.fn().mockResolvedValue({ id: 'created-assistant' }),
+	uploadDocument: vi.fn(),
 	uploadAvatar: vi.fn()
 }));
 
@@ -77,6 +78,18 @@ const savedAssistant: api.AssistantResponse = {
 	enhanced_system_prompt: null,
 	enabled_integration_connection_ids: [],
 	enabled_mcp_connection_ids: [],
+	created_at: '2026-10-09T00:00:00Z',
+	updated_at: '2026-10-09T00:00:00Z'
+};
+
+const KNOWLEDGE_DOCUMENT: api.KnowledgeDocumentResponse = {
+	id: 'knowledge-prices',
+	filename: 'prices.txt',
+	original_filename: 'prices.txt',
+	content_type: 'text/plain',
+	file_size: 6,
+	status: api.KnowledgeDocumentStatusEnum.READY,
+	error_message: null,
 	created_at: '2026-10-09T00:00:00Z',
 	updated_at: '2026-10-09T00:00:00Z'
 };
@@ -126,11 +139,22 @@ function stageAvatar() {
 	return file;
 }
 
+function stageKnowledge(names: string[]) {
+	const input = target.querySelector<HTMLInputElement>('input[type="file"][multiple]')!;
+	expect(input).not.toBeNull();
+	const files = names.map((name) => new File(['Prices'], name, { type: 'text/plain' }));
+	Object.defineProperty(input, 'files', { configurable: true, value: files });
+	input.dispatchEvent(new Event('change', { bubbles: true }));
+	flushSync();
+	return files;
+}
+
 beforeEach(async () => {
 	access.role = 'owner';
 	access.hasWorkspace = true;
 	vi.mocked(api.createAssistant).mockReset().mockResolvedValue(savedAssistant);
 	vi.mocked(api.uploadAvatar).mockReset().mockResolvedValue(savedAssistant);
+	vi.mocked(api.uploadDocument).mockReset().mockResolvedValue(KNOWLEDGE_DOCUMENT);
 	vi.spyOn(toast, 'success').mockImplementation(() => 0);
 	vi.spyOn(toast, 'error').mockImplementation(() => 0);
 	tools = new Map();
@@ -673,6 +697,121 @@ it('leaving during validation prevents a disposed page from starting persistence
 	expect(toast.success).not.toHaveBeenCalled();
 	expect(reachGoal).not.toHaveBeenCalled();
 	expect(unsavedChanges.hasAny).toBe(true);
+});
+
+it.each(['before', 'after'] as const)(
+	'Save %s document upload completion preserves the selected document',
+	async (order) => {
+		const upload = Promise.withResolvers<api.KnowledgeDocumentResponse>();
+		vi.mocked(api.uploadDocument).mockImplementationOnce(() => upload.promise);
+		await prepareSave();
+		stageKnowledge(['prices.txt']);
+		expect(api.uploadDocument).toHaveBeenCalledOnce();
+		if (order === 'before') {
+			submitSave();
+			await tick();
+			flushSync();
+			expect(api.createAssistant).not.toHaveBeenCalled();
+			expect(target.textContent).toContain('Дождитесь загрузки документов');
+			const invalid = target.querySelector<HTMLElement>('[data-invalid="true"]')!;
+			expect(invalid.getAttribute('aria-label')).toBe(m.assistants_knowledge_title());
+			await vi.waitFor(() => expect(document.activeElement).toBe(invalid));
+			expect(document.getElementById(invalid.getAttribute('aria-describedby')!)?.textContent).toContain(
+				'Дождитесь загрузки документов'
+			);
+			expect(unsavedChanges.hasAny).toBe(true);
+			await vi.waitFor(() => expect(tools.size).toBe(3));
+			const inspection = await invoke('alloya_validate_draft', {});
+			expect(inspection.issues.knowledge_documents).toBe('Дождитесь загрузки документов');
+			expect(document.activeElement).toBe(invalid);
+		}
+		upload.resolve(KNOWLEDGE_DOCUMENT);
+		await vi.waitFor(() =>
+			expect(target.querySelector('[role="switch"][aria-label="prices.txt"]')?.getAttribute('aria-checked')).toBe(
+				'true'
+			)
+		);
+		expect(target.querySelector('[data-invalid="true"]')).toBeNull();
+		submitSave();
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard/assistants'));
+		expect(vi.mocked(api.createAssistant).mock.calls[0][0]!.body?.knowledge_document_ids).toEqual([
+			KNOWLEDGE_DOCUMENT.id
+		]);
+	}
+);
+
+it('keeps successful documents after a partial upload failure and admits a new batch and Save', async () => {
+	vi.spyOn(console, 'error').mockImplementation(() => {});
+	const failed = Promise.withResolvers<api.KnowledgeDocumentResponse>();
+	vi.mocked(api.uploadDocument)
+		.mockResolvedValueOnce(KNOWLEDGE_DOCUMENT)
+		.mockImplementationOnce(() => failed.promise);
+	await prepareSave();
+	stageKnowledge(['prices.txt', 'hours.txt']);
+	await vi.waitFor(() => expect(api.uploadDocument).toHaveBeenCalledTimes(2));
+	submitSave();
+	await tick();
+	expect(api.createAssistant).not.toHaveBeenCalled();
+	failed.reject(new Error('Synthetic upload failure'));
+	await vi.waitFor(() => expect(toast.error).toHaveBeenCalled());
+	expect(vi.mocked(toast.error).mock.calls.at(-1)?.[0]).toContain('hours.txt');
+	expect(target.querySelector('[role="switch"][aria-label="prices.txt"]')?.getAttribute('aria-checked')).toBe('true');
+	vi.mocked(api.uploadDocument).mockResolvedValueOnce({
+		...KNOWLEDGE_DOCUMENT,
+		id: 'knowledge-hours',
+		original_filename: 'hours.txt'
+	});
+	stageKnowledge(['hours.txt']);
+	await vi.waitFor(() =>
+		expect(target.querySelector('[role="switch"][aria-label="hours.txt"]')?.getAttribute('aria-checked')).toBe('true')
+	);
+	submitSave();
+	await vi.waitFor(() => expect(api.createAssistant).toHaveBeenCalledOnce());
+	expect(vi.mocked(api.createAssistant).mock.calls[0][0]!.body?.knowledge_document_ids).toEqual([
+		'knowledge-prices',
+		'knowledge-hours'
+	]);
+});
+
+it.each(['success', 'failure'] as const)(
+	'leaving during document upload aborts the batch and ignores late %s',
+	async (outcome) => {
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		const upload = Promise.withResolvers<api.KnowledgeDocumentResponse>();
+		vi.mocked(api.uploadDocument).mockImplementationOnce(() => upload.promise);
+		await prepareSave();
+		stageKnowledge(['prices.txt', 'hours.txt']);
+		const signal = vi.mocked(api.uploadDocument).mock.calls[0][0]!.signal;
+		await unmount(component);
+		component = mount(AssistantNew, { target, props: { data: { roles } } });
+		flushSync();
+		await vi.waitFor(() => expect(tools.size).toBe(3));
+		await prepareSave();
+		if (outcome === 'success') upload.resolve(KNOWLEDGE_DOCUMENT);
+		else upload.reject(new Error('Late upload failure'));
+		await upload.promise.catch(() => {});
+		await tick();
+		flushSync();
+		expect(signal?.aborted).toBe(true);
+		expect(api.uploadDocument).toHaveBeenCalledOnce();
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(target.querySelector('[aria-label="prices.txt"]')).toBeNull();
+		expect(unsavedChanges.hasAny).toBe(true);
+		submitSave();
+		await vi.waitFor(() => expect(api.createAssistant).toHaveBeenCalledOnce());
+		expect(vi.mocked(api.createAssistant).mock.calls[0][0]!.body?.knowledge_document_ids).toBeNull();
+	}
+);
+
+it('ignores a second file-picker result while a document batch is pending', async () => {
+	const upload = Promise.withResolvers<api.KnowledgeDocumentResponse>();
+	vi.mocked(api.uploadDocument).mockImplementationOnce(() => upload.promise);
+	stageKnowledge(['prices.txt']);
+	stageKnowledge(['hours.txt']);
+	expect(api.uploadDocument).toHaveBeenCalledOnce();
+	upload.resolve(KNOWLEDGE_DOCUMENT);
+	await upload.promise;
 });
 
 it('leaves ordinary manual setup usable without WebMCP or when registration fails', async () => {

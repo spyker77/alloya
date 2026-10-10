@@ -42,17 +42,18 @@ def test_a_clean_answered_turn_passes_every_row():
 
 
 def test_a_reply_after_a_bystander_overlay_is_a_bystander_reply_and_an_extra_commit():
-    events = _events(
-        {"type": "audio", "at": 11.0, "bytes": 1920},
-        {"type": "transcript", "at": 12.0, "speaker": "assistant", "text": "Да, слушаю вас."},
-    )
-    events[-1] = {**events[-1], "turn_tape": [{"kind": "commit", "provisional": False}] * 2}
+    for text in ("Да, слушаю вас.", "Простите, это вы мне?"):
+        events = _events(
+            {"type": "audio", "at": 11.0, "bytes": 1920},
+            {"type": "transcript", "at": 12.0, "speaker": "assistant", "text": text},
+        )
+        events[-1] = {**events[-1], "turn_tape": [{"kind": "commit", "provisional": False}] * 2}
 
-    checks = bank.inspect_result(_result(events), [SAY, OVERLAY], 1, 0)
+        checks = bank.inspect_result(_result(events), [SAY, OVERLAY], 1, 0)
 
-    assert checks["details"]["bystander_replies"] == 1
-    assert not checks["rows"]["no_bystander_replies"]
-    assert not checks["rows"]["commits_match_speech"]
+        assert checks["details"]["bystander_replies"] == 1
+        assert not checks["rows"]["no_bystander_replies"]
+        assert not checks["rows"]["commits_match_speech"]
 
 
 def test_idle_and_bridge_lines_are_not_bystander_replies():

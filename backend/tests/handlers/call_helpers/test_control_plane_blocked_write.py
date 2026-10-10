@@ -168,10 +168,13 @@ async def test_typed_outcomes_keep_truthful_follow_up_instructions_on_both_legs(
             expected["response"] = {"tool_choice": "none", "instructions": instructions}
         assert _follow_up_turn(ws) == expected
         assert directed_requests(_sent_frames(ws)) == [instructions]
+        if outcome.status in (IntegrationOutcomeStatusEnum.ACCEPTED, IntegrationOutcomeStatusEnum.UNKNOWN):
+            directive = _follow_up_turn(ws)["response"]["instructions"]
+            assert "не запускает фоновую проверку или уведомление" in directive
+            assert "не обещай проверить или сообщить результат без отдельного подтверждённого действия" in directive
         if outcome.status is IntegrationOutcomeStatusEnum.UNKNOWN:
             directive = _follow_up_turn(ws)["response"]["instructions"]
             assert "Перевод человеку предлагай только если он доступен в этом звонке" in directive
-            assert "Не обещай проверку, уведомление или дальнейшую работу сотрудников" in directive
             assert "Предложи проверить результат с сотрудником" not in directive
 
 

@@ -78,18 +78,37 @@ speed. Both `stop_playback` and `user_speaking=true` discard unheard audio, matc
 browser caller would not. Retain those failures with that limitation, not as calibrated browser
 playback evidence. Received PCM alone does not establish what was heard.
 
+`_caller_bridge.py:bridge_run` connects the caller socket before opening the assistant
+`web_call`, then attaches observation hooks before yielding to its receive task. A delayed
+caller handshake must not discard the initial greeting PCM or transcript; failed setup
+closes only entered sockets. The original October final captures remain 2/2 with the
+missing-greeting limitation: independent caller-input recognition began at idle reengagement.
+Capture cohorts using the repaired ordering remain separate from that original evidence.
+
+Gemini `serverContent.interrupted` discards the unsent playback queue and stops the
+active paced tail, including generated-but-unheard completed turns. Already-sent PCM
+and subsequent turns remain; non-audio provider events are retained in `caller_events`.
+Provider transcription describes generated speech, not necessarily delivered speech.
+The free-caller instructions distinguish behavior from spoken stage directions, but
+actor compliance still requires live evidence; the bridge never strips unwanted words.
+
 Callback capture checks the server booking notice and the complete platform confirmation in
 the latest transcript revisions. An interrupted confirmation or a promise to pass on the
-number cannot substitute for that confirmation. Receipt, heard confirmation and journey closure
-are separate verdicts. Every planned core attempt must pass: a correct capture followed by
+number cannot substitute for that confirmation. Receipt, heard confirmation, whole-dialogue
+callback narration and journey closure are separate verdicts. The existing QA judge checks
+premature assurances, unnecessary read-backs and unsupported follow-up claims from folded
+transcript revisions, retaining requested repetitions and corrections. It runs after the call,
+not on the production conversation path. Every planned core attempt must pass: a correct capture followed by
 session abandonment, an unexpected terminal reason or a transport failure remains red.
 Fault cases declare their expected abandonment explicitly, without waiving receipt or confirmation.
 The no-hangup caller is instructed to say goodbye after its goal is met, then wait
 for the assistant to end. Verify that spoken stimulus separately: a quiet acknowledgment
 after booking does not prove that the natural-ending journey was exercised. Preserve
 such failed attempts rather than authorizing hangup on every completed booking.
-This fixed-line check is not a semantic certificate for every later model reply; retain unsupported
-follow-up narration separately.
+The narration check recognizes the browser's server-owned simulated callback; it does not
+certify a real write. Untimed notices cannot establish receipt-before-speech chronology.
+Retain calibration failures and exact reasons: neither fixed-line checks nor a model verdict
+alone certify all speech. Missing speech and judge failures cannot become a passing journey.
 
 For scripted recordings, `_caller_bridge.py:recorded_web_call` attaches the same
 paced buffer to `WebCall`. The scripted driver waits for this actual queue and
@@ -564,6 +583,9 @@ request, an existing appointment, committed future-callback state and a caller-q
 confirmation with no real receipt. It uses the production receipt projection; a narrated
 booking cannot satisfy the expected successful category in the action cases.
 Each result retains both constructed summary fields and the first agent run's raw tool proposals.
+The reliability counter includes `analysis_failed` returned by the production owner after
+provider or schema failures. Its denominator is evaluated attempts, including metadata-only
+fallbacks; those fallbacks are not failed model requests.
 The SDK capture covers that run's validation retries, not subsequent owner-level retry runs;
 missing proposals are not evidence that the model made no attempt. The outcome runner flushes
 the planned attempt count and each `[GENERATED]` analysis before judging, so an interrupted scorer does
@@ -578,6 +600,15 @@ protects verdict aggregation; paid positive/negative controls separately qualify
 `check_summary_quality` is a single-candidate request-naming/category diagnostic through the
 same production report owner. Provider errors, wrong categories and oversized headlines exit
 unsuccessfully; lexical markers are advisory, not action-receipt certification.
+An empty caller transcript without end metadata expects `no_connection` without invoking
+the analyst; assistant suggestions cannot establish a caller request or a line failure.
+
+`probe_callback_extract.py:run_case` scores named times against each case's explicit local
+day offset and time, including corrected requests and relative hours. `probe_callback_extract.py:main`
+prints the fixed synthetic caller clock (2026-10-09 10:00 in the configured timezone) used
+for extraction and scoring. Equivalent offset representations pass; wrong day/hour/minute,
+stale or malformed times and named-time/ASAP conflicts fail. This qualifies the scorer's
+synthetic temporal contract, not actual-calendar reliability or a scheduled callback.
 
 ## Control conformance
 

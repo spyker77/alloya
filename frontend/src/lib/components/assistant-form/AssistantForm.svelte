@@ -3,7 +3,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { onMount, tick, type Snippet } from 'svelte';
+	import { onDestroy, onMount, tick, type Snippet } from 'svelte';
 	import { translateKey } from '$lib/i18n/lookups-dashboard';
 	import { DEFAULT_AMPLUA, type YandexAmpluaType } from '$lib/data/voice-amplua';
 	import {
@@ -100,6 +100,8 @@
 
 	let isLoadingKnowledge = $state(false);
 	let isUploadingKnowledge = $state(false);
+	const knowledgeUploadController = new AbortController();
+	onDestroy(() => knowledgeUploadController.abort());
 	let availableKnowledgeDocs = $state<KnowledgeDocument[]>([]);
 	let isLoadingIntegrations = $state(false);
 	let integrationsFailed = $state(false);
@@ -144,6 +146,7 @@
 	let firstMessageError = $state('');
 	let recordingConsentError = $state('');
 	let forwardNumberError = $state('');
+	let knowledgeUploadError = $state('');
 
 	$effect(() => {
 		if (name.trim()) nameError = '';
@@ -157,16 +160,23 @@
 	$effect(() => {
 		if (forwardNumberError && isValidE164(forwardPhoneNumber)) forwardNumberError = '';
 	});
+	$effect(() => {
+		if (!isUploadingKnowledge) knowledgeUploadError = '';
+	});
 
 	async function handleKnowledgeUpload(files: File[]) {
+		const { signal } = knowledgeUploadController;
+		if (disabled || isUploadingKnowledge || signal.aborted) return;
 		isUploadingKnowledge = true;
 		const failed: string[] = [];
 		for (const file of files) {
 			try {
-				const doc = await uploadDocument({ body: { file }, throwOnError: true });
+				const doc = await uploadDocument({ body: { file }, signal, throwOnError: true });
+				if (signal.aborted) return;
 				availableKnowledgeDocs = [doc, ...availableKnowledgeDocs];
 				selectedKnowledgeDocIds = [...selectedKnowledgeDocIds, doc.id];
 			} catch (err) {
+				if (signal.aborted) return;
 				console.error('Knowledge upload failed:', err);
 				failed.push(file.name);
 			}
@@ -292,6 +302,7 @@
 			issues.recording_consent_message = m.assistants_form_consentmessagerequired();
 		if (enabledBuiltinTools.includes('transfer') && !isValidE164(forwardPhoneNumber))
 			issues.forward_phone_number = m.assistants_form_forwardnumberrequired();
+		if (isUploadingKnowledge) issues.knowledge_documents = m.assistants_form_knowledgeuploadpending();
 		const warnings: string[] = [];
 		if (hasPromptPlaceholders) warnings.push(m.assistants_form_promptplaceholderwarning());
 		if (transcriptEmailDraft.trim()) warnings.push(m.assistants_form_pendingemailreview());
@@ -313,6 +324,7 @@
 		firstMessageError = issues.first_message ?? '';
 		recordingConsentError = issues.recording_consent_message ?? '';
 		forwardNumberError = issues.forward_phone_number ?? '';
+		knowledgeUploadError = issues.knowledge_documents ?? '';
 
 		const hasError = !emailsValid || Object.keys(issues).length > 0;
 		if (hasError) {
@@ -531,21 +543,34 @@
 		{:else}
 			<div class="space-y-4">
 				{#if !disabled}
-					<FileDropZone
-						accept={KNOWLEDGE_ACCEPTED_FILES}
-						multiple
-						filled
-						label={m.knowledge_dropfileshere()}
-						hint={m.knowledge_supportedformats()}
-						rejectedText={m.common_unsupported_file_type()}
-						maxFiles={KNOWLEDGE_MAX_UPLOAD_FILES}
-						maxFilesText={m.common_max_files_exceeded({ max: KNOWLEDGE_MAX_UPLOAD_FILES })}
-						maxSize={KNOWLEDGE_MAX_FILE_SIZE}
-						maxSizeText={m.common_file_too_large({ maxMb: 20 })}
-						loading={isUploadingKnowledge}
-						loadingText={m.knowledge_uploading()}
-						onupload={handleKnowledgeUpload}
-					/>
+					<Field error={knowledgeUploadError}>
+						{#snippet control(props)}
+							<div
+								id={props.id}
+								aria-describedby={props['aria-describedby']}
+								data-invalid={props.invalid || undefined}
+								role="group"
+								aria-label={m.assistants_knowledge_title()}
+								tabindex="-1"
+							>
+								<FileDropZone
+									accept={KNOWLEDGE_ACCEPTED_FILES}
+									multiple
+									filled
+									label={m.knowledge_dropfileshere()}
+									hint={m.knowledge_supportedformats()}
+									rejectedText={m.common_unsupported_file_type()}
+									maxFiles={KNOWLEDGE_MAX_UPLOAD_FILES}
+									maxFilesText={m.common_max_files_exceeded({ max: KNOWLEDGE_MAX_UPLOAD_FILES })}
+									maxSize={KNOWLEDGE_MAX_FILE_SIZE}
+									maxSizeText={m.common_file_too_large({ maxMb: 20 })}
+									loading={isUploadingKnowledge}
+									loadingText={m.knowledge_uploading()}
+									onupload={handleKnowledgeUpload}
+								/>
+							</div>
+						{/snippet}
+					</Field>
 				{/if}
 
 				{#if availableKnowledgeDocs.length > 0}

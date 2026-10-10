@@ -76,6 +76,7 @@ class Subscription(AbstractBase):
     __table_args__ = (
         CheckConstraint("credit_balance >= 0", name="ck_subscriptions_credit_balance_nonneg"),
         CheckConstraint("cycle_bundle_seconds_used >= 0", name="ck_subscriptions_cycle_bundle_seconds_nonneg"),
+        CheckConstraint("cycle_bundle_credit_seconds >= 0", name="ck_subscriptions_bundle_credit_nonneg"),
         CheckConstraint(
             "(entitlement_hold_until IS NULL) = (entitlement_hold_reason IS NULL)",
             name="ck_subscriptions_entitlement_hold_complete",
@@ -112,6 +113,7 @@ class Subscription(AbstractBase):
     credit_balance: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     cycle_debit_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     cycle_bundle_seconds_used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    cycle_bundle_credit_seconds: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0", default=0)
     spend_cap: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     provider_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
     low_balance_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

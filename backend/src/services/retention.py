@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import delete, exists, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.telephony import CALL_TERMINAL_STATUSES, CallSessionStatusEnum
 from src.infrastructure.db import lock_rows
 from src.infrastructure.storage import delete_file
@@ -12,6 +13,7 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.workspace import Workspace
 from src.services.assistant_learning import erase_call_guidelines
+from src.services.compliance import defer_external_deletion
 from src.services.demo import DEMO_WORKSPACE_SLUG
 from src.utils.time_utils import utcnow
 
@@ -114,35 +116,48 @@ class RetentionService:
                 total += removed.rowcount
             await self.db.commit()
 
-            deleted_recordings: list[tuple[UUID, UUID, str]] = []
+            recordings: list[tuple[UUID, UUID, str]] = []
+            failures: dict[UUID, Exception] = {}
             for row in eligible:
                 if row.recording_key is None:
                     continue
+                recordings.append((row.id, row.workspace_id, row.recording_key))
                 try:
                     await delete_file(row.recording_key)
-                except Exception:
+                except Exception as exc:
                     failed_ids.add(row.id)
-                    logger.exception(f"Retention: keeping call {row.id}; recording deletion failed")
+                    failures[row.id] = exc
+                    logger.exception(f"Retention: recording deletion failed for call {row.id}")
                     if len(failed_ids) >= MAX_DELETE_FAILURES:
                         break
-                else:
-                    deleted_recordings.append((row.id, row.workspace_id, row.recording_key))
 
-            if deleted_recordings:
+            if recordings:
                 await lock_rows(
                     self.db,
                     select(Workspace.id)
-                    .where(Workspace.id.in_({workspace for _, workspace, _ in deleted_recordings}))
+                    .where(Workspace.id.in_({workspace for _, workspace, _ in recordings}))
                     .order_by(Workspace.id),
                     Workspace,
                 )
                 unchanged = (
-                    tuple_(Call.id, Call.workspace_id, Call.recording_key).in_(deleted_recordings),
+                    tuple_(Call.id, Call.workspace_id, Call.recording_key).in_(recordings),
                     Call.created_at < cutoff,
                     Call.status.in_(tuple(CALL_TERMINAL_STATUSES)),
                     not_serving,
                 )
-                await lock_rows(self.db, select(Call.id).where(*unchanged).order_by(Call.id), Call)
+                unchanged_ids = set(
+                    (await lock_rows(self.db, select(Call.id).where(*unchanged).order_by(Call.id), Call)).scalars()
+                )
+                unchanged = (*unchanged, Call.id.in_(unchanged_ids))
+                for call_id, workspace, key in recordings:
+                    if call_id in unchanged_ids and call_id in failures:
+                        await defer_external_deletion(
+                            self.db,
+                            ExternalObjectKindEnum.STORAGE_OBJECT,
+                            key,
+                            workspace,
+                            failures[call_id],
+                        )
                 await erase_call_guidelines(self.db, select(Call.id, Call.workspace_id).where(*unchanged))
                 removed = await self.db.execute(
                     delete(Call).where(*unchanged),

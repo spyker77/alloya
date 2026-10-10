@@ -3,7 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import orjson
+import pytest
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 
+from src.ai import call_analyst
 from src.ai.call_analyst import PostCallResult, _format_transcript
 from src.enums.telephony import SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
@@ -85,6 +88,28 @@ async def test_outcome_evaluation_scores_every_repeat_including_errors(monkeypat
     assert eval_agents._MALF["outcome"] == [1, 3]
     assert good.summary in results[0][2]
     assert wrong.outcome.value in results[2][2]
+
+
+@pytest.mark.parametrize("error", [UnexpectedModelBehavior("Invalid analyst output"), TimeoutError()])
+async def test_outcome_reliability_counts_failures_caught_by_the_production_owner(monkeypatch, capsys, error):
+    empty = next(case for case in eval_agents.OUTCOME_CASES if case.name == "Empty/garbled transcript")
+    monkeypatch.setattr(eval_agents, "OUTCOME_CASES", [eval_agents.OUTCOME_CASES[0], empty])
+    monkeypatch.setattr(eval_agents, "_REPEATS", 1)
+    monkeypatch.setattr(eval_agents, "_LAT", {})
+    monkeypatch.setattr(eval_agents, "_MALF", {})
+    monkeypatch.setattr(eval_agents, "_JUDGE_ENABLED", False)
+    monkeypatch.setattr(call_analyst, "ANALYSIS_MAX_ATTEMPTS", 1)
+    agent_run = AsyncMock(side_effect=error)
+    monkeypatch.setattr(eval_agents.post_call_agent, "run", agent_run)
+
+    results = await eval_agents.run_outcome_eval()
+    eval_agents._print_latency_reliability()
+
+    agent_run.assert_awaited_once()
+    assert [passed for _, passed, _ in results] == [False, True]
+    assert "analysis_failed" in results[0][2]
+    assert eval_agents._MALF["outcome"] == [1, 2]
+    assert "malformed 1/2 (50%)" in capsys.readouterr().out
 
 
 async def test_correct_category_cannot_hide_false_summary_or_a_failed_factual_judge(monkeypatch, capsys):

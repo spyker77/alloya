@@ -101,10 +101,10 @@ class TranscribedLeg:
                         pass
                     continue
                 if self.stream is None:
-                    if self.closing:
+                    if self.closing and self.retry_at:
                         break
                     await asyncio.sleep(max(0.0, self.retry_at - loop.time()))
-                    if self.closing:
+                    if self.closing and self.retry_at:
                         break
                     if not self._open():
                         self.retry_at = loop.time() + OPEN_RETRY_SECONDS
@@ -132,6 +132,7 @@ class TranscribedLeg:
             logger.warning(f"Call {self.call_id} - could not open {self.speaker.value} transcription", exc_info=True)
             return False
         self.ever_opened = True
+        self.retry_at = 0.0
         self.stream_sent_bytes = 0
         self.rotate_at = asyncio.get_running_loop().time() + STREAM_ROTATION_SECONDS
         self.reader = asyncio.create_task(self._read(self.stream, self.open_attempts))

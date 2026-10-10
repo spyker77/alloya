@@ -7,13 +7,18 @@ from hypothesis import strategies as st
 
 from src.enums.billing import EntitlementHoldReasonEnum
 from src.models.billing import BillingPlan, Subscription
+from src.models.usage_cycle import SubscriptionUsageCycle
 from src.services.usage_cycle import (
+    bundle_credit_seconds,
     bundle_seconds_used,
+    consume_bundle_seconds,
     cycle_allowance_seconds,
     cycle_end_for,
     cycle_start_for,
     debit_minor,
+    rebase_cycle_bundle,
     roll_usage_cycle,
+    settled_bundle_seconds,
     start_usage_cycle,
 )
 from src.utils.billing_dates import add_months
@@ -22,13 +27,14 @@ ANCHOR = 15
 START = datetime(2027, 3, 15, tzinfo=UTC)
 
 
-def _sub(used=0, debited=0):
+def _sub(used=0, debited=0, credit=0):
     return Subscription(
         billing_anchor_day=ANCHOR,
         current_period_start=START,
         current_period_end=START + timedelta(days=31),
         usage_cycle_start=START,
         cycle_bundle_seconds_used=used,
+        cycle_bundle_credit_seconds=credit,
         cycle_debit_minor=debited,
     )
 
@@ -53,17 +59,18 @@ def test_a_monthly_period_holds_exactly_one_cycle_so_nothing_rolls_mid_period():
 
 
 def test_the_same_month_leaves_the_odometers_alone():
-    subscription = _sub(used=60_000, debited=5_000)
+    subscription = _sub(used=60_000, debited=5_000, credit=15_000)
 
     rolled = roll_usage_cycle(subscription, START + timedelta(days=5))
 
     assert rolled is False
     assert (subscription.cycle_bundle_seconds_used, subscription.cycle_debit_minor) == (60_000, 5_000)
+    assert subscription.cycle_bundle_credit_seconds == 15_000
 
 
-@pytest.mark.parametrize("reader", [bundle_seconds_used, debit_minor])
+@pytest.mark.parametrize("reader", [bundle_seconds_used, debit_minor, bundle_credit_seconds])
 def test_a_stale_odometer_reads_as_spent_nothing_without_being_written(reader):
-    subscription = _sub(used=60_000, debited=5_000)
+    subscription = _sub(used=60_000, debited=5_000, credit=15_000)
     subscription.entitlement_hold_until = START + timedelta(days=60)
     subscription.entitlement_hold_reason = EntitlementHoldReasonEnum.CARD_RETRY
 
@@ -129,7 +136,7 @@ def test_reanchoring_payment_does_not_change_the_existing_usage_anniversary(new_
 
 
 def test_a_new_service_grant_explicitly_starts_a_new_usage_anniversary():
-    subscription = _sub(used=10_000, debited=42_000)
+    subscription = _sub(used=10_000, debited=42_000, credit=15_000)
     at = datetime(2027, 4, 7, tzinfo=UTC)
 
     start_usage_cycle(subscription, at, at.day)
@@ -138,6 +145,7 @@ def test_a_new_service_grant_explicitly_starts_a_new_usage_anniversary():
     assert subscription.usage_cycle_start == at
     assert cycle_end_for(subscription, at) == add_months(7, at, 1)
     assert subscription.cycle_bundle_seconds_used == 0
+    assert subscription.cycle_bundle_credit_seconds == 0
     assert subscription.cycle_debit_minor == 0
 
 
@@ -160,7 +168,7 @@ def test_a_period_nobody_renewed_never_refills_the_bundle():
 
 
 def test_a_promised_dunning_window_can_open_the_next_monthly_usage_cycle():
-    subscription = _sub(used=30_000, debited=5_000)
+    subscription = _sub(used=30_000, debited=5_000, credit=15_000)
     subscription.current_period_end = datetime(2027, 4, 15, tzinfo=UTC)
     subscription.entitlement_hold_until = datetime(2027, 4, 30, tzinfo=UTC)
     subscription.entitlement_hold_reason = EntitlementHoldReasonEnum.CARD_RETRY
@@ -170,6 +178,32 @@ def test_a_promised_dunning_window_can_open_the_next_monthly_usage_cycle():
     assert rolled is True
     assert subscription.usage_cycle_start == datetime(2027, 4, 15, tzinfo=UTC)
     assert (subscription.cycle_bundle_seconds_used, subscription.cycle_debit_minor) == (0, 0)
+    assert subscription.cycle_bundle_credit_seconds == 0
+
+
+def test_rebasing_credit_never_counts_it_as_consumption_or_carries_it_into_next_month():
+    sub = _sub(used=6_000)
+    plan = BillingPlan(included_minutes=500)
+    cycle = SubscriptionUsageCycle(starts_at=START, bundle_seconds_used=6_000, bundle_adjustment_seconds=0)
+    at = START + timedelta(days=15)
+
+    rebase_cycle_bundle(sub, cycle, -9_000)
+    assert (sub.cycle_bundle_seconds_used, sub.cycle_bundle_credit_seconds) == (0, 9_000)
+    assert cycle.bundle_seconds_used == 6_000
+    assert cycle.bundle_adjustment_seconds == -6_000
+    assert cycle_allowance_seconds(sub, plan, at) - bundle_seconds_used(sub, at) == 39_000
+
+    consume_bundle_seconds(sub, cycle, 120)
+    rebase_cycle_bundle(sub, cycle, settled_bundle_seconds(sub, at))
+    assert (sub.cycle_bundle_seconds_used, sub.cycle_bundle_credit_seconds) == (0, 8_880)
+    assert cycle.bundle_seconds_used == 6_120
+    assert sub.cycle_bundle_seconds_used - cycle.bundle_adjustment_seconds == cycle.bundle_seconds_used
+    sub.entitlement_hold_until = datetime(2027, 4, 30, tzinfo=UTC)
+    next_month = datetime(2027, 4, 15, tzinfo=UTC)
+    assert cycle_allowance_seconds(sub, plan, next_month) == 30_000
+    assert sub.cycle_bundle_credit_seconds == 8_880
+    assert roll_usage_cycle(sub, next_month) is True
+    assert sub.cycle_bundle_credit_seconds == 0
 
 
 @given(offset_days=st.integers(min_value=0, max_value=800))

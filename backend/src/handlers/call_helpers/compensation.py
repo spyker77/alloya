@@ -10,7 +10,6 @@ class CompensationEnum(StrEnum):
     CLIP_RESUMED = "clip_resumed"
     CLIP_RESUME_SKIPPED = "clip_resume_skipped"
     ASIDE_HELD = "aside_held"
-    ASIDE_CHECK_IN = "aside_check_in"
     ENDPOINT_UNCERTAIN = "endpoint_uncertain"
     WORDLESS_TURN_RETRACTED = "wordless_turn_retracted"
     PROVISIONAL_TURN_RETRACTED = "provisional_turn_retracted"

@@ -658,7 +658,7 @@ async def run_outcome_eval() -> list[tuple[str, bool, str]]:
             results.append((name, False, f"ERROR: {type(e).__name__}: {e}"))
             print(f"  [GENERATION ERROR] {name}: {type(e).__name__}: {e}", flush=True)
             continue
-        _record_run("outcome", time.perf_counter() - t0, malformed=False)
+        _record_run("outcome", time.perf_counter() - t0, malformed=out.outcome is CallOutcomeEnum.ANALYSIS_FAILED)
         proposals = [
             {"tool": part.tool_name, "arguments": part.args}
             for response in trace

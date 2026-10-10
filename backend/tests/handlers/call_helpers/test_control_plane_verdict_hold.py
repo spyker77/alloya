@@ -193,7 +193,6 @@ async def test_an_aside_disagreement_never_dispatches_the_proposed_action(factor
     handler._cp_apply_end = AsyncMock()
     handler._apply_route = AsyncMock()
     handler._cp_apply_escalate = AsyncMock()
-    handler._cp_aside_check_in = AsyncMock()
     handler._cp_on_caller_turn()
     await handler._cp_on_response_created(native_response_created(handler, "resp_native_aside"))
     origin = handler._cp_response_origins[handler._cp_active_response_id]

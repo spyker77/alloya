@@ -2956,10 +2956,24 @@ async def test_parity_a_native_reconnect_keeps_the_heard_callback_notice_but_exp
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("boundary", ["synthesis", "failed_synthesis", "floor"])
-async def test_callback_readback_revocation_cannot_release_old_speech_or_a_fallback(make_leg, boundary):
+@pytest.mark.parametrize(
+    ("boundary", "intent"),
+    [(boundary, None) for boundary in ("synthesis", "failed_synthesis", "floor")]
+    + [
+        (boundary, intent)
+        for boundary in ("synthesis", "failed_synthesis", "floor", "playback")
+        for intent in (CallerIntentEnum.HOLD, CallerIntentEnum.ASIDE)
+    ],
+)
+async def test_callback_readback_revocation_cannot_release_old_speech_or_a_fallback(
+    monkeypatch,
+    make_leg,
+    boundary,
+    intent,
+):
     leg = make_leg(clock=DrivenClock())
     h = leg.h
+    h.realtime = CascadeProvider()
     h.state.messages = [MessageInput(SpeakerEnum.CALLER, "Перезвоните завтра в три")]
     h._cp_caller_turns = 1
     h._cp_caller_intent = CallerIntentEnum.OTHER
@@ -2970,35 +2984,112 @@ async def test_callback_readback_revocation_cannot_release_old_speech_or_a_fallb
     h._cp_callback_confirmation_ask = ask
     speech = SynthesizedSpeech(bytes(24000), ())
     h._cp_redrive_answer = AsyncMock()
+    h._cp_create_callback = AsyncMock(return_value=True)
+    extracted = ExtractedCallback(
+        request_turn=0,
+        request_state=CallbackRequestEnum.ACTIVE,
+        destination=CallbackDestinationEnum.CURRENT_LINE,
+        datetime_iso=when.astimezone(ZoneInfo(CONFIG.TIMEZONE)).replace(tzinfo=None).isoformat(),
+    )
+    extract = AsyncMock(return_value=SimpleNamespace(output=extracted, usage=None))
+    monkeypatch.setattr(control_plane.callback_extract_agent, "run", extract)
+
+    async def caller_turn(text, selected_intent, actions):
+        h._cp_on_accepted_caller_turn()
+        await h._cp_commit_caller_turn(text, TurnPlacementEnum.NEW_TURN)
+        origin = await _control_receipt(
+            leg,
+            ControlOutcome(ControlAction.STAY, None, None, actions=actions, intent=selected_intent),
+        )
+        await h._cp_apply_control_tail(False, False, TurnVerdictEnum.EMPTY, "", origin)
+
+    async def revoke():
+        await h._cp_supersede_playback()
+        if intent is not None:
+            await caller_turn(
+                "Молча, подождите" if intent is CallerIntentEnum.HOLD else "Это я не вам, секунду",
+                intent,
+                [],
+            )
 
     async def synthesize(text, config):
         if boundary in ("synthesis", "failed_synthesis"):
-            await h._cp_supersede_playback()
+            await revoke()
         return None if boundary == "failed_synthesis" else speech
 
     async def floor(*args):
-        await h._cp_supersede_playback()
+        await revoke()
         return True
+
+    send = h._cp_send_audio_chunk
+    chunks = []
+
+    async def deliver(pcm, rate):
+        chunks.append(pcm)
+        result = await send(pcm, rate)
+        await revoke()
+        return result
 
     h._cp_synthesize_line = synthesize
     if boundary == "floor":
         h._cp_floor_stayed_ours = floor
+    if boundary == "playback":
+        h._cp_send_audio_chunk = deliver
 
     assert await h._cp_ask_owed_callback_confirmation(1) is False
-    assert not leg.audio_emitted()
-    assert len(h.state.messages) == 1
+    await h._cp_drain_history()
+    assert leg.audio_emitted() is (boundary == "playback")
+    assert len(chunks) == (boundary == "playback")
+    if boundary == "playback":
+        rows = [row for row in h.state.messages if row.speaker is SpeakerEnum.ASSISTANT]
+        assert len(rows) == 1 and rows[0].interrupted
+    else:
+        assert len(h.state.messages) == 1 + (intent is not None)
     assert not h._cp_standing_whispers
-    assert h._cp_callback_readback is None
+    assert h._cp_current_callback_readback() is None
     assert h._cp_callback_confirmation_ask is ask
     h._cp_redrive_answer.assert_not_called()
+    extract.assert_not_awaited()
+    h._cp_create_callback.assert_not_awaited()
 
+    h._cp_send_audio_chunk = send
     h._cp_synthesize_line = AsyncMock(return_value=speech)
     h._cp_floor_stayed_ours = AsyncMock(return_value=True)
-    assert await h._cp_ask_owed_callback_confirmation(1) is True
+    if intent is None:
+        assert await h._cp_ask_owed_callback_confirmation(1) is True
+    else:
+        before = leg.audio_bytes()
+        await caller_turn("Молча" if intent is CallerIntentEnum.HOLD else "Я ещё не вам", intent, [])
+        assert leg.audio_bytes() == before
+        assert h._cp_composed_action_state()["callback_request_open"]
+        assert h._cp_current_callback_readback() is None
+        extract.assert_not_awaited()
+        h._cp_create_callback.assert_not_awaited()
+        h._cp_synthesize_line.assert_not_awaited()
+        h._cp_redrive_answer.assert_not_called()
+        await caller_turn(
+            "Продолжайте, повторите время перезвона", CallerIntentEnum.OTHER, [SideActionEnum.SCHEDULE_CALLBACK]
+        )
+        h._cp_create_callback.assert_not_awaited()
     assert leg.audio_emitted()
     assert h._cp_current_callback_readback() is not None
     assert h._cp_callback_confirmation_ask is None
     h._cp_redrive_answer.assert_not_called()
+    if intent is not None:
+        readback = h._cp_current_callback_readback()
+        extract.return_value = SimpleNamespace(
+            output=extracted.model_copy(
+                update={"request_turn": len(h.state.messages), "request_state": CallbackRequestEnum.CONFIRMED}
+            ),
+            usage=None,
+        )
+        await caller_turn("Да, время и номер верные", CallerIntentEnum.OTHER, [SideActionEnum.SCHEDULE_CALLBACK])
+        h._cp_create_callback.assert_awaited_once_with(readback.terms.callback_dt, None, None, False)
+        lines = await leg.assistant_lines()
+        assert lines.count(readback.line) == 1
+        assert sum(line.startswith(CALLBACK_CONFIRM_PREFIX) for line in lines) == 1
+        assert not any(line in TOOL_FILLER_LINES for line in lines)
+        assert h._cp_composed_action_state()["callback_confirmation"]["delivered"]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)

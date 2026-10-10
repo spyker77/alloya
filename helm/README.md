@@ -432,7 +432,34 @@ new data. The LiveTTS migration above has separate data rollback requirements.
 The retired runtime remains reproducible from Git baseline `8e588595` and retained
 evaluation evidence, not as a permanently selectable serving path.
 
+## Billing credit cutover
+
+Revision `c2f7a9d41e60` is additive, but old code ignores funded allowance
+credit. The first credit-aware release requires this one-time maintenance
+procedure **before migration**. Tag-triggered deployment does not enforce it;
+do not push the production tag before step 1 is complete.
+
+1. Save the release, configuration and replica/autoscaling settings. Pause
+   admission and financial producers, stop the scheduler, suspend autoscaling,
+   and drain backend calls and worker operations before scaling them to zero.
+   Verify no old billing process remains or can restart; retain queued jobs and
+   reconcile in-flight payments using the existing [billing checkpoints](../backend/BILLING.md#financial-deletion-and-release-cutover).
+2. Deploy the matching qualified backend/worker/scheduler release and migration.
+   Keep the database, storage and carrier services running. Preserve captured
+   payment/call terms; do not rewrite queued jobs.
+3. Verify the new images, explicitly restore saved nonzero replica counts, and
+   check readiness, allowance/settlement and autoscaling before reopening
+   admission. A positive HPA minimum does not restart a Deployment scaled to zero.
+
+CI serializes production deployments without cancelling an active one. The
+maintenance procedure remains manual; no cluster-inspection framework is added.
+
 ## Rolling back
+
+**Do not roll back across the credit boundary with nonzero credit.** Use a forward
+repair; never erase funded allowance to enable rollback. Even with zero credit,
+drain again and review schema/code compatibility together, following
+[billing](../backend/BILLING.md). The commands below require a compatible revision.
 
 Helm-level rollback (rolls chart values too):
 
@@ -442,8 +469,8 @@ helm rollback alloya 12 -n alloya-prod --wait     # roll to revision 12
 ```
 
 > Rollback restores chart + image, **not the DB schema** — the pre-upgrade migrate
-> Job only runs `alembic upgrade head` forward. Keep migrations backward-compatible
-> (expand/contract) so a code rollback is always safe.
+> Job only runs `alembic upgrade head` forward. Additive DDL alone does not prove
+> behavioral compatibility or make an old-code rollback safe.
 
 > ⚠️ Past a database migration this is unsafe — rolling back to a pre-`alembic upgrade` image runs old code against the new schema. Roll *forward* with a fix instead.
 

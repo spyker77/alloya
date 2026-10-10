@@ -125,6 +125,7 @@ export const assistants_form_nameplaceholder = (): string => 'например, 
 export const assistants_form_namerequired = (): string => 'Введите имя ассистента';
 export const assistants_form_pendingemailreview = (): string => 'Проверьте адрес почты перед сохранением';
 export const assistants_form_configurationloading = (): string => 'Настройки ещё загружаются';
+export const assistants_form_knowledgeuploadpending = (): string => 'Дождитесь загрузки документов';
 export const assistants_form_instructionstooshort = (): string =>
 	'Добавьте инструкции для ассистента — не меньше 10 символов';
 export const assistants_form_recording = (): string => 'Запись разговора';

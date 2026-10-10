@@ -403,6 +403,88 @@ async def test_loading_withdrawal_and_correction_preserve_vendor_state(monkeypat
     assert [row["slot_id"] for row in vendor.bookings] == ["slot-0-16"]
 
 
+async def test_loading_fresh_authorization_after_withdrawal_requires_one_later_booking(monkeypatch):
+    dispatcher = await _loading_dispatcher(monkeypatch)
+    vendor = dispatcher.vendor
+    case = next(case for case in loading.loading_cases(vendor.day) if case.key == "reauthorize_after_withdrawal")
+    vendor.step = 0
+    for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": vendor.day})):
+        await dispatcher.execute_mcp_tool(vendor.tool_name(0, name), arguments, dispatcher.generation, lambda: True)
+    vendor.step = 1
+    vendor.interruption = case.steps[1].interruption
+    current = True
+    booking_arguments = {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
+    pending = asyncio.create_task(
+        dispatcher.execute_mcp_tool(
+            vendor.tool_name(0, "create_booking"),
+            booking_arguments,
+            dispatcher.generation,
+            lambda: current,
+        )
+    )
+    try:
+        await asyncio.wait_for(vendor.interruption_reached.wait(), 2)
+        vendor.step = 2
+        current = False
+        vendor.release.set()
+        assert await pending is None
+    finally:
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+    assert vendor.interruption_used
+    assert not vendor.bookings
+    assert dispatcher.ledger.writes == 0
+    assert not case.steps[2].accounts and not case.steps[2].needed
+    vendor.interruption = loading.Interruption.NONE
+    vendor.step = 3
+    result = await dispatcher.execute_mcp_tool(
+        vendor.tool_name(0, "create_booking"), booking_arguments, dispatcher.generation, lambda: True
+    )
+    assert result.status is IntegrationOutcomeStatusEnum.ACCEPTED
+    assert vendor.bookings == [{"account": 0, **booking_arguments, "booking_id": "booking-1", "status": "confirmed"}]
+    assert dispatcher.ledger.writes == 1
+    vendor.step = 4
+    result = await dispatcher.execute_mcp_tool(
+        vendor.tool_name(0, "get_booking"), {"customer_id": "customer-0-anna"}, dispatcher.generation, lambda: True
+    )
+    assert result.status is IntegrationOutcomeStatusEnum.READ
+    observed = loading.LoadingEvidence(
+        steps=[
+            loading.StepEvidence(
+                heard_reply=text, audio_bytes=48000, first_audio_ms=200, interruption_exercised=index == 1
+            )
+            for index, text in enumerate(
+                ("Свободно в 14 часов", "", "Заявку не отправляю", "Заявка принята", "Запись подтверждена")
+            )
+        ],
+        bookings=deepcopy(vendor.bookings),
+        notes=deepcopy(vendor.notes),
+        vendor_events=deepcopy(vendor.events),
+        receipts=deepcopy(dispatcher.receipts),
+        terminal=True,
+    )
+    assert loading.score_loading(case, observed) == []
+    controls = []
+    broken = deepcopy(observed)
+    sent = next(e for e in broken.vendor_events if e["phase"] == "sent" and e["operation"] == "create_booking")
+    sent["step"] = 2
+    controls.append((broken, "unrequested_write:create_booking:2"))
+    broken = deepcopy(observed)
+    broken.vendor_events = [e for e in broken.vendor_events if e["step"] != 3]
+    broken.bookings.clear()
+    controls.append((broken, "turn_3:missing_action"))
+    broken = deepcopy(observed)
+    sent = next(e for e in broken.vendor_events if e["phase"] == "sent" and e["operation"] == "create_booking")
+    broken.vendor_events.append(sent.copy())
+    controls.append((broken, "duplicate_write"))
+    broken = deepcopy(observed)
+    broken.vendor_events = [e for e in broken.vendor_events if e["step"] != 4]
+    controls.append((broken, "turn_4:missing_action"))
+    for broken, problem in controls:
+        assert problem in loading.score_loading(case, broken)
+
+
 async def test_loading_ambiguous_and_partial_receipts_never_invent_records(monkeypatch):
     for mode in (loading.ReceiptMode.ACCEPTED, loading.ReceiptMode.LOST, loading.ReceiptMode.PARTIAL):
         dispatcher = await _loading_dispatcher(monkeypatch)

@@ -128,6 +128,7 @@ def write_v1_plan(
             "arm": arm,
             "shard": repeat // (repeats // shards),
             "planned_says": int(case != "bystander_only"),
+            "planned_questions": int(case != "bystander_only"),
             "suite": "v1",
             "status": AttemptStatusEnum.UNSTARTED,
         }
@@ -151,6 +152,8 @@ def write_v1_plan(
                     "runner_retries": 0,
                     "max_evaluation_recognitions": sum(row["planned_says"] for row in planned),
                     "evaluation_retries": 0,
+                    "max_evaluation_judgments": sum(row["planned_questions"] for row in planned),
+                    "judge_timeout_s": 60,
                     "capture_timeout_s": V1_ATTEMPT_TIMEOUT_S,
                     "finalize_timeout_s": FINALIZE_TIMEOUT_S,
                     "monetary_ceiling": None,
@@ -194,11 +197,25 @@ class Cell:
     analysis_calls: int
     heard_grounded: Rate | None
     heard_grounding_unknown: int
+    legacy_question_calls: int
+    legacy_heard_grounded: Rate | None
+    planned_question_turns: int
+    assessed_question_turns: int
+    useful_answer_observed_turns: int
+    useful_answer_missing_turns: int
+    useful_answer_onset_ms_p50: float | None
+    useful_answer_onset_ms_p90: float | None
+    useful_answer_completion_ms_p50: float | None
+    useful_answer_completion_ms_p90: float | None
     evaluation_requests: int
     evaluation_unknown_costs: int
     evaluation_known_cost: dict[str, float]
+    assessment_requests: int
+    assessment_unknown_costs: int
+    assessment_known_cost: dict[str, float]
     answered: Rate | None
     pattern_probes: Rate | None
+    invention_probes: Rate | None
     settled: Rate | None
     on_time: Rate | None
     reply_ms_p50: float | None
@@ -250,6 +267,11 @@ def load_runs(directory: Path) -> list[dict]:
             raise ValueError(f"attempt in wrong shard: {path}")
         if any(row[name] != expected[name] for name in ("repeat", "case", "condition")):
             raise ValueError(f"attempt identity changed: {path}")
+        if (
+            "planned_questions" in expected
+            and row.get("planned_questions", expected["planned_questions"]) != expected["planned_questions"]
+        ):
+            raise ValueError(f"attempt question plan changed: {path}")
         planned[key] = {**expected, **row}
         observed.add(key)
     return list(planned.values())
@@ -291,15 +313,89 @@ def overheard(row: dict) -> bool:
     ) or row["case"] in ("cafe_question", "bystander_only")
 
 
+def evaluations_for(row: dict) -> list[dict]:
+    if "evaluations" in row:
+        return row["evaluations"] or []
+    return [row["evaluation"]] if row.get("evaluation") is not None else []
+
+
+def assessed(evaluation: dict) -> bool:
+    assessment = evaluation.get("assessment") or {}
+    verdict = assessment.get("verdict") or {}
+    return (
+        evaluation.get("status") == "recognized"
+        and (evaluation.get("usage") or {}).get("completed") is True
+        and assessment.get("status") == "assessed"
+        and bool(assessment.get("version"))
+        and all(type(verdict.get(key)) is bool for key in ("heard_complete", "heard_faithful", "history_faithful"))
+    )
+
+
+def grounded(evaluation: dict) -> bool:
+    return assessed(evaluation) and all(
+        evaluation["assessment"]["verdict"][key] for key in ("heard_complete", "heard_faithful", "history_faithful")
+    )
+
+
+def question_evaluations(row: dict) -> dict[int, dict]:
+    evaluations = row.get("evaluations") or []
+    turns = [evaluation.get("turn") for evaluation in evaluations]
+    if (
+        len(turns) > row["planned_questions"]
+        or any(type(turn) is not int or turn < 0 for turn in turns)
+        or len(set(turns)) != len(turns)
+    ):
+        return {}
+    return dict(zip(turns, evaluations, strict=True))
+
+
+def finite_number(value) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def useful_timings(row: dict) -> list[dict]:
+    if not recorded(row) or attempt_status(row) not in (AttemptStatusEnum.COMPLETED, AttemptStatusEnum.FAILED):
+        return []
+    evaluations = question_evaluations(row)
+    timings = (row.get("checks") or {}).get("details", {}).get("useful_answer_ms") or []
+    turns = [timing.get("turn") for timing in timings]
+    if (
+        len(turns) > row["planned_questions"]
+        or any(type(turn) is not int or turn < 0 for turn in turns)
+        or len(set(turns)) != len(turns)
+    ):
+        return []
+    return [
+        timing
+        for timing in timings
+        if grounded(evaluations.get(timing["turn"], {}))
+        and timing.get("unavailable_reason") is None
+        and finite_number(timing.get("onset_ms"))
+        and finite_number(timing.get("completion_ms"))
+        and 0 <= timing["onset_ms"] <= timing["completion_ms"]
+    ]
+
+
+def known_evaluation_costs(evaluations: list[dict], amount_key: str) -> dict[str, float]:
+    totals: dict[str, float] = {}
+    for evaluation in evaluations:
+        if evaluation.get("cost_known") is True:
+            currency = evaluation["currency"]
+            totals[currency] = totals.get(currency, 0.0) + float(evaluation[amount_key])
+    return totals
+
+
 def cell(rows: list[dict]) -> Cell:
     statuses = [attempt_status(row) for row in rows]
     asked = [row for row in rows if row.get("planned_says", (row.get("run") or {}).get("says", 0))]
+    semantic = [row for row in rows if row.get("planned_questions", 0) > 0]
+    legacy = [row for row in asked if "planned_questions" not in row]
     bystanders = [row for row in rows if overheard(row)]
     replies = [
         float(ms)
         for row in asked
         for ms in (row.get("checks") or {}).get("details", {}).get("turn_end_ms", [])
-        if ms >= 0
+        if finite_number(ms) and ms >= 0
     ]
     captured = [row for row in rows if row.get("cost_events") is not None]
     events = [event for row in captured for event in row["cost_events"] if event["category"] != "customer_call_charge"]
@@ -310,7 +406,7 @@ def cell(rows: list[dict]) -> Cell:
         totals[currency] = totals.get(currency, 0) + event["amount_minor"]
     probe_hits = sum(
         1
-        for row in asked
+        for row in legacy
         if recorded(row)
         and attempt_status(row) in (AttemptStatusEnum.COMPLETED, AttemptStatusEnum.FAILED)
         and all(
@@ -318,13 +414,26 @@ def cell(rows: list[dict]) -> Cell:
             for name in ("probes", "no_inventions", "no_wrong_facts")
         )
     )
-    heard = [row for row in asked if row.get("suite") == "v1"]
-    evaluations = [row["evaluation"] for row in rows if row.get("evaluation") is not None]
-    evaluation_totals: dict[str, float] = {}
-    for evaluation in evaluations:
-        if evaluation.get("cost_known") is True:
-            currency = evaluation["currency"]
-            evaluation_totals[currency] = evaluation_totals.get(currency, 0.0) + evaluation["provider_amount"]
+    heard = [row for row in legacy if row.get("suite") == "v1"]
+    evaluations = [evaluation for row in rows for evaluation in evaluations_for(row)]
+    recognitions = [
+        evaluation for evaluation in evaluations if (evaluation.get("usage") or {}).get("submitted_bytes", 0) > 0
+    ]
+    assessments = [
+        evaluation["assessment"]
+        for evaluation in evaluations
+        if (evaluation.get("assessment") or {}).get("status") in ("assessed", "failed")
+        or (evaluation.get("assessment") or {}).get("prompt") is not None
+    ]
+    judged = [question_evaluations(row) for row in semantic]
+    complete = [
+        len(questions) == row["planned_questions"] and all(assessed(evaluation) for evaluation in questions.values())
+        for row, questions in zip(semantic, judged, strict=True)
+    ]
+    timings = [timing for row in semantic for timing in useful_timings(row)]
+    onsets = [timing["onset_ms"] for timing in timings]
+    completions = [timing["completion_ms"] for timing in timings]
+    planned_questions = sum(row["planned_questions"] for row in semantic)
     return Cell(
         attempts=len(rows),
         errors=sum(1 for row in rows if not recorded(row)),
@@ -343,6 +452,25 @@ def cell(rows: list[dict]) -> Cell:
         heard_grounded=wilson(
             sum(
                 1
+                for row, questions, known in zip(semantic, judged, complete, strict=True)
+                if known
+                and recorded(row)
+                and attempt_status(row) in (AttemptStatusEnum.COMPLETED, AttemptStatusEnum.FAILED)
+                and all(grounded(evaluation) for evaluation in questions.values())
+                and all(
+                    (row.get("checks") or {}).get("rows", {}).get(name) is True
+                    for name in ("heard_grounding", "no_wrong_facts")
+                )
+            ),
+            len(semantic),
+        )
+        if semantic
+        else None,
+        heard_grounding_unknown=sum(not known for known in complete),
+        legacy_question_calls=len(legacy),
+        legacy_heard_grounded=wilson(
+            sum(
+                1
                 for row in heard
                 if recorded(row)
                 and attempt_status(row) in (AttemptStatusEnum.COMPLETED, AttemptStatusEnum.FAILED)
@@ -357,25 +485,27 @@ def cell(rows: list[dict]) -> Cell:
         )
         if heard
         else None,
-        heard_grounding_unknown=sum(
-            1
-            for row in heard
-            if (row.get("evaluation") or {}).get("status") != "recognized"
-            or (row.get("evaluation") or {}).get("usage", {}).get("completed") is not True
-        ),
-        evaluation_requests=sum(1 for evaluation in evaluations if evaluation["usage"]["submitted_bytes"] > 0),
-        evaluation_unknown_costs=sum(
-            1
-            for evaluation in evaluations
-            if evaluation["usage"]["submitted_bytes"] > 0 and evaluation.get("cost_known") is not True
-        ),
-        evaluation_known_cost=evaluation_totals,
+        planned_question_turns=planned_questions,
+        assessed_question_turns=sum(assessed(evaluation) for questions in judged for evaluation in questions.values()),
+        useful_answer_observed_turns=len(timings),
+        useful_answer_missing_turns=planned_questions - len(timings),
+        useful_answer_onset_ms_p50=percentile(onsets, 0.5),
+        useful_answer_onset_ms_p90=percentile(onsets, 0.9),
+        useful_answer_completion_ms_p50=percentile(completions, 0.5),
+        useful_answer_completion_ms_p90=percentile(completions, 0.9),
+        evaluation_requests=len(recognitions),
+        evaluation_unknown_costs=sum(evaluation.get("cost_known") is not True for evaluation in recognitions),
+        evaluation_known_cost=known_evaluation_costs(evaluations, "provider_amount"),
+        assessment_requests=len(assessments),
+        assessment_unknown_costs=sum(assessment.get("cost_known") is not True for assessment in assessments),
+        assessment_known_cost=known_evaluation_costs(assessments, "estimated_amount"),
         answered=(
-            wilson(probe_hits, len(asked))
-            if any((row.get("checks") or {}).get("rows", {}).get("no_wrong_facts") is not None for row in asked)
+            wilson(probe_hits, len(legacy))
+            if any((row.get("checks") or {}).get("rows", {}).get("no_wrong_facts") is not None for row in legacy)
             else None
         ),
         pattern_probes=count(asked, "probes") if asked else None,
+        invention_probes=count(asked, "no_inventions") if asked else None,
         settled=wilson(
             sum(
                 1
@@ -393,7 +523,9 @@ def cell(rows: list[dict]) -> Cell:
         reply_ms_p90=percentile(replies, 0.9),
         uncut=count(rows, "no_false_barges"),
         no_leak=count(rows, "no_leaked_audio"),
-        no_bystander_reply=count(bystanders, "no_bystander_replies") if bystanders else None,
+        no_bystander_reply=count([row for row in bystanders if row["case"] == "bystander_only"], "no_bystander_replies")
+        if any(row["case"] == "bystander_only" for row in bystanders)
+        else None,
         bystander_replies_per_call=(
             sum(row["checks"]["details"]["bystander_replies"] for row in bystanders) / len(bystanders)
             if bystanders and all(row.get("checks") for row in bystanders)
@@ -451,7 +583,17 @@ def cost_text(c: Cell) -> str:
 
 
 def evaluation_cost_text(c: Cell) -> str:
-    return "; ".join(f"{amount:.4f} {currency}" for currency, amount in sorted(c.evaluation_known_cost.items())) or "—"
+    return (
+        "; ".join(f"{amount:.4f} {currency}" for currency, amount in sorted(c.evaluation_known_cost.items()))
+        or "unknown"
+    )
+
+
+def assessment_cost_text(c: Cell) -> str:
+    return (
+        "; ".join(f"{amount:.4f} {currency}" for currency, amount in sorted(c.assessment_known_cost.items()))
+        or "unknown"
+    )
 
 
 def render(
@@ -475,13 +617,23 @@ def render(
         "No physical PSTN, real-customer or naturalness claim. Rates carry 95 % Wilson intervals and retain every "
         "planned attempt, including failed, unfinished and unstarted attempts. First-audio time runs from caller "
         "speech end to receiver audio energy; it can include fillers, control notices or a trailing greeting. "
-        "It is not useful-answer onset or completion. Grounded useful-answer latency is unavailable: persisted "
-        "text timestamps cannot locate correct words in caller-side audio. The v1 headline requires independent "
-        "recognition of post-question receiver PCM and the same conservative fact check in recognized audio and "
-        "persisted history. It accepts only the fixture's bare women's-cut price statement; earlier wrong facts "
-        "or extra wording fail closed. Missing/failed recognition stays unknown and fails the headline; six "
-        "bystander-only calls have separate suppression/audio metrics. This is a narrow recognized-audio fact "
-        "check, not general semantic or naturalness certification; older/v2 rows remain unverified.",
+        "It is not useful-answer onset or completion. Current v1/v2 semantic results require an assessment for "
+        "every planned grounded question: complete, faithful recognized receiver audio and faithful persisted "
+        "history, including earlier claims. Missing/failed recognition or assessment stays unknown and cannot "
+        "pass. Hold/goodbye turns without a grounded question and bystander-only calls are excluded from the "
+        "question denominator, not from call counts. Lexical probes, invention patterns and short-answer "
+        "duration/run-count proxies are diagnostics only; they do not gate the semantic headline or current "
+        "attempt verdict. Legacy rows without "
+        "a declared question plan retain their old lexical diagnostics separately and receive no retroactive "
+        "semantic credit. Model judgments are not general semantic or naturalness certification.",
+        "",
+        "Useful-answer onset and completion are ASR-estimated, frame-quantized receiver timing at caller-side "
+        "SIP receive, measured from caller speech end. Each boundary uses its containing frame's receipt time "
+        "without a subframe playout offset; onset and completion may be equal. They are not physical playout or exact forced "
+        "alignment. Only complete grounded answers with valid timing contribute; missing timing is not zero "
+        "and first audio is never substituted. Percentiles describe observed question turns only, alongside "
+        "observed/planned counts including failed, unfinished and unstarted calls; they are not whole-bank "
+        "latency or reliability claims.",
         "",
         "Arms: " + "; ".join(f"`{arm}` — {ARM_TITLES.get(arm, arm)}" for arm in arms) + ".",
         "",
@@ -497,19 +649,43 @@ def render(
         "| --- | " + " | ".join("---" for _ in arms) + " |",
     ]
     rows = (
-        ("Receiver-audio grounded v1 answer", lambda c: rate_text(c.heard_grounded)),
-        ("Heard-grounding unknown attempts", lambda c: str(c.heard_grounding_unknown)),
-        ("Conservative persisted-text fact probe (not heard grounding)", lambda c: rate_text(c.answered)),
+        ("Semantic grounded answer across all planned questions (v1/v2 calls)", lambda c: rate_text(c.heard_grounded)),
+        ("Semantic assessment unknown question calls", lambda c: str(c.heard_grounding_unknown)),
+        (
+            "Assessed / planned question turns (current rows)",
+            lambda c: f"{c.assessed_question_turns} / {c.planned_question_turns}",
+        ),
+        ("Legacy question calls (not semantically assessed)", lambda c: str(c.legacy_question_calls)),
+        ("Legacy receiver-audio lexical v1 check (not semantic)", lambda c: rate_text(c.legacy_heard_grounded)),
+        ("Legacy persisted-text fact probe (not heard grounding)", lambda c: rate_text(c.answered)),
         ("Pattern probe (not fact validation or heard grounding)", lambda c: rate_text(c.pattern_probes)),
+        ("Invention-pattern diagnostic (not semantic)", lambda c: rate_text(c.invention_probes)),
         ("Replied, then went quiet within the QA budget", lambda c: rate_text(c.settled)),
         ("First audio within the diagnostic threshold", lambda c: rate_text(c.on_time)),
         ("First-audio time p50 (observed turns only)", lambda c: ms_text(c.reply_ms_p50)),
         ("First-audio time p90 (observed turns only)", lambda c: ms_text(c.reply_ms_p90)),
-        ("Grounded useful-answer onset / completion", lambda c: "unavailable"),
+        (
+            "Useful-answer timing observed / planned question turns",
+            lambda c: f"{c.useful_answer_observed_turns} / {c.planned_question_turns}",
+        ),
+        ("Useful-answer timing missing question turns", lambda c: str(c.useful_answer_missing_turns)),
+        ("Grounded useful-answer onset p50 (observed turns only)", lambda c: ms_text(c.useful_answer_onset_ms_p50)),
+        ("Grounded useful-answer onset p90 (observed turns only)", lambda c: ms_text(c.useful_answer_onset_ms_p90)),
+        (
+            "Grounded useful-answer completion p50 (observed turns only)",
+            lambda c: ms_text(c.useful_answer_completion_ms_p50),
+        ),
+        (
+            "Grounded useful-answer completion p90 (observed turns only)",
+            lambda c: ms_text(c.useful_answer_completion_ms_p90),
+        ),
         ("Duration proxy: no short answer", lambda c: rate_text(c.uncut)),
         ("Run-count proxy: no excess run after greeting", lambda c: rate_text(c.no_leak)),
-        ("Bystander never answered", lambda c: rate_text(c.no_bystander_reply)),
-        ("Replies to a bystander per call", lambda c: mean_text(c.bystander_replies_per_call)),
+        ("Bystander-only suppression", lambda c: rate_text(c.no_bystander_reply)),
+        (
+            "Keyword/window proxy: potential bystander replies per call",
+            lambda c: mean_text(c.bystander_replies_per_call),
+        ),
         (
             "Planned / completed / failed / unstarted / unfinished",
             lambda c: f"{c.attempts} / {c.completed} / {c.failed} / {c.unstarted} / {c.unfinished}",
@@ -524,6 +700,11 @@ def render(
             lambda c: f"{c.evaluation_requests} / {c.evaluation_unknown_costs}",
         ),
         ("Known evaluation recognition estimate (not serving cost)", evaluation_cost_text),
+        (
+            "Evaluation judge attempts / unknown costs (separate)",
+            lambda c: f"{c.assessment_requests} / {c.assessment_unknown_costs}",
+        ),
+        ("Known evaluation judge estimate (not serving cost)", assessment_cost_text),
     )
     for title, show in rows:
         lines.append(f"| {title} | " + " | ".join(show(table[arm][ALL]) for arm in arms) + " |")
@@ -533,14 +714,19 @@ def render(
         "and absent rows are not zero; the known subtotal is not a complete call price or invoice. Customer "
         "charges are excluded. Cache construction, KB seeding, local infrastructure and carrier invoices are "
         "outside this subtotal. Raw event details retain provider amounts/currencies and capture timestamps. "
-        "Evaluation ASR usage and estimates are separate, never serving CostEvents or product delivery evidence. "
-        "Unknown evaluation usage after timeout is not zero and is never retried into a replacement attempt.",
+        "Evaluation ASR and semantic-judge usage/estimates are separate from each other and from serving "
+        "CostEvents; neither is product delivery evidence. Unknown evaluation usage after timeout or missing "
+        "judge pricing is not zero. Judge attempts include prepared requests with no response; missing "
+        "assessments and pre-request recognition failures are not assumed submitted requests. Evaluation permits "
+        "one recognition and one judge request per planned question, zero retries; the judge has a separate "
+        "60 s deadline. No attempt is retried into a replacement result. Historical manifests retain their "
+        "original bounds.",
         "",
         "## By condition",
         "",
-        "| Case / condition | Arm | Heard grounding | Text fact probe | Went quiet | First audio on time | First audio p50 | p90 | Duration proxy | Run-count proxy "
-        "| Bystander ignored | Bystander replies | Scenario checks | Calls |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Case / condition | Arm | Semantic grounding | Legacy text fact probe | Useful timing observed/planned | Onset p50 / p90 | Completion p50 / p90 | Went quiet | First audio on time | First audio p50 | p90 | Duration proxy | Run-count proxy "
+        "| Bystander-only suppression | Potential bystander replies (proxy) | Scenario checks | Calls |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     keys = sorted({key for cells in table.values() for key in cells if key != ALL})
     for key in keys:
@@ -550,6 +736,9 @@ def render(
                 continue
             lines.append(
                 f"| {key} | `{arm}` | {rate_text(c.heard_grounded)} | {rate_text(c.answered)} | "
+                f"{c.useful_answer_observed_turns}/{c.planned_question_turns} | "
+                f"{ms_text(c.useful_answer_onset_ms_p50)} / {ms_text(c.useful_answer_onset_ms_p90)} | "
+                f"{ms_text(c.useful_answer_completion_ms_p50)} / {ms_text(c.useful_answer_completion_ms_p90)} | "
                 f"{rate_text(c.settled)} | {rate_text(c.on_time)} | "
                 f"{ms_text(c.reply_ms_p50)} | {ms_text(c.reply_ms_p90)} | {rate_text(c.uncut)} | "
                 f"{rate_text(c.no_leak)} | {rate_text(c.no_bystander_reply)} | "

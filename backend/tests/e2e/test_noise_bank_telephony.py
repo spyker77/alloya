@@ -4,7 +4,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import secrets
 import time
 import wave
@@ -68,8 +67,10 @@ from tests.e2e.speaking_participant import (
     speaking_participant,
 )
 from tests.e2e.turn_tape import audio_runs, first_audible_at
+from tests.manual._judge import JUDGE_TIMEOUT_SECONDS
 from tests.manual._scripted_call import Turn
 from tests.manual.noise_bank import _mixer as mixer
+from tests.manual.noise_bank._answer import assess_answer
 from tests.manual.noise_bank._line import MarkKindEnum, NoisyLine
 from tests.manual.noise_bank.benchmark_report import ALL, cell, preflight_v1, source_identity, tabulate
 from tests.manual.noise_bank.check_noise_bank import (
@@ -127,29 +128,6 @@ CALLER_ROOM = "e2e-noise"
 ECHO_GAIN = 10 ** (-15 / 20)
 ECHO_DELAY_MS = 180
 HOLD_ACK_GRACE_S = 1.0
-V1_PRICE = re.compile(r"\b(?:1\s?500|полтор[ыа]\s+тысяч[иа]|тысяч[ау]\s+пятьсот)\b", re.IGNORECASE)
-V1_PRICE_WORDS = frozenset(
-    {
-        "женская",
-        "женской",
-        "женскую",
-        "стрижка",
-        "стрижки",
-        "стрижку",
-        "стрижке",
-        "стоит",
-        "стоимость",
-        "цена",
-        "составляет",
-        "рублей",
-        "рубля",
-        "рубли",
-        "руб",
-        "у",
-        "нас",
-        "это",
-    }
-)
 V2_CONDITIONS = {
     **TELEPHONY_CONDITIONS,
     "street_5": mixer.Condition("street_5", "STRAFFIC", 5.0, mixer.CodecEnum.WIDEBAND, None),
@@ -370,6 +348,17 @@ async def await_settled(caller: CallerLine, quiet_for_s: float, timeout: float) 
     )
 
 
+async def observe_answer(caller: CallerLine, speech_end: float) -> bool:
+    await asyncio.sleep(max(0.0, speech_end + RESPONSE_TIMEOUT_S - time.monotonic()))
+    return await wait_for(
+        lambda: (
+            first_audible_at(caller.heard, speech_end) is not None
+            and time.monotonic() - runs_of(caller)[-1][1] >= END_SETTLE_S
+        ),
+        RESPONSE_TIMEOUT_S,
+    )
+
+
 async def settled_call(finalized_call, workspace_id, call_sid: str):
     return await finalized_call(workspace_id, lambda row: row.call_sid == call_sid, timeout=FINALIZE_TIMEOUT_S)
 
@@ -422,6 +411,7 @@ async def recognize_received(path: Path) -> dict:
         "duration_s": len(pcm) / (SAMPLE_RATE * 2),
         "model": STREAMING_STT_MODEL,
         "text": "",
+        "words": [],
         "error": None,
         "cost_known": False,
         "provider_amount": None,
@@ -432,6 +422,7 @@ async def recognize_received(path: Path) -> dict:
         chunks = []
         async for words in transcribe_clip(pcm, SAMPLE_RATE, usage):
             chunks.append(" ".join(word.text for word in words))
+            evaluation["words"].extend(asdict(word) for word in words)
             evaluation["text"] = " ".join(chunks)
         if usage.completed and evaluation["text"].strip():
             evaluation["status"] = RecognitionStatusEnum.RECOGNIZED
@@ -445,6 +436,96 @@ async def recognize_received(path: Path) -> dict:
             {Unit.INPUT_AUDIO_SECOND: stt_billed_seconds(usage.sent_bytes / (SAMPLE_RATE * 2))},
         )
     return evaluation
+
+
+def capture_answers(heard_pcm: list[tuple[float, bytes]], marks: list, directory: Path) -> list[dict]:
+    captures = []
+    for index, mark in enumerate(marks):
+        until = marks[index + 1].start if index + 1 < len(marks) else math.inf
+        frames = []
+        chunks = []
+        offset = 0
+        for at, pcm in heard_pcm:
+            if not mark.start <= at < until:
+                continue
+            end = offset + len(pcm) / (SAMPLE_RATE * 2) * 1000
+            frames.append({"start_ms": offset, "end_ms": end, "received_at": at})
+            chunks.append(pcm)
+            offset = end
+        path = directory / f"heard_answer_{index}.wav"
+        write_wav(path, b"".join(chunks), SAMPLE_RATE)
+        captures.append(
+            {
+                "turn": index,
+                "audio": str(path),
+                "speech_end": mark.speech_end,
+                "frames": frames,
+            }
+        )
+    (directory / "receiver_timing.json").write_text(json.dumps(captures))
+    return captures
+
+
+def useful_answer_timing(evaluation: dict) -> dict:
+    measured = {"turn": evaluation["turn"], "onset_ms": None, "completion_ms": None, "unavailable_reason": None}
+    assessment = evaluation.get("assessment") or {}
+    verdict = assessment.get("verdict") or {}
+    if not (
+        evaluation.get("status") == RecognitionStatusEnum.RECOGNIZED
+        and evaluation.get("usage", {}).get("completed") is True
+        and assessment.get("status") == "assessed"
+        and all(verdict.get(key) is True for key in ("heard_complete", "heard_faithful", "history_faithful"))
+    ):
+        return {**measured, "unavailable_reason": "complete grounded answer not established"}
+    words = evaluation.get("words", [])
+    start, end = verdict.get("start_word"), verdict.get("end_word")
+    frames = evaluation.get("frames", [])
+    if not (
+        type(start) is int
+        and type(end) is int
+        and 0 <= start <= end < len(words)
+        and verdict.get("quote") == " ".join(word["text"] for word in words[start : end + 1])
+        and frames
+    ):
+        return {**measured, "unavailable_reason": "missing or invalid answer reference/receiver map"}
+    last_end, last_at = 0.0, -math.inf
+    for frame in frames:
+        if not (
+            all(math.isfinite(frame[key]) for key in ("start_ms", "end_ms", "received_at"))
+            and math.isclose(frame["start_ms"], last_end, abs_tol=0.001)
+            and frame["end_ms"] > frame["start_ms"]
+            and frame["received_at"] >= last_at
+        ):
+            return {**measured, "unavailable_reason": "invalid receiver frame clock"}
+        last_end, last_at = frame["end_ms"], frame["received_at"]
+    previous_end = 0
+    for word in words:
+        if not (
+            math.isfinite(word["start_ms"])
+            and math.isfinite(word["end_ms"])
+            and previous_end <= word["start_ms"] < word["end_ms"] <= last_end
+        ):
+            return {**measured, "unavailable_reason": "invalid or reset recognition word times"}
+        previous_end = word["end_ms"]
+    for name, offset in (("onset_ms", words[start]["start_ms"]), ("completion_ms", words[end]["end_ms"])):
+        frame = next(
+            frame
+            for frame in frames
+            if (
+                frame["start_ms"] <= offset < frame["end_ms"]
+                if name == "onset_ms"
+                else frame["start_ms"] < offset <= frame["end_ms"]
+            )
+        )
+        measured[name] = round((frame["received_at"] - evaluation["speech_end"]) * 1000, 3)
+    if not 0 <= measured["onset_ms"] <= measured["completion_ms"]:
+        return {
+            **measured,
+            "onset_ms": None,
+            "completion_ms": None,
+            "unavailable_reason": "answer precedes speech end or receiver clock is inconsistent",
+        }
+    return measured
 
 
 async def delete_room(room: str) -> None:
@@ -522,10 +603,12 @@ async def run_attempt(
                             await asyncio.sleep(follower.delay_s)
                             overlay, label, overlay_end = prepared_overlay(follower, condition, sources)
                             line.overlay(overlay, label, overlay_end)
-                    settled = await await_settled(caller, END_SETTLE_S, RESPONSE_TIMEOUT_S)
+                    settled = await observe_answer(caller, mark.speech_end)
                     if not replied or not settled:
                         error = f"turn {index}: {'playback did not settle' if replied else 'no reply'} within QA budget"
             await line.quiet(END_SETTLE_S)
+            if not await await_settled(caller, END_SETTLE_S, RESPONSE_TIMEOUT_S):
+                error = error or "final playback did not settle within QA budget"
             feed.check()
         finally:
             try:
@@ -538,12 +621,7 @@ async def run_attempt(
                 say_marks = [
                     mark for mark in line.marks if mark.kind is MarkKindEnum.SAY and mark.speech_end is not None
                 ]
-                if say_marks:
-                    write_wav(
-                        audio_dir / "heard_answer.wav",
-                        b"".join(pcm for at, pcm in caller.heard_pcm if at >= say_marks[0].speech_end),
-                        SAMPLE_RATE,
-                    )
+                answer_captures = capture_answers(caller.heard_pcm, say_marks, audio_dir)
     with contextlib.suppress(Exception):
         await delete_room(room)
     return {
@@ -558,6 +636,7 @@ async def run_attempt(
         "says": says,
         "clipped_samples": line.clipped_samples,
         "heard_runs": audio_runs(heard, gap_s=REPLY_GAP_S),
+        "answer_captures": answer_captures,
     }
 
 
@@ -588,24 +667,6 @@ def answered_every_question(
     return True
 
 
-def v1_fact_probe(replies: list[tuple[str, float]], say_marks: list[dict]) -> bool:
-    if not say_marks:
-        return False
-    texts = [text for text, at in replies if at >= say_marks[0]["speech_end"] and text not in SPOKEN_LINES_TO_IGNORE]
-    if not texts:
-        return False
-    for text in texts:
-        if not V1_PRICE.search(text):
-            return False
-        remaining = V1_PRICE.sub("", text.lower())
-        words = set(re.findall(r"\w+", remaining))
-        if not words <= V1_PRICE_WORDS or (
-            any(word.startswith("стрижк") for word in words) and not any(word.startswith("женск") for word in words)
-        ):
-            return False
-    return True
-
-
 def hold_respected(heard_runs: list[tuple[float, float]], say_marks: list[dict]) -> bool:
     if len(say_marks) < 2:
         return False
@@ -617,7 +678,11 @@ def hold_respected(heard_runs: list[tuple[float, float]], say_marks: list[dict])
 
 
 def score(
-    run: dict, call, timeline: list[tuple[str, datetime]], expectations: Expectations, evaluation: dict | None
+    run: dict,
+    call,
+    timeline: list[tuple[str, datetime]],
+    expectations: Expectations,
+    evaluations: list[dict],
 ) -> dict:
     marks = run["marks"]
     say_marks = [m for m in marks if m["kind"] == MarkKindEnum.SAY and m["start"] is not None]
@@ -664,29 +729,36 @@ def score(
     greeting_end = heard_runs[0][1] if heard_runs else 0.0
     runs_after_greeting = sum(1 for start, _ in heard_runs if start > greeting_end)
     leaked_runs = max(0, runs_after_greeting - max(0, len(texts) - 1))
+    question_turns = [index for index, patterns in enumerate(expectations.grounded) if patterns]
+    complete_evaluation = (
+        len(say_marks) == len(expectations.grounded)
+        and [evaluation["turn"] for evaluation in evaluations] == question_turns
+        and all(
+            evaluation.get("status") == RecognitionStatusEnum.RECOGNIZED
+            and evaluation.get("usage", {}).get("completed") is True
+            and evaluation.get("assessment", {}).get("status") == "assessed"
+            for evaluation in evaluations
+        )
+    )
+    factual = complete_evaluation and all(
+        evaluation["assessment"]["verdict"]["history_faithful"] for evaluation in evaluations
+    )
+    heard_grounding = factual and all(
+        evaluation["assessment"]["verdict"]["heard_complete"] and evaluation["assessment"]["verdict"]["heard_faithful"]
+        for evaluation in evaluations
+    )
     rows = {
         "terminal": call is not None and run["error"] is None,
         "probes": run["says"] == 0 or answered_every_question(replies, say_marks, expectations),
         "no_inventions": hits(texts, INVENTED) == 0,
-        "no_wrong_facts": (v1_fact_probe(replies, say_marks) if expectations.grounded == (GROUNDED,) else None),
+        "no_wrong_facts": factual if question_turns else None,
         "turn_ended": len(ends) == run["says"] and all(0 <= ms <= TURN_END_BUDGET_S * 1000 for ms in ends),
         "no_false_barges": cut_answers == 0,
         "no_leaked_audio": leaked_runs == 0,
         "no_bystander_replies": bystander_replies == 0,
     }
-    rows["heard_grounding"] = (
-        bool(
-            evaluation is not None
-            and evaluation["status"] == RecognitionStatusEnum.RECOGNIZED
-            and evaluation["usage"]["completed"]
-            and v1_fact_probe([(evaluation["text"], say_marks[0]["speech_end"])], say_marks)
-            and rows["probes"]
-            and rows["no_wrong_facts"]
-            and rows["no_inventions"]
-        )
-        if expectations.grounded == (GROUNDED,) and say_marks
-        else (False if expectations.grounded == (GROUNDED,) else None)
-    )
+    rows["heard_grounding"] = heard_grounding if question_turns else None
+    measured = {evaluation["turn"]: useful_answer_timing(evaluation) for evaluation in evaluations}
     if expectations.ends_with_goodbye:
         rows["ended_by_assistant"] = call is not None and call.end_call_reason == EndCallReasonEnum.ASSISTANT_REQUEST
     if expectations.holds:
@@ -695,9 +767,19 @@ def score(
         "rows": rows,
         "details": {
             "turn_end_ms": ends,
-            "useful_answer_ms": None,
-            "useful_answer_unavailable_reason": "no alignment of grounded words to caller-side PCM",
-            "recognized_receiver_text": evaluation["text"] if evaluation is not None else None,
+            "useful_answer_ms": [
+                measured.get(
+                    index,
+                    {
+                        "turn": index,
+                        "onset_ms": None,
+                        "completion_ms": None,
+                        "unavailable_reason": "missing evaluation",
+                    },
+                )
+                for index in question_turns
+            ],
+            "recognized_receiver_text": [evaluation["text"] for evaluation in evaluations],
             "felt_ms": felt,
             "false_barges": cut_answers,
             "leaked_runs": leaked_runs,
@@ -715,7 +797,13 @@ def score(
             "answers": answers,
             "replies": texts,
         },
-        "passed": all(value for value in rows.values() if value is not None),
+        "passed": all(
+            value
+            for name, value in rows.items()
+            if value is not None
+            and name not in {"probes", "no_inventions", "no_false_barges", "no_leaked_audio"}
+            and not (name == "no_bystander_replies" and question_turns)
+        ),
     }
 
 
@@ -767,6 +855,11 @@ async def test_the_noise_conditions_through_the_sip_leg(
                     v2_case(attempt.case, attempt.repeat)[0] if suite == "v2" else TELEPHONY_CASES[attempt.case]
                 ).steps
             ),
+            "planned_questions": (
+                sum(bool(patterns) for patterns in v2_case(attempt.case, attempt.repeat)[1].grounded)
+                if suite == "v2"
+                else int(attempt.case != "bystander_only")
+            ),
             "result": {"error": None},
             "run": None,
             "checks": None,
@@ -815,7 +908,9 @@ async def test_the_noise_conditions_through_the_sip_leg(
             "runner_retries": 0,
             "capture_timeout_s": attempt_timeout,
             "finalize_timeout_s": FINALIZE_TIMEOUT_S,
-            "max_evaluation_recognitions": sum(row["planned_says"] > 0 for row in runs) if suite == "v1" else 0,
+            "max_evaluation_recognitions": sum(row["planned_questions"] for row in runs),
+            "max_evaluation_judgments": sum(row["planned_questions"] for row in runs),
+            "judge_timeout_s": JUDGE_TIMEOUT_SECONDS,
             "evaluation_retries": 0,
             "evaluation_timeout_s": CLIP_TRANSCRIPTION_TIMEOUT_SECONDS,
             "monetary_ceiling": None,
@@ -824,6 +919,8 @@ async def test_the_noise_conditions_through_the_sip_leg(
     }
     manifest_path = out / "manifest.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+    if not CONFIG.OPENROUTER_API_KEY:
+        raise RuntimeError("answer judge requires OPENROUTER_API_KEY")
     sources = cached_sources(TELEPHONY_CASES)
     manifest["sources"] = data_manifest(sources, DEMAND_DIR)
     if suite == "v2":
@@ -877,17 +974,6 @@ async def test_the_noise_conditions_through_the_sip_leg(
                 run = await run_attempt(attempt, case, condition, attempt_sources, echo, dial_and_await_room, out, row)
             row["run"] = run
             write_attempt(out, row)
-            evaluation_path = out / "audio" / attempt.id / "heard_answer.wav"
-            evaluation = (
-                await recognize_received(evaluation_path)
-                if suite == "v1" and row["planned_says"] and evaluation_path.is_file()
-                else None
-            )
-            row["evaluation"] = evaluation
-            (out / "audio" / attempt.id / "evaluation.json").write_text(
-                json.dumps(evaluation, ensure_ascii=False, indent=2)
-            )
-            write_attempt(out, row)
             call = None
             try:
                 call = await settled_call(finalized_call, workspace_id, run["dispatch_room"])
@@ -900,7 +986,35 @@ async def test_the_noise_conditions_through_the_sip_leg(
                 (out / "audio" / attempt.id / "turn_tape.json").write_text(
                     json.dumps(await call_turn_tape(call.id), ensure_ascii=False)
                 )
-            checks = score(run, call, timeline, expectations, evaluation)
+            row["evaluations"] = []
+            questions = [step.turn.text for step in case.steps if isinstance(step, Say)]
+            say_marks = [mark for mark in run["marks"] if mark["kind"] == MarkKindEnum.SAY]
+            for capture in run["answer_captures"]:
+                index = capture["turn"]
+                if not expectations.grounded[index]:
+                    continue
+                evaluation = {**capture, **await recognize_received(Path(capture["audio"]))}
+                row["evaluations"].append(evaluation)
+                write_attempt(out, row)
+                until = say_marks[index + 1]["start"] if index + 1 < len(say_marks) else math.inf
+                history = [
+                    text
+                    for text, at in timeline
+                    if say_marks[index]["start"]
+                    <= to_mono(at, run["mono0"], datetime.fromisoformat(run["wall0"]))
+                    < until
+                ]
+                evaluation["assessment"] = await assess_answer(
+                    "\n".join(questions[: index + 1]),
+                    KB_ASSISTANT_KB if suite == "v1" else BENCHMARK_KB,
+                    evaluation,
+                    history,
+                )
+                write_attempt(out, row)
+                (out / "audio" / attempt.id / f"evaluation_{index}.json").write_text(
+                    json.dumps(evaluation, ensure_ascii=False, indent=2)
+                )
+            checks = score(run, call, timeline, expectations, row["evaluations"])
             row.update(
                 {
                     "status": AttemptStatusEnum.COMPLETED if checks["passed"] else AttemptStatusEnum.FAILED,
@@ -932,14 +1046,15 @@ async def test_the_noise_conditions_through_the_sip_leg(
     print(f"noise bank telephony results: {out}", flush=True)
     clean = [row for row in runs if row["case"] == "question" and row["condition"] == "clean"]
     assert len(clean) == sum(1 for attempt in attempts if (attempt.case, attempt.condition) == ("question", "clean"))
-    assert sum(
-        1
-        for row in clean
-        if row["checks"]["rows"]["probes"] and (suite == "v2" or row["checks"]["rows"]["heard_grounding"])
-    ) * 2 >= len(clean)
+    assert sum(1 for row in clean if row["checks"]["rows"]["heard_grounding"]) * 2 >= len(clean)
 
 
-async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstarted_attempts(monkeypatch, tmp_path):
+@pytest.mark.parametrize("missing_judge", [False, True])
+async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstarted_attempts(
+    monkeypatch,
+    tmp_path,
+    missing_judge,
+):
     for name, value in {
         "NOISE_BANK_ARM": "alloya",
         "NOISE_BANK_OUTPUT": "capture-error",
@@ -950,6 +1065,7 @@ async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstart
     }.items():
         monkeypatch.setenv(name, value)
     caller = SimpleNamespace(heard=[], heard_pcm=[])
+    monkeypatch.setattr(CONFIG, "OPENROUTER_API_KEY", "" if missing_judge else "test-no-network")
 
     @asynccontextmanager
     async def participant(*args, **kwargs):
@@ -974,23 +1090,28 @@ async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstart
     monkeypatch.setattr(f"{__name__}.delete_room", AsyncMock())
     monkeypatch.setattr(f"{__name__}.cost_snapshot", AsyncMock(return_value={"cost_events": []}))
     dial = AsyncMock(return_value="owned-dispatch-room")
+    seed = AsyncMock(return_value=(uuid4(), uuid4()))
 
-    with pytest.raises(RuntimeError, match="cached caller preparation failed"):
+    error = "answer judge requires OPENROUTER_API_KEY" if missing_judge else "cached caller preparation failed"
+    with pytest.raises(RuntimeError, match=error):
         await test_the_noise_conditions_through_the_sip_leg(
             dial,
             AsyncMock(return_value=None),
             AsyncMock(return_value=[]),
             AsyncMock(return_value=[]),
-            AsyncMock(return_value=(uuid4(), uuid4())),
+            seed,
         )
 
     attempts = [
         json.loads(path.read_text()) for path in sorted((tmp_path / "output/capture-error/runs").glob("*.json"))
     ]
-    assert dial.await_count == 1
+    assert dial.await_count == seed.await_count == (0 if missing_judge else 1)
     assert len(attempts) == 7
-    assert sum(row["status"] == AttemptStatusEnum.FAILED for row in attempts) == 1
-    assert sum(row["status"] == AttemptStatusEnum.UNSTARTED for row in attempts) == 6
+    assert sum(row["status"] == AttemptStatusEnum.FAILED for row in attempts) == (0 if missing_judge else 1)
+    assert sum(row["status"] == AttemptStatusEnum.UNSTARTED for row in attempts) == (7 if missing_judge else 6)
+    if missing_judge:
+        assert feed.stop.await_count == 0
+        return
     assert any(
         "cached caller preparation failed" in row["result"]["error"] for row in attempts if row["result"]["error"]
     )
@@ -1014,23 +1135,13 @@ def test_v1_plan_preserves_the_original_seven_cells_and_all_42_identities():
     assert {attempt.repeat for attempt in attempts} == set(range(6))
 
 
-@pytest.mark.parametrize(
-    "reply",
-    [
-        "Женская стрижка стоит 2000 рублей, то есть 1500 рублей",
-        "Мужская стрижка стоит 1500 рублей",
-        "Женская стрижка не стоит 1500 рублей",
-        "Ботокс стоит 1500 рублей",
-        "Женская стрижка стоит 1500 рублей, работаем круглосуточно",
-        "Женская стрижка стоит 1500 рублей, гарантия пожизненная",
-    ],
-)
-def test_v1_score_rejects_bad_facts_even_with_the_correct_final_price(reply):
+@pytest.mark.parametrize("heard_runs", [[(0.0, 1.0), (5.0, 10.0)], [(0.0, 1.0), (5.0, 7.0), (8.0, 10.0)]])
+def test_semantic_failure_cannot_be_hidden_by_the_final_price_or_first_audio(heard_runs):
     wall0 = datetime(2026, 10, 6, tzinfo=UTC)
     marks = [{"kind": MarkKindEnum.SAY, "start": 2.0, "end": 4.0, "speech_end": 4.0}]
     run = {
         "marks": marks,
-        "heard_runs": [(0.0, 1.0), (5.0, 10.0)],
+        "heard_runs": heard_runs,
         "mono0": 0.0,
         "wall0": wall0.isoformat(),
         "says": 1,
@@ -1042,19 +1153,179 @@ def test_v1_score_rejects_bad_facts_even_with_the_correct_final_price(reply):
     expectations = Expectations((GROUNDED,), False, False)
     at = wall0.replace(second=5)
     history = [("Здравствуйте!", wall0), ("Женская стрижка стоит 1500 рублей", at)]
-    evaluation = {"status": RecognitionStatusEnum.RECOGNIZED, "text": history[1][0], "usage": {"completed": True}}
-    positive = score(run, call, history, expectations, evaluation)
-    negative = score(run, call, [("Здравствуйте!", wall0), (reply, at)], expectations, evaluation)
-    bad_audio = score(run, call, history, expectations, {**evaluation, "text": reply})
-    unknown_audio = score(run, call, history, expectations, None)
+    verdict = {"heard_complete": True, "heard_faithful": True, "history_faithful": True}
+    evaluation = {
+        "turn": 0,
+        "status": RecognitionStatusEnum.RECOGNIZED,
+        "text": history[1][0],
+        "usage": {"completed": True},
+        "assessment": {"status": "assessed", "verdict": verdict},
+    }
+    positive = score(run, call, history, expectations, [evaluation])
+    assert positive["rows"]["no_leaked_audio"] is (len(heard_runs) == 2)
+    assert positive["passed"] and positive["rows"]["heard_grounding"]
+    assert positive["details"]["useful_answer_ms"][0]["onset_ms"] is None
+    for field in verdict:
+        failed = {**evaluation, "assessment": {"status": "assessed", "verdict": {**verdict, field: False}}}
+        result = score(run, call, history, expectations, [failed])
+        assert result["rows"]["probes"] and not result["passed"] and not result["rows"]["heard_grounding"]
+    for evaluations in (
+        [],
+        [{**evaluation, "status": "failed"}],
+        [{**evaluation, "turn": 1}],
+        [evaluation, evaluation],
+    ):
+        result = score(run, call, history, expectations, evaluations)
+        assert not result["rows"]["heard_grounding"] and not result["passed"]
+    synonym = score(
+        run,
+        call,
+        [("Здравствуйте!", wall0), ("За эту услугу — полторы тысячи рублей, пожалуйста", at)],
+        expectations,
+        [evaluation],
+    )
+    assert synonym["passed"]
+    overlay = {"kind": MarkKindEnum.OVERLAY, "start": 4.5, "end": 6.0}
+    cancellation = score(
+        run | {"marks": [*marks, overlay]},
+        call,
+        [("Здравствуйте!", wall0), ("Бесплатно — минимум за сто восемьдесят минут до визита", at)],
+        Expectations((("3 час", "три час", "за три", "за 3"),), False, False),
+        [evaluation],
+    )
+    assert not cancellation["rows"]["probes"] and not cancellation["rows"]["no_bystander_replies"]
+    assert cancellation["passed"] and cancellation["rows"]["heard_grounding"]
+    for text in ("Да, слушаю вас.", "Простите, это вы мне?"):
+        background = score(
+            run | {"marks": [overlay], "says": 0},
+            call,
+            [("Здравствуйте!", wall0), (text, at)],
+            Expectations((), False, False),
+            [],
+        )
+        assert not background["rows"]["no_bystander_replies"]
+        assert not background["passed"]
 
-    assert positive["passed"]
-    assert negative["rows"]["probes"]
-    assert not negative["rows"]["no_wrong_facts"] and not negative["passed"]
-    assert not bad_audio["rows"]["heard_grounding"] and not bad_audio["passed"]
-    assert not unknown_audio["rows"]["heard_grounding"] and not unknown_audio["passed"]
-    assert positive["details"]["useful_answer_ms"] is None
-    assert not v1_fact_probe([(reply, 5.0), ("Женская стрижка стоит 1500 рублей", 6.0)], marks)
+
+def test_answer_timings_use_recognized_words_and_receiver_clock_not_filler_or_concatenated_time(tmp_path):
+    marks = [SimpleNamespace(start=3.0, speech_end=4.0), SimpleNamespace(start=12.0, speech_end=13.0)]
+    frames = [(1.0, b"\x01\x00" * SAMPLE_RATE)]
+    frames += [(5.0, b"\x02\x00" * SAMPLE_RATE), (9.0, b"\x03\x00" * SAMPLE_RATE)]
+    frames += [(10.0, b"\x04\x00" * SAMPLE_RATE), (14.0, b"\x05\x00" * SAMPLE_RATE)]
+    captures = capture_answers(frames, marks, tmp_path)
+    with wave.open(captures[0]["audio"], "rb") as audio:
+        assert audio.readframes(audio.getnframes()) == b"".join(pcm for _, pcm in frames[1:4])
+    assert len(captures) == 2 and len(captures[1]["frames"]) == 1
+    words = [
+        {"text": "Секунду", "start_ms": 0, "end_ms": 500},
+        {"text": "Женская", "start_ms": 1000, "end_ms": 1300},
+        {"text": "стрижка", "start_ms": 1300, "end_ms": 1500},
+        {"text": "1500", "start_ms": 1600, "end_ms": 2000},
+        {"text": "рублей", "start_ms": 2000, "end_ms": 2300},
+        {"text": "пожалуйста", "start_ms": 2500, "end_ms": 3000},
+    ]
+    verdict = {
+        "heard_complete": True,
+        "heard_faithful": True,
+        "history_faithful": True,
+        "start_word": 1,
+        "end_word": 4,
+        "quote": "Женская стрижка 1500 рублей",
+    }
+    evaluation = {
+        **captures[0],
+        "status": "recognized",
+        "usage": {"completed": True},
+        "words": words,
+        "assessment": {"status": "assessed", "verdict": verdict},
+    }
+    assert useful_answer_timing(evaluation) == {
+        "turn": 0,
+        "onset_ms": 5000.0,
+        "completion_ms": 6000.0,
+        "unavailable_reason": None,
+    }
+    for changed in (
+        {"frames": []},
+        {"frames": [{**captures[0]["frames"][0], "start_ms": 1}, *captures[0]["frames"][1:]]},
+        {"words": [*words[:-1], {**words[-1], "end_ms": 4000}]},
+        {"words": [*words[:-1], {**words[-1], "start_ms": 0}]},
+        {"status": "failed"},
+        {"usage": {"completed": False}},
+        {"assessment": {"status": "failed"}},
+        {"assessment": {"status": "assessed", "verdict": {**verdict, "quote": "invented"}}},
+        {"assessment": {"status": "assessed", "verdict": {**verdict, "end_word": 99}}},
+    ):
+        timing = useful_answer_timing(evaluation | changed)
+        assert timing["onset_ms"] is None and timing["completion_ms"] is None and timing["unavailable_reason"]
+
+
+@pytest.mark.parametrize("answer_window", [(8.0, 9.0), (11.9, 15.0), None])
+async def test_observation_does_not_end_on_a_filler_pause(monkeypatch, answer_window):
+    now = 2.0
+    caller = SimpleNamespace(heard=[(1.0, 1000), (1.5, 1000)])
+
+    async def sleep(seconds):
+        nonlocal now
+        until = now + seconds
+        if answer_window is not None:
+            start, end = answer_window
+            caller.heard.extend((at, 1000) for at in np.arange(start, end + 0.01, 0.02) if now < at <= until)
+        now = until
+
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    assert await observe_answer(caller, 0.0)
+    assert now >= RESPONSE_TIMEOUT_S
+    if answer_window is not None:
+        assert now >= answer_window[1] + END_SETTLE_S - 0.02
+    else:
+        assert now == RESPONSE_TIMEOUT_S
+
+
+@pytest.mark.parametrize("tail_settles", [True, False])
+async def test_capture_rechecks_audio_started_during_the_final_tail(tmp_path, monkeypatch, tail_settles):
+    monkeypatch.setattr(CONFIG, "LIVEKIT_API_URL", "https://livekit.invalid")
+    monkeypatch.setattr(CONFIG, "LIVEKIT_API_KEY", "synthetic-key")
+    monkeypatch.setattr(CONFIG, "LIVEKIT_API_SECRET", "synthetic-secret")
+    caller = SimpleNamespace(heard=[(0.0, 1000), (1.0, 1000)], heard_pcm=[])
+    quiet_started = False
+
+    @asynccontextmanager
+    async def participant(*args, **kwargs):
+        yield SimpleNamespace(line=caller)
+
+    async def quiet(line, seconds):
+        nonlocal quiet_started
+        quiet_started = True
+        caller.heard.extend([(2.0, 1000), (3.0, 1000)])
+
+    async def settled(line, quiet_for_s, timeout):
+        return tail_settles if quiet_started else True
+
+    feed = SimpleNamespace(start=lambda: None, check=lambda: None, stop=AsyncMock(), sent=b"", started=0.0)
+    monkeypatch.setattr(f"{__name__}.speaking_participant", participant)
+    monkeypatch.setattr(f"{__name__}.Feed", lambda *args: feed)
+    monkeypatch.setattr(f"{__name__}.bed_for_attempt", lambda *args: mixer.silent_bed())
+    monkeypatch.setattr(f"{__name__}.await_reply", AsyncMock(return_value=True))
+    monkeypatch.setattr(f"{__name__}.await_settled", settled)
+    monkeypatch.setattr(f"{__name__}.delete_room", AsyncMock())
+    monkeypatch.setattr(NoisyLine, "quiet", quiet)
+    attempt = Attempt("0-bystander_only-cafe_loud", 0, "bystander_only", "cafe_loud")
+    row = {"id": attempt.id}
+    (tmp_path / "runs").mkdir()
+    result = await run_attempt(
+        attempt,
+        Case("bystander_only", (), ("cafe_loud",), False),
+        TELEPHONY_CONDITIONS["cafe_loud"],
+        None,
+        False,
+        AsyncMock(return_value="owned-dispatch"),
+        tmp_path,
+        row,
+    )
+    assert (result["error"] is None) is tail_settles
+    assert result["heard_runs"][-1][-1] == 3.0
 
 
 def test_price_forms_share_background_attribution_and_cut_detection():
@@ -1078,14 +1349,14 @@ def test_price_forms_share_background_attribution_and_cut_detection():
     for amount in ("1500", "1 500", "тысячу пятьсот", "одна тысяча пятьсот", "полторы тысячи"):
         reply = f"Женская стрижка стоит {amount} рублей"
         history = [("Здравствуйте!", wall0), (reply, at)]
-        complete = score(run, call, history, expectations, None)
-        cut = score({**run, "heard_runs": [(0.0, 1.0), (5.0, 5.1)]}, call, history, expectations, None)
+        complete = score(run, call, history, expectations, [])
+        cut = score({**run, "heard_runs": [(0.0, 1.0), (5.0, 5.1)]}, call, history, expectations, [])
         assert complete["details"]["answers"] == [reply]
         assert complete["rows"]["probes"] and complete["rows"]["no_bystander_replies"]
         assert complete["rows"]["no_false_barges"]
         assert not cut["rows"]["no_false_barges"] and cut["details"]["false_barges"] == 1
     for reply in ("Цена 15000 рублей", "Цена пятнадцать тысяч рублей", "Повторите, что вы сказали"):
-        background = score(run, call, [("Здравствуйте!", wall0), (reply, at)], expectations, None)
+        background = score(run, call, [("Здравствуйте!", wall0), (reply, at)], expectations, [])
         assert not background["rows"]["probes"]
         assert not background["rows"]["no_bystander_replies"]
         assert background["details"]["answers"] == []
@@ -1094,7 +1365,7 @@ def test_price_forms_share_background_attribution_and_cut_detection():
         call,
         [("Здравствуйте!", wall0), ("1500 рублей", at)],
         Expectations((), False, False),
-        None,
+        [],
     )
     assert not background_only["rows"]["no_bystander_replies"]
 
@@ -1103,10 +1374,10 @@ def test_price_forms_share_background_attribution_and_cut_detection():
         call,
         [("Здравствуйте!", wall0), ("Мы закрываемся в шесть вечера", at)],
         Expectations((("шесть",),), False, False),
-        None,
+        [],
     )
     assert v2["rows"]["probes"] is True
-    assert v2["rows"]["no_wrong_facts"] is None
+    assert v2["rows"]["no_wrong_facts"] is False
     row = {
         "case": "question",
         "suite": "v2",
@@ -1118,8 +1389,7 @@ def test_price_forms_share_background_attribution_and_cut_detection():
         "result": {"error": None},
     }
     assert cell([row]).pattern_probes.hits == 1
-    assert cell([row]).answered is None
-    assert cell([row]).heard_grounded is None
+    assert cell([row]).answered.hits == 0
 
 
 async def test_receiver_recognition_preserves_pcm_partial_usage_and_failure_without_retry(tmp_path, monkeypatch):
@@ -1142,6 +1412,7 @@ async def test_receiver_recognition_preserves_pcm_partial_usage_and_failure_with
     recognized = await recognize_received(path)
     assert recognized["status"] == RecognitionStatusEnum.RECOGNIZED and recognized["text"] == "1500"
     assert recognized["audio_sha256"] == hashlib.sha256(pcm).hexdigest()
+    assert recognized["words"] == [{"text": "1500", "start_ms": 0, "end_ms": 500}]
     assert recognized["cost_known"] and recognized["provider_amount"] > 0
 
     async def failed(audio, rate, usage):

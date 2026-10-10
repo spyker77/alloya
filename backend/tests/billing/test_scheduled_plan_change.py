@@ -35,6 +35,7 @@ from src.services.subscription_renewal import process_subscription_renewal
 from src.services.subscription_schedule import payment_renews_this_subscription
 from src.services.usage_cycle import cycle_allowance_seconds
 from src.taskiq.tasks.notification import dispatch_notification_task
+from src.utils.billing_dates import add_months
 from src.utils.time_utils import utcnow
 
 
@@ -401,6 +402,287 @@ async def test_capture_financial_lock_defines_start_across_tariff_boundary(
             replay.billing_included_seconds,
         ) == facts
         await db.commit()
+
+
+@pytest.mark.parametrize(
+    "old_price,old_minutes,new_price,new_minutes,new_rate",
+    [(990_000, 1_000, 990_000, 500, 2_500), (2_990_000, 3_000, 4_990_000, 2_500, 2_000)],
+    ids=["old-sprout-to-new-sprout", "old-tree-to-oasis"],
+)
+@pytest.mark.parametrize("used", [0, 14_940, 15_000, 18_000])
+async def test_a_smaller_immediate_tariff_preserves_funded_seconds_and_overage(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+    create_call,
+    old_price,
+    old_minutes,
+    new_price,
+    new_minutes,
+    new_rate,
+    used,
+):
+    start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = add_months(1, start, 1)
+    now = start + (end - start) / 2
+    with time_machine.travel(now, tick=False):
+        old = await create_billing_plan(
+            monthly_price=old_price,
+            included_minutes=old_minutes,
+            is_current=False,
+            is_active=False,
+        )
+        new = await create_billing_plan(
+            monthly_price=new_price,
+            included_minutes=new_minutes,
+            price_per_extra_minute=new_rate,
+        )
+        sub = await create_subscription(
+            plan=old,
+            current_period_start=start,
+            current_period_end=end,
+            cycle_bundle_seconds_used=used,
+        )
+        await apply_balance_delta(db_session, sub, 2_000_000, BalanceReasonEnum.TOPUP)
+        await db_session.commit()
+
+        result = await PaymentService(db_session).change_plan(test_user.workspace_id, new.id)
+        sub = await _reload(db_session, sub.id)
+        remaining = (old_minutes + new_minutes) * 30 - used
+        assert result.scheduled_change is None
+        assert result.amount_charged == (new_price - old_price) // 2
+        assert (await resolve_entitlement(sub)).included_seconds_remaining == remaining
+        assert sub.cycle_bundle_seconds_used >= 0
+        assert sub.usage_cycle_start == start
+        assert sub.current_period_end == end
+        assert sub.cycle_debit_minor == 0
+        wallet = sub.credit_balance
+        call = await create_call(started_at=now, duration=remaining + 60)
+        await capture_call_billing(db_session, call)
+        assert call.billing_included_seconds == used + remaining
+        await db_session.commit()
+
+        usage = CallUsage(test_user.workspace_id, call.id, remaining + 60)
+        assert await price_running_total(usage) == new_rate
+        assert await settle_call_usage(usage) == new_rate
+        assert await settle_call_usage(usage) == new_rate
+        sub = await _reload(db_session, sub.id)
+        assert sub.credit_balance == wallet - new_rate
+        assert sub.cycle_debit_minor == new_rate
+        cycle = (
+            await db_session.execute(
+                select(SubscriptionUsageCycle).where(SubscriptionUsageCycle.subscription_id == sub.id)
+            )
+        ).scalar_one()
+        assert cycle.bundle_seconds_used == used + remaining
+        assert await billing_violations(db_session, test_user.workspace_id) == []
+
+
+async def test_repeated_immediate_changes_reconcile_credit_without_resetting_usage(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+    create_call,
+):
+    start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = add_months(1, start, 1)
+    old = await create_billing_plan(monthly_price=990_000, included_minutes=1_000)
+    sub = await create_subscription(plan=old, current_period_start=start, current_period_end=end)
+    await apply_balance_delta(db_session, sub, 2_000_000, BalanceReasonEnum.TOPUP)
+    await db_session.commit()
+    consumed = 0
+    for fraction, price, minutes, funded in (
+        (0.5, 990_000, 500, 45_000),
+        (0.75, 1_990_000, 250, 41_250),
+        (0.875, 2_990_000, 2_000, 54_375),
+    ):
+        at = start + (end - start) * fraction
+        with time_machine.travel(at, tick=False):
+            plan = await create_billing_plan(monthly_price=price, included_minutes=minutes)
+            await PaymentService(db_session).change_plan(test_user.workspace_id, plan.id)
+            sub = await _reload(db_session, sub.id)
+            assert sub.previous_plan_id is None
+            assert sub.cycle_bundle_seconds_used >= 0
+            assert sub.cycle_bundle_credit_seconds >= 0
+            assert (await resolve_entitlement(sub)).included_seconds_remaining == funded - consumed
+            assert sub.usage_cycle_start == start
+            assert sub.current_period_end == end
+            call = await create_call(started_at=at, duration=60)
+            await capture_call_billing(db_session, call)
+            assert call.billing_included_seconds == funded
+            await db_session.commit()
+            usage = CallUsage(test_user.workspace_id, call.id, 60)
+            assert await settle_call_usage(usage) == 0
+            assert await settle_call_usage(usage) == 0
+            consumed += 60
+            sub = await _reload(db_session, sub.id)
+            assert (await resolve_entitlement(sub)).included_seconds_remaining == funded - consumed
+            assert await capture_call_billing(db_session, call) == at
+            assert call.billing_included_seconds == funded
+            cycle = (
+                await db_session.execute(
+                    select(SubscriptionUsageCycle).where(SubscriptionUsageCycle.subscription_id == sub.id)
+                )
+            ).scalar_one()
+            assert cycle.bundle_seconds_used == consumed
+            assert sub.cycle_bundle_seconds_used - cycle.bundle_adjustment_seconds == consumed
+    assert sub.cycle_bundle_credit_seconds == 0
+    assert sub.credit_balance == 1_625_000
+    assert sub.cycle_debit_minor == 0
+    assert await billing_violations(db_session, test_user.workspace_id) == []
+
+
+async def _smaller_bundle_terms(world, start, end):
+    async with db_context() as db:
+        sub = await lock_workspace_subscription(db, world.workspace_id)
+        sub.billing_anchor_day = sub.usage_anchor_day = 1
+        sub.current_period_start = sub.usage_cycle_start = start
+        sub.current_period_end = end
+        plan = BillingPlan(
+            name="Smaller bundle",
+            slug=f"smaller-{uuid4().hex}",
+            tier="test",
+            monthly_price=990_000,
+            currency=sub.plan.currency,
+            included_minutes=500,
+            price_per_extra_minute=2_500,
+            is_active=True,
+        )
+        db.add(plan)
+        await db.commit()
+        return plan.id
+
+
+@pytest.mark.parametrize("change_first", [True, False])
+async def test_old_call_settlement_and_credit_rebase_share_actual_consumption(
+    committed_billing_world,
+    monkeypatch,
+    change_first,
+):
+    world = committed_billing_world
+    start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = add_months(1, start, 1)
+    at = start + (end - start) / 2
+    with time_machine.travel(at, tick=False):
+        plan_id = await _smaller_bundle_terms(world, start, end)
+        old_call = await world.add_completed_call(duration=30_000)
+        usage = CallUsage(world.workspace_id, old_call, 30_000)
+        first_locked, second_waiting = asyncio.Event(), asyncio.Event()
+        arrived = 0
+
+        async def ordered_lock(db, workspace_id):
+            nonlocal arrived
+            arrived += 1
+            if arrived == 1:
+                sub = await lock_workspace_subscription(db, workspace_id)
+                first_locked.set()
+                await asyncio.wait_for(second_waiting.wait(), timeout=5)
+                return sub
+            second_waiting.set()
+            return await lock_workspace_subscription(db, workspace_id)
+
+        async def change():
+            async with db_context() as db:
+                await PaymentService(db).change_plan(world.workspace_id, plan_id)
+
+        monkeypatch.setattr("src.services.billing.lock_workspace_subscription", ordered_lock)
+        monkeypatch.setattr("src.services.payment_plan_change.lock_workspace_subscription", ordered_lock)
+        first = asyncio.create_task(change() if change_first else settle_call_usage(usage))
+        await asyncio.wait_for(first_locked.wait(), timeout=5)
+        second = asyncio.create_task(settle_call_usage(usage) if change_first else change())
+        results = await asyncio.wait_for(asyncio.gather(first, second), timeout=10)
+        assert results == ([None, 0] if change_first else [0, None])
+        async with db_context() as db:
+            sub = await _reload(db, world.subscription_id)
+            assert (await resolve_entitlement(sub)).included_seconds_remaining == 15_000
+            cycle = (await db.execute(select(SubscriptionUsageCycle))).scalar_one()
+            assert cycle.bundle_seconds_used == 30_000
+            assert sub.cycle_bundle_seconds_used - cycle.bundle_adjustment_seconds == 30_000
+            assert sub.cycle_bundle_seconds_used >= 0
+            assert sub.cycle_bundle_credit_seconds >= 0
+        new_call = await world.add_completed_call(duration=15_060)
+        assert await settle_call_usage(CallUsage(world.workspace_id, new_call, 15_060)) == 2_500
+        assert await settle_call_usage(usage) == 0
+        async with db_context() as db:
+            old, new = await db.get(Call, old_call), await db.get(Call, new_call)
+            assert (old.billing_included_seconds, new.billing_included_seconds) == (60_000, 45_000)
+            sub = await _reload(db, world.subscription_id)
+            assert sub.credit_balance == 9_997_500
+            assert sub.cycle_debit_minor == 2_500
+            assert await billing_violations(db, world.workspace_id) == []
+
+
+@pytest.mark.parametrize("late_settlement_first", [True, False])
+async def test_credit_expires_on_rollover_without_repricing_late_calls(
+    committed_billing_world,
+    monkeypatch,
+    late_settlement_first,
+):
+    world = committed_billing_world
+    start = utcnow().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    end = add_months(1, start, 1)
+    with time_machine.travel(start + (end - start) / 2, tick=False):
+        plan_id = await _smaller_bundle_terms(world, start, end)
+        async with db_context() as db:
+            await PaymentService(db).change_plan(world.workspace_id, plan_id)
+        old_call = await world.add_completed_call(duration=45_060)
+    with time_machine.travel(end - timedelta(hours=12), tick=False):
+        assert (await _run_renewal(world.subscription_id))["status"] == "renewed"
+        sub = await world.subscription()
+        assert sub.usage_cycle_start == start
+        assert sub.cycle_bundle_credit_seconds == 15_000
+    with time_machine.travel(end, tick=False):
+        new_call = (await _uncaptured_calls(world, 1, end))[0]
+        usage = CallUsage(world.workspace_id, old_call, 45_060)
+        assert await price_running_total(usage) == 2_500
+        first_locked, second_waiting = asyncio.Event(), asyncio.Event()
+        arrived = 0
+
+        async def ordered_lock(db, workspace_id):
+            nonlocal arrived
+            arrived += 1
+            if arrived == 1:
+                sub = await lock_workspace_subscription(db, workspace_id)
+                first_locked.set()
+                await asyncio.wait_for(second_waiting.wait(), timeout=5)
+                return sub
+            second_waiting.set()
+            return await lock_workspace_subscription(db, workspace_id)
+
+        async def capture():
+            async with db_context() as db:
+                call = await db.get(Call, new_call)
+                await capture_call_billing(db, call)
+                assert call.billing_included_seconds == 30_000
+                assert call.billing_cycle_start == end
+                await db.commit()
+
+        monkeypatch.setattr("src.services.billing.lock_workspace_subscription", ordered_lock)
+        first = asyncio.create_task(settle_call_usage(usage) if late_settlement_first else capture())
+        await asyncio.wait_for(first_locked.wait(), timeout=5)
+        second = asyncio.create_task(capture() if late_settlement_first else settle_call_usage(usage))
+        results = await asyncio.wait_for(asyncio.gather(first, second), timeout=10)
+        assert results == ([2_500, None] if late_settlement_first else [None, 2_500])
+        assert await settle_call_usage(usage) == 2_500
+        assert await settle_call_usage(CallUsage(world.workspace_id, new_call, 120)) == 0
+        sub = await world.subscription()
+        assert sub.cycle_bundle_seconds_used == 120
+        assert sub.cycle_bundle_credit_seconds == 0
+        assert sub.cycle_debit_minor == 0
+        assert sub.credit_balance == 9_007_500
+        async with db_context() as db:
+            old = await db.get(Call, old_call)
+            assert old.billing_included_seconds == 45_000
+            cycles = list(
+                (await db.execute(select(SubscriptionUsageCycle).order_by(SubscriptionUsageCycle.starts_at))).scalars()
+            )
+            assert [(cycle.bundle_seconds_used, cycle.bundle_adjustment_seconds) for cycle in cycles] == [
+                (45_000, 0),
+                (120, 0),
+            ]
+            assert await billing_violations(db, world.workspace_id) == []
 
 
 @pytest.mark.parametrize("used", [0, 60_000, 144_000, 203_940])

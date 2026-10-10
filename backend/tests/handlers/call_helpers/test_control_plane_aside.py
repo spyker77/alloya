@@ -7,12 +7,11 @@ from src.enums.telephony import CallerIntentEnum, ControlAction
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.control_plane import (
-    ASIDE_CHECK_DELAY_S,
     CLIP_RESUME_WINDOW_S,
     CutClip,
     WordlessReasonEnum,
 )
-from src.handlers.call_helpers.lines import ASIDE_CHECK_LINE
+from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum, TurnVerdictEnum
@@ -196,7 +195,7 @@ def _sent_types(leg) -> list[str]:
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_native_aside_cuts_the_reply_owes_nothing_and_checks_in_once(make_leg):
+async def test_parity_a_native_aside_waits_for_the_ordinary_idle_lifecycle(make_leg):
     leg = make_leg()
     h = leg.h
     h.clock = DrivenClock()
@@ -214,35 +213,44 @@ async def test_parity_a_native_aside_cuts_the_reply_owes_nothing_and_checks_in_o
     assert "conversation.item.truncate" in _sent_types(leg) or h.turn.condemn_response
     await asyncio.sleep(0)
     await asyncio.gather(*h._caller_side_tasks)
-    assert (await leg.assistant_lines())[-1:] == [ASIDE_CHECK_LINE]
-    assert h._cp_compensations[CompensationEnum.ASIDE_CHECK_IN.value] == 1
+    assert await leg.assistant_lines() == []
+    assert not leg.audio_emitted()
 
     h._cp_on_caller_turn()
     await h._cp_on_response_created(native_response_created(h, "resp_aside_2"))
     await _aside(h)
     await asyncio.gather(*h._caller_side_tasks)
-    assert h._cp_compensations[CompensationEnum.ASIDE_CHECK_IN.value] == 1
     assert h._cp_compensations[CompensationEnum.ASIDE_HELD.value] == 2
+    idle_at = control_plane.LIMITS.SILENCE_TIMEOUT - control_plane.TIMEOUTS.IDLE_REENGAGE_LEAD
+    await leg.nudge(idle_at - 0.1, control_plane.LIMITS.SILENCE_TIMEOUT)
+    assert await leg.assistant_lines() == []
+    assert not leg.audio_emitted()
+    await leg.nudge(idle_at, control_plane.LIMITS.SILENCE_TIMEOUT)
+    await leg.nudge(idle_at + 0.1, control_plane.LIMITS.SILENCE_TIMEOUT)
+    assert await leg.assistant_lines() == [IDLE_REENGAGE_LINE]
+    assert leg.audio_emitted()
+    assert h._cp_compensations[CompensationEnum.IDLE_REENGAGE.value] == 1
+    assert not h._cp_holding
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_the_native_aside_check_in_yields_to_a_caller_who_speaks_first(make_leg):
+async def test_parity_a_directed_turn_after_an_aside_is_not_replaced_by_a_delayed_check_in(make_leg):
     leg = make_leg()
     h = leg.h
     h.clock = DrivenClock()
     h._cp_on_caller_turn()
     await h._cp_on_response_created(native_response_created(h, "resp_aside"))
-    waits: list[float] = []
-
-    async def speak_before_the_check(seconds):
-        if seconds == ASIDE_CHECK_DELAY_S:
-            waits.append(seconds)
-            h._cp_on_caller_turn()
-
-    h.clock.on_wait = speak_before_the_check
     await _aside(h)
     await asyncio.gather(*h._caller_side_tasks)
-
-    assert waits == [ASIDE_CHECK_DELAY_S]
     assert await leg.assistant_lines() == []
-    assert CompensationEnum.ASIDE_CHECK_IN.value not in h._cp_compensations
+    h._cp_on_caller_turn()
+    assert await h._cp_play_prepared_reengagement(
+        TEXT,
+        _speech(h._cp_audio_rate),
+        h._cp_caller_turns,
+        HeardSourceEnum.OFF_BAND_ANSWER,
+        ResponsePurposeEnum.ANSWER,
+    )
+    await asyncio.gather(*h._caller_side_tasks)
+    assert await leg.assistant_lines() == [TEXT]
+    assert leg.audio_emitted()
