@@ -122,4 +122,12 @@
 
 <LifecycleSection />
 
-<CtaSection title={m.website_cta_title()} subtitle={m.website_cta_subtitle()} compact primaryHref="/pricing" />
+<CtaSection
+	title={m.website_cta_title()}
+	subtitle={m.website_cta_subtitle()}
+	compact
+	primaryHref="/register"
+	primaryLabel={m.website_pricing_alt_cta_register()}
+	secondaryHref="/pricing"
+	secondaryLabel={m.website_cta_primary()}
+/>

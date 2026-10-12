@@ -23,6 +23,7 @@ it('keeps a named, keyboard-focusable contact link through the shared icon butto
 	});
 	flushSync();
 
+	expect(document.querySelector('h2')?.textContent).toBe(m.website_about_founder2_name());
 	const link = document.querySelector('a')!;
 	expect(link.getAttribute('href')).toBe('https://t.me/example');
 	expect(link.getAttribute('aria-label')).toBe(m.website_foundertelegram({ name: m.website_about_founder2_name() }));

@@ -15,6 +15,8 @@ from src.ai.agents.post_call_agent import (
     ConclusionKindEnum,
     ExtractedData,
     MoodPoint,
+    NoConnectionEvidence,
+    NoConnectionReasonEnum,
     PostCallAnalysis,
     build_post_call_prompt,
     post_call_agent,
@@ -1043,7 +1045,7 @@ def test_information_and_final_telephone_state_do_not_invent_bookings_or_executi
         [solicitation, replace(supplied, content=f"{supplied.content}. " + "Дополнительные сведения " * 30)],
         {},
     )
-    assert "Подробности — в резюме" in brief
+    assert "Подробности — в расшифровке" in brief
     assert "ответ ассистента" not in brief
     analysis.conclusions.append(_conclusion(ConclusionKindEnum.ACTION, 0, None))
     compound = replace(supplied, content=f"{supplied.content}. И передайте врачу")
@@ -1114,8 +1116,206 @@ def test_compact_report_preserves_source_order_and_shared_caller_turns():
     assert brief.index(first.content) < brief.index(second.content)
     assert brief.index(second.content) < brief.index("Лесная пять")
     assert brief.count(first.content) == summary.count(first.content) == 1
-    assert "Подробности — в резюме" in brief
+    assert "Подробности — в расшифровке" in brief
+    assert "Дополнительные сведения" not in summary
     assert len(brief) <= call_analyst.OUTCOME_SUMMARY_LIMIT
+
+
+@pytest.mark.parametrize("speaker", [SpeakerEnum.ASSISTANT, SpeakerEnum.OPERATOR])
+def test_compaction_keeps_whole_utterances_and_the_compound_request(speaker):
+    question = MessageInput(SpeakerEnum.CALLER, "Где парковаться? Какой адрес? По воскресеньям работаете?")
+    answers = [
+        MessageInput(speaker, "Парковка не бесплатная. Адрес: Лесная пять. " + "У входа нельзя оставлять машину. " * 5),
+        MessageInput(speaker, "По воскресеньям не работаем. " + "График зависит от выбранного специалиста. " * 5),
+        MessageInput(speaker, "Если запись нужна на субботу, уточните время в личном кабинете. " * 4),
+    ]
+    goals = [_conclusion(ConclusionKindEnum.INFORMATION, 0, index) for index in range(3)]
+    outcome, summary, brief = reconcile_conclusions(_analysis(conclusions=goals), [question, *answers], {})
+    assert outcome is CallOutcomeEnum.RESOLVED
+    assert len(summary) <= call_analyst.SUMMARY_LIMIT
+    assert len(brief) <= call_analyst.OUTCOME_SUMMARY_LIMIT
+    assert question.content in summary and question.content in brief
+    assert answers[0].content in summary
+    assert summary.index("Парковка не бесплатная") < summary.index("Адрес: Лесная пять")
+    assert "Подробности — в расшифровке" in summary
+    assert "Подробности — в резюме" in brief
+    for text in (summary, brief):
+        assert 'ответил: "бесплатная' not in text
+        for answer in answers:
+            assert answer.content in text or answer.content[:20] not in text
+
+
+async def test_screening_report_does_not_repeat_the_entire_bot_dialogue(monkeypatch):
+    opening = MessageInput(SpeakerEnum.CALLER, "Я голосовой помощник Миа. Абонент недоступен, что передать?")
+    messages = [opening]
+    for _ in range(12):
+        messages.extend(
+            [
+                MessageInput(SpeakerEnum.ASSISTANT, "Расскажу о продукте. " * 20),
+                MessageInput(SpeakerEnum.CALLER, "Абонент недоступен. Что передать?"),
+            ]
+        )
+    analysis = _analysis(
+        outcome=CallOutcomeEnum.NO_CONNECTION,
+        conclusions=[_conclusion(ConclusionKindEnum.INFORMATION, 0, None)],
+        no_connection=NoConnectionEvidence(reason=NoConnectionReasonEnum.VOICE_ASSISTANT, caller_turn=0),
+    )
+    run = AsyncMock(return_value=MagicMock(output=analysis, usage=RunUsage(input_tokens=120, output_tokens=45)))
+    monkeypatch.setattr(post_call_agent, "run", run)
+
+    result = await analyze_post_call(messages, EndCallReasonEnum.ASSISTANT_REQUEST, "", {})
+
+    assert result.outcome is CallOutcomeEnum.NO_CONNECTION
+    assert result.summary == result.outcome_summary == ("Ответил голосовой помощник. Поговорить с абонентом не удалось")
+    assert result.usage.input_tokens == 120
+    assert result.usage.output_tokens == 45
+    run.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "reason,spoken,expected",
+    [
+        (
+            NoConnectionReasonEnum.WRONG_NUMBER,
+            "Вы ошиблись номером, я не Иван.",
+            "Собеседник сообщил, что ошиблись номером",
+        ),
+        (
+            NoConnectionReasonEnum.VOICEMAIL,
+            "Оставьте сообщение после сигнала.",
+            "Ответил автоответчик. Поговорить с абонентом не удалось",
+        ),
+        (
+            NoConnectionReasonEnum.UNAVAILABLE,
+            "Ивана сейчас нет, он не может подойти к телефону.",
+            "Нужный абонент недоступен. Разговор с ним не состоялся",
+        ),
+        (
+            NoConnectionReasonEnum.UNSPECIFIED,
+            "Алло?",
+            "Разговор с абонентом не состоялся",
+        ),
+    ],
+)
+def test_short_report_keeps_the_selected_reason_for_no_connection(reason, spoken, expected):
+    messages = [
+        MessageInput(SpeakerEnum.CALLER, "Алло?"),
+        MessageInput(SpeakerEnum.ASSISTANT, "Это Иван?"),
+        MessageInput(SpeakerEnum.CALLER, spoken),
+    ]
+    outcome, summary, brief = reconcile_conclusions(
+        _analysis(
+            outcome=CallOutcomeEnum.NO_CONNECTION,
+            conclusions=[_conclusion(ConclusionKindEnum.REFUSAL, 1, None)],
+            no_connection=NoConnectionEvidence(reason=reason, caller_turn=1),
+        ),
+        messages,
+        {},
+    )
+    assert outcome is CallOutcomeEnum.NO_CONNECTION
+    assert summary == brief == expected
+
+
+def test_no_connection_reason_requires_a_caller_speech_reference(subtests):
+    claim = "Я голосовой помощник Миа"
+    evidence = NoConnectionEvidence(reason=NoConnectionReasonEnum.VOICE_ASSISTANT, caller_turn=0)
+    for messages, witness in (
+        ([MessageInput(SpeakerEnum.CALLER, claim)], None),
+        ([MessageInput(SpeakerEnum.CALLER, claim)], evidence.model_copy(update={"caller_turn": None})),
+        ([MessageInput(SpeakerEnum.CALLER, claim)], evidence.model_copy(update={"caller_turn": 1})),
+        ([MessageInput(SpeakerEnum.CALLER, " ")], evidence),
+        ([MessageInput(SpeakerEnum.ASSISTANT, claim)], evidence),
+        ([MessageInput(SpeakerEnum.OPERATOR, claim)], evidence),
+        ([MessageInput(SpeakerEnum.CALLER, claim, kind=MessageKindEnum.ACTION)], evidence),
+    ):
+        with subtests.test(messages=messages, witness=witness):
+            outcome, summary, brief = reconcile_conclusions(
+                _analysis(outcome=CallOutcomeEnum.NO_CONNECTION, no_connection=witness), messages, {}
+            )
+            assert outcome is CallOutcomeEnum.NO_CONNECTION
+            assert summary == brief == "Разговор с абонентом не состоялся"
+
+
+def test_no_connection_reason_cannot_override_conversation_or_action_outcomes(subtests):
+    evidence = NoConnectionEvidence(reason=NoConnectionReasonEnum.VOICE_ASSISTANT, caller_turn=0)
+    request = MessageInput(SpeakerEnum.CALLER, "Расскажите, что умеет голосовой помощник Миа?")
+    answer = MessageInput(SpeakerEnum.ASSISTANT, "Может спросить, что передать абоненту")
+    informational = _analysis(conclusions=[_conclusion(ConclusionKindEnum.INFORMATION, 0, 0)])
+    expected = reconcile_conclusions(informational, [request, answer], {})
+    assert expected[0] is CallOutcomeEnum.RESOLVED
+    for proposal in (CallOutcomeEnum.RESOLVED, CallOutcomeEnum.PARTIAL, CallOutcomeEnum.UNRESOLVED):
+        with subtests.test(proposal=proposal):
+            informational.outcome = proposal
+            assert reconcile_conclusions(
+                informational.model_copy(update={"no_connection": evidence}), [request, answer], {}
+            ) == reconcile_conclusions(informational, [request, answer], {})
+
+    automated = MessageInput(SpeakerEnum.CALLER, "Я голосовой помощник Миа. Что передать?")
+    analysis = _analysis(outcome=CallOutcomeEnum.NO_CONNECTION, no_connection=evidence)
+    for status in IntegrationOutcomeStatusEnum:
+        receipt = ActionOutcome(
+            assistant_id=None,
+            assistant_name="Анна",
+            tool_name="crm_create_booking",
+            outcome=status,
+            summary="Пациент записан, деньги возвращены",
+        )
+        for speaker in (SpeakerEnum.SYSTEM, SpeakerEnum.CALLER, SpeakerEnum.OPERATOR):
+            with subtests.test(status=status, speaker=speaker):
+                messages = [
+                    automated,
+                    MessageInput(speaker, receipt.summary, kind=MessageKindEnum.ACTION, action_outcome=receipt),
+                ]
+                outcome, summary, brief = reconcile_conclusions(analysis, messages, {})
+                if speaker is SpeakerEnum.SYSTEM:
+                    assert outcome is not CallOutcomeEnum.NO_CONNECTION
+                    assert "Действие 1:" in summary
+                    assert (outcome, summary, brief) == reconcile_conclusions(
+                        analysis.model_copy(update={"no_connection": None}), messages, {}
+                    )
+                else:
+                    assert outcome is CallOutcomeEnum.NO_CONNECTION
+                    assert summary == brief == ("Ответил голосовой помощник. Поговорить с абонентом не удалось")
+                for text in (summary, brief):
+                    assert "Пациент записан" not in text
+                    assert "деньги возвращены" not in text
+
+    for action in call_analyst.PHONE_ACTION_SUMMARIES:
+        with subtests.test(action=action):
+            completed = {action: "private state"}
+            outcome, summary, brief = reconcile_conclusions(analysis, [automated], completed)
+            assert outcome is CallOutcomeEnum.PARTIAL
+            assert (outcome, summary, brief) == reconcile_conclusions(
+                analysis.model_copy(update={"no_connection": None}), [automated], completed
+            )
+            assert call_analyst.PHONE_ACTION_SUMMARIES[action] in summary
+            assert call_analyst.PHONE_ACTION_SUMMARIES[action] in brief
+            assert "private state" not in summary
+
+
+def test_compaction_does_not_attach_an_orphan_answer_to_another_question():
+    first = MessageInput(SpeakerEnum.CALLER, "Парковка бесплатная?")
+    second = MessageInput(SpeakerEnum.CALLER, "Уточню обстоятельства. " * 40 + "По воскресеньям работаете?")
+    messages = [
+        first,
+        MessageInput(SpeakerEnum.ASSISTANT, "Подробные условия парковки. " * 40),
+        second,
+        MessageInput(SpeakerEnum.ASSISTANT, "Да"),
+    ]
+    _, summary, brief = reconcile_conclusions(
+        _analysis(
+            conclusions=[
+                _conclusion(ConclusionKindEnum.INFORMATION, 0, 0),
+                _conclusion(ConclusionKindEnum.INFORMATION, 1, 1),
+            ]
+        ),
+        messages,
+        {},
+    )
+    for text in (summary, brief):
+        assert first.content in text
+        assert 'ответил: "Да"' not in text
+        assert "Подробности" in text
 
 
 def test_supplied_information_is_progress_not_an_external_change(subtests):

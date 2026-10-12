@@ -3,21 +3,14 @@
 	import type { Snippet } from 'svelte';
 
 	interface Props {
-		/** `bottom` omits top padding — for the first section after a hero. */
-		pad?: 'both' | 'bottom';
 		ariaLabel?: string;
 		class?: string;
 		children: Snippet;
 	}
 
-	let { pad = 'both', ariaLabel, class: className, children }: Props = $props();
-
-	const PAD = {
-		both: 'py-20 sm:py-28 lg:py-32',
-		bottom: 'pb-20 sm:pb-28 lg:pb-32'
-	} as const;
+	let { ariaLabel, class: className, children }: Props = $props();
 </script>
 
-<section aria-label={ariaLabel} class={cn(PAD[pad], className)}>
+<section aria-label={ariaLabel} class={cn('pb-24 sm:pb-36 lg:pb-48', className)}>
 	{@render children()}
 </section>

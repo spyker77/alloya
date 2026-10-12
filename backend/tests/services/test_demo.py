@@ -130,10 +130,13 @@ def test_get_demo_context_addendum_returns_content_for_known_slugs(slug):
     assert "## Контекст:" in result
 
 
-def test_every_demo_addendum_steers_with_a_concrete_quip_not_adverbs():
+def test_demo_verticals_supply_product_context_without_replacing_the_consultant_role():
     for addendum in VERTICAL_CONTEXT.values():
-        assert "в духе:" in addendum or "«" in addendum
-        assert "Вы отвечаете" not in addendum
+        assert "Собеседник" in addendum
+        assert "алло" in addendum
+        assert "Ты отвечаешь на звон" not in addendum
+        assert "пообещай" not in addendum
+        assert "я всё оформлю" not in addendum
 
 
 async def test_demo_assistant_greets_with_the_branded_line(db_session):

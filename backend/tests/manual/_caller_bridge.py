@@ -33,7 +33,7 @@ from ._caller_stream import (
     live_transcript_events,
     record_pcm,
 )
-from ._conversation_spec import ConvResult
+from ._conversation_spec import ConvResult, server_turns_before_end
 from ._helper import API_BASE_URL, AuthHeaders
 from ._provider_socket import BROWSER_AUDIO_FORMAT, build_openai_session_update, openai_connection_params
 from ._web_call import WebCall, audio_frame, bearer_token, fold_transcript_events, web_call
@@ -674,8 +674,6 @@ async def bridge_run(
                 tools.append(name)
                 if frame.get("arguments"):
                     tool_args[name] = str(frame["arguments"])
-                if name == "end_call":
-                    state["ended"] = True
             case "test_mode":
                 notices.append(frame.get("message", ""))
             case "handoff":
@@ -683,8 +681,6 @@ async def bridge_run(
                 run.events.append({**frame, "at": t})
             case "call_ended":
                 rec_a.append((t, "call_ended"))
-                if frame.get("reason") == "assistant_request":
-                    tools.append("end_call")
                 terminate({"type": "server_end", "reason": frame.get("reason"), "frame": frame})
             case "error":
                 run.error = frame.get("message") or "assistant error frame"
@@ -898,7 +894,11 @@ async def bridge_run(
         turn_has_audio = False
         generation = playback_generation
         while not state["ended"]:
-            chunk = await turn_chunks.get()
+            try:
+                chunk = turn_chunks.get_nowait()
+            except asyncio.QueueEmpty:
+                await stream_to_a(bytes(FRAME_BYTES))
+                continue
             if generation != playback_generation:
                 turn_has_audio = False
                 generation = playback_generation
@@ -1100,6 +1100,22 @@ def conversation_result(run: BridgeRun, tools: list[str], tool_args: dict[str, s
             paragraphs[-1][1] += line["text"]
         elif line.get("text"):
             paragraphs.append([line["speaker"], line["text"]])
+    terminals = [event for event in run.events if event.get("type") == "server_end"]
+    terminal = terminals[0].get("frame") if len(terminals) == 1 else None
+    terminal = terminal if isinstance(terminal, dict) else {}
+    terminal_at = terminals[0].get("at") if len(terminals) == 1 else None
+    observed = (
+        sorted(
+            [
+                event
+                for event in run.transcript_events
+                if isinstance(event.get("at"), (int, float)) and event["at"] < terminal_at
+            ],
+            key=lambda event: event["at"],
+        )
+        if isinstance(terminal_at, (int, float))
+        else []
+    )
     return ConvResult(
         dialogue="\n".join(f"{speaker}: {text}" for speaker, text in paragraphs),
         assistant_text=" ".join(line["text"] for line in lines if line["speaker"] == "assistant"),
@@ -1107,4 +1123,7 @@ def conversation_result(run: BridgeRun, tools: list[str], tool_args: dict[str, s
         tool_args=tool_args,
         notices=notices,
         audio_bytes=run.conv.audio_bytes,
+        end_reason=terminal.get("reason") if terminal.get("type") == "call_ended" else None,
+        error=run.error,
+        server_turns=server_turns_before_end(observed),
     )

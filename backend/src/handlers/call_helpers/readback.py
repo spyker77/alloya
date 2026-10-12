@@ -48,20 +48,6 @@ def readback_whisper(tool_name: str, arguments: dict, missing: list[str]) -> str
     )
 
 
-def callback_readback_whisper(values: dict[str, str], moving: bool) -> str:
-    spoken = "; ".join(f"{READBACK_FIELD_LABELS[name]}: {value}" for name, value in values.items())
-    detail = f" ({spoken})" if spoken else ""
-    prefix, outcome = (
-        (CALLBACK_NOT_MOVED_PREFIX, "перезвон будет перенесён")
-        if moving
-        else (CALLBACK_NOT_BOOKED_PREFIX, "перезвон будет назначен")
-    )
-    return (
-        f"{prefix} Сначала произнеси собеседнику вслух своими словами, когда и куда "
-        f"перезвонить{detail}, и спроси, всё ли верно. Как только собеседник подтвердит, {outcome}."
-    )
-
-
 def callback_confirmation_line(values: dict[str, str], moving: bool) -> str:
     number = values.get("phone")
     destination = ""

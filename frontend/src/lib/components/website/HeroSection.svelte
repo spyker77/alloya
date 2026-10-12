@@ -21,7 +21,7 @@
 
 	const SIZE_CLASSES = {
 		default: {
-			section: 'pb-16 sm:pb-20',
+			section: 'pb-20 sm:pb-28 lg:pb-32',
 			container: 'pt-20 sm:pt-32 lg:pt-40'
 		},
 		immersive: {

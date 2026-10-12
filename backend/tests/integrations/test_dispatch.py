@@ -132,7 +132,8 @@ async def test_prepare_with_no_active_connection_returns_apology(
     assert isinstance(result, IntegrationOutcome)
     assert result.status == IntegrationOutcomeStatusEnum.DECLINED
     assert "yclients" not in result.text.lower()
-    assert "сотруднику" in result.text.lower()
+    assert "недоступна" in result.text.lower()
+    assert "сотрудник" not in result.text.lower()
 
 
 @pytest.mark.parametrize("writes_external", [False, True])
@@ -141,7 +142,7 @@ async def test_prepare_with_no_active_connection_returns_apology(
     [
         (
             IntegrationAuthError("token expired"),
-            "сотрудник",
+            "не получается",
             IntegrationStatusEnum.NEEDS_REAUTH,
             True,
         ),
@@ -223,6 +224,8 @@ async def test_dispatch_error_paths(
     assert result.status == IntegrationOutcomeStatusEnum.DECLINED
     if expected_substring:
         assert expected_substring in result.text.lower()
+    assert "сотрудник" not in result.text.lower()
+    assert "передадут" not in result.text.lower()
     await db_session.refresh(connection)
     assert connection.status == expected_status
     assert (connection.last_error is not None) == expects_last_error
@@ -309,7 +312,7 @@ async def test_resolve_ignores_inactive_connections(
 @pytest.mark.parametrize(
     "load_error,expected_substring",
     [
-        (IntegrationAuthError("cannot decrypt"), "сотрудник"),
+        (IntegrationAuthError("cannot decrypt"), "не получается"),
         (LookupError("connection vanished"), "недоступна"),
     ],
 )
@@ -353,6 +356,7 @@ async def test_prepare_load_context_errors(
         assert isinstance(result, IntegrationOutcome)
         assert result.status == IntegrationOutcomeStatusEnum.DECLINED
         assert expected_substring in result.text.lower()
+        assert "сотрудник" not in result.text.lower()
         if isinstance(load_error, IntegrationAuthError):
             assert connection.status == IntegrationStatusEnum.NEEDS_REAUTH
             assert connection.last_error == str(load_error)

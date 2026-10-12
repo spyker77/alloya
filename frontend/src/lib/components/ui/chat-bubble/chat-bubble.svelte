@@ -30,6 +30,7 @@
 
 	const isUser = $derived(role === 'user' || role === 'caller');
 	const isOperator = $derived(role === 'operator');
+	let timestampOpen = $state(false);
 
 	const hasTail = $derived(isLastInGroup);
 
@@ -55,7 +56,12 @@
 </script>
 
 <div class={cn('flex', isUser ? 'justify-end pr-2' : 'justify-start pl-2', className)}>
-	<Tooltip content={timestamp ?? ''}>
+	<Tooltip
+		content={timestamp ?? ''}
+		bind:open={timestampOpen}
+		disableCloseOnTriggerClick={!!timestamp}
+		ignoreNonKeyboardFocus
+	>
 		{#snippet trigger({ props })}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div
@@ -71,12 +77,16 @@
 					borderRadiusClass,
 					tailClass,
 					active && ['scale-[1.03]', isUser ? 'origin-bottom-right' : 'origin-bottom-left'],
-					onclick &&
-						'focus-visible:ring-ring cursor-pointer focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11'
+					(onclick || timestamp) &&
+						'focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11',
+					onclick && 'cursor-pointer'
 				)}
 				role={onclick ? 'button' : undefined}
-				tabindex={onclick ? 0 : undefined}
-				{onclick}
+				tabindex={onclick || timestamp ? 0 : undefined}
+				onclick={(event) => {
+					timestampOpen = !!timestamp && 'pointerType' in event && event.pointerType === 'touch' && !timestampOpen;
+					onclick?.();
+				}}
 				onkeydown={onclick
 					? (e) => {
 							if (e.key === 'Enter' || e.key === ' ') {

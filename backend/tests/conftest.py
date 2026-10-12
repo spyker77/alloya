@@ -116,7 +116,7 @@ from src.infrastructure.speechkit import (
     SpeechWord,
     StreamingSynthesisUsage,
     SynthesizedSpeech,
-    close_tts_channels,
+    close_speechkit_channels,
     get_ai_studio,
 )
 from src.infrastructure.storage import close_storage, init_storage, save_file
@@ -344,9 +344,9 @@ def _clear_spoken_line_cache():
 
 
 @pytest.fixture(autouse=True)
-async def _close_tts_channels():
+async def _close_speechkit_channels():
     yield
-    await close_tts_channels()
+    await close_speechkit_channels()
 
 
 @pytest.fixture(autouse=True)

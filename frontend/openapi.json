@@ -18447,6 +18447,19 @@
             "title": "Sequence",
             "type": "integer"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -18467,6 +18480,7 @@
           "message",
           "interrupted",
           "sequence",
+          "created_at",
           "updated_at"
         ],
         "title": "DemoTranscriptMessage",

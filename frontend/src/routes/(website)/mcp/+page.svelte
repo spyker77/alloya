@@ -15,7 +15,8 @@
 		Bot,
 		Search,
 		Hash,
-		ArrowRight
+		ArrowRight,
+		ExternalLink
 	} from '@lucide/svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
@@ -129,70 +130,15 @@
 
 <PageHero title={m.website_mcp_hero_title()} subtitle={m.website_mcp_hero_subtitle()} />
 
-<Section pad="bottom">
+<Section>
 	<div class="website-container">
-		<div class="surface border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
-			<p class="text-muted-foreground text-base leading-relaxed sm:text-lg">{m.website_mcp_intro()}</p>
-		</div>
+		<p class="website-lead">
+			{m.website_mcp_intro()}
+		</p>
 	</div>
 </Section>
 
 <Section>
-	<div class="website-container">
-		<SectionHeading>
-			{#snippet title()}{m.website_mcp_tools_title()}{/snippet}
-		</SectionHeading>
-		<div class="mx-auto grid max-w-5xl gap-6 sm:grid-cols-2 lg:grid-cols-3">
-			{#each tools as tool (tool.title)}
-				<FeatureCard icon={tool.icon} title={tool.title} description={tool.description} />
-			{/each}
-		</div>
-	</div>
-</Section>
-
-<Section pad="bottom">
-	<div class="website-container">
-		<SectionHeading>
-			{#snippet title()}{m.website_mcp_connect_title()}{/snippet}
-		</SectionHeading>
-		<div class="mx-auto max-w-3xl">
-			<TabNavigation tabs={configTabs} activeTab={activeConfig} onTabChange={(id) => (activeConfig = id)} />
-			<div class="mt-8">
-				<McpSetupSteps
-					steps={[
-						active.keySetup === null
-							? { text: m.website_mcp_connect_desc(), note: m.website_mcp_client_key_input() }
-							: {
-									text: m.website_mcp_connect_desc(),
-									code: { ...active.keySetup, language: 'bash' },
-									note: m.website_mcp_client_key_env()
-								},
-						{
-							text: m.website_mcp_client_config(),
-							code: { value: active.code, language: active.language, hint: active.hint }
-						},
-						activeConfig === 'claude-code'
-							? {
-									text: m.website_mcp_claude_setup(),
-									code: { value: CLAUDE_CALL_APPROVAL, language: 'json', hint: '.claude/settings.local.json' }
-								}
-							: { text: m.website_mcp_client_verify() }
-					]}
-				/>
-			</div>
-			{#if activeConfig === 'claude-code'}
-				<a
-					href="https://code.claude.com/docs/en/mcp"
-					target="_blank"
-					rel="noopener noreferrer"
-					class="text-primary mt-4 inline-block text-sm hover:underline">{m.website_mcp_claude_docs()}</a
-				>
-			{/if}
-		</div>
-	</div>
-</Section>
-
-<Section pad="bottom">
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_mcp_integrations_title()}{/snippet}
@@ -207,7 +153,7 @@
 						index === 0 && integrations.length % 2 === 1 && 'sm:col-span-2'
 					)}
 				>
-					<div>
+					<div class="min-w-0">
 						<h3 class="text-foreground text-lg font-semibold">{it.name}</h3>
 						<p class="text-muted-foreground mt-1 text-sm">{it.desc}</p>
 					</div>
@@ -221,7 +167,74 @@
 	</div>
 </Section>
 
+<Section>
+	<div class="website-container">
+		<SectionHeading>
+			{#snippet title()}{m.website_mcp_connect_title()}{/snippet}
+		</SectionHeading>
+		<div class="mx-auto max-w-3xl">
+			<TabNavigation tabs={configTabs} activeTab={activeConfig} onTabChange={(id) => (activeConfig = id)} />
+			<div class="mt-8">
+				<McpSetupSteps
+					steps={[
+						active.keySetup === null
+							? {
+									title: m.website_mcp_setup_key_title(),
+									text: m.website_mcp_connect_desc(),
+									note: m.website_mcp_client_key_input()
+								}
+							: {
+									title: m.website_mcp_setup_key_title(),
+									text: m.website_mcp_connect_desc(),
+									code: { ...active.keySetup, language: 'bash' },
+									note: m.website_mcp_client_key_env()
+								},
+						{
+							title: m.website_mcp_setup_connection_title(),
+							text: m.website_mcp_client_config(),
+							code: { value: active.code, language: active.language, hint: active.hint }
+						},
+						activeConfig === 'claude-code'
+							? {
+									title: m.website_mcp_setup_approval_title(),
+									text: m.website_mcp_claude_setup(),
+									code: { value: CLAUDE_CALL_APPROVAL, language: 'json', hint: '.claude/settings.local.json' }
+								}
+							: { title: m.website_mcp_setup_verify_title(), text: m.website_mcp_client_verify() }
+					]}
+				/>
+			</div>
+			{#if activeConfig === 'claude-code'}
+				<p class="text-muted-foreground mt-8 text-center text-sm">
+					<a
+						href="https://code.claude.com/docs/en/mcp"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="website-text-link inline-flex items-center gap-1"
+					>
+						{m.website_mcp_docs({ client: active.label })}
+						<ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
+					</a>
+				</p>
+			{/if}
+		</div>
+	</div>
+</Section>
+
 <McpCallJourney />
+
+<Section>
+	<div class="website-container">
+		<SectionHeading>
+			{#snippet title()}{m.website_mcp_tools_title()}{/snippet}
+		</SectionHeading>
+		<div class="mx-auto grid max-w-5xl gap-6 sm:grid-cols-2 lg:grid-cols-3">
+			{#each tools as tool (tool.title)}
+				<FeatureCard icon={tool.icon} title={tool.title} description={tool.description} />
+			{/each}
+		</div>
+	</div>
+</Section>
 
 <FaqSection
 	heading={m.website_mcp_faq_title()}

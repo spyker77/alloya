@@ -8,6 +8,7 @@ from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorCont
 
 from ._conversation_spec import (
     SCENARIOS,
+    CallEnded,
     ConvResult,
     Phrases,
     SpokeAloud,
@@ -37,7 +38,7 @@ def _make_task(base_url: str, auth: dict):
 
     async def run(scenario) -> ConvResult:
         assistant_id = await _setup_assistant(base_url, auth, scenario)
-        result = await persona_conversation(token, assistant_id, scenario.persona)
+        result = await persona_conversation(token, assistant_id, scenario.persona, scenario.caller_may_hang_up)
         print(f"\n── {scenario.name} (VOICE) ──")
         for ln in result.dialogue.split("\n"):
             print(f"  {ln}")
@@ -54,7 +55,11 @@ def _build_dataset(only: list[str]) -> Dataset:
             continue
         evaluators = (GoalMet(s.expect.goal),) if s.expect.goal else ()
         cases.append(Case(name=s.name, inputs=s, metadata=s.expect, evaluators=evaluators))
-    return Dataset(name="alloya-voice", cases=cases, evaluators=[ToolsFired(), Phrases(), ToolArgs(), SpokeAloud()])
+    return Dataset(
+        name="alloya-voice",
+        cases=cases,
+        evaluators=[CallEnded(), ToolsFired(), Phrases(), ToolArgs(), SpokeAloud()],
+    )
 
 
 async def main_async(only: list[str], repeat: int) -> int:

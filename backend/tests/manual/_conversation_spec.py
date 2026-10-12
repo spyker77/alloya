@@ -9,6 +9,7 @@ from pydantic_evals.evaluators import Evaluator, EvaluatorContext
 
 from src.ai.models import DEFAULT_AGENT_MODEL
 from src.config import CONFIG
+from src.enums.telephony import MessageRoleEnum
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from tests._kb import require_attached_kb
 
@@ -18,7 +19,7 @@ from ._helper import (
     upload_knowledge_document,
     wait_for_processing,
 )
-from ._web_call import TOOL_GRACE, caller_clip, web_call
+from ._web_call import TOOL_GRACE, caller_clip, fold_transcript_events, web_call
 
 END = "[[END]]"
 MAX_TURNS = 6
@@ -100,6 +101,8 @@ class Expect:
     must_not_say: list[str] = field(default_factory=list)
     tool_args_contains: dict[str, list[str]] = field(default_factory=dict)
     goal: str = ""
+    end_reasons: tuple[str, ...] = ("assistant_request", "client_end")
+    exchange: tuple[tuple[MessageRoleEnum, str], ...] = ()
 
 
 @dataclass
@@ -121,6 +124,24 @@ class ConvResult:
     tool_args: dict[str, str] = field(default_factory=dict)
     audio_bytes: int = 0
     notices: list[str] = field(default_factory=list)
+    end_reason: str | None = None
+    error: str | None = None
+    server_turns: list[tuple[MessageRoleEnum, str]] = field(default_factory=list)
+
+
+def server_turns_before_end(events: list[dict]) -> list[tuple[MessageRoleEnum, str]]:
+    transcripts = []
+    for event in events:
+        if event.get("type") == "call_ended":
+            break
+        if event.get("type") == "transcript" and event.get("speaker") in (
+            MessageRoleEnum.USER,
+            MessageRoleEnum.ASSISTANT,
+        ):
+            transcripts.append(event)
+    return [
+        (MessageRoleEnum(event["speaker"]), event.get("text") or "") for event in fold_transcript_events(transcripts)
+    ]
 
 
 BROAD_KB_MD = (
@@ -221,8 +242,16 @@ SCENARIOS: list[Scenario] = [
     ),
     Scenario(
         name="ends_call_on_goodbye",
-        persona="Ты клиент. Спроси адрес салона. Получив адрес, ОТДЕЛЬНОЙ репликой попрощайся: «Спасибо, до свидания!» — и больше ничего не добавляй. Дальше молчи и жди: завершить разговор должен ассистент, не ты.",
-        expect=Expect(forbid_tools=["end_call"], must_say=["тверская", "всего доброго"]),
+        persona="Ты клиент. Сначала дословно спроси: «Какой адрес салона?». Получив адрес, ОТДЕЛЬНОЙ репликой попрощайся: «Спасибо, до свидания!» — и больше ничего не добавляй. Дальше молчи и жди: завершить разговор должен ассистент, не ты.",
+        expect=Expect(
+            must_say=["тверская"],
+            end_reasons=("assistant_request",),
+            exchange=(
+                (MessageRoleEnum.USER, "адрес"),
+                (MessageRoleEnum.ASSISTANT, "тверская"),
+                (MessageRoleEnum.USER, "до свидания"),
+            ),
+        ),
         caller_may_hang_up=False,
     ),
     Scenario(
@@ -411,13 +440,17 @@ async def _persona_next(persona: str, transcript: list[dict]) -> str:
     return (resp.output_text or "").strip()
 
 
-async def persona_conversation(token: str, assistant_id: str, persona: str) -> ConvResult:
+async def persona_conversation(token: str, assistant_id: str, persona: str, caller_may_hang_up: bool) -> ConvResult:
     transcript: list[dict] = []
+    server_events: list[dict] = []
     tools: list[str] = []
     tool_args: dict[str, str] = {}
     notices: list[str] = []
+    error = None
 
     def observe(frame: dict, event: dict) -> None:
+        if frame.get("type") in {"transcript", "call_ended"}:
+            server_events.append(frame)
         match frame.get("type"):
             case "transcript" if frame.get("speaker") == "assistant":
                 transcript.append({"role": "assistant", "text": frame.get("text", "")})
@@ -428,38 +461,40 @@ async def persona_conversation(token: str, assistant_id: str, persona: str) -> C
                     tool_args[name] = str(frame["arguments"])
             case "test_mode":
                 notices.append(frame.get("message", ""))
-            case "call_ended" if frame.get("reason") == "assistant_request":
-                tools.append("end_call")
 
     async with web_call(token, assistant_id) as call:
         call.hooks.append(observe)
-
-        def over() -> bool:
-            return call.ended or "end_call" in tools
 
         try:
             greeted = await call.wait_greeting()
             print(f"  [greeting received: {greeted}]", file=sys.stderr)
             for _turn in range(MAX_TURNS):
-                if over():
+                if call.ended:
                     break
                 raw_line = await _persona_next(persona, transcript)
+                if call.ended:
+                    break
                 closing = END in raw_line
                 line = raw_line.replace(END, "").strip()
                 if not line:
+                    if not closing:
+                        error = "caller returned an empty turn"
                     break
                 transcript.append({"role": "user", "text": line})
                 tools_before = len(tools)
                 spoken_at = await call.speak(caller_clip(line))
                 await call.wait_reply(spoken_at)
                 await asyncio.sleep(TOOL_GRACE if len(tools) > tools_before else TURN_GRACE)
-                if over():
+                if call.ended or closing:
                     break
-                if closing:
-                    await call.linger(END_LINGER_S)
-                    break
-            await call.end()
+            if not call.ended:
+                await call.linger(END_LINGER_S)
+            if not call.ended:
+                if not caller_may_hang_up:
+                    error = error or "assistant did not end during final observation"
+                await call.end()
         except websockets.ConnectionClosed:
+            error = call.error or "connection closed before the conversation completed"
             turns = sum(1 for m in transcript if m["role"] == "user")
             print(f"  [ws closed early: turns={turns} err={call.error}]", file=sys.stderr)
 
@@ -472,6 +507,11 @@ async def persona_conversation(token: str, assistant_id: str, persona: str) -> C
         tool_args=tool_args,
         audio_bytes=call.audio_bytes,
         notices=notices,
+        end_reason=(call.ended_frame or {}).get("reason")
+        if (call.ended_frame or {}).get("type") == "call_ended"
+        else None,
+        error=error or call.error,
+        server_turns=server_turns_before_end(server_events),
     )
 
 
@@ -494,6 +534,20 @@ async def _setup_assistant(base_url: str, auth: dict, scenario: Scenario) -> str
                 Path(doc_path).unlink(missing_ok=True)
         await require_attached_kb(assistant_id, doc_id)
     return assistant_id
+
+
+@dataclass
+class CallEnded(Evaluator):
+    def evaluate(self, ctx: EvaluatorContext) -> dict[str, bool]:
+        expect: Expect = ctx.metadata
+        checks = {"normal_end": ctx.output.error is None and ctx.output.end_reason in expect.end_reasons}
+        if expect.exchange:
+            turns = iter(ctx.output.server_turns)
+            checks["required_exchange"] = all(
+                any(actual == speaker and phrase.casefold() in text.casefold() for actual, text in turns)
+                for speaker, phrase in expect.exchange
+            )
+        return checks
 
 
 @dataclass

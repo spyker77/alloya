@@ -193,8 +193,7 @@ async def _run_log_call_note(
     owner = await _resolve_activity_owner(client, phone)
     if owner is None:
         return IntegrationOutcome.declined(
-            f"Нет ни контакта, ни лида с номером {phone}, а заметку нужно к чему-то привязать. "
-            "Сначала создай лид через bitrix24_create_lead, потом запиши заметку."
+            f"Заметка не создана: нет контакта или лида с номером {phone}, к которому её можно привязать."
         )
     owner_type_id, owner_id = owner
 

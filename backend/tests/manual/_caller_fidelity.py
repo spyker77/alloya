@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 
-from src.infrastructure.transcription import TranscriptionStream, get_speech_transcriber
+from src.infrastructure.transcription import RecognitionModeEnum, TranscriptionStream, get_speech_transcriber
 
 from ._caller_bridge import AUDIBLE_RMS, BridgeRun, intersect_len, merge_intervals
 from ._caller_stream import FRAME_MS, PCM_RATE
@@ -86,7 +86,7 @@ async def recognize_utterances(run: BridgeRun) -> list[dict]:
         pcm = run.caller_audio_pcm[start:stop]
         if len(pcm) > MAX_UTTERANCE_SECONDS * PCM_RATE * 2:
             raise ValueError("Caller utterance exceeded the fidelity recognition budget")
-        stream = get_speech_transcriber().open(PCM_RATE, RECOGNITION_TIMEOUT_SECONDS)
+        stream = get_speech_transcriber().open(PCM_RATE, RECOGNITION_TIMEOUT_SECONDS, RecognitionModeEnum.CLIP)
 
         async with asyncio.timeout(RECOGNITION_TIMEOUT_SECONDS), asyncio.TaskGroup() as tasks:
             tasks.create_task(_write_clip(stream, pcm))

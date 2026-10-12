@@ -23,7 +23,7 @@ from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREF
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.infrastructure.db import engine
 from src.infrastructure.livekit import livekit_api
-from src.infrastructure.speechkit import close_tts_channels, get_ai_studio
+from src.infrastructure.speechkit import close_speechkit_channels, get_ai_studio
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.models.assistant import Assistant
 from src.models.call import Call
@@ -98,7 +98,7 @@ async def native_seams(monkeypatch, tmp_path):
             await harness.close()
             if get_yandex_vector_store_client.cache_info().currsize:
                 await get_yandex_vector_store_client().close()
-            await close_tts_channels()
+            await close_speechkit_channels()
             get_ai_studio.cache_clear()
             get_yandex_vector_store_client.cache_clear()
             await grpc_server.stop(0)

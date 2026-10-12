@@ -35,9 +35,7 @@
 			>
 				<p class="text-muted-foreground flex-1 text-sm">
 					{m.website_cookienotice_text()}
-					<a href={`${'/privacy'}#cookies`} class="text-primary underline underline-offset-2"
-						>{m.website_cookienotice_link()}</a
-					>.
+					<a href={`${'/privacy'}#cookies`} class="website-text-link underline">{m.website_cookienotice_link()}</a>.
 				</p>
 				<Button size="sm" onclick={accept} class="shrink-0">{m.website_cookienotice_accept()}</Button>
 			</div>

@@ -12,7 +12,7 @@
 	let { align = 'center', class: className, title, subtitle }: Props = $props();
 </script>
 
-<div class={cn('mb-12 max-w-3xl lg:mb-16', align === 'center' && 'mx-auto text-center', className)}>
+<div class={cn('mb-12 max-w-3xl sm:mb-16 lg:mb-20', align === 'center' && 'mx-auto text-center', className)}>
 	<h2 class="text-foreground text-3xl font-bold tracking-tight text-balance sm:text-4xl lg:text-5xl">
 		{@render title()}
 	</h2>

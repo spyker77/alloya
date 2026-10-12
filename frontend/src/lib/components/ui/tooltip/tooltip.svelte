@@ -4,6 +4,9 @@
 
 	interface Props {
 		content: string;
+		open?: boolean;
+		disableCloseOnTriggerClick?: boolean;
+		ignoreNonKeyboardFocus?: boolean;
 		side?: 'top' | 'bottom' | 'left' | 'right';
 		sideOffset?: number;
 		delayDuration?: number;
@@ -14,6 +17,9 @@
 
 	let {
 		content,
+		open = $bindable(false),
+		disableCloseOnTriggerClick = false,
+		ignoreNonKeyboardFocus = false,
 		side = 'top',
 		sideOffset = 6,
 		delayDuration = 150,
@@ -24,7 +30,7 @@
 </script>
 
 <TooltipPrimitive.Provider {delayDuration}>
-	<TooltipPrimitive.Root>
+	<TooltipPrimitive.Root bind:open {disableCloseOnTriggerClick} {ignoreNonKeyboardFocus}>
 		{#if trigger}
 			<TooltipPrimitive.Trigger>
 				{#snippet child({ props })}

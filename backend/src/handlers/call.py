@@ -788,12 +788,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self._clear_carrier_queue()
 
     async def _handle_output_text_delta_event(self, response: dict[str, Any]) -> None:
-        self._cp_on_text_delta(response.get("delta", ""), self.tools_executor.tools.names)
+        self.turn.on_text_delta(response.get("delta", ""))
 
     async def _handle_audio_delta_event(self, response: dict[str, Any]) -> None:
         if "delta" in response:
             await self._cp_caller_turns_reply_started()
-            if self.turn.leak_guard.suppress_audio:
+            if self.turn.audio_suppressed:
                 return
             await self.handle_audio_delta(response)
 
@@ -1321,15 +1321,14 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self._cancel_pending_control()
         self._cancel_control_tail()
         await self._cp_close_provider()
-        await self._cp_settle_consented_callback()
-        await self.tool_runner.drain()
-        await self._cp_drain_history()
-        await self._cp_drain_costs()
-
         if self.handover_transcriber:
             await self.handover_transcriber.aclose()
             await self._record_transcription_cost(self.handover_transcriber.billed_seconds())
             self.handover_transcriber = None
+        await self._cp_settle_consented_callback()
+        await self.tool_runner.drain()
+        await self._cp_drain_history()
+        await self._cp_drain_costs()
 
     def _capture_call_end(self) -> None:
         if self.state.call_end_time is None:

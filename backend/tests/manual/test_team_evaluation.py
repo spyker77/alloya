@@ -1352,6 +1352,63 @@ async def sequenced_journey(monkeypatch, scenario, frames):
         return await asyncio.wait_for(runner.run_scenario("token", "assistant", scenario, False, None), 2)
 
 
+@pytest.mark.parametrize("server_ends", [True, False])
+async def test_final_answer_drain_leaves_a_bounded_window_for_server_hangup(monkeypatch, server_ends):
+    socket = Socket()
+    clock = [0.0]
+    original_sleep = asyncio.sleep
+    delivered_end = False
+    grace_windows = []
+
+    async def advance(seconds):
+        nonlocal delivered_end
+        clock[0] += seconds
+        if server_ends and clock[0] >= 11 and not delivered_end:
+            delivered_end = True
+            socket.messages.put_nowait({"type": "call_ended", "reason": "assistant_request"})
+        await original_sleep(0)
+
+    async def stream(_call, _pcm):
+        socket.messages.put_nowait({"type": "transcript", "speaker": "user", "text": "Цена? До свидания"})
+        socket.messages.put_nowait({"type": "transcript", "speaker": "assistant", "text": "Цена — 2800 рублей"})
+        socket.messages.put_nowait(
+            {"type": "audio", "audio": base64.b64encode(bytes(runner.PCM_RATE * 2 * 10)).decode()}
+        )
+        await socket.messages.join()
+
+    async def silence(call, seconds):
+        if seconds == runner.RESPONSE_TIMEOUT:
+            await asyncio.Event().wait()
+        began = clock[0]
+        deadline = clock[0] + seconds
+        while clock[0] < deadline and not call.ended:
+            await advance(min(web_call.POLL_S, deadline - clock[0]))
+        grace_windows.append(clock[0] - began)
+
+    monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
+    monkeypatch.setattr(runner, "caller_clip", Mock(return_value=b"caller"))
+    monkeypatch.setattr(web_call.WebCall, "speak", stream)
+    monkeypatch.setattr(web_call.WebCall, "linger", silence)
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(web_call, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    virtual_asyncio = SimpleNamespace(**(vars(asyncio) | {"sleep": advance}))
+    monkeypatch.setattr(runner, "asyncio", virtual_asyncio)
+    monkeypatch.setattr(web_call, "asyncio", virtual_asyncio)
+    scenario = runner.Scenario("natural-end", ("AS-42",), ["Цена? До свидания"], "", lambda _row: (True, "ok"))
+
+    result = await asyncio.wait_for(runner.run_scenario("token", "assistant", scenario, False, None), 2)
+
+    assert not result.errors
+    assert result.terminal_received
+    assert result.turn_replies == [["Цена — 2800 рублей"]]
+    assert len(grace_windows) == 1
+    assert 0 < grace_windows[0] <= web_call.END_TIMEOUT
+    if not server_ends:
+        assert grace_windows[0] == pytest.approx(web_call.END_TIMEOUT)
+    assert any(message.get("type") == "end" for message in socket.sent) is not server_ends
+    assert any(event.get("reason") == "assistant_request" for event in result.events) is server_ends
+
+
 def journey_frames(result):
     frames = []
     sequence = 0

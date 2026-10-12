@@ -30,6 +30,27 @@ def connect_pair(monkeypatch, assistant, caller_socket):
     )
 
 
+@pytest.mark.parametrize("reason", ["assistant_request", "client_end", "silence_timeout"])
+def test_conversation_result_retains_server_terminal_separately_from_tools(reason):
+    run = bridge.BridgeRun(
+        termination={"type": "caller_hang_up"},
+        events=[
+            {"type": "caller_hang_up"},
+            {"type": "server_end", "frame": {"type": "call_ended", "reason": reason}},
+        ],
+    )
+    result = bridge.conversation_result(run, [], {}, [])
+    assert result.end_reason == reason
+    assert result.tools == []
+    assert result.error is None
+    run.events.pop()
+    assert bridge.conversation_result(run, ["end_call"], {}, []).end_reason is None
+    run.events.append({"type": "server_end", "frame": {"type": "error", "reason": "assistant_request"}})
+    assert bridge.conversation_result(run, [], {}, []).end_reason is None
+    run.error = "receiver failed"
+    assert bridge.conversation_result(run, [], {}, []).error == run.error
+
+
 def patch_sleep(monkeypatch, fake):
     monkeypatch.setattr(bridge.asyncio, "sleep", fake)
     monkeypatch.setattr(web_call.asyncio, "sleep", fake)
@@ -229,6 +250,8 @@ async def test_delayed_caller_handshake_preserves_the_first_greeting(monkeypatch
     assert heard == pcm
     assert run.error is None
     assert run.termination["reason"] == "assistant_request"
+    assert run.conv.end_reason == "assistant_request"
+    assert run.conv.tools == []
     assert closed == list(reversed(entered))
     assert asyncio.all_tasks() == existing
 
@@ -376,6 +399,24 @@ def test_an_empty_completion_does_not_add_silence_to_the_next_turn(monkeypatch, 
     messages = [{"serverContent": {"turnComplete": True}}, audio_message(pcm, True)]
     degraded = asyncio.run(bridge_audio(monkeypatch, messages, telephony, frames(pcm) + SILENCE, []))
     assert degraded == ([(pcm, 12)] if telephony else [])
+
+
+@pytest.mark.parametrize("telephony", [False, True], ids=["web", "telephony"])
+def test_interrupted_caller_keeps_sending_microphone_silence(monkeypatch, telephony):
+    pcm = b"\x01\x02" * (bridge.FRAME_BYTES * 2)
+    boundary = [
+        {"serverContent": {"interrupted": True}},
+        {"serverContent": {"turnComplete": True}},
+    ]
+    asyncio.run(
+        bridge_audio(
+            monkeypatch,
+            [audio_message(pcm, True)],
+            telephony,
+            frames(pcm)[:1] + [bytes(bridge.FRAME_BYTES)] * 4,
+            boundary,
+        )
+    )
 
 
 @pytest.mark.parametrize("telephony", [False, True], ids=["web", "telephony"])

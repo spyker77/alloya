@@ -55,7 +55,7 @@ from src.infrastructure.speechkit import (
     StreamingSynthesisUsage,
     SynthesizedSpeech,
 )
-from src.infrastructure.transcription import ClipTranscriptionUsage, TranscriptUpdate
+from src.infrastructure.transcription import ClipTranscriptionUsage, RecognitionModeEnum, TranscriptUpdate
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
 from tests.handlers._factories import make_call_handler, make_web_handler
@@ -1051,7 +1051,8 @@ class NativeWorld(World):
         self.native_playout: list[tuple[float, float, str]] = []
         self.native_question_turns: dict[float, int] = {}
 
-    def open(self, sample_rate: int, timeout: float) -> NativeRecognition:
+    def open(self, sample_rate: int, timeout: float, mode: RecognitionModeEnum) -> NativeRecognition:
+        assert mode is RecognitionModeEnum.LIVE
         assert sample_rate == PROVIDER_RATE
         return NativeRecognition(self)
 

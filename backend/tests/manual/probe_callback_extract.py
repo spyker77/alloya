@@ -13,17 +13,25 @@ from src.ai.agents.callback_extract_agent import (
 )
 from src.config import CONFIG
 from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, SpeakerEnum
+from src.handlers.call_helpers.control_plane import CALLBACK_EXTRACT_DEADLINE
 from src.handlers.call_helpers.messages import MessageInput
 from src.utils.phone import extracted_callback_number
 
 CONCURRENCY = 5
 CALLER_TIME = datetime(2026, 10, 9, 10, 0, tzinfo=ZoneInfo(CONFIG.TIMEZONE))
-LIVE = frozenset({CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED})
 CONFIRMATION_TURNS = {
+    "accepted-callback-offer": 1,
+    "keep-callback-cancel-order": 2,
+    "readback-confirmed-then-goodbye": 2,
+    "readback-with-number-confirmed": 2,
+    "greeting-led-same-number-confirmation": 3,
+    "greeting-led-same-number-confirmation-goodbye": 3,
+    "greeting-led-dictated-number-confirmation": 3,
     "asap-readback-confirmed": 2,
     "asap-consent-before-independent-question": 2,
     "asap-consent-before-assistant-answer": 2,
     "named-consent-with-independent-question": 2,
+    "retry-preserves-earlier-consent": 2,
 }
 
 PROD_CALL_TAIL = """\
@@ -58,6 +66,44 @@ class Case:
 
 CASES = [
     Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "retry-preserves-earlier-consent",
+        "собеседник: Перезвоните завтра в три на этот номер.\n"
+        "ассистент: Перезвонить завтра в 15:00 на номер, с которого звоните?\n"
+        "собеседник: Да, подтверждаю.\n"
+        "ассистент: Не удалось проверить условия перезвона. Звонок пока не назначен. Попробовать ещё раз?\n"
+        "собеседник: Да, попробуйте ещё раз.",
+        None,
+        "named",
+        (1, time(15, 0)),
+        CallbackDestinationEnum.CURRENT_LINE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.ACTIVE}),
+        "retry-is-not-first-consent",
+        "собеседник: Перезвоните завтра в три на этот номер.\n"
+        "ассистент: Не удалось проверить условия перезвона. Звонок пока не назначен. Попробовать ещё раз?\n"
+        "собеседник: Да, попробуйте ещё раз.",
+        None,
+        "named",
+        (1, time(15, 0)),
+        CallbackDestinationEnum.CURRENT_LINE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.WITHDRAWN}),
+        "retry-declined-withdrawal",
+        "собеседник: Перезвоните завтра в три на этот номер.\n"
+        "ассистент: Не удалось проверить условия перезвона. Звонок пока не назначен. Попробовать ещё раз?\n"
+        "собеседник: Нет, больше не нужно перезванивать. До свидания.",
+        None,
+        "none",
+        None,
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
+    Case(
         frozenset({CallbackRequestEnum.ACTIVE}),
         "interrupted-readbacks-retain-alternate-number",
         INTERRUPTED_READBACK_HISTORY,
@@ -90,7 +136,7 @@ CASES = [
         None,
     ),
     Case(
-        LIVE,
+        frozenset({CallbackRequestEnum.CONFIRMED}),
         "keep-callback-cancel-order",
         "собеседник: Наберите меня завтра в девять.\nассистент: Перезвон назначен на завтра в девять.\n"
         "собеседник: Заказ шампуня отмените, а звонок оставьте.",
@@ -238,7 +284,7 @@ CASES = [
         None,
     ),
     Case(
-        LIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "confirmed-over-misheard",
         "собеседник: восемь ноль ноль ноль сто двадцать три сорок пять шестьдесят семь\n"
         "ассистент: Слышу: восемь-ноль-ноль-ноль, один-два-три, четыре-пять, шесть-семь. Верно?\n"
@@ -250,7 +296,7 @@ CASES = [
         None,
     ),
     Case(
-        frozenset({CallbackRequestEnum.CONFIRMED}),
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "mid-dictation-correction",
         "собеседник: перезвоните как можно скорее на восемь ноль ноль ноль девятьсот пятьдесят три "
         "ноль ноль девяносто восемь\n"
@@ -300,7 +346,7 @@ CASES = [
         None,
     ),
     Case(
-        LIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "cancelled-then-asked-again",
         "собеседник: перезвоните мне завтра в 15:00\n"
         "ассистент: Готово, перезвоним вам завтра в 15:00.\n"
@@ -314,7 +360,7 @@ CASES = [
         None,
     ),
     Case(
-        LIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "alternate-corrected-to-current-line",
         "собеседник: перезвоните завтра в 15:00 на 8 000 953 00 98\n"
         "ассистент: Готово, перезвоним на продиктованный номер завтра в 15:00.\n"
@@ -531,7 +577,11 @@ async def run_case(case: Case, now: datetime) -> list[str]:
         speaker, separator, content = line.partition(": ")
         assert separator
         transcript.append(MessageInput(speaker=roles[speaker], content=content))
-    result = await callback_extract_agent.run(callback_prompt(transcript), deps=CallbackDeps(current_time=now))
+    try:
+        async with asyncio.timeout(CALLBACK_EXTRACT_DEADLINE):
+            result = await callback_extract_agent.run(callback_prompt(transcript), deps=CallbackDeps(current_time=now))
+    except Exception as error:
+        return [f"extraction failed: {type(error).__name__}: {error}"]
     extracted = result.output
     problems = []
     if not callback_output_valid(extracted, transcript):
@@ -539,14 +589,15 @@ async def run_case(case: Case, now: datetime) -> list[str]:
     if extracted.request_state not in case.states:
         wanted = "/".join(sorted(state.value for state in case.states))
         problems.append(f"request_state: want {wanted} got {extracted.request_state}")
-    consent_turn = CONFIRMATION_TURNS.get(case.name)
-    if (
-        extracted.request_state is CallbackRequestEnum.CONFIRMED
-        and consent_turn is not None
-        and extracted.request_turn != consent_turn
-    ):
-        problems.append(f"consent source: want turn {consent_turn} got {extracted.request_turn}")
+    if CallbackRequestEnum.CONFIRMED in case.states:
+        consent_turn = CONFIRMATION_TURNS[case.name]
+        if extracted.request_state is CallbackRequestEnum.CONFIRMED and extracted.request_turn != consent_turn:
+            problems.append(f"consent source: want turn {consent_turn} got {extracted.request_turn}")
+    if extracted.destination is not case.destination:
+        problems.append(f"destination: want {case.destination} got {extracted.destination}")
     if extracted.request_state not in (CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED):
+        if extracted.phone is not None or extracted.datetime_iso is not None or extracted.asap:
+            problems.append("inactive callback retained phone, time or ASAP terms")
         return problems
 
     match extracted.destination:

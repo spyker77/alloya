@@ -35,7 +35,6 @@ from src.security.destination_filter import allowed_country_codes_phrase, looks_
 from src.security.jwt import create_demo_token
 from src.services.billing import can_workspace_make_calls
 from src.services.demo import (
-    DEMO_ASSISTANT_NAME,
     DemoAssistantInfo,
     demo_quota_exceeded,
     get_demo_context_addendum,
@@ -274,13 +273,9 @@ async def queue_demo_call(
     if not assistant_config:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-ассистент не найден")
 
-    assistant_config.system_prompt += (
-        f"\n\n## Идентичность\n\nТвоё имя — **{DEMO_ASSISTANT_NAME}**. "
-        "Всегда представляйся этим именем, когда спрашивают, кто ты."
-    )
     addendum = get_demo_context_addendum(request_body.context)
     if addendum:
-        assistant_config.system_prompt += "\n\n" + addendum
+        assistant_config.raw_system_prompt += "\n\n" + addendum
     try:
         admission = await call_service.create_outbound_call(
             called_number=request_body.phone_number,

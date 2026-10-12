@@ -1,6 +1,7 @@
 from src.ai.tool_definitions import ToolDefinition
 
 YCLIENTS_TOOL_PREFIX = "yclients_"
+SERVICES_RESULT_LIMIT = 25
 
 
 SEARCH_SERVICES = ToolDefinition(
@@ -21,7 +22,8 @@ SEARCH_SERVICES = ToolDefinition(
                 "description": (
                     "Необязательный фильтр по части названия, без учёта регистра. "
                     "Передайте название процедуры, которое назвал клиент "
-                    "(например, 'маникюр'). Не указывайте, чтобы получить весь перечень."
+                    f"(например, 'маникюр'). Без фильтра возвращаются первые {SERVICES_RESULT_LIMIT} услуг; "
+                    "если список неполный, уточните название для поиска."
                 ),
             },
         },
@@ -94,7 +96,10 @@ BOOK_APPOINTMENT = ToolDefinition(
             },
             "email": {
                 "type": "string",
-                "description": "Необязательный адрес электронной почты, на который придёт подтверждение.",
+                "description": (
+                    "Необязательный адрес электронной почты, передаваемый салону вместе с записью. "
+                    "Отправка подтверждения по почте этим инструментом не проверяется."
+                ),
             },
         },
         "required": ["service_id", "datetime", "fullname", "phone"],

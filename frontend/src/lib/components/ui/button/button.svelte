@@ -6,12 +6,12 @@
 		base: 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium ring-offset-background transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer touch-manipulation select-none',
 		variants: {
 			variant: {
-				default: 'btn-default bg-primary text-primary-foreground border border-primary',
+				default: 'btn-default bg-primary text-primary-foreground border border-primary shadow-button',
 				destructive: 'btn-destructive bg-destructive text-destructive-foreground border border-destructive',
 				outline: 'btn-outline border border-input bg-background text-foreground',
 				secondary: 'btn-secondary bg-secondary text-secondary-foreground border border-input',
 				ghost: 'btn-ghost bg-transparent text-foreground',
-				link: 'text-primary-700 underline-offset-4 hover:underline'
+				link: 'text-primary underline-offset-4 hover:underline'
 			},
 			size: {
 				default: 'h-11 px-5 py-2.5',
@@ -86,10 +86,6 @@
 {/if}
 
 <style>
-	:global(.btn-default) {
-		box-shadow: 0 2px 10px color-mix(in srgb, var(--color-primary) 30%, transparent);
-	}
-
 	:global(.btn-default:hover:not(:disabled)) {
 		background-color: var(--color-primary-hover);
 	}

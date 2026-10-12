@@ -32,6 +32,7 @@ from src.integrations.yclients.tools import (
     FIND_MY_APPOINTMENT,
     RESCHEDULE_APPOINTMENT,
     SEARCH_SERVICES,
+    SERVICES_RESULT_LIMIT,
     YCLIENTS_TOOL_PREFIX,
     YCLIENTS_TOOLS,
 )
@@ -170,13 +171,15 @@ def _build_client(context: IntegrationContext) -> YclientsClient:
 
 async def _run_search_services(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
     services = await client.list_services()
+    if not services:
+        return IntegrationOutcome.read("У этого салона пока нет услуг для бронирования.")
     query = (args.get("query") or "").strip().lower()
     if query:
         services = [s for s in services if query in (s.get("title") or "").lower()]
     if not services:
-        return IntegrationOutcome.read("У этого салона пока нет услуг для бронирования.")
+        return IntegrationOutcome.read("По этому запросу услуги не найдены. Уточните название услуги.")
     lines = []
-    for s in services[:25]:
+    for s in services[:SERVICES_RESULT_LIMIT]:
         sid = s.get("id")
         title = s.get("title") or "—"
         price_min = s.get("price_min")
@@ -191,7 +194,12 @@ async def _run_search_services(client: YclientsClient, args: dict[str, Any]) -> 
             except TypeError, ValueError:
                 pass
         lines.append(" • ".join(bits))
-    return IntegrationOutcome.read("Услуги:\n" + "\n".join(lines))
+    scope = (
+        f"Показаны первые {SERVICES_RESULT_LIMIT} из {len(services)} услуг. Уточните название для поиска.\n"
+        if len(services) > SERVICES_RESULT_LIMIT
+        else ""
+    )
+    return IntegrationOutcome.read(scope + "Услуги:\n" + "\n".join(lines))
 
 
 async def _run_find_slots(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
@@ -224,7 +232,7 @@ def _translate_book_error(message: str) -> str | None:
     if "phone_conformation" in text or "phone_confirmation" in text or "код" in text or "smscode" in text:
         return (
             "Этот салон требует SMS-подтверждение для записи через систему. "
-            "Передайте номер салону — они оформят запись вручную."
+            "Инструмент не поддерживает ввод кода: запись не создана."
         )
     return None
 

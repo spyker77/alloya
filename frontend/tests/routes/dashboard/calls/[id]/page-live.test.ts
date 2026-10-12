@@ -111,6 +111,10 @@ function fixture(patch: Partial<CallResponse> = {}): CallResponse {
 let component: ReturnType<typeof CallDetail> | undefined;
 let route: ReturnType<typeof writable<{ params: { id: string }; url: URL; state?: App.PageState }>>;
 let target: HTMLDivElement;
+
+function contents() {
+	return [...target.querySelectorAll('[data-message-index]')].map((row) => row.textContent?.trim());
+}
 const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTo');
 const scrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
 async function show(call: CallResponse) {
@@ -385,7 +389,6 @@ it('merges a stale end refresh without rolling back a newer live correction', as
 			replaces_open_turn: true
 		}
 	});
-	const contents = () => [...target.querySelectorAll('[data-message-index]')].map((row) => row.textContent?.trim());
 	expect(contents()).toEqual(['Свежая правка после завершения']);
 	resolve({
 		...initial,
@@ -439,9 +442,7 @@ it.each(['before', 'after', 'after-failure'])(
 			flushSync();
 			expect(target.textContent).toContain(expectedSummary);
 		}
-		expect([...target.querySelectorAll('[data-message-index]')].map((row) => row.textContent?.trim())).toEqual([
-			'Поздняя сохранённая реплика'
-		]);
+		expect(contents()).toEqual(['Поздняя сохранённая реплика']);
 	}
 );
 
@@ -463,9 +464,7 @@ it.each(['next', 'call'])('ignores a disposed end refresh after navigating to %s
 	await new Promise((done) => setTimeout(done, 0));
 	flushSync();
 	expect(component!.snapshot.capture()).toEqual({ callId: destination, position: 0 });
-	expect([...target.querySelectorAll('[data-message-index]')].map((row) => row.textContent?.trim())).toEqual([
-		'Текущий экран ' + destination
-	]);
+	expect(contents()).toEqual(['Текущий экран ' + destination]);
 	expect(target.textContent).not.toContain('Чужой устаревший результат');
 	expect(target.querySelector('[aria-label="' + m.whisper_inputlabel() + '"]')).not.toBeNull();
 });
@@ -519,18 +518,10 @@ it('amends an exact earlier reply after handoff and retains distinct same-text s
 	};
 	emit('transcript_update', { message: amendment });
 	emit('transcript_update', { message: amendment });
-	expect([...target.querySelectorAll('[data-message-index]')].map((row) => row.textContent?.trim())).toEqual([
-		'Первый ответ…',
-		'Ответ специалиста'
-	]);
+	expect(contents()).toEqual(['Первый ответ…', 'Ответ специалиста']);
 	for (const sequence of [7, 8])
 		emit('transcript_update', { message: { speaker: 'assistant', kind: 'speech', message: 'Да', sequence } });
-	expect([...target.querySelectorAll('[data-message-index]')].map((row) => row.textContent?.trim())).toEqual([
-		'Первый ответ…',
-		'Ответ специалиста',
-		'Да',
-		'Да'
-	]);
+	expect(contents()).toEqual(['Первый ответ…', 'Ответ специалиста', 'Да', 'Да']);
 });
 
 it.each(['2026-09-10T00:00:00.123400Z', '2026-09-10T00:00:00.123500Z', null, 'invalid'])(
@@ -562,10 +553,7 @@ it.each(['2026-09-10T00:00:00.123400Z', '2026-09-10T00:00:00.123500Z', null, 'in
 			})
 		);
 		await vi.waitFor(() => expect(target.querySelectorAll('[data-message-index]')).toHaveLength(2));
-		expect([...target.querySelectorAll('[data-message-index]')].map((row) => row.textContent?.trim())).toEqual([
-			'Свежая правка из базы',
-			'Ответ специалиста'
-		]);
+		expect(contents()).toEqual(['Свежая правка из базы', 'Ответ специалиста']);
 	}
 );
 
@@ -579,7 +567,6 @@ it('accepts a newer microsecond correction and retains its revision against dupl
 		updated_at: '2026-09-10T00:00:00.123500Z',
 		replaces_open_turn: true
 	};
-	const contents = () => [...target.querySelectorAll('[data-message-index]')].map((row) => row.textContent?.trim());
 	emit('transcript_update', { message: correction });
 	expect(contents()).toEqual(['Свежая правка']);
 	for (const updated_at of [correction.updated_at, '2026-09-10T00:00:00.123450Z', null]) {
@@ -790,27 +777,33 @@ it('places a turn published after the reply that interrupted it at its own seque
 	expect(text.indexOf('Ответ, который перебили')).toBeLessThan(text.indexOf('Перебиваю вас'));
 });
 
-it('seeks a clicked turn to its own offset even when a hidden row precedes it', async () => {
-	await show(
-		fixture({
-			status: 'completed',
-			recording_peaks: [0.2, 0.8],
-			recording_duration: 65,
-			ended_at: '2026-09-10T00:01:05Z',
-			messages: [
-				message(0, 'Первая реплика'),
-				{ ...message(1, 'Внутренняя строка', 'internal'), audio_offset_ms: 3000 },
-				{ ...message(2, 'Вопрос клиента'), speaker: 'caller', audio_offset_ms: 5000 }
-			]
-		})
-	);
-	await vi.waitFor(() => expect(AudioPlayerFake.instances).toHaveLength(1));
-	const player = AudioPlayerFake.instances[0];
-	player.emit('ready');
-	flushSync();
-	const bubble = target.querySelector<HTMLElement>('[data-message-index="1"] [role="button"]')!;
-	expect(bubble.textContent).toContain('Вопрос клиента');
-	bubble.click();
-	flushSync();
-	expect(player.position).toBe(5);
-});
+it.each(['mouse', 'touch', 'keyboard'])(
+	'seeks a %s-activated turn to its own offset even when a hidden row precedes it',
+	async (input) => {
+		await show(
+			fixture({
+				status: 'completed',
+				recording_peaks: [0.2, 0.8],
+				recording_duration: 65,
+				ended_at: '2026-09-10T00:01:05Z',
+				messages: [
+					message(0, 'Первая реплика'),
+					{ ...message(1, 'Внутренняя строка', 'internal'), audio_offset_ms: 3000 },
+					{ ...message(2, 'Вопрос клиента'), speaker: 'caller', audio_offset_ms: 5000 }
+				]
+			})
+		);
+		await vi.waitFor(() => expect(AudioPlayerFake.instances).toHaveLength(1));
+		const player = AudioPlayerFake.instances[0];
+		player.emit('ready');
+		flushSync();
+		const bubble = target.querySelector<HTMLElement>('[data-message-index="1"] [role="button"]')!;
+		expect(bubble.textContent).toContain('Вопрос клиента');
+		const seek = vi.spyOn(player, 'seekTo');
+		if (input === 'keyboard') bubble.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+		else bubble.dispatchEvent(new PointerEvent('click', { pointerType: input, bubbles: true }));
+		flushSync();
+		expect(player.position).toBe(5);
+		expect(seek).toHaveBeenCalledOnce();
+	}
+);

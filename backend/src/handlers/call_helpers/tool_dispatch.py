@@ -38,7 +38,12 @@ from src.infrastructure.db import db_context
 from src.integrations import registry as integration_registry
 from src.integrations.base import IntegrationContext, IntegrationOutcome, IntegrationTransientError
 from src.integrations.crypto import get_default_crypto
-from src.integrations.dispatch import dispatch_integration_tool, prepare_integration_tool, refresh_integration_context
+from src.integrations.dispatch import (
+    INTEGRATION_UNAVAILABLE_MESSAGE,
+    dispatch_integration_tool,
+    prepare_integration_tool,
+    refresh_integration_context,
+)
 from src.models.integration import IntegrationConnection
 from src.models.mcp import McpConnection
 from src.schemas.assistant import AssistantCapabilities, CapabilityIssue, ToolCapability
@@ -685,9 +690,7 @@ class ToolDispatcher:
         except IntegrationTransientError as e:
             logger.warning(f"Session {self.ctx.session_id} - integration tool '{tool_name}' transient: {e}")
             if not reserved:
-                return IntegrationOutcome.declined(
-                    "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
-                )
+                return IntegrationOutcome.declined(INTEGRATION_UNAVAILABLE_MESSAGE)
             self.ledger.settle_unknown(key, UNCONFIRMED_WRITE_MESSAGE)
             return IntegrationOutcome.unknown(UNCONFIRMED_WRITE_MESSAGE)
         except asyncio.CancelledError:
@@ -698,9 +701,7 @@ class ToolDispatcher:
             if reserved:
                 self.ledger.abandon(key)
             logger.exception(f"Session {self.ctx.session_id} - integration tool '{tool_name}' crashed: {e}")
-            return IntegrationOutcome.declined(
-                "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
-            )
+            return IntegrationOutcome.declined(INTEGRATION_UNAVAILABLE_MESSAGE)
         finally:
             self.active_tool_calls -= 1
         if outcome is None:

@@ -17,7 +17,6 @@ from src.handlers.call_helpers.turn_engine import (
     truncate_command,
 )
 
-_TOOLS = frozenset({"end_call", "transfer_to_assistant"})
 _CHUNK = base64.b64encode(b"\x00\x01" * 240).decode()
 
 
@@ -37,12 +36,15 @@ def test_clean_audio_is_forwarded():
     assert eng.on_audio_delta("A", _CHUNK) == [ForwardAudio(_CHUNK)]
 
 
-def test_leaked_turn_gates_audio():
+def test_explicit_suppression_gates_audio_until_a_new_response():
     eng = _engine()
-    for part in ["Соединяю", '{"name":', ' "end_call"}']:
-        eng.on_text_delta(part, _TOOLS)
-    assert eng.leak_guard.suppress_audio is True
+    eng.suppress_audio()
+    eng.on_text_delta("Готово.")
+    assert eng.audio_suppressed is True
     assert eng.on_audio_delta("A", _CHUNK) == []
+    eng.on_response_started()
+    assert eng.audio_suppressed is False
+    assert eng.on_audio_delta("B", _CHUNK) == [ForwardAudio(_CHUNK)]
 
 
 def test_caller_speaking_gates_audio_then_new_response_recovers():
@@ -103,13 +105,17 @@ def test_clocks_return_zero_with_no_active_response():
     assert eng.remaining_playback_ms(BROWSER_BYTES_PER_MS) == 0
 
 
-def test_response_done_resets_leak_guard():
+def test_response_text_accumulates_until_response_lifecycle_resets_it():
     eng = _engine()
-    for part in ['{"name":', ' "end_call"}']:
-        eng.on_text_delta(part, _TOOLS)
-    assert eng.leak_guard.suppress_audio is True
+    for part in ["Цена ", "1500 рублей."]:
+        eng.on_text_delta(part)
+    assert eng.response_text == "Цена 1500 рублей."
+    assert not eng.audio_suppressed
     eng.on_response_done()
-    assert eng.leak_guard.suppress_audio is False
+    assert eng.response_text == ""
+    eng.on_text_delta("Новый ответ.")
+    eng.on_response_started()
+    assert eng.response_text == ""
 
 
 def test_speaking_after_a_finished_response_does_not_truncate_it():
@@ -187,52 +193,6 @@ def test_held_audio_is_not_forwarded_until_the_deadline():
     assert eng.release_due() == []
 
 
-@pytest.mark.parametrize("classification_first", [True, False])
-def test_routing_and_patience_must_both_release_the_same_buffer(classification_first):
-    eng = _armed(_engine())
-    eng.routing_pending = True
-    eng.on_audio_delta("A", _CHUNK)
-    eng.hold_commit("Ответ", None, False)
-    eng.on_response_done()
-
-    if classification_first:
-        eng.routing_pending = False
-    else:
-        _advance(eng, 1.3)
-    assert eng.release_due() == []
-
-    if classification_first:
-        _advance(eng, 1.3)
-    else:
-        eng.routing_pending = False
-    assert eng.release_due() == [ForwardAudio(_CHUNK), turn_engine.CommitText("Ответ", None)]
-    assert eng.release_due() == []
-
-
-def test_an_unfinished_routing_decision_never_releases_audio_on_a_patience_timeout():
-    eng = _engine()
-    eng.routing_pending = True
-    eng.on_response_started()
-    assert eng.on_audio_delta("A", _CHUNK) == []
-    _advance(eng, 20)
-    assert eng.release_due() == []
-    assert not eng.audio_forwarded
-
-
-def test_barge_in_discards_a_routing_held_answer_without_recording_it_as_heard():
-    eng = _engine()
-    eng.routing_pending = True
-    eng.on_audio_delta("A", _CHUNK)
-    eng.hold_commit("Неверная цена", None, False)
-    eng.on_response_done()
-
-    assert eng.on_speech_started() == [TruncateResponse("A", 0)]
-    assert eng.release_due() == []
-    assert eng.held_commit is None
-    assert not eng.audio_forwarded
-    assert not eng.was_interrupted()
-
-
 def test_release_after_the_deadline_forwards_everything_and_starts_the_playback_clock():
     eng = _armed(_engine())
     eng.on_audio_delta("A", _CHUNK)
@@ -300,22 +260,29 @@ def test_resume_with_nothing_in_flight_condemns_nothing():
 def test_a_reply_completed_while_held_still_truncates_on_resume():
     eng = _armed(_engine())
     eng.on_audio_delta("A", _CHUNK)
+    eng.hold_commit("Ответ", None, False)
     eng.on_response_done()
 
     assert eng.held_response_done is True
     assert eng.on_speech_started() == [TruncateResponse("A", 0)]
     assert eng.last_assistant_item is None
+    assert eng.release_due() == []
+    assert eng.held_commit is None
+    assert not eng.audio_forwarded
+    assert not eng.was_interrupted()
 
 
 def test_a_reply_completed_while_held_finishes_its_bookkeeping_on_release():
     eng = _armed(_engine())
     eng.on_audio_delta("A", _CHUNK)
+    eng.hold_commit("Ответ", None, False)
     eng.on_response_done()
     _advance(eng, 1.3)
 
     released = eng.release_due()
 
-    assert released == [ForwardAudio(_CHUNK)]
+    assert released == [ForwardAudio(_CHUNK), turn_engine.CommitText("Ответ", None)]
+    assert eng.release_due() == []
     assert eng.held_response_done is False
     assert eng.last_assistant_item == "A"
     assert eng.audio_forwarded is True
@@ -335,11 +302,12 @@ def test_barge_in_during_released_playback_truncates_at_the_played_position():
 
 
 @pytest.mark.parametrize("completed", [False, True])
-def test_a_leaked_tool_call_response_is_not_released(completed):
+def test_explicit_suppression_discards_held_audio_and_text(completed):
     eng = _armed(_engine())
     eng.on_audio_delta("A", _CHUNK)
-    for part in ["Соединяю", '{"name":', ' "end_call"}']:
-        eng.on_text_delta(part, _TOOLS)
+    eng.hold_commit("Неслышанный ответ.", None, False)
+    eng.suppress_audio()
+    assert eng.held_deltas == [] and eng.held_commit is None
     if completed:
         eng.on_response_done()
     _advance(eng, 1.3)

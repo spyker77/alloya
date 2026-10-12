@@ -10,7 +10,7 @@ from src.integrations import registry
 from src.integrations.base import IntegrationAuthError, IntegrationConfigError, IntegrationContext
 from src.integrations.retailcrm import provider as retailcrm_provider
 from src.integrations.retailcrm.client import RetailcrmClient
-from src.integrations.retailcrm.tools import CREATE_ORDER
+from src.integrations.retailcrm.tools import CREATE_ORDER, LOG_CALL_NOTE
 from tests.integrations.retailcrm._helpers import form_fields, ok, router
 
 ALL_SCOPES = ["customer_read", "order_read", "order_write", "task_write", "reference_read", "user_read"]
@@ -393,7 +393,8 @@ async def test_log_call_note_attaches_the_customer_that_owns_the_number(patch_in
     assert task["customer"] == {"id": 7}
 
 
-async def test_log_call_note_survives_a_refused_customer_lookup(patch_integration_client):
+@pytest.mark.parametrize("lookup_refused", [True, False], ids=["refused", "no-match"])
+async def test_log_call_note_survives_a_refused_customer_lookup(patch_integration_client, lookup_refused):
     seen: dict = {}
 
     def tasks(request: httpx2.Request) -> httpx2.Response:
@@ -404,7 +405,11 @@ async def test_log_call_note_survives_a_refused_customer_lookup(patch_integratio
         RetailcrmClient,
         router(
             {
-                "/customers": lambda _r: httpx2.Response(400, json={"success": False, "errorMsg": "limit invalid"}),
+                "/customers": lambda _r: (
+                    httpx2.Response(400, json={"success": False, "errorMsg": "limit invalid"})
+                    if lookup_refused
+                    else ok({"customers": []})
+                ),
                 "/tasks/create": tasks,
             }
         ),
@@ -416,7 +421,10 @@ async def test_log_call_note_survives_a_refused_customer_lookup(patch_integratio
     )
     task = orjson.loads(seen["fields"]["task"])
     assert "customer" not in task
+    assert task["phone"] == CALLER_PHONE
     assert output.external_ref == "99"
+    assert output.wrote is True
+    assert "без связи с карточкой покупателя" in LOG_CALL_NOTE.parameters["properties"]["phone"]["description"]
 
 
 @pytest.mark.parametrize(

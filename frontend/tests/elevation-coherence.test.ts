@@ -121,6 +121,13 @@ function classBlocks(source: string): string[] {
 }
 
 describe('elevation coherence: shadows are elevation, borders are edges', () => {
+	it('composes primary-button elevation with utility focus rings instead of overwriting box-shadow', () => {
+		const button = readFileSync(join(SRC, 'lib/components/ui/button/button.svelte'), 'utf8');
+		expect(button).toContain('shadow-button');
+		expect(CSS).toContain('--shadow-button:');
+		expect(button).not.toMatch(/\bbox-shadow\s*:/);
+	});
+
 	it('recognises the dark ring that shipped as a hairline, so the guard is not blind', () => {
 		const layers = splitTopLevel(SHIPPED_DARK_RING, ',').map(parseLayer);
 		expect(layers.map(drawsHairline)).toEqual([true, true]);

@@ -12,19 +12,19 @@ from tests.handlers._replay import _lifecycle_audio, _lifecycle_event
 
 @pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
 @pytest.mark.parametrize("held", [False, True])
-async def test_latency_tracks_delivery_once_after_a_routing_hold(make_leg, held, lifecycle_leg):
+async def test_latency_tracks_delivery_once_after_awaiting_words(make_leg, held, lifecycle_leg):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
     await h._cp_run_caller_intent(MarkSpeechStopped(h.clock.now(), CALL_VAD_SILENCE_MS))
     response_id = "resp_01K5NS5R1Z9YXT54QW8Q9K95R3"
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
-    h.turn.routing_pending = held
+    h.turn.awaiting_words = held
     h.clock.advance(0.3)
     await _lifecycle_event(leg, _lifecycle_audio(response_id))
     if held:
         assert h.state.turn_latency.to_summary()["unanswered"] == 1
         h.clock.advance(0.5)
-        h.turn.routing_pending = False
+        h.turn.awaiting_words = False
         assert await h._cp_release_patience_now()
     h.clock.advance(0.1)
     await _lifecycle_event(leg, _lifecycle_audio(response_id))
@@ -186,7 +186,7 @@ async def test_unheard_audio_cannot_answer_a_latency_turn(make_leg, delivery, li
         response_id = "resp_01K5NS5R1Z9YXT54QW8Q9K95R2"
         await _lifecycle_event(team_leg, {"type": "response.created", "response": {"id": response_id}})
         if delivery == "held":
-            h.turn.routing_pending = True
+            h.turn.awaiting_words = True
         elif leg.name == "web":
             h.send_to_browser = AsyncMock(return_value=False)
         else:

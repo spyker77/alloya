@@ -19,8 +19,8 @@ from src.config import CONFIG
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
 from src.handlers.call_helpers.response_output import extract_response_text
-from src.infrastructure.speechkit import tts_channel
-from src.infrastructure.transcription import get_speech_transcriber
+from src.infrastructure.speechkit import speechkit_channel
+from src.infrastructure.transcription import RecognitionModeEnum, get_speech_transcriber
 from src.infrastructure.yandex import get_yandex_provider
 
 from ._provider_socket import (
@@ -110,7 +110,7 @@ def delivered_timing(events: list[dict], endpoint: float, rate: int) -> dict:
 
 
 async def recognized_question(pcm: bytes, events: list[dict], started: float) -> tuple[str, float]:
-    recognition = get_speech_transcriber().open(CHAIN_RATE, CHAIN_TIMEOUT_SECONDS)
+    recognition = get_speech_transcriber().open(CHAIN_RATE, CHAIN_TIMEOUT_SECONDS, RecognitionModeEnum.LIVE)
     finals = []
     endpoint = 0.0
 
@@ -205,7 +205,7 @@ async def cascade_answer(
             yield tts_pb2.StreamSynthesisRequest(synthesis_input=tts_pb2.SynthesisInput(text=text))
 
     async def synthesize():
-        call = SynthesizerStub(tts_channel()).StreamSynthesis(
+        call = SynthesizerStub(speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)).StreamSynthesis(
             requests(),
             metadata=(
                 ("authorization", f"Api-Key {CONFIG.YANDEX_API_KEY}"),

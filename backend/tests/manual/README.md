@@ -23,6 +23,12 @@ make manual M=<harness> [ARGS="..."]
 unavailable-booking, callback and compound-question cases, and two actual live data-capture calls.
 Native artifacts are retained under `backend/output/vitals.*/bank`. There is no application-engine
 switch; backend and dial workers must run the same native release. All three steps spend provider credits.
+The extraction probe uses the handler's complete-request deadline, including validation retries;
+timeouts and provider errors fail their case without abandoning the rest of the declared bank.
+Older extractor pass counts without this bound establish semantics, not in-call timeliness.
+`make vitals VITALS_REFERENCE=output/<handler-run> CALLER=gemini` reuses the native bank's
+retained caller recordings through its existing wording/format/hash checks. It avoids caller
+resynthesis, not live recognition, generation or playback checks; it does not replace earlier failures.
 The native handler-chain bank runs on the host: set `EOU_MODEL_PATH` and `SPEECH_GATE_MODEL_PATH`
 to local copies matching the served container's model hashes. A missing model or an acoustic fallback
 does not qualify the intended configuration; retain that attempt separately.
@@ -46,10 +52,17 @@ Handoff scoring rejects obsolete current totals after a correction and questions
 denials or uncertain quotes in place of the final answer. Historical quotation handling
 is fixture-specific, not general semantic entailment; inspect exact caller windows,
 earlier quotes, the intended interruption and actual paced playback separately.
+The handler bank's `_cascade_bank.py:intended_answer_interrupted` binds the selected turn's native
+audio item to its response origin and interrupted answer, then checks sampled
+audible caller/playback overlap. A first caption may arrive after the cut. Recovery
+speech, missing ownership or ambiguous audio cannot qualify that interruption.
+This is paced synthetic playback evidence, not word alignment or physical PSTN.
 Its per-turn wait also requires settled reply debt, consumed native completion and no current
 generation, tool or control-tail work. An older platform notice and expired playback grace
 cannot finish a compound turn before the answer reaches synthesis. Cancelled/superseded
 generation does not hold the wait; the unchanged measurement bound still fails incomplete turns.
+The same drain recognizes a fully heard current callback retry question after failed extraction;
+it does not count filler, stale questions or pending independent answers as completion.
 Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate:
 every step runs even when an earlier one fails, and the last line is `vitals GREEN` or names the red steps.
 A single run per bank case is a smoke reading, not a reliability certificate.
@@ -84,6 +97,12 @@ caller handshake must not discard the initial greeting PCM or transcript; failed
 closes only entered sockets. The original October final captures remain 2/2 with the
 missing-greeting limitation: independent caller-input recognition began at idle reengagement.
 Capture cohorts using the repaired ordering remain separate from that original evidence.
+
+The continuous Gemini caller keeps sending paced microphone silence when no generated
+audio is queued, including after Gemini interrupts itself. Provider turn completion is
+not a microphone end-of-stream. Otherwise server VAD can remain inside the last
+utterance indefinitely. Original `data-capture-ispoy62o/phone-plain-1` retains that
+transport failure; corrected-bridge journeys are a separate cohort, not a rescored pass.
 
 Gemini `serverContent.interrupted` discards the unsent playback queue and stops the
 active paced tail, including generated-but-unheard completed turns. Already-sent PCM
@@ -121,8 +140,22 @@ Goodbye scenarios must observe `call_ended` with `reason=assistant_request` afte
 all planned inputs, with a complete audible reply and drained playback. Give the
 server the existing bounded ending grace before client cleanup; `client_end`,
 missing/unknown reasons and transport errors cannot pass a natural-ending check.
+The address-then-goodbye scenario prescribes «Какой адрес салона?» before the
+separate farewell and additionally requires the server-observed address
+question, address answer and separate caller farewell in order before termination.
+Both voice evaluators share `CallEnded`; caller scripts/generated actor captions
+cannot satisfy this exchange. Sequence revisions are folded, and missing or late
+recognition fails the stimulus check. This is recognition/order evidence, not
+independent verification of each word's audio or complete audible delivery.
+Earlier terminal-only passes do not certify that this required exchange occurred.
 Ordinary non-ending journeys may still use client cleanup. Rescore retained
 failures separately without overwriting their original artifacts or verdicts.
+Persona callers preserve that observation window even when their last output is
+only `[[END]]`. Terminal reasons are not synthetic `end_call` tool events.
+Reception message-taking checks require the requested facts to be retained in
+the conversation, not a promise to send them to staff. Reception and role banks
+share the same bounded false-action controls; these catch known singular/plural
+assurances, not every possible paraphrase or semantic authorization failure.
 
 A terminal frame before a planned caller turn ends greeting waits promptly and
 fails the scripted journey, with or without a partial greeting. It never makes
@@ -295,6 +328,23 @@ The model and rubric are unchanged. Use the new evaluation label on saved audio;
 do not overwrite earlier scores or pool them with this version. Recheck controls
 before interpreting ratings; compatibility does not qualify naturalness ranking.
 Standard `gemini-3.8-live` caller setup likewise remains without `thinking_level`.
+The 2026-10-14 model-only Argon screen did not qualify a replacement: 60/64 planned
+requests ran before the repeated-error stop; Argon returned 26/30 versus 20/30,
+but invented speech in three silence controls and retained pitch/rhythm failures.
+Faster matched successful verdicts do not qualify hearing or naturalness. Keep
+the current model as an unqualified diagnostic, not a voice-ranking authority.
+Only saved synthetic/public audio was submitted; anonymous labels are not
+permission to send production personal data outside RU. Evidence:
+`backend/output/gemini-argon-20261014.wWPKLT/RESULTS.txt`.
+A separate blind-acoustic/text-fact follow-up also rejected promotion: 112 Gemini
+requests retained six transport failures; both models invented words in all eight
+silence controls, and flattened-pitch detection was 4/8 (3.1 Pro) versus 3/8 (Argon).
+Basic text checks passed 8/8 versus 5/8 with three unavailable Argon results; these
+do not qualify full factual/action judging. A bounded GPT-Audio-1.5 screen stopped
+after two non-JSON silence responses and retained a failed pitch pair. No defaults
+changed. Keep acoustic diagnostics separate from receipt/fact-based outcomes;
+neither is a humanlikeness score. Protocols, repeatability, costs and review:
+`backend/output/argon-separated-20261014.TFTR2H/RESULTS.txt`.
 The 2026-10-07 saved-control recheck returned 11/11 assessments across three
 requests; eight of nine checks passed. Identical clips received different
 expressiveness/rhythm ratings in reversed order, so ranking remains unqualified.
@@ -609,6 +659,13 @@ prints the fixed synthetic caller clock (2026-10-09 10:00 in the configured time
 for extraction and scoring. Equivalent offset representations pass; wrong day/hour/minute,
 stale or malformed times and named-time/ASAP conflicts fail. This qualifies the scorer's
 synthetic temporal contract, not actual-calendar reliability or a scheduled callback.
+The same scorer requires the exact destination and the actual caller consent turn
+for every confirmed fixture. New time/number terms and a number-only read-back do
+not confirm the complete callback. Absent/withdrawn results must clear phone, time
+and ASAP fields. These are extractor-contract checks, not proof of unauthorized
+booking; the runtime's delivered-read-back and persisted-receipt checks remain separate.
+Older scores that accepted these outputs must be retained separately from corrected
+offline rescoring, rather than relabelled as successful current qualification.
 
 ## Control conformance
 
@@ -859,6 +916,12 @@ fixture/source/caller-audio hashes and per-case Wilson intervals. `--output` ove
 the path (relative to `backend/`). Missing cases remain visible after an interrupted run.
 Raw audio is not retained; received audio and transcript text do not prove what a caller
 heard. Record the serving revision/config separately for comparisons.
+
+After the last complete reply, the runner keeps the microphone/receive path open for
+the existing bounded end interval before client teardown. A drained answer alone is
+not the server's completed goodbye/afterthought lifecycle. Natural-ending scenarios
+must still require `assistant_request`; client teardown is not a substitute. The
+extra observation interval is harness time, not answer latency or product speed.
 
 Ordinary turns wait for the handoff's own reply, estimated audio drainage and the
 post-response grace, within one 35-second budget after caller audio. An announcement

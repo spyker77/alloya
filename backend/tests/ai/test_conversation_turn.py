@@ -74,17 +74,28 @@ def test_a_final_question_has_a_valid_answer_before_ending_without_side_actions(
         assert turn.action is ControlAction.END
         assert turn.speech == value["speech"]
         assert Draft202012Validator(conversation_turn_schema(permission)).is_valid(value)
-        for change in ({"speech": ""}, {"intent": "other"}, {"actions": ["schedule_callback"]}):
+        for change in ({"speech": ""}, {"actions": ["schedule_callback"]}):
             with pytest.raises(ValidationError):
                 ConversationTurn.model_validate(value | change, context={"speech_permission": permission})
             assert not Draft202012Validator(conversation_turn_schema(permission)).is_valid(value | change)
+        closing = value | {"intent": "other"}
+        if permission is ConversationSpeechEnum.ANSWER_ONLY:
+            with pytest.raises(ValidationError):
+                ConversationTurn.model_validate(closing, context={"speech_permission": permission})
+            assert not Draft202012Validator(conversation_turn_schema(permission)).is_valid(closing)
+        else:
+            assert (
+                ConversationTurn.model_validate(closing, context={"speech_permission": permission}).speech
+                == value["speech"]
+            )
+            assert Draft202012Validator(conversation_turn_schema(permission)).is_valid(closing)
 
 
 def test_the_wire_schema_expresses_the_same_silent_control_boundary():
     validator = Draft202012Validator(conversation_turn_schema(ConversationSpeechEnum.REQUIRED))
     for control in (
         {"action": "route", "target_index": 1},
-        {"action": "end", "intent": "other"},
+        {"action": "end", "intent": "other", "actions": ["cancel_callback"]},
         {"actions": ["schedule_callback"], "intent": "other"},
         {"intent": "hold"},
         {"intent": "aside"},

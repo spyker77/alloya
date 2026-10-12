@@ -224,7 +224,8 @@ async def test_executor_log_call_note_writes_nothing_for_an_unknown_caller(patch
     )
 
     assert not [path for path in calls if path.endswith(("/crm.lead.add.json", "/crm.activity.add.json"))]
-    assert "bitrix24_create_lead" in output.text
+    assert "Заметка не создана" in output.text
+    assert "bitrix24_create_lead" not in output.text
     assert output.wrote is False
     assert output.external_ref is None
 

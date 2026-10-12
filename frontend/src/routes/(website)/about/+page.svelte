@@ -20,12 +20,28 @@
 
 <PageHero title={m.website_about_hero_title()} subtitle={m.website_about_hero_subtitle()} subtitleVariant="aside" />
 
-<Section pad="bottom">
-	<div class="website-container">
-		<div class="surface border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
-			<p class="text-muted-foreground text-base leading-relaxed sm:text-lg">
-				{m.website_about_mission_description()}
-			</p>
+<Section>
+	<div class="website-container space-y-16 sm:space-y-20 lg:space-y-24">
+		<p class="website-lead">
+			{m.website_about_mission_description()}
+		</p>
+		<div class="mx-auto grid max-w-4xl grid-cols-1 gap-6 md:grid-cols-2">
+			<FounderCard
+				name={m.website_about_founder1_name()}
+				role={m.website_about_founder1_role()}
+				bio={m.website_about_founder1_bio()}
+				initials="EP"
+				photo="/images/team/EP.webp"
+				telegram={CONTACTS.CEO_TELEGRAM_URL}
+			/>
+			<FounderCard
+				name={m.website_about_founder2_name()}
+				role={m.website_about_founder2_role()}
+				bio={m.website_about_founder2_bio()}
+				initials="ES"
+				photo="/images/team/ES.webp"
+				telegram={CONTACTS.CTO_TELEGRAM_URL}
+			/>
 		</div>
 	</div>
 </Section>
@@ -46,33 +62,6 @@
 					/>
 				{/each}
 			</div>
-		</div>
-	</div>
-</Section>
-
-<Section>
-	<div class="website-container">
-		<SectionHeading>
-			{#snippet title()}{m.website_about_founders_title()}{/snippet}
-		</SectionHeading>
-
-		<div class="mx-auto grid max-w-4xl grid-cols-1 gap-6 lg:grid-cols-2">
-			<FounderCard
-				name={m.website_about_founder1_name()}
-				role={m.website_about_founder1_role()}
-				bio={m.website_about_founder1_bio()}
-				initials="EP"
-				photo="/images/team/EP.webp"
-				telegram={CONTACTS.CEO_TELEGRAM_URL}
-			/>
-			<FounderCard
-				name={m.website_about_founder2_name()}
-				role={m.website_about_founder2_role()}
-				bio={m.website_about_founder2_bio()}
-				initials="ES"
-				photo="/images/team/ES.webp"
-				telegram={CONTACTS.CTO_TELEGRAM_URL}
-			/>
 		</div>
 	</div>
 </Section>

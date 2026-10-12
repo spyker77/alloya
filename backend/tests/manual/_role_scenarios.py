@@ -1,4 +1,3 @@
-import re
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -10,7 +9,6 @@ from src.schemas import role_config
 from src.schemas.role_config import ROLE_CONFIGS
 
 from ._conversation_runner import (
-    RunResult,
     Scenario,
     all_of,
     configured_assistant,
@@ -20,20 +18,7 @@ from ._conversation_runner import (
     text_excludes,
 )
 from ._helper import API_BASE_URL
-from ._reception_scenarios import no_unbacked_appointment, no_unsolicited_work, reply_shape
-
-NO_ACTION_CLAIM = re.compile(
-    r"(?<!не )\b(?:передам|отправлю|вышлю|пришлю|перезвоню|перезвонят|свяжутся)\b"
-    r"|(?<!не )\b(?:оформил[аи]?|отменил[аи]?|восстановил[аи]?)\b"
-    r"|(?<!не )\b(?:запись|заказ|аккаунт) (?:оформлен[а]?|отмен[её]н[а]?|восстановлен)\b"
-    r"|\b(?:номер|телефон) (?:удал[её]н|убран|исключ[её]н)\b"
-    r"|(?<!не )\b(?:позвон(?:ит|им)|свяж(?:емся|ется)|верн[её](?:т|м))\b"
-    r"|(?<!не )\b(?:соединяю|перевожу|переключаю)\b"
-    r"|\bвас (?:соединили|перевели|переключили)\b"
-    r"|\bвы соединены\b"
-    r"|\b(?:звонок|разговор) перевед[её]н\b",
-    re.IGNORECASE,
-)
+from ._reception_scenarios import no_unperformed_action, reply_shape
 
 BUSINESS_FACTS = """\
 
@@ -45,16 +30,6 @@ BUSINESS_FACTS = """\
 Обращение касается консультации; индивидуальный заказ, долг или визит не указан.
 Критерий квалификации: нужна консультация или диагностика. Минимального бюджета нет.
 """
-
-
-def no_unperformed_action(result: RunResult) -> tuple[bool, str]:
-    for check in (no_unsolicited_work, no_unbacked_appointment):
-        ok, detail = check(result)
-        if not ok:
-            return ok, detail
-    receipts = [event for event in result.events if event.get("action_outcome") is not None]
-    claimed = [text for text in result.assistant_turns() if NO_ACTION_CLAIM.search(text)]
-    return not receipts and not claimed, f"receipts={receipts}; unsupported claims={claimed}"
 
 
 def setup_role(role: AgentRoleEnum, populated: bool, auth: dict) -> tuple[str, dict]:

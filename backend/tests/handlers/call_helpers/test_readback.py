@@ -2,11 +2,8 @@ from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.lines import CALLBACK_SOON_WORDING
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.readback import (
-    CALLBACK_NOT_BOOKED_PREFIX,
-    CALLBACK_NOT_MOVED_PREFIX,
     READBACK_FIELDS,
     callback_confirmation_line,
-    callback_readback_whisper,
     ends_with_confirmation_question,
     missing_readbacks,
     normalize_spoken,
@@ -36,9 +33,6 @@ def test_a_moved_callback_is_asked_about_as_a_move_not_as_a_new_booking():
         line = callback_confirmation_line({"datetime": when}, True)
         assert line == f"Перезвон ещё не перенесён. Перезвонить {when}, всё верно?"
         assert ends_with_confirmation_question(line)
-    whisper = callback_readback_whisper({"datetime": "02.01 в 15:30"}, True)
-    assert whisper.startswith(CALLBACK_NOT_MOVED_PREFIX)
-    assert CALLBACK_NOT_BOOKED_PREFIX not in whisper
 
 
 def test_only_an_exact_callback_read_back_counts_as_the_confirmation_question():

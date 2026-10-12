@@ -1,5 +1,6 @@
 import base64
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -12,6 +13,7 @@ from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, ControlAction, MessageKindEnum, SpeakerEnum
 from src.handlers import call as call_module
+from src.handlers.call_helpers.control_plane import CallbackDeliveryEnum, CallbackResultNotice, CallbackTerms
 from src.handlers.call_helpers.events import EventDispatcher
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import provider_event
@@ -32,6 +34,26 @@ from tests.handlers._factories import (
     native_response_created,
 )
 from tests.handlers._wire import directed_requests, wire_frames
+
+
+def callback_terms(receipt: str) -> CallbackTerms:
+    when, number = receipt.split("|")
+    asap = when == "asap"
+    date = datetime(2099, 1, 2, tzinfo=UTC) if asap else datetime.fromisoformat(when)
+    return CallbackTerms(date.replace(tzinfo=date.tzinfo or UTC), asap, number or None, receipt)
+
+
+def seed_callback(handler, receipt: str) -> CallbackResultNotice:
+    notice = CallbackResultNotice(
+        callback_terms(receipt),
+        len(handler.state.messages) - 1 if handler.state.messages else None,
+        handler.state.messages[-1].content if handler.state.messages else None,
+        "Готово, перезвоним вам завтра в 15:00.",
+        "Перезвон оформлен.",
+        CallbackDeliveryEnum.HEARD,
+    )
+    handler._cp_callback_result_notice = notice
+    return notice
 
 
 class CallerEar:
@@ -285,8 +307,10 @@ class ParityLeg:
             self.h.tools_executor.tools = kb
 
     async def response_done(self, output_items: list[dict], heard: bool) -> None:
+        identity = f"resp_parity_{uuid4().hex}"
+        await self.h._cp_on_response_created(native_response_created(self.h, identity))
         self.h.turn.audio_forwarded = heard
-        event = {"response": {"status": "completed", "output": output_items}}
+        event = {"response": {"id": identity, "status": "completed", "output": output_items}}
         if self.name == "web":
             await self.h._handle_response_done(event)
         else:
@@ -294,7 +318,7 @@ class ParityLeg:
         await self.h._cp_await_tail()
 
     async def apply_end(self) -> None:
-        await self.h._apply_end_decision(ControlOutcome(ControlAction.END, None, None))
+        await self.h._apply_end_decision(ControlOutcome(ControlAction.END, None, None), None)
 
     def set_ending(self) -> None:
         if self.name == "web":
@@ -554,7 +578,7 @@ class TeamLeg:
         ]
 
     async def dead_turn(self) -> None:
-        await self.h._cp_apply_control_tail(False, False, TurnVerdictEnum.EMPTY, "", None)
+        await self.h._cp_apply_control_tail(False, TurnVerdictEnum.EMPTY, "", None)
 
     async def provider_audio_reaches_caller(self) -> None:
         await self.h._cp_dispatch_provider_event(orjson.dumps(native_response_created(self.h, "resp_debt_1")).decode())

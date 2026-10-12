@@ -104,6 +104,7 @@ class DemoTranscriptMessage(BaseModel):
     message: str = Field(validation_alias=AliasChoices("message", "content"))
     interrupted: bool = False
     sequence: int = Field(ge=0)
+    created_at: datetime | None = None
     updated_at: datetime | None = None
 
 

@@ -49,7 +49,7 @@
 	subtitle={websiteRoleMessages(role.i18nKey)?.tagline() ?? ''}
 />
 
-<Section pad="bottom" ariaLabel={m.website_sections_aboutthisrole()}>
+<Section ariaLabel={m.website_sections_aboutthisrole()}>
 	<div class="website-container">
 		<div class="mx-auto max-w-3xl">
 			<div class="surface border-surface-border shadow-soft-lg rounded-3xl border p-8 sm:p-12">
@@ -95,5 +95,8 @@
 	subtitle={m.website_pricing_alt_subtitle()}
 	compact
 	label={m.website_sections_trythisrole()}
-	primaryHref="/pricing"
+	primaryHref="/register"
+	primaryLabel={m.website_pricing_alt_cta_register()}
+	secondaryHref="/pricing"
+	secondaryLabel={m.website_cta_primary()}
 />

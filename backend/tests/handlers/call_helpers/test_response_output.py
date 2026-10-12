@@ -1,6 +1,4 @@
 import base64
-import logging
-import re
 from unittest.mock import AsyncMock
 
 import pytest
@@ -17,8 +15,8 @@ from src.handlers.call_helpers.response_output import (
     dead_turn_recovery_command,
     extract_file_citations,
     process_response_output,
+    visible_response_text,
 )
-from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.turn_engine import TurnEngine
 
 
@@ -26,24 +24,11 @@ def _completed(output: list[dict], status: str | None = "completed"):
     return parse_completion({"response": {"id": "resp-test", "status": status, "output": output}})
 
 
-def names(*tool_names: str) -> ToolClassification:
-    return ToolClassification(frozenset(tool_names), frozenset(), frozenset())
-
-
-def writes(*tool_names: str) -> ToolClassification:
-    return ToolClassification(frozenset(tool_names), frozenset(tool_names), frozenset())
-
-
-def unclassified(*tool_names: str) -> ToolClassification:
-    return ToolClassification(frozenset(tool_names), frozenset(tool_names), frozenset(tool_names))
-
-
 def test_produced_real_turn():
     heard = ResponseOutput("Здравствуйте", [], False)
     assert heard.produced_real_turn(heard=True) is True
     assert heard.produced_real_turn(heard=False) is False
     assert ResponseOutput("", [], True).produced_real_turn(False) is True
-    assert ResponseOutput("Секунду.", [], False, fabricated_result=True).produced_real_turn(True) is False
     assert ResponseOutput("", [], False).produced_real_turn(False) is False
 
 
@@ -55,7 +40,7 @@ def test_produced_real_turn():
 def test_provider_cancelled_speech_is_not_a_complete_answer(text, heard, status):
     out = ResponseOutput(text, [], False, status=status)
 
-    assert out.verdict(heard, False) is TurnVerdictEnum.CANCELLED
+    assert out.verdict(heard) is TurnVerdictEnum.CANCELLED
     assert out.produced_real_turn(heard) is False
     assert out.answered_the_caller(heard) is False
 
@@ -81,10 +66,10 @@ async def test_native_deadline_exhaustion_survives_output_without_becoming_a_com
         }
     )
 
-    out = await process_response_output(completion, names(), dispatch)
+    out = await process_response_output(completion, dispatch)
 
     assert out.failure is CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
-    assert out.verdict(heard, False) is TurnVerdictEnum.DEADLINE_EXHAUSTED
+    assert out.verdict(heard) is TurnVerdictEnum.DEADLINE_EXHAUSTED
     assert out.text == "Первый тариф стоит"
     assert out.speech_cut and not out.answered_the_caller(heard)
     assert not out.produced_real_turn(heard)
@@ -98,10 +83,14 @@ async def test_only_a_completed_generation_can_dispatch_a_new_tool(status, neste
     output = [{"content": [call]}] if nested else [call]
     dispatch = AsyncMock()
 
-    out = await process_response_output(_completed(output, status), writes("create_booking"), dispatch)
+    out = await process_response_output(_completed(output, status), dispatch)
 
-    assert dispatch.await_count == int(status is CompletionStatusEnum.COMPLETED)
-    assert out.dispatched_tool is (status is CompletionStatusEnum.COMPLETED)
+    admitted = status is CompletionStatusEnum.COMPLETED and not nested
+    assert dispatch.await_count == int(admitted)
+    assert out.dispatched_tool is admitted
+    assert out.status is status
+    if admitted:
+        dispatch.assert_awaited_once_with(call)
 
 
 def test_dead_turn_recovery_requests_the_same_native_generator():
@@ -174,21 +163,13 @@ def test_extract_file_citations(output, expected):
     assert extract_file_citations(output) == expected
 
 
-@pytest.mark.parametrize(
-    "output",
-    [
-        [{"type": "function_call", "name": "end_call", "call_id": "c1", "arguments": "{}"}],
-        [{"content": [{"type": "function_call", "name": "end_call", "call_id": "c1", "arguments": "{}"}]}],
-    ],
-    ids=["top_level", "nested_in_content"],
-)
-async def test_process_dispatches_structured_tool_call(output):
+async def test_process_dispatches_structured_tool_call():
     dispatch = AsyncMock()
+    call = {"type": "function_call", "name": "lookup_slots", "call_id": "call_slots_1", "arguments": "{}"}
 
-    out = await process_response_output(_completed(output), names("end_call"), dispatch)
+    out = await process_response_output(_completed([call]), dispatch)
 
-    dispatch.assert_awaited_once()
-    assert dispatch.await_args.args[0]["name"] == "end_call"
+    dispatch.assert_awaited_once_with(call)
     assert out.dispatched_tool is True
 
 
@@ -203,242 +184,41 @@ async def test_process_joins_text_and_dispatches_nothing():
         }
     ]
 
-    out = await process_response_output(_completed(output), names(), dispatch)
+    out = await process_response_output(_completed(output), dispatch)
 
     assert out.text == "Здравствуйте чем помочь"
     assert out.citations == []
     dispatch.assert_not_called()
 
 
-async def test_process_refuses_leaked_tool_call_from_text():
+@pytest.mark.parametrize("name", ["yclients_book_appointment", "yclients_search_services"])
+async def test_message_text_is_not_a_tool_dispatch_channel(name):
     dispatch = AsyncMock()
-    output = [{"content": [{"type": "output_text", "text": '{"name":"end_call","arguments":{}}'}]}]
+    text = f'{{"name":"{name}","arguments":{{}}}}'
+    out = await process_response_output(
+        _completed([{"type": "message", "content": [{"type": "output_text", "text": text}]}]),
+        dispatch,
+    )
 
-    out = await process_response_output(_completed(output), names("end_call"), dispatch)
-
+    assert out.text == text
+    assert out.status is CompletionStatusEnum.COMPLETED
+    assert not out.dispatched_tool
     dispatch.assert_not_awaited()
-    assert out.status is CompletionStatusEnum.FAILED
-    assert "end_call" not in out.text
-
-
-async def test_process_strips_leaked_file_search_without_dispatch():
-    dispatch = AsyncMock()
-    output = [{"content": [{"type": "output_text", "text": '{"query":"сервис аллоя возможности"}'}]}]
-
-    out = await process_response_output(_completed(output), names("file_search"), dispatch)
-
-    assert out.text == ""
-    dispatch.assert_not_called()
-    assert out.dispatched_tool is False
-    assert out.status is CompletionStatusEnum.FAILED
-
-
-async def test_narrated_file_search_after_filler_flags_narrated():
-    dispatch = AsyncMock()
-    output = [
-        {
-            "content": [
-                {"type": "output_text", "text": 'Секунду, уточню.\n\n<file_search>{"query":"цены"}</file_search>'}
-            ]
-        }
-    ]
-
-    out = await process_response_output(_completed(output), names("file_search"), dispatch)
-
-    assert out.text == "Секунду, уточню."
-    assert out.status is CompletionStatusEnum.FAILED
-    dispatch.assert_not_called()
-
-
-async def test_process_strips_narrated_control_tag_without_dispatch():
-    dispatch = AsyncMock()
-    output = [
-        {
-            "content": [
-                {
-                    "type": "output_text",
-                    "text": "Спасибо за обращение, всего доброго! <end_call></end_call>",
-                },
-            ]
-        }
-    ]
-
-    out = await process_response_output(_completed(output), names("file_search"), dispatch)
-
-    assert out.text == "Спасибо за обращение, всего доброго!"
-    dispatch.assert_not_called()
 
 
 @pytest.mark.parametrize(
     "machinery",
     ["<tool_result>цена 4500</tool_result>", "`<TOOL_RESULT>`цена 4500`</TOOL_RESULT>`", '{"price":4500}'],
 )
-async def test_process_preserves_only_the_prefix_before_fabricated_evidence(machinery):
-    dispatch = AsyncMock()
-    output = [{"content": [{"type": "output_text", "text": f"Сейчас уточню. {machinery} Стоимость — 4500 рублей."}]}]
-
-    out = await process_response_output(_completed(output), names("end_call"), dispatch)
-
-    assert out.fabricated_result is True
-    assert out.text == "Сейчас уточню."
-    assert (out).text == "Сейчас уточню."
-    dispatch.assert_not_awaited()
-
-
-async def test_canary_warns_when_tool_name_survives(caplog):
-    dispatch = AsyncMock()
-    output = [{"content": [{"type": "output_text", "text": "Хорошо, end_call"}]}]
-    with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        out = await process_response_output(_completed(output), names("end_call"), dispatch, log_id="T")
-    assert "leaked into transcript" in caplog.text
-    assert "end_call" in out.text
-    dispatch.assert_not_called()
-
-
-async def test_canary_silent_on_clean_text(caplog):
-    dispatch = AsyncMock()
-    output = [{"content": [{"type": "output_text", "text": "Здравствуйте, чем помочь?"}]}]
-    with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        await process_response_output(_completed(output), names("end_call"), dispatch)
-    assert "leaked into transcript" not in caplog.text
-
-
-async def test_canary_silent_when_leak_withheld(caplog):
-    dispatch = AsyncMock()
-    output = [{"content": [{"type": "output_text", "text": '{"name":"end_call","arguments":{}}'}]}]
-    with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        out = await process_response_output(_completed(output), names("end_call"), dispatch)
-    dispatch.assert_not_awaited()
-    assert "leaked into transcript" not in caplog.text
-    assert "end_call" not in out.text
-
-
-@pytest.mark.parametrize("name", ["end_call", "transfer_to_human"], ids=["end", "transfer"])
-@pytest.mark.parametrize(
-    "wrap",
-    [
-        lambda n: f"<{n}/>",
-        lambda n: f"<{n}>",
-        lambda n: f"</{n}>",
-        lambda n: f'{{"name":"{n}","arguments":{{}}}}',
-        lambda n: f"Спасибо. {n}",
-        lambda n: f"Спасибо {n} конец",
-    ],
-    ids=["self_close", "open", "close", "json_envelope", "bare_suffix", "bare_infix"],
-)
-async def test_recall_net_no_tool_name_silently_leaks(name, wrap, caplog):
-    dispatch = AsyncMock()
-    output = [{"content": [{"type": "output_text", "text": wrap(name)}]}]
-    with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        out = await process_response_output(_completed(output), names(name), dispatch, log_id="net")
-    survived = name in out.text
-    flagged = "leaked into transcript" in caplog.text
-    assert (not survived) or flagged
-
-
-_GRID_OFFERED = frozenset({"end_call", "transfer_to_assistant", "file_search"})
-_MACHINERY_RE = re.compile(r"<\s*/?\s*[A-Za-z]|[{}]|```|\[TOOL_CALL")
-_WRAPS = {"bare": "%s", "prefix": "Минутку. %s", "suffix": "%s Готово."}
-
-_SANITIZED = [
-    ('{"name":"%s","arguments":{}}', ("end_call", "transfer_to_assistant", "file_search")),
-    ("<%s>", ("end_call", "transfer_to_assistant", "file_search")),
-    ('<%s query="возможности">', ("file_search", "tool_search", "поиск_по_базе")),
-    ('```json\n{"name":"%s"}\n```', ("end_call", "file_search")),
-]
-_NAME_AGNOSTIC = [
-    '{"query":"возможности сервиса"}',
-    '<tool_result>{"status":"success"}</tool_result>',
-]
-
-
-async def _committable(leak: str) -> str:
-    output = [{"content": [{"type": "output_text", "text": leak}]}]
-    return (await process_response_output(_completed(output), names(*_GRID_OFFERED), AsyncMock())).text
-
-
-def _machinery(text: str) -> list[str]:
-    return ([text] if _MACHINERY_RE.search(text) else []) + [n for n in _GRID_OFFERED if n in text]
-
-
-@pytest.mark.parametrize("wrap", list(_WRAPS))
-@pytest.mark.parametrize("leak", [tmpl % n for tmpl, names in _SANITIZED for n in names])
-async def test_grid_no_machinery_survives(leak, wrap):
-    assert not _machinery(await _committable(_WRAPS[wrap] % leak))
-
-
-@pytest.mark.parametrize("wrap", list(_WRAPS))
-@pytest.mark.parametrize("leak", _NAME_AGNOSTIC)
-async def test_grid_name_agnostic_leaks_sanitized(leak, wrap):
-    assert not _machinery(await _committable(_WRAPS[wrap] % leak))
-
-
-async def test_an_invented_name_json_envelope_is_stripped_from_speech():
-    assert not _machinery(await _committable('Минутку. {"name":"tool_search","arguments":{}}'))
-
-
-async def test_an_invented_name_bare_tag_is_stripped_from_speech():
-    assert await _committable("Минутку. <tool_search>") == "Минутку."
-
-
-async def test_a_narrated_external_write_is_refused():
-    dispatched: list[dict] = []
-
-    async def dispatch(call: dict) -> None:
-        dispatched.append(call)
-
-    out = await process_response_output(
-        _completed(
-            [
-                {
-                    "type": "message",
-                    "content": [
-                        {
-                            "type": "output_audio",
-                            "transcript": (
-                                'Записываю вас. {"name": "yclients_book_appointment", "arguments": '
-                                '{"service_id": 12, "datetime": "2026-08-01T15:00:00", "phone": "+79001234567", '
-                                '"fullname": "Иван"}}'
-                            ),
-                        }
-                    ],
-                }
-            ]
-        ),
-        writes("yclients_book_appointment"),
-        dispatch,
+def test_interrupted_recognition_keeps_only_the_prefix_before_fabricated_evidence(machinery):
+    assert (
+        visible_response_text(f"Сейчас уточню. {machinery} Стоимость — 4500 рублей.", frozenset()) == "Сейчас уточню."
     )
 
-    assert dispatched == []
-    assert out.dispatched_tool is False
-    assert out.produced_real_turn(heard=True) is False
 
-
-async def test_a_narrated_external_read_is_not_executed():
-    dispatched: list[dict] = []
-
-    async def dispatch(call: dict) -> None:
-        dispatched.append(call)
-
-    await process_response_output(
-        _completed(
-            [
-                {
-                    "type": "message",
-                    "content": [
-                        {
-                            "type": "output_audio",
-                            "transcript": '{"name": "yclients_search_services", "arguments": {"query": "маникюр"}}',
-                        }
-                    ],
-                }
-            ]
-        ),
-        names("yclients_search_services"),
-        dispatch,
-    )
-
-    assert dispatched == []
+@pytest.mark.parametrize("text", ["Да.", "Стоимость 1500 рублей.", "Пишите на alloya.ru"])
+def test_interrupted_recognition_preserves_plain_speech(text):
+    assert visible_response_text(text, frozenset()) == text
 
 
 def test_interruption_does_not_leak_into_the_next_turn():
@@ -453,31 +233,27 @@ def test_interruption_does_not_leak_into_the_next_turn():
 
 
 @pytest.mark.parametrize(
-    ("fabricated", "status_incomplete", "text", "heard", "interrupted", "want"),
+    ("status_incomplete", "text", "heard", "want"),
     [
-        (True, False, "сейчас проверю", True, False, TurnVerdictEnum.FABRICATED),
-        (False, True, "Первый — «Росток» за", True, False, TurnVerdictEnum.TRUNCATED),
-        (False, False, "Третий — «Оазис» за", True, False, TurnVerdictEnum.TRUNCATED),
-        (False, False, "Третий — «Оазис» за", True, True, TurnVerdictEnum.COMPLETE),
-        (False, False, "Стрижка стоит 2 500 рублей.", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, "да", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, "Нет", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, "Москва", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, "Работаем до 21:00", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, "У нас", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, "Стрижка стоит 2 500 рублей", True, False, TurnVerdictEnum.COMPLETE),
-        (False, False, "Слово «за»", True, False, TurnVerdictEnum.COMPLETE),
-        (False, True, "да", True, False, TurnVerdictEnum.TRUNCATED),
-        (False, False, "", False, False, TurnVerdictEnum.EMPTY),
+        (True, "", False, TurnVerdictEnum.EMPTY),
+        (False, "Я за", True, TurnVerdictEnum.COMPLETE),
+        (False, "Стрижка стоит 2 500 рублей.", True, TurnVerdictEnum.COMPLETE),
+        (False, "да", True, TurnVerdictEnum.COMPLETE),
+        (False, "Нет", True, TurnVerdictEnum.COMPLETE),
+        (False, "Москва", True, TurnVerdictEnum.COMPLETE),
+        (False, "Работаем до 21:00", True, TurnVerdictEnum.COMPLETE),
+        (False, "У нас", True, TurnVerdictEnum.COMPLETE),
+        (False, "Стрижка стоит 2 500 рублей", True, TurnVerdictEnum.COMPLETE),
+        (False, "Слово «за»", True, TurnVerdictEnum.COMPLETE),
+        (False, "", False, TurnVerdictEnum.EMPTY),
     ],
 )
-def test_the_turn_verdict_table(fabricated, status_incomplete, text, heard, interrupted, want):
+def test_the_turn_verdict_table(status_incomplete, text, heard, want):
     out = ResponseOutput(
         text=text,
         citations=[],
         dispatched_tool=False,
-        fabricated_result=fabricated,
         status=CompletionStatusEnum.INCOMPLETE if status_incomplete else CompletionStatusEnum.COMPLETED,
     )
 
-    assert out.verdict(heard, interrupted) is want
+    assert out.verdict(heard) is want

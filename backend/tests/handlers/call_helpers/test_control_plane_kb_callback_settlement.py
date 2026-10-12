@@ -3,12 +3,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.enums.telephony import SideActionEnum, SpeakerEnum
+from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.lines import CALLBACK_CANCELLED_LINE
 from tests.handlers._factories import run_native_turn
-from tests.handlers._parity import LEG_IDS, LEGS, ParityLeg, _assert_lifecycle_history
+from tests.handlers._parity import LEG_IDS, LEGS, ParityLeg, _assert_lifecycle_history, seed_callback
 
 QUESTION = "Отмените обратный звонок и скажите, сколько стоит минута разговора?"
 ANSWER = "Минута разговора стоит семь рублей."
@@ -24,7 +24,7 @@ async def _settlement_leg(make_leg, lifecycle_leg, native_vendor_seams, monkeypa
     dispatcher = h.dispatcher if leg.name == "web" else h.tools_executor.dispatcher
     dispatcher.vector_store_id = "vs-parity"
     await leg.caller_says(QUESTION)
-    h._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, "2099-01-02T15:00:00|current")
+    seed_callback(h, "2099-01-02T15:00:00|")
     h._apply_end_decision = AsyncMock(return_value=False)
     native_vendor_seams.prime_prepared_lines(h)
     backend = SimpleNamespace(search=AsyncMock(return_value=ANSWER))

@@ -100,7 +100,7 @@
 		</div>
 
 		<p class="mt-8 text-center">
-			<a href="/solutions/call-forwarding" class="text-primary text-sm font-medium hover:underline">
+			<a href="/solutions/call-forwarding" class="website-text-link inline-flex items-center text-sm">
 				{m.website_forwarding_crosslink()} →
 			</a>
 		</p>

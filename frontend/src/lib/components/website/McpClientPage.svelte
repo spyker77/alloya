@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import * as m from '$lib/i18n/messages-website';
+	import type { Snippet } from 'svelte';
 
 	import { ExternalLink } from '@lucide/svelte';
 	import PageMeta from './PageMeta.svelte';
@@ -21,11 +22,11 @@
 		heroSubtitle: string;
 		intro: string;
 		steps: McpSetupStep[];
-		docsLabel: string;
 		docsUrl: string;
+		journey?: Snippet;
 	}
 
-	let { name, slug, metaTitle, metaDescription, heroTitle, heroSubtitle, intro, steps, docsLabel, docsUrl }: Props =
+	let { name, slug, metaTitle, metaDescription, heroTitle, heroSubtitle, intro, steps, docsUrl, journey }: Props =
 		$props();
 
 	const breadcrumbJsonLd = $derived({
@@ -44,15 +45,15 @@
 
 <PageHero title={heroTitle} subtitle={heroSubtitle} />
 
-<Section pad="bottom">
+<Section>
 	<div class="website-container">
-		<div class="surface border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
-			<p class="text-muted-foreground text-base leading-relaxed sm:text-lg">{intro}</p>
-		</div>
+		<p class="website-lead">
+			{intro}
+		</p>
 	</div>
 </Section>
 
-<Section pad="bottom">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_mcp_integration_steps_title()}{/snippet}
@@ -60,15 +61,14 @@
 		<div class="mx-auto max-w-3xl">
 			<McpSetupSteps {steps} />
 
-			<p class="text-muted-foreground mt-6 text-sm">
-				{m.website_mcp_integration_docs_prefix()}
+			<p class="text-muted-foreground mt-8 text-center text-sm">
 				<a
 					href={docsUrl}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="text-primary hover:text-primary/80 inline-flex items-center gap-1 font-medium transition-colors"
+					class="website-text-link inline-flex items-center gap-1"
 				>
-					{docsLabel}
+					{m.website_mcp_docs({ client: name })}
 					<ExternalLink class="h-3.5 w-3.5" aria-hidden="true" />
 				</a>
 			</p>
@@ -76,7 +76,11 @@
 	</div>
 </Section>
 
-<McpCallJourney />
+{#if journey}
+	{@render journey()}
+{:else}
+	<McpCallJourney />
+{/if}
 
 <CtaSection
 	title={m.website_mcp_cta_title()}

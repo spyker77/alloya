@@ -165,6 +165,7 @@ async def test_demo_reconnect_sends_public_terminal_history(demo_stream, public_
                     "message": "row 0",
                     "interrupted": False,
                     "sequence": 0,
+                    "created_at": None,
                     "updated_at": None,
                 },
                 {
@@ -173,6 +174,7 @@ async def test_demo_reconnect_sends_public_terminal_history(demo_stream, public_
                     "message": "row 3",
                     "interrupted": False,
                     "sequence": 3,
+                    "created_at": None,
                     "updated_at": None,
                 },
                 {
@@ -181,6 +183,7 @@ async def test_demo_reconnect_sends_public_terminal_history(demo_stream, public_
                     "message": "row 4",
                     "interrupted": False,
                     "sequence": 4,
+                    "created_at": None,
                     "updated_at": None,
                 },
             ],
@@ -230,7 +233,15 @@ async def test_demo_terminal_without_analysis_waits_for_public_final_event(demo_
         for sequence in [4, 0, 3]:
             frame = await demo_frame(stream)
             assert frame["message"]["sequence"] == sequence
-            assert set(frame["message"]) == {"speaker", "kind", "message", "interrupted", "sequence", "updated_at"}
+            assert set(frame["message"]) == {
+                "speaker",
+                "kind",
+                "message",
+                "interrupted",
+                "sequence",
+                "created_at",
+                "updated_at",
+            }
         await stream.events.put(
             {
                 "type": "call_ended",
@@ -263,6 +274,7 @@ async def test_demo_keeps_persisted_revisions_across_snapshot_and_queued_correct
     call.status = CallStatusEnum.PROCESSING
     row = next(message for message in call.messages if message.sequence == 0)
     row.content = "Corrected before fresh read"
+    row.created_at = datetime(2026, 9, 10, 9, 59, 12, tzinfo=UTC)
     row.updated_at = datetime(2026, 9, 10, 10, microsecond=2, tzinfo=UTC)
     async with demo_stream(call, create_demo_token(call.id), AsyncMock()) as stream:
         await stream.events.put(
@@ -274,15 +286,18 @@ async def test_demo_keeps_persisted_revisions_across_snapshot_and_queued_correct
                     "kind": "speech",
                     "message": "Older queued text",
                     "sequence": 0,
+                    "created_at": "2026-09-10T09:59:12Z",
                     "updated_at": "2026-09-10T10:00:00.000001Z",
                 },
             }
         )
         snapshot = await demo_frame(stream)
         assert snapshot["call"]["messages"][0]["message"] == row.content
+        assert snapshot["call"]["messages"][0]["created_at"] == "2026-09-10T09:59:12Z"
         assert snapshot["call"]["messages"][0]["updated_at"] == "2026-09-10T10:00:00.000002Z"
         queued = await demo_frame(stream)
         assert queued["message"]["message"] == "Older queued text"
+        assert queued["message"]["created_at"] == "2026-09-10T09:59:12Z"
         assert queued["message"]["updated_at"] == "2026-09-10T10:00:00.000001Z"
         assert stream.execute.await_count == 2
 

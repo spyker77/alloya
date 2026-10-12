@@ -34,6 +34,14 @@ it('keeps supported setup, one copyable call request and optional FAQ details', 
 	flushSync();
 	expect(target.textContent).toContain(website.website_mcp_hero_subtitle());
 	expect(target.textContent).toContain(website.website_mcp_connect_desc());
+	expect(target.querySelector('a[href="/mcp/n8n"]')?.textContent).toContain(website.website_mcp_integration_n8n_desc());
+	const sections = [...target.querySelectorAll('h2')].map((heading) => heading.textContent);
+	expect(sections.indexOf(website.website_mcp_integrations_title())).toBeLessThan(
+		sections.indexOf(website.website_mcp_connect_title())
+	);
+	expect(sections.indexOf(website.website_mcp_journey_title())).toBeLessThan(
+		sections.indexOf(website.website_mcp_tools_title())
+	);
 	expect(target.querySelectorAll('a[href="/dashboard/settings?tab=apikeys"]')).toHaveLength(1);
 	expect(target.querySelector('a[href="https://code.claude.com/docs/en/mcp"]')).not.toBeNull();
 	for (const config of MCP_CLIENT_CONFIGS) {
@@ -43,6 +51,13 @@ it('keeps supported setup, one copyable call request and optional FAQ details', 
 		flushSync();
 		const steps = [...target.querySelectorAll('ol > li')];
 		expect(steps).toHaveLength(3);
+		expect(steps.map((step) => step.querySelector('h3')?.textContent)).toEqual([
+			website.website_mcp_setup_key_title(),
+			website.website_mcp_setup_connection_title(),
+			config.id === 'claude-code'
+				? website.website_mcp_setup_approval_title()
+				: website.website_mcp_setup_verify_title()
+		]);
 		const instructions = steps.map((step) => step.querySelector('div > p')!);
 		expect(instructions.map((instruction) => instruction.className)).toEqual(Array(3).fill(instructions[0].className));
 		expect(instructions[0].classList.contains('text-base')).toBe(true);

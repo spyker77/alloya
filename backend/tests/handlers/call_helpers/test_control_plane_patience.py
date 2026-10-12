@@ -18,6 +18,7 @@ LEGS = pytest.mark.parametrize("factory", [make_call_handler, make_web_handler],
 def response_done(text: str) -> dict:
     return {
         "response": {
+            "id": "resp_patience",
             "status": "completed",
             "output": [
                 {
@@ -35,6 +36,7 @@ async def test_a_reply_finishing_inside_the_hold_is_still_the_callers_turn(facto
     monkeypatch.setattr(control_plane, "PATIENCE_HOLD_MS", 10)
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet_handler(factory(clock=DrivenClock()))
+    handler._cp_note_response_started("resp_patience")
 
     await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     assert handler.turn.gate_audio("item-1", "AAAA") == []
@@ -45,7 +47,7 @@ async def test_a_reply_finishing_inside_the_hold_is_still_the_callers_turn(facto
     handler._cp_send_response_audio.assert_not_awaited()
     assert not any(message.speaker == SpeakerEnum.ASSISTANT for message in handler.state.messages)
 
-    produced = handler._cp_spawn_control_tail.call_args.args[1]
+    produced = handler._cp_spawn_control_tail.call_args.args[0]
     assert produced is True
 
     handler.clock.advance(0.02)
@@ -62,6 +64,7 @@ async def test_a_reply_finished_before_the_caller_resumes_is_never_committed(fac
     monkeypatch.setattr(control_plane, "PATIENCE_HOLD_MS", 10)
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet_handler(factory(clock=DrivenClock()))
+    handler._cp_note_response_started("resp_patience")
 
     await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     assert handler.turn.gate_audio("item-1", "AAAA") == []
@@ -80,6 +83,7 @@ async def test_discarded_text_does_not_leak_into_a_later_released_turn(factory, 
     monkeypatch.setattr(control_plane, "PATIENCE_HOLD_MS", 10)
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet_handler(factory(clock=DrivenClock()))
+    handler._cp_note_response_started("resp_patience")
 
     await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     handler.turn.gate_audio("item-1", "AAAA")
@@ -87,6 +91,8 @@ async def test_discarded_text_does_not_leak_into_a_later_released_turn(factory, 
     handler.turn.on_speech_started()
 
     await handler._cp_ingest_caller_transcript({"transcript": SECOND_FRAGMENT})
+    handler.turn.on_speech_stopped()
+    handler._cp_note_response_started("resp_second")
     handler.turn.gate_audio("item-2", "BBBB")
     handler.turn.patience_deadline = handler.turn._now() + 0.01
     handler._launch_patience_release()
@@ -108,6 +114,7 @@ async def test_a_reply_the_caller_talked_over_is_never_committed(factory, monkey
     monkeypatch.setattr(control_plane, "PATIENCE_HOLD_MS", 10)
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet_handler(factory(clock=DrivenClock()))
+    handler._cp_note_response_started("resp_patience")
 
     await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     handler.turn.gate_audio("item-1", "AAAA")
@@ -148,7 +155,7 @@ async def test_a_caller_who_repeats_themselves_after_our_reply_is_answered_again
 
     await handler._cp_ingest_caller_transcript({"transcript": "алло", "item_id": "caller_a"})
     turns_after_first = handler._cp_caller_turns
-    handler._cp_mark_turn_answered(handler._cp_caller_turns)
+    handler._cp_mark_turn_answered(handler._cp_caller_turns, None)
 
     await handler._cp_ingest_caller_transcript({"transcript": "алло", "item_id": "caller_b"})
 
@@ -163,7 +170,7 @@ async def test_the_words_of_an_answered_turn_never_reappear_inside_the_next_one(
     handler._cp_commit_caller_turn = AsyncMock()
 
     await handler._cp_ingest_caller_transcript({"transcript": "у меня сеть автомастерских", "item_id": "caller_a"})
-    handler._cp_mark_turn_answered(handler._cp_caller_turns)
+    handler._cp_mark_turn_answered(handler._cp_caller_turns, None)
 
     await handler._cp_ingest_caller_transcript({"transcript": "да давай расскажи", "item_id": "caller_b"})
 

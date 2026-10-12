@@ -8,14 +8,13 @@ import pytest
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import RunUsage
 
-from src.ai.control import ControlOutcome
 from src.ai.models import DEFAULT_AGENT_MODEL, MODEL_REGISTRY, Unit
 from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from src.infrastructure import yandex
 from src.infrastructure.timeweb import TIMEWEB_BASE_URL
 from tests.manual import check_control_conformance as conformance
-from tests.manual._control_baseline import ControlDecision, IntentOutcome, control_agent
+from tests.manual._control_baseline import BaselineControlOutcome, ControlDecision, IntentOutcome, control_agent
 
 
 def _isolated_conformance(monkeypatch):
@@ -39,7 +38,7 @@ def _isolated_conformance(monkeypatch):
 
 def correct_outcome(scenario):
     target = next((teammate for teammate in scenario.teammates if teammate.name == scenario.target), None)
-    return ControlOutcome(
+    return BaselineControlOutcome(
         action=scenario.expected or conformance.ControlAction.STAY,
         target=target,
         actions=list(scenario.expect_actions),
@@ -135,7 +134,7 @@ def test_inconclusive_banks_neither_retry_nor_hide_exhausted_attempts(monkeypatc
     harness = isolated_conformance
     invocations = len(harness.SCENARIOS) * 3
     for recovers_after_bank in (True, False):
-        failed = ControlOutcome(harness.ControlAction.STAY, None, None, failed=True)
+        failed = BaselineControlOutcome(harness.ControlAction.STAY, None, None, failed=True)
         later = [
             correct_outcome(scenario) if recovers_after_bank else failed
             for scenario in harness.SCENARIOS
@@ -161,7 +160,7 @@ def test_failed_invocations_remain_ordered_and_cannot_be_scored_as_stay(monkeypa
     decide = AsyncMock(
         side_effect=[
             RuntimeError("offline failure"),
-            ControlOutcome(harness.ControlAction.STAY, None, None),
+            BaselineControlOutcome(harness.ControlAction.STAY, None, None),
             replace(correct_outcome(scenario), failed=True),
             correct_outcome(scenario),
         ]
@@ -395,7 +394,7 @@ def test_concurrent_arms_each_answer_with_their_own_agent(monkeypatch):
 
 def test_conformance_uses_the_same_intent_owner_without_reviving_a_blocked_end(monkeypatch):
     harness = _isolated_conformance(monkeypatch)
-    broad = ControlOutcome(
+    broad = BaselineControlOutcome(
         harness.ControlAction.STAY,
         None,
         RunUsage(input_tokens=10),
@@ -413,7 +412,7 @@ def test_conformance_uses_the_same_intent_owner_without_reviving_a_blocked_end(m
 
 def test_a_failed_intent_call_is_inconclusive_only_where_intent_is_scored(monkeypatch):
     harness = _isolated_conformance(monkeypatch)
-    broad = ControlOutcome(
+    broad = BaselineControlOutcome(
         harness.ControlAction.STAY,
         None,
         RunUsage(input_tokens=10),

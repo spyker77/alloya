@@ -72,7 +72,7 @@ export const auth_password = (): string => 'Пароль';
 export const auth_passwordresetdone = (): string => 'Пароль сброшен';
 export const auth_passwordresetdone_desc = (): string => 'Ваш пароль обновлён. Теперь вы можете войти с новым паролем.';
 export const auth_registering = (): string => 'Создание профиля...';
-export const auth_registersubtitle = (): string => 'Создайте профиль и начните работу.';
+export const auth_registersubtitle = (): string => '60 минут бесплатно, без карты.';
 export const auth_registerwithinvite = (): string => 'Создайте профиль, чтобы присоединиться к рабочему пространству';
 export const auth_requestnewlink = (): string => 'Запросить новую ссылку';
 export const auth_resetpassword = (): string => 'Сброс пароля';

@@ -15,6 +15,7 @@ from src.ai.agents.post_call_agent import (
     ConclusionKindEnum,
     ExtractedData,
     MoodPoint,
+    NoConnectionReasonEnum,
     PostCallAnalysis,
     build_post_call_prompt,
     post_call_agent,
@@ -196,7 +197,7 @@ NONFINAL_ACTION_OUTCOMES = {
     IntegrationOutcomeStatusEnum.READBACK_REQUIRED,
 }
 OUTCOME_SUMMARY_LIMIT = 280
-REPORT_QUOTE_LIMIT = 500
+SUMMARY_LIMIT = 600
 NO_ACTION_CONFIRMATION = "Подтверждений выполнения нет"
 UNANSWERED_QUESTIONS = "Остались вопросы без ответа"
 REPORT_DETAIL_POINTER = "Подробности — в резюме"
@@ -208,6 +209,13 @@ REPORT_ACTION_SUMMARIES = {
     IntegrationOutcomeStatusEnum.UNKNOWN: "Результат действия не подтверждён",
     IntegrationOutcomeStatusEnum.BLOCKED: "Запрос не отправлен",
     IntegrationOutcomeStatusEnum.READBACK_REQUIRED: "Запрос не отправлен; нужно подтвердить данные",
+}
+NO_CONNECTION_SUMMARIES = {
+    NoConnectionReasonEnum.VOICE_ASSISTANT: "Ответил голосовой помощник. Поговорить с абонентом не удалось",
+    NoConnectionReasonEnum.VOICEMAIL: "Ответил автоответчик. Поговорить с абонентом не удалось",
+    NoConnectionReasonEnum.WRONG_NUMBER: "Собеседник сообщил, что ошиблись номером",
+    NoConnectionReasonEnum.UNAVAILABLE: "Нужный абонент недоступен. Разговор с ним не состоялся",
+    NoConnectionReasonEnum.UNSPECIFIED: "Разговор с абонентом не состоялся",
 }
 
 
@@ -232,8 +240,6 @@ def _quote_event(
 
 
 def _literal(text: str) -> str:
-    if len(text) > REPORT_QUOTE_LIMIT:
-        text = f"{text[:REPORT_QUOTE_LIMIT]}…"
     quoted = orjson.dumps(text).decode()
     return "".join(
         json.dumps(char, ensure_ascii=True)[1:-1]
@@ -281,11 +287,12 @@ def reconcile_conclusions(
         if conclusion.kind is ConclusionKindEnum.CALLER_INFORMATION and conclusion.answer_turn is not None:
             invalid = True
             continue
-        statements = statement_groups.setdefault(
-            request[0],
-            [(request[0], f"Собеседник: {_literal(request[1].content)}")],
-        )
-        events.append(statements[0])
+        statements = statement_groups.setdefault(request[0], [])
+        caller_text = request[1].content
+        event = (request[0], f"Собеседник: {_literal(caller_text)}")
+        if event not in statements:
+            statements.append(event)
+        events.append(event)
         match conclusion.kind:
             case ConclusionKindEnum.INFORMATION:
                 answer = _quote_event(conclusion.answer_turn, messages, ANSWER_SPEAKERS)
@@ -319,7 +326,7 @@ def reconcile_conclusions(
                 raise ValueError(f"Unsupported post-call conclusion kind: {conclusion.kind}")
         if conclusion.kind is not ConclusionKindEnum.CALLER_INFORMATION:
             has_goal_evidence = True
-    if statement_groups:
+    if statement_groups or analysis.outcome is CallOutcomeEnum.NO_CONNECTION:
         opening = next(
             (
                 (index, row)
@@ -417,8 +424,16 @@ def reconcile_conclusions(
         and outcome not in (CallOutcomeEnum.NO_CONNECTION, CallOutcomeEnum.ERROR)
     ):
         outcome = CallOutcomeEnum.ANALYSIS_FAILED
-    brief = summary
-    if len(brief) > OUTCOME_SUMMARY_LIMIT:
+
+    if outcome is CallOutcomeEnum.NO_CONNECTION:
+        reason = NoConnectionReasonEnum.UNSPECIFIED
+        evidence = analysis.no_connection
+        if evidence is not None and _quote_event(evidence.caller_turn, messages, (SpeakerEnum.CALLER,)) is not None:
+            reason = evidence.reason
+        summary = NO_CONNECTION_SUMMARIES[reason]
+        return outcome, summary, summary
+
+    def compact_report(limit: int, pointer: str) -> str:
         compact = [*phone_results]
         compact.extend(caveats)
         if statuses:
@@ -432,18 +447,29 @@ def reconcile_conclusions(
                     *(f"{REPORT_ACTION_SUMMARIES[status]}: {count}" for status, count in counts.items()),
                 ]
             )
-            if len(". ".join([*compact, detail, REPORT_DETAIL_POINTER])) > OUTCOME_SUMMARY_LIMIT:
-                detail = f"Результаты {len(statuses)} действий — в резюме"
+            if len(". ".join([*compact, detail, pointer])) > limit:
+                detail = f"Результаты {len(statuses)} действий — в расшифровке"
                 if any(status in NONFINAL_ACTION_OUTCOMES for _, status in statuses):
-                    compact.append("Выполнение действий не подтверждено")
+                    compact.append("Есть действия без подтверждённого выполнения")
             compact.append(detail)
         selected = set()
         for _, statements in sorted(statement_groups.items()):
-            proposed = selected.union(statements)
-            detail = [text for _, text in sorted(proposed)]
-            if len(". ".join([*compact, *detail, REPORT_DETAIL_POINTER])) <= OUTCOME_SUMMARY_LIMIT:
-                selected = proposed
-        brief = ". ".join([*compact, *(text for _, text in sorted(selected)), REPORT_DETAIL_POINTER])
+            for event in statements:
+                if event is not statements[0] and statements[0] not in selected:
+                    continue
+                proposed = selected.union([event])
+                detail = [text for _, text in sorted(proposed)]
+                if len(". ".join([*compact, *detail, pointer])) <= limit:
+                    selected = proposed
+        return ". ".join([*compact, *(text for _, text in sorted(selected)), pointer])
+
+    if len(summary) > SUMMARY_LIMIT:
+        summary = compact_report(SUMMARY_LIMIT, "Подробности — в расшифровке")
+    brief = (
+        summary
+        if len(summary) <= OUTCOME_SUMMARY_LIMIT
+        else compact_report(OUTCOME_SUMMARY_LIMIT, REPORT_DETAIL_POINTER)
+    )
     return outcome, summary, brief
 
 

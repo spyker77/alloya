@@ -20,6 +20,7 @@ from src.integrations.base import (
 from src.integrations.yclients import provider as yclients_provider
 from src.integrations.yclients.client import YclientsClient
 from src.integrations.yclients.provider import _run_book_appointment
+from src.integrations.yclients.tools import BOOK_APPOINTMENT
 
 PARTNER_TOKEN = "partner-tkn"
 USER_TOKEN = "system-user-tkn"
@@ -201,16 +202,38 @@ async def test_executor_search_services_returns_lines(monkeypatch, patch_integra
     assert "1500 в валюте салона" in output.text
 
 
-async def test_executor_search_services_filters_by_query(monkeypatch, patch_integration_client):
+@pytest.mark.parametrize("query", ["маник", "педикюр"])
+async def test_executor_search_services_filters_by_query(monkeypatch, patch_integration_client, query):
     _set_yclients_env(monkeypatch)
 
     def handler(_request: httpx2.Request) -> httpx2.Response:
         return _ok({"services": [{"id": 1, "title": "Маникюр"}, {"id": 2, "title": "Стрижка"}]})
 
     patch_integration_client(YclientsClient, handler)
-    output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {"query": "маник"})
-    assert "Маникюр" in output.text
+    output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", {"query": query})
+    if query == "маник":
+        assert "Маникюр" in output.text
+    else:
+        assert "По этому запросу услуги не найдены" in output.text
+        assert "уточните название" in output.text.lower()
+        assert "нет услуг для бронирования" not in output.text
     assert "Стрижка" not in output.text
+
+
+@pytest.mark.parametrize("query", [None, "услуга"])
+async def test_executor_search_services_discloses_a_partial_catalog(monkeypatch, patch_integration_client, query):
+    _set_yclients_env(monkeypatch)
+    services = [{"id": index, "title": f"Услуга {index}"} for index in range(1, 27)]
+    patch_integration_client(YclientsClient, lambda r: _ok({"services": services}))
+    arguments = {"query": query} if query else {}
+
+    output = await yclients_provider.execute_tool(_make_context(), "yclients_search_services", arguments)
+
+    assert output.text.count("id=") == 25
+    assert "id=25" in output.text
+    assert "id=26" not in output.text
+    assert "Показаны первые 25 из 26 услуг" in output.text
+    assert "уточните название" in output.text.lower()
 
 
 async def test_executor_search_services_empty_returns_friendly_message(monkeypatch, patch_integration_client):
@@ -336,6 +359,7 @@ async def test_executor_book_appointment_includes_email_when_provided(monkeypatc
         },
     )
     assert seen_body["email"] == "ivan@example.com"
+    assert "не проверяется" in BOOK_APPOINTMENT.parameters["properties"]["email"]["description"]
 
 
 @pytest.mark.parametrize(
@@ -370,6 +394,10 @@ async def test_executor_book_appointment_translates_known_rejections(
     assert expected_phrase in output.text
     assert output.wrote is False
     assert output.external_ref is None
+    if expected_phrase == "SMS-подтверждение":
+        assert "Инструмент не поддерживает ввод кода" in output.text
+        assert "Передайте" not in output.text
+        assert "оформят" not in output.text
 
 
 async def test_executor_book_appointment_propagates_unrecognised_rejections(monkeypatch, patch_integration_client):

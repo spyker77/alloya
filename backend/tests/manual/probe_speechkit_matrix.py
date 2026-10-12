@@ -14,10 +14,10 @@ from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum
 from src.infrastructure.speechkit import (
     TTS_INJECTED_TIMEOUT_SECONDS,
-    close_tts_channels,
+    close_speechkit_channels,
     get_ai_studio,
+    speechkit_channel,
     synthesize_injected_line,
-    tts_channel,
 )
 from tests.manual._cascade_bank import HANDLER_CASES, HandlerArm, run_handler_lane
 from tests.manual._grounded_chain import GROUNDED_CASES, GroundedArm, GroundedPolicy, run_grounded_lane
@@ -105,7 +105,7 @@ async def measure_tts(mode: TtsMode, text: str, voice: str, role: str, sample_ra
         ("x-folder-id", CONFIG.YANDEX_FOLDER_ID),
         ("x-data-logging-enabled", "false"),
     )
-    stub = SynthesizerStub(tts_channel())
+    stub = SynthesizerStub(speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT))
 
     async def requests():
         yield tts_pb2.StreamSynthesisRequest(
@@ -187,7 +187,7 @@ async def run_tts_lane(repeats: int, voice: str, role: str, sample_rates: list[i
     print("\n=== LANE A — TTS: received PCM, not caller-heard latency ===")
     print("Warming only the shared transport; every synthesis attempt remains in the results.")
     async with asyncio.timeout(TTS_PROBE_TIMEOUT_SECONDS):
-        await tts_channel().channel_ready()
+        await speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT).channel_ready()
     if output is not None:
         output.mkdir(parents=True, exist_ok=False)
     rows = []
@@ -508,7 +508,7 @@ async def main() -> int:
             await run_roles_lane()
         return int(failed)
     finally:
-        await close_tts_channels()
+        await close_speechkit_channels()
 
 
 if __name__ == "__main__":

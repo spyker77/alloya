@@ -102,6 +102,37 @@ async def test_reflect_creates_guidelines_on_learnable_call(db_session, test_use
     assert learned.guideline in assistant.enhanced_system_prompt
 
 
+@pytest.mark.parametrize("captured", [None, "", 17, "Переспрашивай, если не расслышал.\nСтарые правила компании."])
+async def test_reflection_uses_captured_policy_not_current_assistant_instructions(
+    db_session,
+    create_assistant,
+    create_call,
+    monkeypatch,
+    captured,
+):
+    assistant = await create_assistant(self_improve_enabled=True, system_prompt="Новые правила компании")
+    call = await create_call(assistant_id=assistant.id, outcome=CallOutcomeEnum.UNRESOLVED)
+    call.assistant_config = {"system_prompt": captured, "raw_system_prompt": "Не подменяй полный снимок этим полем"}
+    await _add_conversation(db_session, call.id)
+    await db_session.commit()
+    reflect = AsyncMock(
+        return_value=ReflectionRunResult(output=ReflectionResult(), reflection_usage=None, dedup_usage=None)
+    )
+    monkeypatch.setattr("src.taskiq.tasks.reflection.run_reflection", reflect)
+
+    result = await reflect_on_call_task(str(call.id))
+
+    assert result == {"status": "completed", "guidelines_created": 0}
+    reflect.assert_awaited_once()
+    assert reflect.await_args.kwargs["policy"] == (captured if isinstance(captured, str) and captured else None)
+    await db_session.refresh(assistant)
+    assert assistant.enhanced_system_prompt is None
+    assert (
+        list(await db_session.scalars(select(AssistantGuideline).where(AssistantGuideline.source_call_id == call.id)))
+        == []
+    )
+
+
 async def test_reflect_skips_when_self_improve_disabled(db_session, test_user, create_assistant, create_call):
     assistant = await create_assistant(self_improve_enabled=False)
     call = await create_call(owner=test_user, assistant_id=assistant.id, outcome=CallOutcomeEnum.UNRESOLVED)

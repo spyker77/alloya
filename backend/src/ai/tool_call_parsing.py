@@ -307,30 +307,3 @@ def strip_spoken_json_blobs(text: str) -> str:
     if (opener := joined.find(JSON_MACHINERY_OPENER)) != -1:
         joined = joined[:opener]
     return heal_excision_seam(joined).strip()
-
-
-@dataclass
-class RealtimeLeakGuard:
-    buffer: str = ""
-    suppress_audio: bool = False
-    file_search_narrated: bool = False
-
-    def feed_text_delta(self, delta: str, tool_names: frozenset[str]) -> None:
-        self.buffer += delta
-        if self.suppress_audio and self.file_search_narrated:
-            return
-        _, leaked, _ = _classify_realtime_leak(self.buffer, tool_names)
-        if not self.suppress_audio and (
-            leaked is not None
-            or contains_code_fence(self.buffer)
-            or contains_tool_result_tag(self.buffer)
-            or contains_spoken_json_object(self.buffer)
-        ):
-            self.suppress_audio = True
-        if leaked is not None and (leaked.name or "") == FILE_SEARCH_TOOL_NAME:
-            self.file_search_narrated = True
-
-    def reset(self) -> None:
-        self.buffer = ""
-        self.suppress_audio = False
-        self.file_search_narrated = False

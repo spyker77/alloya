@@ -4,6 +4,7 @@ import contextlib
 import logging
 from dataclasses import replace
 from datetime import timedelta
+from html import escape, unescape
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, call, patch
 from uuid import uuid4
@@ -27,7 +28,9 @@ from src.ai.prompt_assembler import build_call_facts_section
 from src.config import CONFIG
 from src.enums.assistant import BuiltinToolEnum, ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
+from src.enums.common import WorkspaceRoleEnum
 from src.enums.integration import IntegrationOutcomeStatusEnum
+from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
 from src.enums.telephony import (
     AudioSourceEnum,
     CallDirectionEnum,
@@ -38,7 +41,6 @@ from src.enums.telephony import (
     EndCallReasonEnum,
     MessageKindEnum,
     SentimentEnum,
-    SideActionEnum,
     SpeakerEnum,
     TurnPlacementEnum,
 )
@@ -83,6 +85,13 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.cost_event import CostEvent
 from src.models.message import Message
+from src.models.user import User
+from src.models.user_notification_channel import UserNotificationChannel
+from src.models.workspace_membership import WorkspaceMembership
+from src.notifications.email.channel import SPEC as EMAIL_NOTIFICATION_SPEC
+from src.notifications.registry import CHANNELS
+from src.notifications.telegram.channel import SPEC as TELEGRAM_NOTIFICATION_SPEC
+from src.notifications.telegram.client import TelegramBotClient
 from src.schemas.assistant import AssistantUpdate
 from src.schemas.call import ActionOutcome, AssistantConfig, TeammateRef
 from src.services.assistant import AssistantService
@@ -96,6 +105,8 @@ from src.services.call_session import (
 )
 from src.services.live import LiveConnectionManager
 from src.services.telephony_cost import TransferLeg
+from src.taskiq.tasks.email import send_transcript_email_task
+from src.taskiq.tasks.notification import notify_workspace_new_call_task
 from src.utils.time_utils import utcnow
 from tests._transcript import line_synthesizer
 from tests.handlers._factories import (
@@ -106,6 +117,7 @@ from tests.handlers._factories import (
     native_response_created,
     run_native_turn,
 )
+from tests.handlers._parity import seed_callback
 from tests.handlers._wire import conversation_turns, directed_requests, wire_frames
 
 
@@ -238,16 +250,16 @@ async def test_transcription_launches_control_plane_for_single_assistant():
     handler._launch_control_decision.assert_called_once()
 
 
-def _make_leak_handler() -> CallWebSocketHandler:
+def _make_response_handler() -> CallWebSocketHandler:
     handler = make_call_handler()
-    handler.call_id = "leak-test"
+    handler.call_id = "response-test"
     handler.state = CallState()
     handler.recorder = None
     handler.call = SimpleNamespace(workspace_id=None, call_variables=None, direction=CallDirectionEnum.INCOMING)
     handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.tools_executor = CallToolsExecutor(handler)
     handler.tools_executor.tools = ToolClassification(
-        frozenset({"transfer_to_assistant", "end_call"}),
+        frozenset({"lookup_slots"}),
         frozenset(),
         frozenset(),
     )
@@ -257,57 +269,17 @@ def _make_leak_handler() -> CallWebSocketHandler:
     return handler
 
 
-async def test_text_leak_gates_audio():
-    handler = _make_leak_handler()
-    for delta in ["Соединяю вас", " со специалистом.", "\n\n", '{"name":', ' "end_call"}']:
-        await handler._handle_output_text_delta_event({"delta": delta})
-    assert handler.turn.leak_guard.suppress_audio is True
-
-    await handler._handle_audio_delta_event({"delta": "AAAAAA=="})
-    handler.telephony.send_audio.assert_not_awaited()
-
-
 async def test_clean_text_does_not_gate_audio():
-    handler = _make_leak_handler()
+    handler = _make_response_handler()
     await handler._handle_output_text_delta_event({"delta": "Здравствуйте! Чем помочь?"})
-    assert handler.turn.leak_guard.suppress_audio is False
+    assert handler.turn.audio_suppressed is False
 
     await handler._handle_audio_delta_event({"delta": "AAAAAA=="})
     handler.telephony.send_audio.assert_awaited_once()
 
 
-async def test_narrated_query_tag_gates_audio():
-    handler = _make_leak_handler()
-    handler.tools_executor.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
-    for delta in ["минутку ", '<tool_search query="', 'возможности сервиса">']:
-        await handler._handle_output_text_delta_event({"delta": delta})
-    assert handler.turn.leak_guard.suppress_audio is True
-
-    await handler._handle_audio_delta_event({"delta": "AAAAAA=="})
-    handler.telephony.send_audio.assert_not_awaited()
-
-
-async def test_narrated_query_tag_does_not_gate_audio_without_file_search():
-    handler = _make_leak_handler()
-    handler.tools_executor = SimpleNamespace(
-        tools=ToolClassification(
-            frozenset({"end_call"}),
-            frozenset(),
-            frozenset(),
-        ),
-        generation=0,
-        dispatcher=SimpleNamespace(vector_store_id=None),
-    )
-    for delta in ["добавьте поле ", '<input query="', 'телефон"> на страницу']:
-        await handler._handle_output_text_delta_event({"delta": delta})
-    assert handler.turn.leak_guard.suppress_audio is False
-
-    await handler._handle_audio_delta_event({"delta": "AAAAAA=="})
-    handler.telephony.send_audio.assert_awaited_once()
-
-
-async def test_response_done_structured_call_skips_leak_recovery():
-    handler = _make_leak_handler()
+async def test_completed_native_tool_call_is_dispatched_without_recovery():
+    handler = _make_response_handler()
     response_id = str(uuid4())
     await handler._cp_dispatch_provider_event(orjson.dumps(native_response_created(handler, response_id)).decode())
     response = {
@@ -315,7 +287,7 @@ async def test_response_done_structured_call_skips_leak_recovery():
             "id": response_id,
             "status": "completed",
             "output": [
-                {"type": "function_call", "name": "transfer_to_assistant", "call_id": "c1", "arguments": "{}"},
+                {"type": "function_call", "name": "lookup_slots", "call_id": "call_slots_1", "arguments": "{}"},
             ],
         }
     }
@@ -326,11 +298,12 @@ async def test_response_done_structured_call_skips_leak_recovery():
 
 
 async def test_dead_turn_reprompts_for_direct_answer():
-    handler = _make_leak_handler()
+    handler = _make_response_handler()
     handler.hangup_state = HangupState()
     handler.debt.remedy_attempted = False
 
-    await handler.handle_response_done({"response": {"output": []}})
+    await handler._cp_on_response_created(native_response_created(handler, "resp_empty"))
+    await handler.handle_response_done({"response": {"id": "resp_empty", "status": "completed", "output": []}})
     await handler._cp_await_tail()
 
     frames = wire_frames(handler.provider_ws)
@@ -338,26 +311,19 @@ async def test_dead_turn_reprompts_for_direct_answer():
     assert frames[-1] == {"type": "response.create"}
 
 
-async def test_narrated_file_search_filler_not_recorded():
-    handler = _make_leak_handler()
-    handler.tools_executor.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
+async def test_failed_native_turn_recovers_without_recording_unheard_speech():
+    handler = _make_response_handler()
     handler.hangup_state = HangupState()
     handler.debt.remedy_attempted = False
+    await handler._cp_on_response_created(native_response_created(handler, "resp_invalid_1"))
 
     await handler.handle_response_done(
         {
             "response": {
-                "status": "completed",
-                "output": [
-                    {
-                        "content": [
-                            {
-                                "type": "output_text",
-                                "text": 'Секунду, уточню.\n\n<file_search>{"query":"цены"}</file_search>',
-                            }
-                        ]
-                    }
-                ],
+                "id": "resp_invalid_1",
+                "status": "failed",
+                "status_details": {"error": "Invalid conversation decision"},
+                "output": [],
             }
         }
     )
@@ -365,30 +331,8 @@ async def test_narrated_file_search_filler_not_recorded():
 
     assert len(directed_requests(wire_frames(handler.provider_ws))) == 1
     handler.update_call_messages.assert_not_awaited()
-
-
-async def test_spoken_turn_is_recorded():
-    handler = _make_leak_handler()
-    handler.hangup_state = HangupState()
-    handler.debt.remedy_attempted = False
-    handler.turn.audio_forwarded = True
-
-    await handler.handle_response_done(
-        {
-            "response": {
-                "status": "completed",
-                "output": [
-                    {
-                        "content": [{"type": "output_audio", "transcript": "Чем помочь?"}],
-                    }
-                ],
-            }
-        }
-    )
-    await handler._cp_await_tail()
-
-    handler.provider_ws.send.assert_not_awaited()
-    handler.update_call_messages.assert_awaited_once()
+    handler.handle_tool_call.assert_not_awaited()
+    handler.telephony.send_audio.assert_not_awaited()
 
 
 def _make_error_handler() -> CallWebSocketHandler:
@@ -624,10 +568,10 @@ async def test_control_decision_dispatches_route_and_escalate(control_handler):
     handler._cp_play_reengagement = AsyncMock()
     tm = TeammateRef(assistant_id=uuid4(), name="Tech", description="d")
 
-    await handler._apply_control_decision(ControlOutcome(ControlAction.ROUTE, tm, None))
+    await handler._apply_control_decision(ControlOutcome(ControlAction.ROUTE, tm, None), None)
     handler._apply_route.assert_awaited_once()
     assert handler._apply_route.await_args.args[0] == tm
-    await handler._apply_control_decision(ControlOutcome(ControlAction.ESCALATE, None, None))
+    await handler._apply_control_decision(ControlOutcome(ControlAction.ESCALATE, None, None), None)
     handler._cp_apply_escalate.assert_awaited_once()
 
 
@@ -682,14 +626,14 @@ async def test_control_end_hangs_up_directly_with_a_clean_goodbye(control_handle
     handler = control_handler
     handler.hangup_state = HangupState()
     handler.state.finalized = False
-    handler.debt.answered_turn = handler._cp_caller_turns - 1
+    handler.debt.mark_answered(handler._cp_caller_turns - 1, None)
     handler._cp_apply_end = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
     goodbye = SynthesizedSpeech(b"\x00\x00" * 200, ())
     handler._cp_synthesize_reengagement = AsyncMock(return_value=goodbye)
     handler._cp_play_prepared_reengagement = AsyncMock(return_value=True)
 
-    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None), None)
 
     handler._cp_synthesize_reengagement.assert_awaited_once_with(GOODBYE_LINE)
     handler._cp_play_prepared_reengagement.assert_awaited_once_with(
@@ -707,11 +651,11 @@ async def test_control_end_skips_injected_goodbye_when_model_already_heard(contr
     handler = control_handler
     handler.hangup_state = HangupState()
     handler.state.finalized = False
-    handler.debt.answered_turn = handler._cp_caller_turns
+    handler.debt.mark_answered(handler._cp_caller_turns, None)
     handler._cp_apply_end = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
 
-    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
+    await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None), None)
 
     handler._cp_play_reengagement.assert_not_awaited()
     handler._cp_apply_end.assert_awaited_once()
@@ -722,7 +666,7 @@ async def test_control_decision_stay_is_noop(control_handler):
     handler._apply_route = AsyncMock()
     handler._cp_apply_end = AsyncMock()
     handler._cp_apply_escalate = AsyncMock()
-    await handler._apply_control_decision(ControlOutcome(ControlAction.STAY, None, None))
+    await handler._apply_control_decision(ControlOutcome(ControlAction.STAY, None, None), None)
     handler._apply_route.assert_not_called()
     handler._cp_apply_end.assert_not_called()
     handler._cp_apply_escalate.assert_not_called()
@@ -1524,7 +1468,7 @@ async def test_post_call_analysis_persists_receipts_and_its_actual_model_tariff(
     await handler._cp_drain_history()
     callback = "2026-10-04T12:00:00+00:00|"
     if has_callback:
-        handler._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, callback)
+        seed_callback(handler, callback)
     prompts = []
     usage = RunUsage(input_tokens=4000, output_tokens=200, cache_read_tokens=1000)
     summary = ". ".join(
@@ -1598,6 +1542,146 @@ async def test_post_call_analysis_persists_receipts_and_its_actual_model_tariff(
         )
         * 100
     )
+
+
+async def test_post_call_summary_reaches_persisted_telegram_and_email_projections(
+    committed_handler,
+    monkeypatch,
+    configured_telegram,
+    clean_notification_registry,
+    mock_send_email,
+):
+    handler = committed_handler
+    recipient = f"summary-{uuid4().hex}@example.com"
+    chat_id = "123456789"
+    async with db_context() as db:
+        user = User(email=recipient, password_hash="unused", is_active=True)
+        db.add(user)
+        await db.flush()
+        db.add(
+            WorkspaceMembership(
+                user_id=user.id,
+                workspace_id=handler.call.workspace_id,
+                role=WorkspaceRoleEnum.OWNER,
+                joined_at=utcnow(),
+            )
+        )
+        db.add_all(
+            UserNotificationChannel(
+                user_id=user.id,
+                kind=kind,
+                status=NotificationChannelStatusEnum.ACTIVE,
+                destination=destination,
+            )
+            for kind, destination in (
+                (NotificationChannelKindEnum.EMAIL, recipient),
+                (NotificationChannelKindEnum.TELEGRAM, chat_id),
+            )
+        )
+        await db.commit()
+    CHANNELS.update(
+        {
+            NotificationChannelKindEnum.EMAIL: EMAIL_NOTIFICATION_SPEC,
+            NotificationChannelKindEnum.TELEGRAM: TELEGRAM_NOTIFICATION_SPEC,
+        }
+    )
+    telegram_send = AsyncMock(return_value={"message_id": 1})
+    monkeypatch.setattr(TelegramBotClient, "send_message", telegram_send)
+    question = "Сколько стоит консультация в салоне <Лён & шёлк>?"
+    answer = "Консультация стоит 3200 рублей."
+    request = (
+        "Запишите меня завтра после обеда. До полудня я занят на работе. "
+        "Пожалуйста, не предлагайте утреннее время: мне нужна вторая половина дня."
+    )
+    receipt = ActionOutcome(
+        assistant_id=None,
+        assistant_name="Анна",
+        tool_name="crm_create_booking",
+        outcome=IntegrationOutcomeStatusEnum.UNKNOWN,
+        summary="PRIVATE_VENDOR_RECEIPT: Вы записаны",
+    )
+    for message in (
+        MessageInput(SpeakerEnum.CALLER, question),
+        MessageInput(SpeakerEnum.ASSISTANT, answer),
+        MessageInput(SpeakerEnum.CALLER, request),
+        MessageBuilder.action_message(receipt, None),
+    ):
+        await handler.update_call_messages(message)
+    await handler._cp_drain_history()
+    expected_summary = (
+        f'Собеседник: "{question}". Ассистент ответил: "{answer}". Собеседник: "{request}". '
+        "Действие 1: результат действия не подтверждён"
+    )
+    expected_outcome_summary = (
+        f'Результат действия не подтверждён: 1. Собеседник: "{question}". '
+        f'Ассистент ответил: "{answer}". Подробности — в резюме'
+    )
+    analyze = AsyncMock(
+        return_value=SimpleNamespace(
+            output=PostCallAnalysis(
+                conclusions=[
+                    CallConclusion(
+                        kind=ConclusionKindEnum.INFORMATION,
+                        caller_turn=0,
+                        caller_excerpt=question,
+                        answer_turn=0,
+                    ),
+                    CallConclusion(
+                        kind=ConclusionKindEnum.ACTION,
+                        caller_turn=1,
+                        caller_excerpt=None,
+                        answer_turn=None,
+                    ),
+                ],
+                outcome=CallOutcomeEnum.RESOLVED,
+                sentiment=SentimentEnum.NEUTRAL,
+                sentiment_score=0,
+            ),
+            usage=None,
+        )
+    )
+    monkeypatch.setattr(post_call_agent, "run", analyze)
+    await handler._run_post_call_analysis(EndCallReasonEnum.USER_HANGUP)
+
+    async with db_context() as db:
+        stored = await db.get(Call, handler.call.id)
+        assert stored.summary == expected_summary
+        assert stored.outcome_summary == expected_outcome_summary
+        assert len(stored.outcome_summary) <= 280 < len(stored.summary)
+        assert stored.outcome is CallOutcomeEnum.PARTIAL
+    handler.call.summary = "UNPERSISTED_SUMMARY"
+    result = await notify_workspace_new_call_task(str(handler.call.id))
+    assert result["results"][str(user.id)] == {"email": True, "telegram": True}
+    (notification_email,) = mock_send_email.await_args_list
+    assert notification_email.kwargs["to"] == recipient
+    notification_html = notification_email.kwargs["html"]
+    telegram_send.assert_awaited_once()
+    telegram = telegram_send.await_args.kwargs
+    assert telegram["chat_id"] == chat_id
+    assert telegram["parse_mode"] == "HTML"
+    assert f"Резюме: {escape(expected_summary)}" in telegram["text"]
+    assert len(telegram["text"].encode("utf-16-le")) // 2 <= 4096
+    summary_html = "<br>".join(escape(line) for line in expected_summary.splitlines())
+    assert f"Резюме: {unescape(summary_html)}</p>" in unescape(notification_html)
+
+    result = await send_transcript_email_task(str(handler.call.id), [recipient])
+    assert result["status"] == "sent"
+    assert mock_send_email.await_count == 2
+    transcript_email = mock_send_email.await_args
+    assert transcript_email.kwargs["to"] == [recipient]
+    transcript_html = transcript_email.kwargs["html"]
+    assert "<h2>Итог</h2>" in transcript_html
+    assert f"<p>{unescape(summary_html)}</p>" in unescape(transcript_html)
+    assert escape(question) in transcript_html and answer in transcript_html and request in transcript_html
+    for rendered in (telegram["text"], notification_html, transcript_html):
+        assert CONFIG.call_url(handler.call.id) in rendered
+        assert "&lt;Лён &amp; шёлк&gt;" in rendered
+        assert "<Лён & шёлк>" not in rendered
+        assert expected_outcome_summary not in rendered
+        assert "UNPERSISTED_SUMMARY" not in rendered
+        assert "PRIVATE_VENDOR_RECEIPT" not in rendered
+        assert "Вы записаны" not in rendered
+    analyze.assert_awaited_once()
 
 
 async def test_enforce_max_call_length_terminates_without_recording_the_end(
@@ -2827,7 +2911,6 @@ async def test_control_plane_stays_out_of_a_conversation_a_human_took_over():
     handler._maybe_recover_dead_turn = AsyncMock()
 
     await handler._cp_apply_control_tail(
-        is_greeting=False,
         produced=False,
         verdict=TurnVerdictEnum.EMPTY,
         response_text="",

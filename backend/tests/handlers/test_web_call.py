@@ -36,6 +36,7 @@ from src.handlers.call_helpers.lines import (
 )
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
 from src.handlers.call_helpers.response_output import (
     ResponseOrigin,
     ResponsePurposeEnum,
@@ -43,7 +44,7 @@ from src.handlers.call_helpers.response_output import (
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.state import HeardSourceEnum
-from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification
+from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.infrastructure.speechkit import StreamingSynthesisUsage, SynthesizedSpeech
 from src.models.cost_event import CostEvent
@@ -94,7 +95,11 @@ def _open_ws():
 
 
 async def _run_response_done(handler, output: list[dict]) -> None:
-    await handler._handle_response_done({"response": {"status": "completed", "output": output}})
+    heard = handler.turn.audio_forwarded
+    identity = f"resp_test_{len(handler._cp_response_origins or {})}"
+    await handler._cp_on_response_created(native_response_created(handler, identity))
+    handler.turn.audio_forwarded = heard
+    await handler._handle_response_done({"response": {"id": identity, "status": "completed", "output": output}})
     await handler._cp_await_tail()
 
 
@@ -173,11 +178,14 @@ async def test_a_cancelled_completion_releases_input_without_discarding_new_spee
 async def test_a_cancellation_while_the_caller_really_speaks_is_left_to_their_new_turn():
     handler = make_openai_web_handler()
     handler._cp_owe_the_caller()
+    identity = "resp_cancelled_during_speech"
+    await handler._cp_on_response_created(native_response_created(handler, identity))
     handler.turn.caller_speaking = True
 
-    await handler._handle_response_done(CANCELLED_BY_PROVIDER)
+    await handler._handle_response_done({"response": {**CANCELLED_BY_PROVIDER["response"], "id": identity}})
     await handler._cp_await_tail()
 
+    assert handler._cp_response_origins[identity].completion_status is CompletionStatusEnum.CANCELLED
     handler.provider_ws.send.assert_not_awaited()
     assert "provider_cancelled_response" not in handler._cp_drain_compensations()
 
@@ -203,40 +211,14 @@ async def test_a_second_empty_completion_waits_while_a_newer_response_streams():
     handler.debt.remedy_attempted = True
     handler._cp_escalate_unresponsive_session = AsyncMock()
 
-    await handler._handle_response_done({"response": {"status": "completed", "output": []}})
-    handler.turn.response_in_flight = True
+    identity = "resp_empty_before_replacement"
+    await handler._cp_on_response_created(native_response_created(handler, identity))
+    await handler._handle_response_done({"response": {"id": identity, "status": "completed", "output": []}})
+    assert handler._cp_response_origins[identity].completion_status is CompletionStatusEnum.COMPLETED
+    await handler._cp_on_response_created(native_response_created(handler, "resp_replacement"))
     await handler._cp_await_tail()
 
     handler._cp_escalate_unresponsive_session.assert_not_awaited()
-    handler.provider_ws.send.assert_not_awaited()
-
-
-TRUNCATED_OUTPUT = [{"content": [{"type": "output_audio", "transcript": "У нас три тарифа. Первый — «Росток» за"}]}]
-
-
-async def test_a_truncated_answer_continues_even_after_an_earlier_remedy():
-    handler = make_openai_web_handler()
-    handler.turn.audio_forwarded = True
-    handler.debt.remedy_attempted = True
-
-    await _run_response_done(handler, TRUNCATED_OUTPUT)
-
-    directives = directed_requests(wire_frames(handler.provider_ws))
-    assert len(directives) == 1 and "оборвался на полуслове" in directives[0]
-    assert handler.debt.truncation_remedied is True
-
-
-async def test_a_second_truncation_escalates_without_redelivering_the_answer():
-    handler = make_openai_web_handler()
-    handler.turn.audio_forwarded = True
-    handler.debt.truncation_remedied = True
-    handler._cp_play_reengagement = AsyncMock(return_value=True)
-    handler._cp_escalate_unresponsive_session = AsyncMock()
-
-    await _run_response_done(handler, TRUNCATED_OUTPUT)
-
-    handler._cp_play_reengagement.assert_not_awaited()
-    handler._cp_escalate_unresponsive_session.assert_awaited_once()
     handler.provider_ws.send.assert_not_awaited()
 
 
@@ -244,8 +226,11 @@ async def test_an_empty_done_never_reprompts_while_a_newer_response_streams():
     handler = make_openai_web_handler()
     handler._cp_owe_the_caller()
 
-    await handler._handle_response_done({"response": {"status": "completed", "output": []}})
-    handler.turn.response_in_flight = True
+    identity = "resp_empty_before_replacement"
+    await handler._cp_on_response_created(native_response_created(handler, identity))
+    await handler._handle_response_done({"response": {"id": identity, "status": "completed", "output": []}})
+    assert handler._cp_response_origins[identity].completion_status is CompletionStatusEnum.COMPLETED
+    await handler._cp_on_response_created(native_response_created(handler, "resp_replacement"))
     await handler._cp_await_tail()
 
     handler.provider_ws.send.assert_not_awaited()
@@ -287,7 +272,7 @@ async def test_a_silence_that_is_ours_to_break_gets_a_filler_not_a_check_in():
     handler = make_openai_web_handler()
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_caller_turns = 4
-    handler.debt.answered_turn = 3
+    handler.debt.mark_answered(3, None)
 
     await handler._maybe_idle_reengage(elapsed_silence=20, silence_timeout=30)
 
@@ -300,7 +285,7 @@ async def test_a_caller_who_went_quiet_after_our_answer_still_gets_the_check_in(
     handler = make_openai_web_handler()
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_caller_turns = 4
-    handler.debt.answered_turn = 4
+    handler.debt.mark_answered(4, None)
 
     await handler._maybe_idle_reengage(elapsed_silence=20, silence_timeout=30)
 
@@ -660,14 +645,6 @@ async def test_web_silence_monitor_nudges_then_ends_if_unanswered(monkeypatch):
     handler._force_end.assert_awaited_once_with("silence_timeout")
 
 
-async def test_narrated_file_search_only_turn_is_dead_and_recovers():
-    handler = make_openai_web_handler()
-    handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
-    await _run_response_done(handler, [{"content": [{"type": "output_text", "text": '{"query":"цены"}'}]}])
-    assert len(directed_requests(wire_frames(handler.provider_ws))) == 1
-    handler._handle_tool_call.assert_not_awaited()
-
-
 async def test_real_tool_turn_does_not_reprompt():
     handler = make_openai_web_handler()
     await _run_response_done(
@@ -702,19 +679,20 @@ async def test_spoken_turn_does_not_reprompt():
     assert len(handler.state.messages) == 1
 
 
-async def test_narrated_file_search_reprompts_for_real_answer():
+async def test_failed_native_turn_recovers_without_recording_unheard_speech():
     handler = make_openai_web_handler()
-    handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
-    await _run_response_done(
-        handler,
-        [
-            {
-                "content": [
-                    {"type": "output_text", "text": 'Секунду, уточню.\n\n<file_search>{"query":"цены"}</file_search>'}
-                ]
+    await handler._cp_on_response_created(native_response_created(handler, "resp_invalid_1"))
+    await handler._handle_response_done(
+        {
+            "response": {
+                "id": "resp_invalid_1",
+                "status": "failed",
+                "status_details": {"error": "Invalid conversation decision"},
+                "output": [],
             }
-        ],
+        },
     )
+    await handler._cp_await_tail()
     frames = wire_frames(handler.provider_ws)
     assert len(directed_requests(frames)) == 1
     assert frames[-1] == {"type": "response.create"}
@@ -724,21 +702,7 @@ async def test_narrated_file_search_reprompts_for_real_answer():
         for c in handler.send_to_browser.call_args_list
     )
     assert handler.state.messages == []
-
-
-async def test_narrated_query_tag_under_invented_name_is_dead_turn():
-    handler = make_openai_web_handler()
-    handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
-    await _run_response_done(
-        handler,
-        [{"content": [{"type": "output_text", "text": 'минутку <tool_search query="возможности сервиса">'}]}],
-    )
-    assert len(directed_requests(wire_frames(handler.provider_ws))) == 1
-    assert handler.state.messages == []
-    assert not any(
-        c.args[0].get("type") == "transcript" and c.args[0].get("speaker") == "assistant"
-        for c in handler.send_to_browser.call_args_list
-    )
+    handler._handle_tool_call.assert_not_awaited()
 
 
 async def test_dead_turn_yields_to_control_route():
@@ -757,20 +721,10 @@ async def test_dead_turn_yields_to_control_route():
     assert handler.debt.remedy_attempted is False
 
 
-async def test_text_leak_gates_audio():
-    handler = make_openai_web_handler()
-    for delta in ["Соединяю вас", " со специалистом.", "\n\n", '{"name":', ' "end_call"}']:
-        await handler._handle_provider_message({"type": "response.output_text.delta", "delta": delta})
-    assert handler.turn.leak_guard.suppress_audio is True
-
-    await handler._handle_provider_message({"type": "response.audio.delta", "delta": "AAAAAA=="})
-    handler.send_to_browser.assert_not_called()
-
-
 async def test_clean_text_does_not_gate_audio():
     handler = make_openai_web_handler()
     await handler._handle_provider_message({"type": "response.output_text.delta", "delta": "Здравствуйте! Чем помочь?"})
-    assert handler.turn.leak_guard.suppress_audio is False
+    assert handler.turn.audio_suppressed is False
 
     await handler._handle_provider_message({"type": "response.audio.delta", "delta": "AAAAAA=="})
     handler.send_to_browser.assert_called_once_with({"type": "audio", "audio": "AAAAAA==", "item_id": None})
@@ -1367,10 +1321,9 @@ async def test_a_session_that_answers_again_earns_back_its_reconnect_budget():
     assert handler.debt.reconnects == 0
 
 
-async def test_a_narrated_search_turn_does_not_earn_back_the_reconnect_budget():
+async def test_an_empty_turn_does_not_earn_back_the_reconnect_budget():
     handler = make_openai_web_handler()
     handler.debt.reconnects = LIMITS.MAX_CONSECUTIVE_RECONNECTS
-    handler.turn.leak_guard.file_search_narrated = True
 
     await _run_response_done(handler, [])
 
@@ -1399,7 +1352,7 @@ def test_pending_caller_none_when_assistant_answered_last():
         MessageInput(speaker=SpeakerEnum.CALLER, content="привет"),
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
     ]
-    handler._cp_mark_turn_answered(handler._cp_caller_turns)
+    handler._cp_mark_turn_answered(handler._cp_caller_turns, None)
     assert handler._cp_pending_caller_text() is None
 
 
@@ -1520,7 +1473,7 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
     handler.assistant_config = make_assistant_config(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!")]
-    handler._cp_mark_turn_answered(handler._cp_caller_turns)
+    handler._cp_mark_turn_answered(handler._cp_caller_turns, None)
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
     new_ws = AsyncMock()
@@ -2040,16 +1993,3 @@ async def test_web_finalize_settles_a_consented_callback_before_draining(monkeyp
 
     assert order[:2] == ["settle", "drain"]
     assert handler.state.finalized is True
-
-
-async def test_a_narrated_call_cut_by_the_provider_recovers_instead_of_condemning_the_session():
-    handler = make_openai_web_handler()
-    handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
-    await _run_response_done(
-        handler,
-        [{"content": [{"type": "output_text", "text": ' file_search{"query":"помощь с приложением Северный софт'}]}],
-    )
-
-    assert handler._cp_contaminated_ws is None
-    assert len(directed_requests(wire_frames(handler.provider_ws))) == 1
-    handler._handle_tool_call.assert_not_awaited()

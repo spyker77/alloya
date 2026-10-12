@@ -17,6 +17,27 @@ const EXCLUDED: Record<string, string> = {
 };
 
 describe('kitchen sink completeness', () => {
+	it('compares real website lead, instruction, note and contextual link treatments', () => {
+		const typography = SINK.split('data-website-typography>')[1]?.split('\n\t</section>')[0] ?? '';
+		expect(typography).toContain('class="website-lead"');
+		expect(typography).toContain('website_mcp_intro()');
+		expect(typography).toContain('website_mcp_connect_desc()');
+		expect(typography).toContain('website_mcp_client_key_input()');
+		expect(typography.match(/class="website-text-link\b/g)).toHaveLength(2);
+		const consent =
+			SINK.match(/<CheckboxRow bind:checked=\{consentFootnoteOn\}[^>]*>[\s\S]*?<\/CheckboxRow>/)?.[0] ?? '';
+		expect(consent).toContain('class="website-text-link underline"');
+	});
+
+	it('shows a composed website and the About intro alternatives using the real section owners', () => {
+		const composition = SINK.split('data-website-composition>')[1]?.split('\n\t</section>')[0] ?? '';
+		expect(composition).toMatch(
+			/<PageHero[\s\S]*<Section>[\s\S]*<FounderCard[\s\S]*<FeatureCard[\s\S]*<FaqSection[\s\S]*<CtaSection/
+		);
+		expect(composition).toContain('websiteIntroCard');
+		expect(composition).toContain('website_about_mission_description()');
+	});
+
 	const components = readdirSync(UI_DIR, { withFileTypes: true })
 		.filter((entry) => entry.isDirectory())
 		.map((entry) => entry.name);

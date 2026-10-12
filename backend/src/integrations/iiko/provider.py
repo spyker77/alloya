@@ -21,9 +21,9 @@ from src.integrations.iiko.tools import (
     FIND_FREE_TABLES,
     IIKO_TOOL_PREFIX,
     IIKO_TOOLS,
+    RESERVE_MINUTES,
 )
 
-RESERVE_MINUTES = 120
 WORKLOAD_START = "1970-01-01 00:00:00.000"
 WORKLOAD_MAX_RESERVES = 500
 
@@ -269,12 +269,11 @@ async def _run_find_free_tables(
         except (KeyError, TypeError, ValueError, OverflowError) as e:
             raise IntegrationConfigError("iiko workload does not provide usable reservation intervals") from e
     free = _free_table_ids(sections, busy, guests)
+    period = f"с {start[:16]} до {end[:16]} ({RESERVE_MINUTES} минут)"
     if not free:
-        return IntegrationOutcome.read(
-            f"На {when[:16].replace('T', ' ')} свободных столиков на {guests} чел. нет. Предложите другое время."
-        )
+        return IntegrationOutcome.read(f"Свободных столиков на {guests} чел. {period} нет.")
     listed = ", ".join(f"{label} — id {table_id}" for table_id, label, _ in free[:5])
-    return IntegrationOutcome.read(f"Свободные столики: {listed}")
+    return IntegrationOutcome.read(f"Свободные столики {period}: {listed}")
 
 
 TOOL_HANDLERS = {

@@ -24,6 +24,7 @@ export {
 	todayLocalISO,
 	formatDateShort,
 	formatTime,
+	formatMessageTime,
 	formatChartLabel,
 	formatChartTooltip,
 	isValidE164,

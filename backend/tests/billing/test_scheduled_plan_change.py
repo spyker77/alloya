@@ -77,6 +77,7 @@ async def _publish_new_plan_version(db_session, plan, monthly_price):
 
 @pytest.mark.parametrize("payment_rail", ["wallet", "card", "wire_wallet"])
 @pytest.mark.parametrize("used_seconds", [120_000, 599_970])
+@pytest.mark.time_machine(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False)
 async def test_early_renewal_preserves_current_terms_until_the_paid_boundary(
     db_session,
     test_user,
@@ -87,6 +88,7 @@ async def test_early_renewal_preserves_current_terms_until_the_paid_boundary(
     test_client,
     auth_headers_for,
     used_seconds,
+    request,
 ):
     now = datetime(2026, 9, 8, 12, tzinfo=UTC)
     boundary = now + timedelta(hours=12)
@@ -166,11 +168,13 @@ async def test_early_renewal_preserves_current_terms_until_the_paid_boundary(
             sub = await _reload(db_session, sub.id)
             assert sub.cycle_bundle_seconds_used == sub.cycle_debit_minor == 0
             assert sub.credit_balance == 5_000 - expected_charge
+    request.getfixturevalue("time_machine").move_to(instant, tick=False)
 
 
 @pytest.mark.parametrize("used", [120_000, 174_000])
 @pytest.mark.parametrize("settlement_hours", [-12, 0, 12])
 @pytest.mark.parametrize("first_write_days", [0, 10, 23])
+@pytest.mark.time_machine(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False)
 async def test_divergent_renewal_boundary_reconciles_usage_once(
     db_session,
     test_user,
@@ -180,6 +184,7 @@ async def test_divergent_renewal_boundary_reconciles_usage_once(
     used,
     settlement_hours,
     first_write_days,
+    request,
 ):
     boundary = datetime(2026, 9, 9, tzinfo=UTC)
     cycle_start = datetime(2026, 9, 1, tzinfo=UTC)
@@ -258,6 +263,7 @@ async def test_divergent_renewal_boundary_reconciles_usage_once(
         assert sub.cycle_debit_minor == expected_debit
         assert sub.credit_balance == 100_000
         assert await billing_violations(db_session, test_user.workspace_id) == []
+    request.getfixturevalue("time_machine").move_to(first_write, tick=False)
 
 
 async def _uncaptured_calls(world, count, at):
@@ -929,6 +935,7 @@ async def test_a_downgrade_preview_and_execution_move_no_money_even_at_the_round
 
 @pytest.mark.parametrize("catalog_change", ["repriced", "withdrawn"])
 @pytest.mark.parametrize("issued_version", [1, 2])
+@pytest.mark.time_machine(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False)
 async def test_an_issued_renewal_honors_its_terms_after_a_catalogue_change(
     db_session,
     test_user,

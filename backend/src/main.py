@@ -48,7 +48,7 @@ from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_exolve_http_client
 from src.infrastructure.redis import close_redis_pool
 from src.infrastructure.sentry import init_sentry
-from src.infrastructure.speechkit import close_tts_channels
+from src.infrastructure.speechkit import close_speechkit_channels
 from src.infrastructure.storage import close_storage, init_storage
 from src.logging_config import route_uvicorn_to_root, setup_logging
 from src.mcp_server import build_mcp_app, telephony_mcp
@@ -123,7 +123,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await shutdown_manager.graceful_shutdown()
     await live_manager.stop()
 
-    await close_tts_channels()
+    await close_speechkit_channels()
     await close_redis_pool()
     await close_exolve_http_client()
     await close_storage()

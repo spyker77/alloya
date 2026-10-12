@@ -2,6 +2,7 @@
 	import * as m from '$lib/i18n/messages-website';
 	import { ArrowRight, CircleAlert, CircleCheck, CircleX } from '@lucide/svelte';
 	import SectionHeading from './SectionHeading.svelte';
+	import Section from './Section.svelte';
 
 	type Verdict = 'win' | 'loss' | 'caveat';
 
@@ -69,10 +70,7 @@
 	];
 </script>
 
-<section
-	aria-label={m.website_vslegacy_title()}
-	class="py-20 [contain-intrinsic-size:auto_600px] [content-visibility:auto] sm:py-28 lg:py-32"
->
+<Section ariaLabel={m.website_vslegacy_title()} class="[contain-intrinsic-size:auto_600px] [content-visibility:auto]">
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_vslegacy_title()}{/snippet}
@@ -106,13 +104,10 @@
 		</div>
 
 		<p class="mt-8 text-center text-sm">
-			<a
-				href="/technology"
-				class="text-primary-700 focus-visible:ring-ring inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:outline-none"
-			>
+			<a href="/technology" class="website-text-link inline-flex items-center gap-1">
 				{m.website_vslegacy_technology_link()}
 				<ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />
 			</a>
 		</p>
 	</div>
-</section>
+</Section>

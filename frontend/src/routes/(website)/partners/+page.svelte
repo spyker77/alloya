@@ -103,7 +103,7 @@
 
 <PageHero title={m.website_partners_hero_title()} subtitle={m.website_partners_hero_subtitle()} />
 
-<Section pad="bottom">
+<Section>
 	<div class="website-container">
 		<PartnerTrackCards />
 	</div>

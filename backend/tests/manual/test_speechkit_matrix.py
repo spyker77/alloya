@@ -187,7 +187,7 @@ async def test_grounded_chain_never_counts_unvalidated_or_incomplete_pcm_as_read
         grounded, "VectorStoreBackend", lambda: SimpleNamespace(client=client, search=AsyncMock(return_value="Факты"))
     )
     monkeypatch.setattr(speechkit, "SynthesizerStub", lambda channel: stub)
-    monkeypatch.setattr(speechkit, "tts_channel", lambda: None)
+    monkeypatch.setattr(speechkit, "speechkit_channel", lambda endpoint: None)
     monkeypatch.setattr(grounded, "recognized_question", AsyncMock(return_value=("Сколько стоит?", 0.0)))
     monkeypatch.setattr(grounded, "action_verdict", AsyncMock(return_value=(admitted, {})))
     row = {"text": "", "events": []}
@@ -375,7 +375,7 @@ async def test_probe_retains_partial_evidence_but_closes_its_rpc(monkeypatch, ou
     call.cancel = cancel
     stub = SimpleNamespace(UtteranceSynthesis=MagicMock(return_value=call))
     monkeypatch.setattr(probe, "SynthesizerStub", lambda channel: stub)
-    monkeypatch.setattr(probe, "tts_channel", lambda: None)
+    monkeypatch.setattr(probe, "speechkit_channel", lambda endpoint: None)
     if outcome == "cancelled":
         with pytest.raises(asyncio.CancelledError):
             await probe.measure_tts(probe.TtsMode.BUFFERED, "да", "lera", "neutral", 8000)
@@ -389,7 +389,7 @@ async def test_probe_retains_partial_evidence_but_closes_its_rpc(monkeypatch, ou
 
 @pytest.mark.parametrize("mode", [probe.TtsMode.STREAMED, probe.TtsMode.INCREMENTAL])
 async def test_streaming_probe_sends_options_then_spaced_text_and_retains_word_timings(monkeypatch, mode):
-    monkeypatch.setattr(probe, "tts_channel", lambda: None)
+    monkeypatch.setattr(probe, "speechkit_channel", lambda endpoint: None)
     monkeypatch.setattr(probe, "TTS_INPUT_GAP_SECONDS", 0)
     sent = []
     cancel = MagicMock()
@@ -436,7 +436,7 @@ async def test_failed_tts_attempt_makes_the_cli_fail_and_close_transport(monkeyp
     close = AsyncMock()
     monkeypatch.setattr(probe, "run_tts_lane", run)
     monkeypatch.setattr(probe, "print_tts", lambda rows: None)
-    monkeypatch.setattr(probe, "close_tts_channels", close)
+    monkeypatch.setattr(probe, "close_speechkit_channels", close)
     assert await probe.main() == 1
     run.assert_awaited_once()
     close.assert_awaited_once()
@@ -521,7 +521,7 @@ async def test_cascade_streams_before_chat_completion_and_preserves_partial_audi
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=Chat()))))
     monkeypatch.setattr(chain, "get_yandex_provider", lambda: SimpleNamespace(client=client))
-    monkeypatch.setattr(chain, "tts_channel", lambda: None)
+    monkeypatch.setattr(chain, "speechkit_channel", lambda endpoint: None)
     monkeypatch.setattr(
         chain,
         "SynthesizerStub",
@@ -558,7 +558,7 @@ async def test_failed_chain_turn_fails_the_existing_probe_entrypoint(monkeypatch
         "run_chain_lane",
         AsyncMock(return_value=[{"error": None, "turns": [{"passed": True}, {"passed": True}, {"passed": False}]}]),
     )
-    monkeypatch.setattr(probe, "close_tts_channels", AsyncMock())
+    monkeypatch.setattr(probe, "close_speechkit_channels", AsyncMock())
     assert await probe.main() == 1
 
 
@@ -575,5 +575,5 @@ async def test_grounded_comparison_fails_closed_at_its_entrypoint(monkeypatch, t
     monkeypatch.setattr(probe, "run_grounded_lane", AsyncMock(return_value=[{"error": None, "checks": checks}]))
     monkeypatch.setattr(probe, "run_retrieval_contract", AsyncMock(return_value=[{"error": None, "checks": checks}]))
     monkeypatch.setattr(probe, "run_handler_lane", AsyncMock(return_value=[{"error": None, "checks": checks}]))
-    monkeypatch.setattr(probe, "close_tts_channels", AsyncMock())
+    monkeypatch.setattr(probe, "close_speechkit_channels", AsyncMock())
     assert await probe.main() == 1

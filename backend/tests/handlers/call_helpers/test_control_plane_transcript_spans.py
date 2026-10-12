@@ -407,7 +407,7 @@ async def test_a_new_spoken_repetition_is_not_a_late_revision(make_leg, realtime
             leg,
             {"type": "conversation.item.input_audio_transcription.completed", "item_id": item, "transcript": "Цена?"},
         )
-        h._cp_mark_turn_answered(h._cp_caller_turns)
+        h._cp_mark_turn_answered(h._cp_caller_turns, None)
     offset = None if leg.name == "web" else 2000 - AUDIO.OFFSET_REWIND_MS
     await _assert_lifecycle_history(leg, db_session, [("Цена?", offset, None), ("Цена?", offset, None)])
 

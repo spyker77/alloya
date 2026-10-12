@@ -24,6 +24,11 @@ class Reconciled:
 
 
 RECONCILED = {
+    ("DedupVerdict", "duplicate_of"): Reconciled(
+        "src.ai.self_improve:reconcile_duplicate_index",
+        "src.ai.self_improve:_is_semantic_duplicate",
+        "only a reference to an existing rule can discard a candidate; invalid references keep it without retry",
+    ),
     ("ExtractedCallback", "request_turn"): Reconciled(
         "src.ai.agents.callback_extract_agent:callback_output_valid",
         "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_extract_callback_time",
@@ -58,6 +63,16 @@ RECONCILED = {
         "src.ai.call_analyst:reconcile_conclusions",
         "src.ai.call_analyst:analyze_post_call",
         "report prose comes from actual turns and separate platform results, never model completion text",
+    ),
+    ("PostCallAnalysis", "no_connection"): Reconciled(
+        "src.ai.call_analyst:reconcile_conclusions",
+        "src.ai.call_analyst:analyze_post_call",
+        "a no-contact explanation cannot replace recorded actions or a different reconciled outcome",
+    ),
+    ("NoConnectionEvidence", "caller_turn"): Reconciled(
+        "src.ai.call_analyst:_quote_event",
+        "src.ai.call_analyst:reconcile_conclusions",
+        "a specific no-contact reason needs a real caller speech reference; its interpretation remains model-judged",
     ),
     ("CallConclusion", "caller_turn"): Reconciled(
         "src.ai.call_analyst:_quote_event",
@@ -136,12 +151,7 @@ RECONCILED = {
     ),
 }
 
-UNRECONCILED = {
-    ("DedupVerdict", "duplicate_of"): (
-        "an index into the existing-guideline list that self_improve.py only ever tests for None "
-        "and logs — never dereferenced, so a wrong value costs one log line"
-    ),
-}
+UNRECONCILED = {}
 
 UNRECONCILED_BASELINE = {("DedupVerdict", "duplicate_of")}
 
@@ -164,6 +174,7 @@ JUDGEMENTS = {
     ("Guideline", "reason"),
     ("MoodPoint", "score"),
     ("CallConclusion", "kind"),
+    ("NoConnectionEvidence", "reason"),
     ("PostCallAnalysis", "sentiment"),
     ("PostCallAnalysis", "sentiment_score"),
     ("PostCallAnalysis", "mood_curve"),

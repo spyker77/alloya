@@ -111,6 +111,18 @@ it('login resumes the exact call moment with a document reload', async () => {
 	expect(dashboardReturnTo(vi.mocked(resumeDashboard).mock.calls[0][0])).toBe(DESTINATION);
 });
 
+it.each([
+	[Register, '/register', m.auth_createaccount()],
+	[Login, '/login', m.auth_signin()],
+	[Onboarding, '/onboarding', m.auth_onboarding_title()],
+	[Join, '/join', m.settings_joinworkspacetitle()]
+] as const)('sets the destination title after a marketing-page handoff to %s %s', async (component, path, title) => {
+	document.title = 'Previous marketing page';
+	const target = await show(component, path);
+	expect(document.title).toBe(`${title} · ${m.meta_titlesuffix()}`);
+	if (path === '/register') expect(target.textContent).toContain(m.auth_registersubtitle());
+});
+
 it('the shared auth layout blocks clicks during initialization and enables the real login handler afterward', async () => {
 	state.current = { ...state.current, status: 'loading' };
 	pageUrl.current = new URL(`/login?returnTo=${encodeURIComponent(DESTINATION)}`, 'http://localhost');

@@ -33,6 +33,8 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 INTEGRATION_EXECUTION_TIMEOUT_SECONDS = VENDOR_TIMEOUT_SECONDS
+INTEGRATION_UNAVAILABLE_MESSAGE = "Сейчас это сделать не получается."
+INTEGRATION_DISCONNECTED_MESSAGE = "Эта возможность сейчас недоступна."
 
 
 async def resolve_connection_for_tool(
@@ -76,17 +78,11 @@ async def prepare_integration_tool(
         try:
             connection = await resolve_connection_for_tool(db, workspace_id, tool_name, enabled_connection_ids)
         except IntegrationConfigError:
-            return (
-                IntegrationOutcome.declined("Не удалось определить нужный филиал. Предложи соединить с сотрудником")
-                if is_current()
-                else None
-            )
+            return IntegrationOutcome.declined("Не удалось определить нужный филиал.") if is_current() else None
         if not is_current():
             return None
         if connection is None:
-            return IntegrationOutcome.declined(
-                "Эта возможность сейчас недоступна. Скажи собеседнику, что запишешь просьбу и её передадут сотруднику."
-            )
+            return IntegrationOutcome.declined(INTEGRATION_DISCONNECTED_MESSAGE)
 
         connection_id = connection.id
 
@@ -99,13 +95,11 @@ async def prepare_integration_tool(
             logger.warning(
                 f"integration_credentials_invalid: provider={spec.provider.value} connection={connection_id}: {e}"
             )
-            return IntegrationOutcome.declined(_stale_credentials_message(spec.provider.value))
+            return IntegrationOutcome.declined(INTEGRATION_UNAVAILABLE_MESSAGE)
         except LookupError:
             if not is_current():
                 return None
-            return IntegrationOutcome.declined(
-                "Эта возможность сейчас недоступна. Скажи собеседнику, что запишешь просьбу и её передадут сотруднику."
-            )
+            return IntegrationOutcome.declined(INTEGRATION_DISCONNECTED_MESSAGE)
 
     return replace(context, direction=direction) if is_current() else None
 
@@ -152,27 +146,20 @@ async def dispatch_integration_tool(
         logger.warning(f"integration_executor_timeout: provider={spec.provider.value} tool={tool_name}")
         if writes_external:
             raise IntegrationOutcomeUnknownError("Integration write deadline expired; outcome unknown") from e
-        return IntegrationOutcome.declined(
-            "Сейчас проверить не получилось. Скажи собеседнику прямо и предложи помощь сотрудника"
-        )
+        return IntegrationOutcome.declined("Сейчас проверить не получилось.")
     except IntegrationAuthError as e:
         await _flip_connection_status(connection_id, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
-        return IntegrationOutcome.declined(_stale_credentials_message(spec.provider.value))
+        return IntegrationOutcome.declined(INTEGRATION_UNAVAILABLE_MESSAGE)
     except IntegrationRateLimitError as e:
         retry_msg = ""
         if e.retry_after_seconds:
             retry_msg = f" Можно попробовать снова примерно через {e.retry_after_seconds} секунд."
-        return IntegrationOutcome.declined(
-            "Сейчас проверить не выходит. Скажи собеседнику об этом и предложи записать просьбу для сотрудника."
-            + retry_msg
-        )
+        return IntegrationOutcome.declined(INTEGRATION_UNAVAILABLE_MESSAGE + retry_msg)
     except IntegrationBusinessError as e:
         return IntegrationOutcome.declined(str(e))
     except IntegrationConfigError as e:
         logger.warning(f"integration_config_invalid: provider={spec.provider.value} tool={tool_name}: {e}")
-        return IntegrationOutcome.declined(
-            "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
-        )
+        return IntegrationOutcome.declined(INTEGRATION_UNAVAILABLE_MESSAGE)
     except IntegrationNotFoundError as e:
         logger.warning(f"integration_not_found: provider={spec.provider.value} tool={tool_name}: {e}")
         return IntegrationOutcome.declined(
@@ -188,9 +175,7 @@ async def dispatch_integration_tool(
         logger.exception(
             f"integration_executor_failed: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
         )
-        return IntegrationOutcome.declined(
-            "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
-        )
+        return IntegrationOutcome.declined(INTEGRATION_UNAVAILABLE_MESSAGE)
     except Exception as e:
         if writes_external:
             raise IntegrationOutcomeUnknownError("Integration write outcome could not be determined") from e
@@ -198,16 +183,7 @@ async def dispatch_integration_tool(
         logger.exception(
             f"integration_executor_unexpected: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
         )
-        return IntegrationOutcome.declined(
-            "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
-        )
-
-
-def _stale_credentials_message(provider_label: str) -> str:
-    return (
-        "Прямо сейчас записать это не получится. Скажи собеседнику, что этим займётся сотрудник, "
-        "и предложи передать ему сообщение. Не упоминай системы, доступы и личный кабинет."
-    )
+        return IntegrationOutcome.declined(INTEGRATION_UNAVAILABLE_MESSAGE)
 
 
 async def _flip_status(

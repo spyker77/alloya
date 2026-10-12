@@ -7,7 +7,6 @@ import pytest
 
 from src.ai import tool_call_parsing
 from src.ai.tool_call_parsing import (
-    RealtimeLeakGuard,
     contains_inline_tool_call,
     contains_realtime_tool_leak,
     contains_tool_result_tag,
@@ -214,41 +213,6 @@ def test_strip_tool_result_tags_noop_without_tag():
     assert strip_tool_result_tags(text) == text
 
 
-def test_leak_guard_suppresses_on_fabricated_tool_result_tag():
-    guard = RealtimeLeakGuard()
-    for delta in ["Переключу вас на продажи.", "\n\n<tool_result>", '{"status":"success"}', "</tool_result>"]:
-        guard.feed_text_delta(delta, _NAMES)
-    assert guard.suppress_audio is True
-    assert guard.file_search_narrated is False
-
-
-def test_leak_guard_flags_file_search_specifically():
-    names = _NAMES | {"file_search"}
-    guard = RealtimeLeakGuard()
-    for delta in [" Секунду.", ' {"query":"тарифы"}']:
-        guard.feed_text_delta(delta, names)
-    assert guard.suppress_audio is True
-    assert guard.file_search_narrated is True
-
-
-def test_leak_guard_non_file_search_leak_does_not_set_file_search_flag():
-    names = _NAMES | {"file_search"}
-    guard = RealtimeLeakGuard()
-    for delta in ["transfer_to_assistant", '\n{"target":"Техподдержка"}']:
-        guard.feed_text_delta(delta, names)
-    assert guard.suppress_audio is True
-    assert guard.file_search_narrated is False
-
-
-def test_leak_guard_reset_clears_file_search_flag():
-    names = _NAMES | {"file_search"}
-    guard = RealtimeLeakGuard()
-    guard.feed_text_delta('{"query":"цены"}', names)
-    assert guard.file_search_narrated is True
-    guard.reset()
-    assert guard.suppress_audio is False and guard.file_search_narrated is False
-
-
 def test_realtime_leak_name_line_plus_json():
     text = 'transfer_to_assistant\n{"target":"Техподдержка"}'
     visible, call = extract_realtime_tool_leak(text, _NAMES)
@@ -303,35 +267,6 @@ def test_is_unoffered_tool_error_matches_yandex_grammar():
     assert not is_unoffered_tool_error("")
 
 
-def test_leak_guard_clean_text_does_not_suppress():
-    guard = RealtimeLeakGuard()
-    guard.feed_text_delta("Здравствуйте! Чем помочь?", _NAMES)
-    assert guard.suppress_audio is False
-    assert guard.buffer == "Здравствуйте! Чем помочь?"
-
-
-def test_leak_guard_suppresses_once_buffer_completes_a_leak():
-    guard = RealtimeLeakGuard()
-    for delta in ["Соединяю вас", "\n\n", '{"name":', ' "end_call"}']:
-        guard.feed_text_delta(delta, _NAMES)
-    assert guard.suppress_audio is True
-
-
-def test_leak_guard_reset_clears_state():
-    guard = RealtimeLeakGuard(buffer='x {"target":"Эмма"}', suppress_audio=True)
-    guard.reset()
-    assert guard.buffer == ""
-    assert guard.suppress_audio is False
-
-
-def test_leak_guard_suppress_is_sticky_after_more_clean_deltas():
-    guard = RealtimeLeakGuard()
-    guard.feed_text_delta('{"name":"end_call","arguments":{}}', _NAMES)
-    assert guard.suppress_audio is True
-    guard.feed_text_delta(" ещё немного текста", _NAMES)
-    assert guard.suppress_audio is True
-
-
 def test_visible_prefix_holds_back_code_fence():
     text = "Сейчас посмотрю. ```file_search```"
     assert visible_prefix_len(text) == len("Сейчас посмотрю. ")
@@ -360,12 +295,6 @@ def test_strip_code_fences_unterminated_drops_to_end():
 def test_strip_code_fences_noop_without_fence():
     text = "Обычный ответ без разметки."
     assert strip_code_fences(text) == text
-
-
-def test_realtime_guard_suppresses_audio_on_code_fence():
-    guard = RealtimeLeakGuard()
-    guard.feed_text_delta("Секунду ```file_search```", _NAMES)
-    assert guard.suppress_audio is True
 
 
 def test_records_inline_marker_leak(caplog):
@@ -429,13 +358,6 @@ def test_realtime_leak_narrated_tag_ignores_non_tools(text):
 
 def test_contains_realtime_leak_detects_narrated_tag_without_json():
     assert contains_realtime_tool_leak("Всего доброго! <end_call/>", _NAMES)
-
-
-def test_leak_guard_suppresses_on_narrated_tag():
-    guard = RealtimeLeakGuard()
-    for delta in ["Всего доброго!", " <end_call", "/>"]:
-        guard.feed_text_delta(delta, _NAMES)
-    assert guard.suppress_audio is True
 
 
 def test_records_narrated_tag_leak(caplog):
@@ -525,16 +447,6 @@ def test_braces_in_natural_speech_survive_the_json_strip():
     text = "возьмите скобки { и не пугайтесь"
 
     assert strip_spoken_json_blobs(text) == text
-
-
-def test_the_leak_guard_mutes_audio_once_fabricated_json_appears():
-    guard = RealtimeLeakGuard()
-    guard.feed_text_delta("хорошо, запишу вас. ", INTEGRATION_NAMES)
-    assert guard.suppress_audio is False
-
-    guard.feed_text_delta('{"services":[{"id":101}]}', INTEGRATION_NAMES)
-
-    assert guard.suppress_audio is True
 
 
 def test_a_truncated_blob_before_a_complete_one_is_still_cut():

@@ -4,7 +4,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from src.ai.tool_call_parsing import RealtimeLeakGuard
 from src.handlers.call_helpers.turn_patience import unfinished_caller_turn
 
 logger = logging.getLogger(__name__)
@@ -64,7 +63,8 @@ async def send_truncate(
 class TurnEngine:
     def __init__(self, clock: Callable[[], float]) -> None:
         self._clock = clock
-        self.leak_guard = RealtimeLeakGuard()
+        self.response_text = ""
+        self.audio_suppressed = False
         self.caller_speaking = False
         self.last_assistant_item: str | None = None
         self.discarded_item_id: str | None = None
@@ -79,7 +79,6 @@ class TurnEngine:
         self.response_in_flight = False
         self.heard_ms: int | None = None
         self.patience_deadline: float | None = None
-        self.routing_pending = False
         self.held_item: str | None = None
         self.held_deltas: list[str] = []
         self.held_response_done = False
@@ -90,14 +89,12 @@ class TurnEngine:
         self.awaiting_words = False
         self.recent_provider_events: deque[tuple[str, float]] = deque(maxlen=RECENT_PROVIDER_EVENTS)
 
-    def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
-        self.leak_guard.feed_text_delta(delta, tool_names)
-        if self.leak_guard.suppress_audio:
-            self.suppress_audio()
-        return []
+    def on_text_delta(self, delta: str) -> None:
+        self.response_text += delta
 
     def on_response_started(self) -> None:
-        self.leak_guard.reset()
+        self.response_text = ""
+        self.audio_suppressed = False
         self.audio_forwarded = False
         self.heard_ms = None
         self.condemn_response = False
@@ -109,16 +106,13 @@ class TurnEngine:
         self.release_failed = False
         self.awaiting_words = False
 
-    def streamed_text(self) -> str:
-        return self.leak_guard.buffer
-
     def suppress_audio(self) -> None:
-        self.leak_guard.suppress_audio = True
+        self.audio_suppressed = True
         self.held_deltas = []
         self.held_commit = None
 
     def is_audio_dropped(self, item_id: str | None) -> bool:
-        return self.leak_guard.suppress_audio or (item_id is not None and item_id == self.discarded_item_id)
+        return self.audio_suppressed or (item_id is not None and item_id == self.discarded_item_id)
 
     def begin_response(self, item_id: str | None) -> bool:
         if item_id and item_id != self.last_assistant_item:
@@ -164,7 +158,7 @@ class TurnEngine:
         if self.releasing_audio is not None:
             self.releasing_audio.append(ForwardAudio(delta))
             return []
-        if not self.patience_active() and not self.routing_pending and not self.awaiting_words:
+        if not self.patience_active() and not self.awaiting_words:
             return None
         return self.hold_audio(item_id, delta)
 
@@ -190,7 +184,7 @@ class TurnEngine:
         return True
 
     def release_due(self) -> list[Intent]:
-        if self.releasing_audio is not None or self.routing_pending or self.patience_active() or self.awaiting_words:
+        if self.releasing_audio is not None or self.patience_active() or self.awaiting_words:
             return []
         if self.patience_deadline is None and not self.held_deltas:
             return []
@@ -261,8 +255,7 @@ class TurnEngine:
         return self.discard_reply()
 
     def discard_reply(self) -> list[TruncateResponse]:
-        routing_pending, self.routing_pending = self.routing_pending, False
-        if self.patience_deadline is not None or routing_pending or self.held_deltas or self.awaiting_words:
+        if self.patience_deadline is not None or self.held_deltas or self.awaiting_words:
             self.patience_deadline = None
             self.awaiting_words = False
             self.held_commit = None
@@ -275,7 +268,8 @@ class TurnEngine:
                 self.discarded_item_id = held
                 self.last_assistant_item = None
                 if deferred_done:
-                    self.leak_guard.reset()
+                    self.response_text = ""
+                    self.audio_suppressed = False
                     self.audio_forwarded = False
                 return [TruncateResponse(held, 0)]
             if self.response_in_flight:
@@ -298,10 +292,12 @@ class TurnEngine:
         if self.held_deltas or self.releasing_audio is not None:
             self.held_response_done = True
             if self.releasing_audio is None:
-                self.leak_guard.reset()
+                self.response_text = ""
+                self.audio_suppressed = False
             self.response_in_flight = False
             return
-        self.leak_guard.reset()
+        self.response_text = ""
+        self.audio_suppressed = False
         self.audio_forwarded = False
         self.heard_ms = None
         if not self.still_reaching_the_caller():

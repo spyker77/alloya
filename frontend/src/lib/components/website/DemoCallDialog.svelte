@@ -11,6 +11,7 @@
 		content: string;
 		interrupted?: boolean;
 		sequence?: number | null;
+		created_at?: string | null;
 	}
 
 	export interface DemoCallState {
@@ -27,18 +28,18 @@
 
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	import * as mWebsite from '$lib/i18n/messages-website';
-	const m = { ...mShared, ...mDashboard, ...mWebsite };
+	const m = { ...mShared, ...mWebsite };
+	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { MoodSection } from '$lib/components/ui/mood-section';
 	import { SummarySection } from '$lib/components/ui/summary-section';
 	import { PhoneCall, CircleAlert, MessageSquare, X } from '@lucide/svelte';
-	import { slide } from 'svelte/transition';
+	import { fade } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import { buildMoodSyncData, groupPositions } from '$lib/utils';
+	import { buildMoodSyncData, formatMessageTime, groupPositions, speakerRole } from '$lib/utils';
 
 	interface Props {
 		callState: DemoCallState;
@@ -55,6 +56,7 @@
 	);
 
 	const messagePositions = $derived(groupPositions(callState.messages, (msg) => msg.speaker));
+	const awaitingSpeech = $derived(callState.step === 'connected' && callState.messages.length === 0);
 
 	const callerToMsgIndex = $derived.by((): number[] => {
 		const indices: number[] = [];
@@ -101,130 +103,118 @@
 	bind:open
 	title={m.website_testcall_dialog_title()}
 	showHeader={false}
-	class="max-w-lg sm:max-w-xl"
+	class="flex max-w-lg flex-col overflow-hidden p-0 sm:max-w-xl"
 	{onOpenChange}
 >
-	{#if callState.step === 'ringing'}
-		<div class="relative flex flex-col items-center gap-4 py-6 text-center">
-			<button
-				type="button"
-				onclick={handleReset}
-				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
-			>
-				<X class="h-4 w-4" />
-				<span class="sr-only">{m.common_close()}</span>
-			</button>
-			<div class="relative flex h-16 w-16 items-center justify-center">
-				<div class="bg-primary flex h-16 w-16 items-center justify-center rounded-full">
-					<PhoneCall class="h-7 w-7 text-white" aria-hidden="true" />
-				</div>
-				<div
-					class="bg-primary/40 absolute inset-0 rounded-full motion-safe:[animation:var(--animate-ringing-pulse)]"
-				></div>
-			</div>
-			<div>
-				<p class="text-foreground text-lg font-semibold">{m.website_testcall_success()}</p>
-				<p class="text-muted-foreground text-sm">{m.website_testcall_successsubtext()}</p>
-			</div>
-			<button
-				type="button"
-				onclick={handleReset}
-				data-pressable
-				class="text-muted-foreground hover:text-primary cursor-pointer text-sm transition-colors pointer-coarse:min-h-11"
-			>
-				{m.website_testcall_didntring()}
-			</button>
+	{@const hasConversation =
+		callState.step === 'connected' || callState.step === 'ended' || callState.transcriptUnavailable}
+	<div
+		class="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-5 py-3 @sm:grid-cols-[minmax(0,1fr)_auto_auto]"
+	>
+		<div class="flex items-center gap-2 text-sm whitespace-nowrap" role="status">
+			{#if hasConversation}
+				<span
+					class="size-2 shrink-0 rounded-full"
+					class:bg-success={callState.step === 'connected' && !awaitingSpeech && !callState.transcriptUnavailable}
+					class:bg-muted-foreground={callState.step === 'ended' || (awaitingSpeech && !callState.transcriptUnavailable)}
+					class:bg-warning={callState.transcriptUnavailable && callState.step !== 'ended'}
+					aria-hidden="true"
+				></span>
+				<span class:text-muted-foreground={callState.step === 'ended'}>
+					{callState.step === 'ended'
+						? m.website_testcall_callended()
+						: callState.transcriptUnavailable
+							? m.website_testcall_connectionlost()
+							: awaitingSpeech
+								? m.website_testcall_dialog_title()
+								: m.website_testcall_livelabel()}
+				</span>
+			{:else}
+				<span>{m.website_testcall_dialog_title()}</span>
+			{/if}
 		</div>
-	{:else if callState.step === 'connected' || callState.step === 'ended'}
-		<div class="-mx-6 -mt-6 -mb-6 flex max-h-[calc(90dvh-2px)] flex-col overflow-hidden">
-			<div class="flex shrink-0 items-center justify-between px-5 py-3">
-				<div class="flex items-center gap-2">
-					{#if callState.step === 'connected'}
-						<span class="relative flex h-2.5 w-2.5">
-							<span
-								class="bg-success absolute inline-flex h-full w-full rounded-full opacity-75 motion-safe:animate-ping"
-							></span>
-							<span class="bg-success relative inline-flex h-2.5 w-2.5 rounded-full"></span>
-						</span>
-						<span class="text-foreground text-sm font-medium">{m.website_testcall_livelabel()}</span>
-					{:else}
-						<span class="bg-muted-foreground/40 inline-flex h-2.5 w-2.5 rounded-full"></span>
-						<span class="text-muted-foreground text-sm font-medium">{m.website_testcall_callended()}</span>
-					{/if}
-				</div>
-				<div class="flex items-center gap-3">
-					<div class="text-muted-foreground flex items-center gap-3 text-xs">
-						<div class="flex items-center gap-1.5">
-							<div class="bg-primary h-3 w-3 rounded-full"></div>
-							<span>{m.calls_details_customer()}</span>
-						</div>
-						<div class="flex items-center gap-1.5">
-							<div class="bg-muted border-border h-3 w-3 rounded-full border"></div>
-							<span>{m.calls_details_aiassistant()}</span>
-						</div>
-					</div>
-					<button
-						type="button"
-						onclick={handleReset}
-						class="text-muted-foreground hover:bg-muted hover:text-foreground -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
-					>
-						<X class="h-4 w-4" />
-						<span class="sr-only">{m.common_close()}</span>
-					</button>
-				</div>
-			</div>
-
-			<MessageList bind:this={messageListRef} messages={callState.messages} class="min-h-40">
-				{#if callState.messages.length === 0}
-					<div class="text-muted-foreground flex h-full flex-col items-center justify-center py-12 text-center">
-						<MessageSquare class="mb-4 h-12 w-12 opacity-50" strokeWidth={1.5} />
-						<p class="text-sm">
-							{callState.transcriptUnavailable
-								? m.website_testcall_nolivetranscript()
-								: m.calls_details_callinprogressdescription()}
-						</p>
-					</div>
-				{:else}
-					<div class="space-y-2 px-4 py-3 text-left">
-						{#each callState.messages as message, index (index)}
-							{@const position = messagePositions[index]}
-
-							<div data-message-index={index}>
-								<ChatBubble
-									content={message.content}
-									interrupted={message.interrupted}
-									role={message.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
-									isFirstInGroup={position.isFirstInGroup}
-									isLastInGroup={position.isLastInGroup}
-									active={isSyncEnabled && activeMessageIndex === index}
-									onclick={isSyncEnabled ? () => handleMessageClick(index) : undefined}
-									class={position.isFirstInGroup && index !== 0 ? 'mt-3' : ''}
-								/>
-							</div>
-						{/each}
-					</div>
-				{/if}
-			</MessageList>
-
-			{#if callState.step === 'ended' && callState.summary}
-				<div
-					transition:slide={{
-						duration: prefersReducedMotion.current ? 0 : motionMs('--motion-slow', 300),
-						easing: cubicOut
-					}}
-					class="shrink-0"
+		<Button
+			variant="ghost"
+			size="icon"
+			onclick={handleReset}
+			aria-label={m.common_close()}
+			class="col-start-2 row-start-1 @sm:col-start-3"
+		>
+			<X class="size-4" />
+		</Button>
+		{#if hasConversation && callState.messages.length > 0}
+			<div
+				class="text-muted-foreground col-span-2 row-start-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs @sm:col-span-1 @sm:col-start-2 @sm:row-start-1"
+			>
+				<span class="flex items-center gap-1.5"
+					><span class="bg-primary size-2 rounded-full" aria-hidden="true"></span>{m.website_testcall_you()}</span
 				>
-					<SummarySection summary={callState.summary} class="border-border border-t px-5 pt-4 pb-3" />
+				<span class="flex items-center gap-1.5"
+					><span class="bg-muted border-border size-2 rounded-full border" aria-hidden="true"
+					></span>{m.website_testcall_assistant()}</span
+				>
+				{#if callState.messages.some((message) => message.speaker === Speaker.OPERATOR)}
+					<span class="flex items-center gap-1.5"
+						><span class="bg-accent size-2 rounded-full" aria-hidden="true"></span>{m.website_testcall_human()}</span
+					>
+				{/if}
+			</div>
+		{/if}
+	</div>
+
+	{#if hasConversation}
+		{#if callState.transcriptUnavailable}
+			<div class="border-border shrink-0 border-t px-5 py-3 text-sm" role="alert">
+				<p>{m.website_testcall_nolivetranscript()}</p>
+				{#if callState.step !== 'ended'}
+					<p class="text-muted-foreground mt-1">{m.website_testcall_connectionhint()}</p>
+				{/if}
+			</div>
+		{/if}
+		<MessageList bind:this={messageListRef} messages={callState.messages}>
+			{#if callState.messages.length === 0 && !callState.transcriptUnavailable}
+				<div class="text-muted-foreground flex flex-col items-center gap-4 px-5 py-10 text-center">
+					<MessageSquare class="size-10 opacity-50" strokeWidth={1.5} aria-hidden="true" />
+					<p class="text-sm">
+						{callState.step === 'ended' ? m.website_testcall_emptyended() : m.website_testcall_empty()}
+					</p>
+				</div>
+			{:else if callState.messages.length > 0}
+				<div class="space-y-2 px-5 pt-2 pb-5 text-left">
+					{#each callState.messages as message, index (index)}
+						{@const position = messagePositions[index]}
+						<div data-message-index={index}>
+							<ChatBubble
+								content={message.content}
+								interrupted={message.interrupted}
+								role={speakerRole(message.speaker)}
+								isFirstInGroup={position.isFirstInGroup}
+								isLastInGroup={position.isLastInGroup}
+								timestamp={message.created_at ? formatMessageTime(message.created_at) : undefined}
+								active={isSyncEnabled && activeMessageIndex === index}
+								onclick={isSyncEnabled ? () => handleMessageClick(index) : undefined}
+								class={position.isFirstInGroup && index !== 0 ? 'mt-4' : ''}
+							/>
+						</div>
+					{/each}
 				</div>
 			{/if}
-
-			{#if callState.moodPoints.length > 0}
+			{#if callState.step === 'ended' && callState.summary}
 				<div
-					transition:slide={{
+					transition:fade={{
 						duration: prefersReducedMotion.current ? 0 : motionMs('--motion-slow', 300),
 						easing: cubicOut
 					}}
-					class="shrink-0"
+				>
+					<SummarySection summary={callState.summary} class="border-border border-t px-5 py-5 wrap-anywhere" />
+				</div>
+			{/if}
+			{#if callState.moodPoints.length > 0}
+				<div
+					transition:fade={{
+						duration: prefersReducedMotion.current ? 0 : motionMs('--motion-slow', 300),
+						easing: cubicOut
+					}}
 				>
 					<MoodSection
 						points={isSyncEnabled && moodSyncData ? moodSyncData.points : callState.moodPoints}
@@ -233,36 +223,38 @@
 						progress={isSyncEnabled ? moodProgress : -1}
 						timeFractions={isSyncEnabled && moodSyncData ? moodSyncData.fractions : undefined}
 						onseek={isSyncEnabled ? handleMoodSeek : undefined}
-						class="border-border border-t px-5 pt-4 pb-3"
+						class="border-border border-t px-5 py-5"
 					/>
 				</div>
 			{/if}
-		</div>
-	{:else if callState.step === 'error'}
-		<div class="relative flex flex-col items-center gap-4 py-6 text-center">
-			<button
-				type="button"
-				onclick={handleReset}
-				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
-			>
-				<X class="h-4 w-4" />
-				<span class="sr-only">{m.common_close()}</span>
-			</button>
-			<div class="bg-error/10 flex h-16 w-16 items-center justify-center rounded-full">
-				<CircleAlert class="text-error-700 h-8 w-8" aria-hidden="true" />
+		</MessageList>
+	{:else if callState.step === 'ringing' || callState.step === 'error'}
+		<div class="min-h-0 overflow-y-auto px-5 pt-4 pb-8 text-center">
+			<div class="flex flex-col items-center gap-5">
+				{#if callState.step === 'ringing'}
+					<div class="bg-primary relative flex size-16 shrink-0 items-center justify-center rounded-full">
+						<PhoneCall class="size-7 text-white" aria-hidden="true" />
+						<div
+							class="bg-primary/40 absolute inset-0 rounded-full motion-safe:[animation:var(--animate-ringing-pulse)]"
+						></div>
+					</div>
+				{:else}
+					<div class="bg-error/10 flex size-16 shrink-0 items-center justify-center rounded-full">
+						<CircleAlert class="text-error-700 size-8" aria-hidden="true" />
+					</div>
+				{/if}
+				<div role={callState.step === 'error' ? 'alert' : 'status'}>
+					<p class="text-lg font-semibold">
+						{callState.step === 'ringing' ? m.website_testcall_success() : m.website_testcall_errortitle()}
+					</p>
+					<p class="text-muted-foreground mt-2 text-sm leading-relaxed wrap-anywhere">
+						{callState.step === 'ringing' ? m.website_testcall_successsubtext() : callState.errorMessage}
+					</p>
+				</div>
+				<Button variant="link" onclick={handleReset} class="h-auto min-h-9 whitespace-normal pointer-coarse:min-h-11">
+					{callState.step === 'ringing' ? m.website_testcall_didntring() : m.website_testcall_tryagain()}
+				</Button>
 			</div>
-			<div>
-				<p class="text-foreground text-lg font-semibold">{m.website_testcall_errortitle()}</p>
-				<p class="text-muted-foreground text-sm">{callState.errorMessage}</p>
-			</div>
-			<button
-				type="button"
-				onclick={handleReset}
-				data-pressable
-				class="text-primary cursor-pointer text-sm underline underline-offset-4 pointer-coarse:min-h-11"
-			>
-				{m.website_testcall_tryagain()}
-			</button>
 		</div>
 	{/if}
 </Dialog>

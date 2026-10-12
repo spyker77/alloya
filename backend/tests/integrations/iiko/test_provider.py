@@ -528,7 +528,8 @@ RESERVE_CONTEXT = {
 }
 
 
-async def test_find_free_tables_subtracts_existing_reserves(patch_integration_client):
+@pytest.mark.parametrize("guests", [4, 8], ids=["available", "none-fit"])
+async def test_find_free_tables_subtracts_existing_reserves(patch_integration_client, guests):
     seen: dict = {}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -553,13 +554,19 @@ async def test_find_free_tables_subtracts_existing_reserves(patch_integration_cl
 
     patch_integration_client(IikoCloudClient, handler)
     output = await iiko_provider.execute_tool(
-        _make_context(RESERVE_CONTEXT), "iiko_find_free_tables", {"datetime": "2026-05-01T19:00:00", "guests": 4}
+        _make_context(RESERVE_CONTEXT), "iiko_find_free_tables", {"datetime": "2026-05-01T19:00:00", "guests": guests}
     )
 
     assert seen["body"]["restaurantSectionIds"] == ["sec-1"]
     assert seen["body"]["dateFrom"] < "2026-05-01 18:30:00.000"
+    assert seen["body"]["dateTo"] == "2026-05-01 21:00:00.000"
+    assert "с 2026-05-01 19:00 до 2026-05-01 21:00 (120 минут)" in output.text
     assert "t-4" not in output.text
-    assert "t-6" in output.text
+    if guests == 4:
+        assert "t-6" in output.text
+    else:
+        assert "t-6" not in output.text
+        assert "нет" in output.text
     assert "t-2" not in output.text
     assert "t-old" not in output.text
     assert output.wrote is False

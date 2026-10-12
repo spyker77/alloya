@@ -492,7 +492,7 @@
 
 			<MessageList messages={transcripts} class="bg-muted/50 h-72 rounded-xl p-4">
 				{#if transcripts.length === 0}
-					<div class="flex h-full flex-col items-center justify-center text-center">
+					<div class="flex flex-1 flex-col items-center justify-center text-center">
 						<div class="bg-primary/15 mb-4 flex h-16 w-16 items-center justify-center rounded-2xl">
 							{#if isConnected}
 								<Mic class="text-primary h-8 w-8 animate-pulse" strokeWidth={1.5} />

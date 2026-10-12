@@ -1,4 +1,3 @@
-from src.ai.control import CONTROL_TIMEOUT
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.response_debt import (
     MAX_CANCELLED_REDRIVES,
@@ -7,9 +6,9 @@ from src.handlers.call_helpers.response_debt import (
     ResponseDebt,
     TickActionEnum,
     TickContext,
-    TruncationActionEnum,
 )
-from src.handlers.call_helpers.response_output import TurnVerdictEnum
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum, TurnVerdictEnum
+from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from tests.handlers._factories import make_call_handler, make_web_handler
 
 
@@ -25,7 +24,6 @@ def test_owing_the_caller_arms_the_debt_and_forgets_the_previous_answers_remedie
     debt = ResponseDebt(
         remedy_attempted=True,
         cancelled_redrives=MAX_CANCELLED_REDRIVES,
-        truncation_remedied=True,
         continuation_expected=True,
     )
 
@@ -36,23 +34,12 @@ def test_owing_the_caller_arms_the_debt_and_forgets_the_previous_answers_remedie
     assert not debt.remedy_attempted
     assert debt.cancelled_redrives == 0
     assert debt.can_redrive_cancelled
-    assert not debt.truncation_remedied
     assert debt.continuation_expected
 
 
-def test_owing_the_remedy_arms_the_debt_without_forgetting_the_truncation():
-    debt = ResponseDebt(remedy_attempted=True, cancelled_redrives=1, truncation_remedied=True)
-
-    debt.owe_remedy(3.0)
-
-    assert debt.owed_since == 3.0
-    assert not debt.remedy_attempted
-    assert debt.cancelled_redrives == 0
-    assert debt.truncation_remedied
-
-
 def test_settling_clears_only_the_debt():
-    debt = ResponseDebt(owed_since=5.0, remedy_attempted=True, cancelled_redrives=1, answered_turn=2)
+    debt = ResponseDebt(owed_since=5.0, remedy_attempted=True, cancelled_redrives=1)
+    debt.mark_answered(2, None)
 
     debt.settle()
 
@@ -63,13 +50,18 @@ def test_settling_clears_only_the_debt():
 
 
 def test_reopening_owes_the_caller_again_only_for_the_turn_that_was_answered():
-    debt = ResponseDebt(answered_turn=2)
+    debt = ResponseDebt()
+    response = ResponseOrigin(0, 2, NO_TOOLS, ResponsePurposeEnum.ANSWER)
+    debt.mark_answered(2, response)
+    response.caller_turn = 3
 
     debt.reopen(1, 5.0)
     assert debt.answered_turn == 2 and not debt.owed
+    assert debt.answered_by is response
 
     debt.reopen(2, 5.0)
     assert debt.answered_turn == -1
+    assert debt.answered_by is None
     assert debt.owed_since == 5.0
 
 
@@ -115,7 +107,8 @@ def test_a_produced_response_earns_back_the_reconnect_budget():
 
 
 def test_the_snapshot_names_the_ladder_position():
-    debt = ResponseDebt(remedy_attempted=True, answered_turn=4, reconnects=2)
+    debt = ResponseDebt(remedy_attempted=True, reconnects=2)
+    debt.mark_answered(4, None)
 
     assert debt.snapshot() == {"remedy_attempted": True, "answered_turn": 4, "reconnects": 2}
 
@@ -133,21 +126,16 @@ def test_each_handler_owns_its_own_debt():
     assert not third.debt.owed
 
 
-ROUTING_DEBT_DEADLINE = CONTROL_TIMEOUT + TIMEOUTS.PROVIDER_QUIET_DEADLINE
-
-
 def _tick(**overrides) -> TickContext:
     fields = {
         "now": 100.0,
         "quiet_deadline": TIMEOUTS.PROVIDER_QUIET_DEADLINE,
-        "routing_deadline": ROUTING_DEBT_DEADLINE,
         "last_audio_out": 0.0,
         "last_provider_event": 0.0,
         "last_response_request": 0.0,
         "self_speaking": False,
         "session_live": True,
         "busy": False,
-        "routing_pending": False,
         "tool_in_flight": False,
     }
     fields.update(overrides)
@@ -201,17 +189,6 @@ def test_a_busy_session_waits_without_spending_anything():
     assert not debt.remedy_attempted
 
 
-def test_pending_routing_waits_until_its_own_deadline_then_escalates_without_settling():
-    debt = _owed(since=100.0 - ROUTING_DEBT_DEADLINE + 0.1)
-
-    assert debt.decide_on_tick(_tick(routing_pending=True)) is TickActionEnum.WAIT
-
-    debt = _owed(since=100.0 - ROUTING_DEBT_DEADLINE)
-
-    assert debt.decide_on_tick(_tick(routing_pending=True)) is TickActionEnum.ESCALATE_ROUTING
-    assert debt.owed
-
-
 def test_the_quiet_deadline_counts_from_the_last_provider_event_or_request():
     debt = _owed()
 
@@ -254,12 +231,6 @@ def test_a_route_repaired_turn_is_re_driven_once():
     assert _owed().decide_on_completion(_completion(route_repaired=True, produced=True)) is CompletionActionEnum.NONE
 
 
-def test_a_truncated_answer_is_continued_even_when_it_produced_audio():
-    action = _owed().decide_on_completion(_completion(verdict=TurnVerdictEnum.TRUNCATED, produced=True))
-
-    assert action is CompletionActionEnum.CONTINUE_TRUNCATED
-
-
 def test_a_produced_completion_needs_nothing():
     assert _owed().decide_on_completion(_completion(produced=True)) is CompletionActionEnum.NONE
 
@@ -287,7 +258,7 @@ def test_a_cancelled_completion_yields_to_an_engaged_caller():
 
 def test_native_deadline_exhaustion_terminates_without_spending_a_new_recovery_attempt():
     debt = _owed()
-    debt.answered_turn = 2
+    debt.mark_answered(2, None)
 
     action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.DEADLINE_EXHAUSTED))
 
@@ -306,7 +277,8 @@ def test_native_deadline_exhaustion_does_not_replace_an_answer_or_an_engaged_cal
             is CompletionActionEnum.NONE
         )
         assert debt == _owed()
-    debt = ResponseDebt(answered_turn=3)
+    debt = ResponseDebt()
+    debt.mark_answered(3, None)
     exhausted = _completion(verdict=TurnVerdictEnum.DEADLINE_EXHAUSTED)
     assert debt.decide_on_completion(exhausted) is CompletionActionEnum.NONE
     debt.continuation_expected = True
@@ -316,7 +288,7 @@ def test_native_deadline_exhaustion_does_not_replace_an_answer_or_an_engaged_cal
 
 def test_a_cancelled_duplicate_of_an_answered_turn_is_never_re_driven():
     debt = _owed()
-    debt.answered_turn = 3
+    debt.mark_answered(3, None)
 
     action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.CANCELLED))
 
@@ -326,7 +298,7 @@ def test_a_cancelled_duplicate_of_an_answered_turn_is_never_re_driven():
 
 def test_a_cancelled_continuation_of_an_answered_turn_is_still_re_driven():
     debt = _owed()
-    debt.answered_turn = 3
+    debt.mark_answered(3, None)
     debt.continuation_expected = True
 
     action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.CANCELLED))
@@ -335,7 +307,8 @@ def test_a_cancelled_continuation_of_an_answered_turn_is_still_re_driven():
 
 
 def test_an_answered_turn_is_left_alone():
-    debt = ResponseDebt(answered_turn=3)
+    debt = ResponseDebt()
+    debt.mark_answered(3, None)
 
     assert debt.decide_on_completion(_completion()) is CompletionActionEnum.NONE
     assert not debt.remedy_attempted
@@ -351,16 +324,6 @@ def test_a_spent_remedy_escalates_only_when_nothing_else_is_in_flight():
 
     assert debt.decide_on_completion(_completion()) is CompletionActionEnum.ESCALATE
     assert not debt.owed
-
-
-def test_a_fabricated_tool_result_escalates_and_spends_the_remedy():
-    debt = _owed()
-
-    assert (
-        debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.FABRICATED))
-        is CompletionActionEnum.ESCALATE_FABRICATED
-    )
-    assert debt.remedy_attempted
 
 
 def test_a_side_action_consumes_the_remedy_without_a_reprompt():
@@ -383,28 +346,6 @@ def test_an_empty_turn_is_reprompted_once_then_escalated():
     assert debt.decide_on_completion(_completion()) is CompletionActionEnum.REPROMPT
     assert debt.remedy_attempted
     assert debt.decide_on_completion(_completion()) is CompletionActionEnum.ESCALATE
-
-
-def test_a_truncated_answer_gets_one_continuation_then_bounded_escalation():
-    debt = _owed()
-    debt.answered_turn = 1
-
-    assert debt.decide_on_truncation() is TruncationActionEnum.CONTINUE
-    assert debt.truncation_remedied
-    assert debt.continuation_expected
-    assert debt.answered_turn == -1
-
-    debt.continuation_expected = False
-
-    assert debt.decide_on_truncation() is TruncationActionEnum.ESCALATE
-    assert debt.decide_on_truncation() is TruncationActionEnum.ESCALATE
-
-
-def test_a_truncation_while_a_continuation_is_expected_only_marks_the_remedy():
-    debt = ResponseDebt(continuation_expected=True)
-
-    assert debt.decide_on_truncation() is TruncationActionEnum.NONE
-    assert debt.truncation_remedied
 
 
 def test_the_reconnect_budget_reads_the_limit():

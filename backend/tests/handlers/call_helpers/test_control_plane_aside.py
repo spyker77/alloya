@@ -186,7 +186,7 @@ async def _aside(h):
     ).outcome()
     origin = h._cp_response_origins[h._cp_active_response_id]
     origin.control = outcome
-    await h._cp_apply_control_tail(False, False, TurnVerdictEnum.EMPTY, "", origin)
+    await h._cp_apply_control_tail(False, TurnVerdictEnum.EMPTY, "", origin)
     return outcome
 
 

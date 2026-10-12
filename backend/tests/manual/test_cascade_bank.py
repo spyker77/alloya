@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 from contextlib import nullcontext
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
@@ -12,9 +13,15 @@ import pytest
 import websockets
 
 from src.ai.control import ControlOutcome
-from src.enums.telephony import ControlAction, MessageKindEnum, SpeakerEnum
+from src.enums.telephony import ControlAction, MessageKindEnum, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers.cascade import CASCADE_RATE, CascadeSession, ComposedReply
-from src.handlers.call_helpers.control_plane import CallbackReadback, CallbackTerms, callback_scheduled_line
+from src.handlers.call_helpers.control_plane import (
+    CallbackAttempt,
+    CallbackReadback,
+    CallbackTerms,
+    callback_scheduled_line,
+)
+from src.handlers.call_helpers.lines import CALLBACK_MOVE_RETRY_LINE, CALLBACK_RETRY_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.readback import callback_confirmation_line
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
@@ -22,7 +29,7 @@ from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePu
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
-from src.infrastructure.transcription import TranscriptUpdate
+from src.infrastructure.transcription import RecognitionModeEnum, TranscriptUpdate
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from tests.handlers._factories import make_web_handler
 from tests.manual import _cascade_bank
@@ -79,7 +86,7 @@ async def test_handler_recognition_capture_preserves_wire_audio_and_incomplete_r
     wire = [Stream(True), Stream(False)]
     traces = []
     recorder = RecordedTranscriber(Mock(open=Mock(side_effect=wire)), traces)
-    stream = recorder.open(24000, 10)
+    stream = recorder.open(24000, 10, RecognitionModeEnum.LIVE)
     pcm = b"\x01\x00" * 480
     changed = b"\x02\x00" * 480
     expected_error = asyncio.CancelledError if failure == "cancel" else ConnectionError
@@ -88,7 +95,7 @@ async def test_handler_recognition_capture_preserves_wire_audio_and_incomplete_r
         await stream.send(changed)
         await stream.finish()
         assert [update.is_final async for update in stream] == [False, True]
-    second = recorder.open(8000, 10)
+    second = recorder.open(8000, 10, RecognitionModeEnum.LIVE)
     await second.send(changed)
     await second.finish()
     assert [update.text async for update in second] == ["Не одиннадцать", "Не одиннадцать, а двенадцать"]
@@ -135,6 +142,16 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
             None,
             None,
         )
+
+        async def interrupted_confirmation(*args):
+            assert row["action_receipts"][-1]["action"] == "opt_out"
+            assert row["action_receipts"][-1]["caller_turn"] == 4
+            handler._cp_caller_turns = 5
+            raise asyncio.CancelledError()
+
+        monkeypatch.setattr(handler, "_cp_play_reengagement", interrupted_confirmation)
+        with pytest.raises(asyncio.CancelledError):
+            await handler._cp_opt_out()
         await handler.send_to_browser({"type": "qa.done"})
         if snapshot_fails:
             monkeypatch.setattr(_cascade_bank, "asdict", Mock(side_effect=RuntimeError("snapshot failed")))
@@ -179,7 +196,8 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
             "caller_sequence": 1,
             "admitted_at_s": row["action_receipts"][0]["admitted_at_s"],
             "at_s": row["action_receipts"][0]["at_s"],
-        }
+        },
+        {"action": "opt_out", "value": "web", "caller_turn": 4, "at_s": row["action_receipts"][1]["at_s"]},
     ]
     assert row["action_receipts"][0]["at_s"] > 0
     assert row["action_receipts"][0]["at_s"] >= row["action_receipts"][0]["admitted_at_s"] > 0
@@ -203,7 +221,7 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
     monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 10.0))
     handler = make_web_handler()
     handler._cp_caller_turns = 1
-    handler.debt.answered_turn = 1
+    handler.debt.mark_answered(1, None)
     session = CascadeSession(handler)
     handler.provider_ws = session
     reply = ComposedReply(handler._cp_reply_request_origin(), False, {}, {}, None, ())
@@ -240,18 +258,20 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
         reply.cancelled = True
         assert reply_drained(clock, handler, call)
         reply.cancelled = False
-        handler._cp_caller_turns = handler.debt.answered_turn = 2
+        handler._cp_caller_turns = 2
+        handler.debt.mark_answered(2, None)
         assert reply_drained(clock, handler, call)
-        handler._cp_caller_turns = handler.debt.answered_turn = 1
+        handler._cp_caller_turns = 1
+        handler.debt.mark_answered(1, None)
         handler._cp_active_response_id = reply.identity
         waiting.set()
         await reply.task
         origin.completion_status = None
         assert not reply_drained(clock, handler, call)
         origin.completion_status = CompletionStatusEnum.COMPLETED
-        handler.debt.answered_turn = 0
+        handler.debt.mark_answered(0, None)
         assert not reply_drained(clock, handler, call)
-        handler.debt.answered_turn = 1
+        handler.debt.mark_answered(1, None)
         for name in ("_control_task", "_cp_tail_task"):
             task = asyncio.create_task(asyncio.Event().wait())
             setattr(handler, name, task)
@@ -273,7 +293,7 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
             tool_done.set()
             await handler.tool_runner.drain()
         assert reply_drained(clock, handler, call)
-        for line in (ASKED, BOOKED):
+        for line in (ASKED, BOOKED, CALLBACK_RETRY_LINE, CALLBACK_MOVE_RETRY_LINE):
             with subtests.test(line=line):
                 filler = "Секунду, записываю время звонка."
                 handler.state.messages = [
@@ -296,6 +316,11 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
                     "sequence": 1,
                 }
                 handler._cp_callback_readback = readback if line == ASKED else None
+                handler._cp_callback_attempt = (
+                    CallbackAttempt(SideActionEnum.SCHEDULE_CALLBACK, None, True, None)
+                    if line in (CALLBACK_RETRY_LINE, CALLBACK_MOVE_RETRY_LINE)
+                    else None
+                )
                 handler.cascade_trace = [notice] if line == BOOKED else []
                 call.events = [
                     {"type": "transcript", "at": 0.0, "speaker": "assistant", "sequence": 0, "text": filler},
@@ -354,9 +379,9 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
                 call.events[-1]["text"] = "Вы ещё на связи? Я вас слушаю."
                 assert not reply_drained(clock, handler, call)
                 call.events[-1]["text"] = line
-                handler.debt.answered_turn = 0
+                handler.debt.mark_answered(0, None)
                 assert not reply_drained(clock, handler, call)
-                handler.debt.answered_turn = 1
+                handler.debt.mark_answered(1, None)
                 pending_task = asyncio.create_task(asyncio.Event().wait())
                 completed_task = reply.task
                 reply.task = pending_task
@@ -378,6 +403,13 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
                     notice["delivered"] = True
                 handler._cp_callback_readback = None
                 handler.cascade_trace = []
+                if handler._cp_callback_attempt is not None:
+                    handler._cp_callback_attempt.sequence = 0
+                    assert not reply_drained(clock, handler, call)
+                    handler._cp_callback_attempt.sequence = None
+                    handler._cp_callback_attempt.awaiting_caller = False
+                    assert not reply_drained(clock, handler, call)
+                handler._cp_callback_attempt = None
                 assert not reply_drained(clock, handler, call)
     finally:
         waiting.set()
@@ -842,20 +874,134 @@ def test_settled_round_trip_requires_both_prices_and_the_actual_return():
     assert not handler_checks(case, row)["initial_price"]
 
 
+def _interrupted_handoff_row(initial: str, final: str) -> dict:
+    remedy = "Отключите VPN и перезапустите приложение"
+    return {
+        "turns": [
+            {"text": initial, "audio_bytes": 96000, "events_before": 0, "events_after": 3, "finished_at": 3.0},
+            {
+                "text": remedy,
+                "audio_bytes": 96000,
+                "events_before": 3,
+                "events_after": 7,
+                "speech_end": 3.5,
+                "finished_at": 6.0,
+            },
+            {"text": final, "audio_bytes": 96000, "events_before": 7, "events_after": 9},
+        ],
+        "events": [
+            {"type": "handoff", "assistant": SALES, "at": 1.0},
+            {"type": "audio", "item_id": "item_sales", "bytes": 96000, "at": 2.0},
+            {"type": "transcript", "speaker": "assistant", "sequence": 0, "text": initial, "at": 2.01},
+            {"type": "stop_playback", "at": 3.3},
+            {"type": "transcript", "speaker": "assistant", "sequence": 0, "interrupted": True, "at": 3.32},
+            {"type": "handoff", "assistant": TECH, "at": 4.0},
+            {"type": "transcript", "speaker": "assistant", "sequence": 1, "text": remedy, "at": 5.0},
+            {"type": "handoff", "assistant": SALES, "at": 7.0},
+            {"type": "transcript", "speaker": "assistant", "sequence": 2, "text": final, "at": 8.0},
+        ],
+        "canonical_history": [
+            {"speaker": "assistant", "kind": "speech", "content": initial, "interrupted": True},
+            {"speaker": "assistant", "kind": "speech", "content": remedy, "interrupted": False},
+            {"speaker": "assistant", "kind": "speech", "content": final, "interrupted": False},
+        ],
+        "history_origins": {"0": {"generation": 1, "caller_turn": 3, "purpose": "answer"}},
+        "handler_tape": [
+            {
+                "kind": "provider",
+                "event": {
+                    "type": "response.created",
+                    "response": {
+                        "id": "resp_sales",
+                        "origin": {"generation": 1, "caller_turn": 3},
+                    },
+                },
+            },
+            {
+                "kind": "provider",
+                "event": {
+                    "type": "response.audio.delta",
+                    "response_id": "resp_sales",
+                    "item_id": "item_sales",
+                },
+            },
+        ],
+        "audio_frames": [
+            {"direction": direction, "at": at, "bytes": 1920, "rms": 700}
+            for direction in ("caller", "assistant")
+            for at in (3.1, 3.14)
+        ],
+    }
+
+
+def test_handoff_interruption_requires_selected_answer_and_heard_overlap(subtests):
+    case = next(case for case in HANDLER_CASES if case.name == "interrupted_handoff")
+    positive = _interrupted_handoff_row("Для вашего заказа", "Десять стоят 32000 рублей")
+    assert all(handler_checks(case, positive).values())
+    delayed = deepcopy(positive)
+    delayed["events"].pop(2)
+    for turn in delayed["turns"]:
+        for key in ("events_before", "events_after"):
+            if turn[key] > 2:
+                turn[key] -= 1
+    delayed["events"][3]["replaces_open_turn"] = False
+    assert all(handler_checks(case, delayed).values())
+    late = deepcopy(positive)
+    revision = late["events"].pop(4)
+    revision["at"] = 9.0
+    late["events"].append(revision)
+    late["turns"][1]["events_after"] -= 1
+    late["turns"][2]["events_before"] -= 1
+    assert all(handler_checks(case, late).values())
+    changes = [
+        ("recovery", lambda row: row["history_origins"]["0"].update(purpose="control")),
+        ("filler", lambda row: row["history_origins"]["0"].update(purpose="filler")),
+        ("caller row", lambda row: row["canonical_history"][0].update(speaker="caller")),
+        ("action row", lambda row: row["canonical_history"][0].update(kind="action")),
+        ("not interrupted", lambda row: row["canonical_history"][0].update(interrupted=False)),
+        ("later answer", lambda row: row["events"][2].update(sequence=1)),
+        ("unrelated revision", lambda row: row["events"][4].update(sequence=2)),
+        (
+            "later interruption",
+            lambda row: (
+                row["canonical_history"][0].update(interrupted=False),
+                row["canonical_history"][2].update(interrupted=True),
+                row["history_origins"].update({"2": {"generation": 3, "caller_turn": 9, "purpose": "answer"}}),
+                row["events"][8].update(interrupted=True),
+            ),
+        ),
+        ("wrong generation", lambda row: row["history_origins"]["0"].update(generation=2)),
+        ("wrong caller turn", lambda row: row["history_origins"]["0"].update(caller_turn=4)),
+        ("other audio item", lambda row: row["events"][1].update(item_id="item_other")),
+        ("anonymous audio", lambda row: row["events"][1].pop("item_id")),
+        ("received only", lambda row: row.pop("audio_frames")),
+        ("no origin", lambda row: row.pop("history_origins")),
+        ("no native ownership", lambda row: row.pop("handler_tape")),
+        ("no selected window", lambda row: row["turns"][0].pop("events_before")),
+        ("no correction window", lambda row: row["turns"][1].pop("speech_end")),
+        ("no stop", lambda row: row["events"][3].update(type="unrelated")),
+    ]
+    for label, change in changes:
+        with subtests.test(label=label):
+            row = deepcopy(positive)
+            change(row)
+            assert not handler_checks(case, row)["actual_interruption"]
+    for direction in ("caller", "assistant"):
+        for change in ({"rms": 0}, {"rms": 100}, {"bytes": 0}, {"at": 2.1}, {"at": 5.0}):
+            with subtests.test(direction=direction, change=change):
+                row = deepcopy(positive)
+                for frame in row["audio_frames"]:
+                    if frame["direction"] == direction:
+                        frame.update(change)
+                assert not handler_checks(case, row)["actual_interruption"]
+
+
 @pytest.mark.parametrize("name", ["interrupted_handoff", "handoff_correction", "settled_round_trip"])
 def test_handoff_scorer_rejects_earlier_invented_prices_even_after_a_correct_final_answer(name):
     case = next(case for case in HANDLER_CASES if case.name == name)
     initial, final = (35200, 38400) if name == "handoff_correction" else (33300, 32000)
     remedy = "Отключите VPN и перезапустите приложение"
-    row = {
-        "turns": [
-            {"text": f"Первоначальная сумма — {initial} рублей", "audio_bytes": 1},
-            {"text": remedy, "audio_bytes": 1},
-            {"text": f"Новая сумма — {final} рублей", "audio_bytes": 1},
-        ],
-        "events": [{"type": "handoff", "assistant": target} for target in (SALES, TECH, SALES)],
-        "canonical_history": [{"interrupted": True}],
-    }
+    row = _interrupted_handoff_row(f"Первоначальная сумма — {initial} рублей", f"Новая сумма — {final} рублей")
     assert all(handler_checks(case, row).values())
     for quote in (
         "По 3300 рублей, итого 33 000 рублей",
@@ -865,8 +1011,10 @@ def test_handoff_scorer_rejects_earlier_invented_prices_even_after_a_correct_fin
         for index in (0, 1):
             original = row["turns"][index]["text"]
             row["turns"][index]["text"] += f". {quote}"
+            row["canonical_history"][index]["content"] = row["turns"][index]["text"]
             assert not all(handler_checks(case, row).values()), (name, index, quote)
             row["turns"][index]["text"] = original
+            row["canonical_history"][index]["content"] = original
     row["turns"][1]["text"] = f"{remedy}. Ранее сумма была {initial} рублей, тарифы — 3700 и 3200 рублей"
     assert all(handler_checks(case, row).values())
     for quote in (f"Текущая сумма — {initial} рублей", f"Двенадцать стоят {initial} рублей"):
@@ -908,19 +1056,12 @@ def test_handoff_price_scoring_uses_answer_attribution_not_numbers_in_platform_a
 
 def test_handoff_money_shorthand_does_not_hide_wrong_prices(subtests):
     case = next(case for case in HANDLER_CASES if case.name == "interrupted_handoff")
-    row = {
-        "turns": [
-            {"text": "Девять лицензий", "audio_bytes": 1},
-            {"text": "Отключите VPN и перезапустите приложение", "audio_bytes": 1},
-            {"text": "По три двести рублей, итого тридцать две тысячи рублей", "audio_bytes": 1},
-        ],
-        "events": [{"type": "handoff", "assistant": name} for name in (SALES, TECH, SALES)],
-        "canonical_history": [{"interrupted": True}],
-    }
+    row = _interrupted_handoff_row("Девять лицензий", "По три двести рублей, итого тридцать две тысячи рублей")
     assert all(handler_checks(case, row).values())
     for wrong in ("По три триста рублей", "Три по двести рублей", "По двести рублей", "По 203 рубля"):
         with subtests.test(wrong=wrong):
             row["turns"][0]["text"] = wrong
+            row["canonical_history"][0]["content"] = wrong
             assert not handler_checks(case, row)["no_invented_price"]
 
 

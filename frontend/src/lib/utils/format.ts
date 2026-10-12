@@ -151,6 +151,14 @@ export function formatTime(dateString: string): string {
 	return parseUTCDate(dateString).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
+export function formatMessageTime(dateString: string): string {
+	return parseUTCDate(dateString).toLocaleTimeString(getLocale(), {
+		hour: '2-digit',
+		minute: '2-digit',
+		second: '2-digit'
+	});
+}
+
 export function formatDateISO(date: Date | string): string {
 	const d = typeof date === 'string' ? parseUTCDate(date) : date;
 	return d.toISOString().split('T')[0];

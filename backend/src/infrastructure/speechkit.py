@@ -27,7 +27,7 @@ TTS_ANSWER_TIMEOUT_SECONDS = 8.0
 TTS_PREVIEW_TIMEOUT_SECONDS = 8.0
 TTS_MAX_ATTEMPTS = 2
 TTS_RETRY_DELAY_SECONDS = 0.15
-TTS_CHANNEL_OPTIONS = (
+SPEECHKIT_CHANNEL_OPTIONS = (
     ("grpc.keepalive_time_ms", 60_000),
     ("grpc.keepalive_timeout_ms", 5_000),
     ("grpc.max_reconnect_backoff_ms", 5_000),
@@ -127,13 +127,13 @@ def _is_retryable(error: BaseException) -> bool:
     return isinstance(error, grpc.aio.AioRpcError) and error.code() == grpc.StatusCode.UNAVAILABLE
 
 
-_tts_channels: dict[tuple[str, bool], tuple[asyncio.AbstractEventLoop, grpc.aio.Channel]] = {}
+SPEECHKIT_CHANNELS: dict[tuple[str, bool], tuple[asyncio.AbstractEventLoop, grpc.aio.Channel]] = {}
 
 
-def tts_channel() -> grpc.aio.Channel:
+def speechkit_channel(endpoint: str) -> grpc.aio.Channel:
     loop = asyncio.get_running_loop()
-    key = (CONFIG.SPEECHKIT_TTS_ENDPOINT, CONFIG.SPEECHKIT_TLS)
-    cached = _tts_channels.get(key)
+    key = (endpoint, CONFIG.SPEECHKIT_TLS)
+    cached = SPEECHKIT_CHANNELS.get(key)
     if (
         cached is not None
         and cached[0] is loop
@@ -142,17 +142,17 @@ def tts_channel() -> grpc.aio.Channel:
     ):
         return cached[1]
     channel = (
-        grpc.aio.secure_channel(key[0], grpc.ssl_channel_credentials(), options=TTS_CHANNEL_OPTIONS)
+        grpc.aio.secure_channel(key[0], grpc.ssl_channel_credentials(), options=SPEECHKIT_CHANNEL_OPTIONS)
         if key[1]
-        else grpc.aio.insecure_channel(key[0], options=TTS_CHANNEL_OPTIONS)
+        else grpc.aio.insecure_channel(key[0], options=SPEECHKIT_CHANNEL_OPTIONS)
     )
-    _tts_channels[key] = (loop, channel)
+    SPEECHKIT_CHANNELS[key] = (loop, channel)
     return channel
 
 
-async def close_tts_channels() -> None:
-    channels = [channel for _, channel in _tts_channels.values()]
-    _tts_channels.clear()
+async def close_speechkit_channels() -> None:
+    channels = [channel for _, channel in SPEECHKIT_CHANNELS.values()]
+    SPEECHKIT_CHANNELS.clear()
     for channel in channels:
         await channel.close()
 
@@ -207,7 +207,7 @@ async def stream_speech(
             usage.submitted_characters += len(text)
             yield tts_pb2.StreamSynthesisRequest(synthesis_input=tts_pb2.SynthesisInput(text=text))
 
-    call = SynthesizerStub(tts_channel()).StreamSynthesis(
+    call = SynthesizerStub(speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)).StreamSynthesis(
         requests(),
         metadata=speechkit_metadata(),
         timeout=timeout,
@@ -259,7 +259,7 @@ async def synthesize(
         loudness_normalization_type=LOUDNESS_NORMALIZATION,
         unsafe_mode=True,
     )
-    channel = tts_channel()
+    channel = speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     async with asyncio.timeout_at(deadline):

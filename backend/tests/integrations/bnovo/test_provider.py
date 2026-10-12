@@ -386,6 +386,8 @@ async def test_find_booking_by_phone_admits_it_could_not_scan_everything(patch_i
     assert len(seen) == bnovo_provider.BOOKINGS_MAX_PAGES
     assert "не нашлось" not in output.text.lower()
     assert "не удалось" in output.text.lower()
+    assert "сузить даты" in output.text.lower()
+    assert "номер бронирования" not in output.text.lower()
 
 
 async def test_check_availability_ignores_the_check_out_day(patch_integration_client):

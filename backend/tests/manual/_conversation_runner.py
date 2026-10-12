@@ -38,6 +38,7 @@ from ._helper import (
 )
 from ._spoken import normalize_ruble_amounts, normalize_spoken, ruble_amounts, word_error_rate
 from ._web_call import (
+    END_TIMEOUT,
     PCM_RATE,
     RESPONSE_TIMEOUT,
     TOOL_GRACE,
@@ -528,6 +529,8 @@ async def run_scenario(
                         break
                     if interrupt:
                         result.interrupted_turns.append(index)
+                if not call.ended and not result.errors:
+                    await call.linger(END_TIMEOUT)
                 if not call.ended:
                     await call.end()
             except websockets.ConnectionClosed as exc:

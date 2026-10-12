@@ -45,6 +45,10 @@ CALLBACK_NUMBER_REPEAT_LINE_DTMF = (
     "в конце нажмите решётку."
 )
 CALLBACK_UNAVAILABLE_LINE = "Не получилось запланировать звонок — подскажите, пожалуйста, дату и время ещё раз."
+CALLBACK_UNVERIFIED_LINE = "Не удалось проверить условия перезвона. Звонок пока не назначен."
+CALLBACK_MOVE_UNVERIFIED_LINE = "Не удалось проверить новые условия перезвона. Прежний звонок остаётся в силе."
+CALLBACK_RETRY_LINE = f"{CALLBACK_UNVERIFIED_LINE} Попробовать ещё раз?"
+CALLBACK_MOVE_RETRY_LINE = f"{CALLBACK_MOVE_UNVERIFIED_LINE} Попробовать ещё раз?"
 CALLBACK_TIME_LINE = "Когда вам удобно перезвонить?"
 CALLBACK_CANCEL_FAILED_LINE = "Отменить перезвон сейчас не получилось."
 CALLBACK_WITHDRAWN_LINE = "Хорошо, перезванивать не будем."

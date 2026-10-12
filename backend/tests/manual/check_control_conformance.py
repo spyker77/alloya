@@ -14,7 +14,6 @@ from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.usage import RunUsage
 
-from src.ai.control import ControlOutcome
 from src.ai.models import MODEL_REGISTRY, ModelKind, ModelSpec, Unit, price_usage
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum
@@ -28,6 +27,7 @@ from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
 from tests.manual import _control_baseline as control_module
 from tests.manual._control_baseline import (
+    BaselineControlOutcome,
     ControlDecision,
     control_agent,
     decide_action,
@@ -912,7 +912,7 @@ async def _classify(
     completed_actions: dict[SideActionEnum, str],
     booking_in_flight: bool,
     scores_intent: bool,
-) -> ControlOutcome:
+) -> BaselineControlOutcome:
     outcome, intent = await asyncio.gather(
         decide_action(
             messages,

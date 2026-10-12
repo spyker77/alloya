@@ -55,6 +55,10 @@
 	}
 </script>
 
+<svelte:head>
+	<title>{m.auth_onboarding_title()} · {m.meta_titlesuffix()}</title>
+</svelte:head>
+
 <CardHeader class="space-y-1 pb-4 text-center">
 	<Logo variant="hero" href="/" />
 	<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_onboarding_title()}</CardTitle>

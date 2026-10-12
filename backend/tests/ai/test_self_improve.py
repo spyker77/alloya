@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import orjson
 import pytest
 from pydantic import ValidationError
 from pydantic_ai.messages import ModelResponse, ToolCallPart
@@ -147,6 +148,23 @@ async def test_filter_semantic_duplicates_drops_flagged_keeps_new(monkeypatch):
     assert usage.output_tokens == 40
 
 
+@pytest.mark.parametrize("index", [None, -1, 0, 1, 2, 3, 99])
+async def test_dedup_only_discards_a_reference_to_an_existing_rule(monkeypatch, index):
+    candidate = _make_guideline("Переформулируй вопрос, если собеседник его не понял")
+    result = MagicMock(
+        output=DedupVerdict(duplicate_of=index, reasoning="Проверяем ссылку на существующее правило"),
+        usage=RunUsage(input_tokens=80, output_tokens=15),
+    )
+    run = AsyncMock(return_value=result)
+    monkeypatch.setattr(dedup_agent, "run", run)
+
+    kept, usage = await filter_semantic_duplicates([candidate], ["Говори короче", "Переформулируй непонятный вопрос"])
+
+    assert kept == ([] if index in (1, 2) else [candidate])
+    assert usage is result.usage
+    run.assert_awaited_once()
+
+
 @pytest.mark.parametrize("error", [Exception("API down"), TimeoutError()], ids=["generic_exception", "timeout"])
 async def test_filter_semantic_duplicates_fails_open_on_error(monkeypatch, error):
     monkeypatch.setattr(dedup_agent, "run", AsyncMock(side_effect=error))
@@ -172,6 +190,7 @@ async def _run_reflection(existing_guidelines: list[str], knowledge: str = ""):
         sentiment_score=-0.4,
         existing_guidelines=existing_guidelines,
         knowledge=knowledge,
+        policy=None,
     )
 
 
@@ -358,3 +377,37 @@ async def test_real_output_validator_accepts_source_references():
         result = await _run_reflection([])
     assert result is not None
     assert result.output.guidelines[0].excerpt_turn_indices == [1, 2]
+
+
+async def test_both_reflection_passes_receive_the_same_captured_policy():
+    policy = "Уточняй непонятные вопросы.\nНе обещай недоступных действий."
+    seen = []
+    candidate = _make_guideline("Переформулируй вопрос, если собеседник его не понял")
+
+    def reply(messages, info):
+        seen.append(info.instructions)
+        output = ReflectionResult(lapse_turn=2, guidelines=[candidate]) if len(seen) == 1 else ReflectionResult()
+        return ModelResponse(parts=[ToolCallPart(tool_name=info.output_tools[0].name, args=output.model_dump())])
+
+    with reflection_agent.override(model=FunctionModel(reply)):
+        result = await run_reflection(
+            role=AgentRoleEnum.CUSTOM,
+            role_name="Ассистент",
+            transcript=[
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Не понял вопрос"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Какой вопрос?"),
+            ],
+            outcome=CallOutcomeEnum.PARTIAL,
+            outcome_summary=None,
+            sentiment=None,
+            sentiment_score=None,
+            existing_guidelines=[],
+            knowledge="Текущий прайс: диагностика 900 рублей",
+            policy=policy,
+        )
+
+    assert result is not None and result.output.guidelines == []
+    assert len(seen) == 2
+    assert all(orjson.dumps({"captured_call_policy": policy}).decode() in instructions for instructions in seen)
+    assert "Текущий прайс: диагностика 900 рублей" not in seen[0]
+    assert "Текущий прайс: диагностика 900 рублей" in seen[1]

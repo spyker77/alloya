@@ -5,7 +5,7 @@
 	import { CopyButton } from '$lib/components/ui/copy-button';
 </script>
 
-<Section pad="bottom">
+<Section>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_mcp_journey_title()}{/snippet}

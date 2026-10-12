@@ -16,6 +16,7 @@ it('keeps pricing and trial destinations in one responsive action group with pri
 		props: { title: m.website_cta_title(), subtitle: m.website_cta_subtitle(), primaryHref: '/pricing' }
 	});
 	flushSync();
+	expect(document.querySelector('section')?.classList.contains('overflow-hidden')).toBe(false);
 
 	const group = document.querySelector('[data-action-layout="adaptive"]')!;
 	const links = [...group.querySelectorAll('a')];

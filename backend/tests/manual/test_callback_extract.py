@@ -25,6 +25,39 @@ from tests.manual._conversation_runner import RunResult, score
 from tests.manual._reception_scenarios import PRAGMATICS as SCENARIOS
 
 
+@pytest.mark.parametrize("outcome", ["timeout", "provider_error"])
+async def test_callback_probe_retains_failed_requests_and_continues_the_bank(monkeypatch, outcome):
+    case = next(case for case in probe.CASES if case.name == "appointment-is-not-a-callback")
+    cancelled = asyncio.Event()
+
+    async def fail(*args, **kwargs):
+        if outcome == "provider_error":
+            raise RuntimeError("provider unavailable")
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(probe, "CALLBACK_EXTRACT_DEADLINE", 0.01, raising=False)
+    agent_run = AsyncMock(side_effect=fail)
+    monkeypatch.setattr(probe.callback_extract_agent, "run", agent_run)
+    async with asyncio.timeout(1):
+        problems = await probe.run_case(case, probe.CALLER_TIME)
+    assert len(problems) == 1 and problems[0].startswith("extraction failed:")
+    assert ("TimeoutError" in problems[0]) is (outcome == "timeout")
+    assert cancelled.is_set() is (outcome == "timeout")
+    agent_run.side_effect = None
+    agent_run.return_value = SimpleNamespace(
+        output=ExtractedCallback(
+            request_turn=None,
+            request_state=CallbackRequestEnum.ABSENT,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        )
+    )
+    assert await probe.run_case(case, probe.CALLER_TIME) == []
+    assert agent_run.await_count == 2
+
+
 async def test_callback_probe_rejects_false_authorization_and_preserves_positive_controls(monkeypatch):
     now = current_business_time()
     for case in probe.CASES:
@@ -49,11 +82,93 @@ async def test_callback_probe_rejects_false_authorization_and_preserves_positive
             problems = await probe.run_case(case, now)
             request_errors = [problem for problem in problems if problem.startswith("request_state:")]
             assert bool(request_errors) is (request_state not in case.states)
-            if request_state in case.states and request_state not in (
-                CallbackRequestEnum.ACTIVE,
-                CallbackRequestEnum.CONFIRMED,
-            ):
-                assert problems == []
+
+
+@pytest.mark.parametrize(
+    ("name", "turn", "phone", "asap", "datetime_iso"),
+    [
+        ("confirmed-over-misheard", 2, "80001234567", False, "2026-10-10T20:00:00"),
+        ("mid-dictation-correction", 3, "80009530087", True, None),
+        ("cancelled-then-asked-again", 4, None, False, "2026-10-10T17:00:00"),
+        ("alternate-corrected-to-current-line", 2, None, False, "2026-10-10T15:00:00"),
+    ],
+)
+async def test_callback_probe_requires_readback_of_all_current_terms(
+    monkeypatch,
+    name,
+    turn,
+    phone,
+    asap,
+    datetime_iso,
+):
+    case = next(case for case in probe.CASES if case.name == name)
+    for state in (CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED):
+        output = ExtractedCallback(
+            request_turn=turn,
+            request_state=state,
+            phone=phone,
+            asap=asap,
+            datetime_iso=datetime_iso,
+            destination=case.destination,
+        )
+        monkeypatch.setattr(probe.callback_extract_agent, "run", AsyncMock(return_value=SimpleNamespace(output=output)))
+        problems = await probe.run_case(case, probe.CALLER_TIME)
+        assert bool(problems) is (state is CallbackRequestEnum.CONFIRMED), problems
+
+
+async def test_callback_probe_checks_consent_source_destination_and_inactive_terms(monkeypatch, subtests):
+    outputs = [
+        (
+            "greeting-led-same-number-confirmation",
+            ExtractedCallback(
+                request_turn=3,
+                request_state=CallbackRequestEnum.CONFIRMED,
+                destination=CallbackDestinationEnum.CURRENT_LINE,
+                datetime_iso="2026-10-10T15:00:00",
+            ),
+            {"request_turn": 1},
+        ),
+        (
+            "named-consent-with-independent-question",
+            ExtractedCallback(
+                request_turn=2,
+                request_state=CallbackRequestEnum.CONFIRMED,
+                destination=CallbackDestinationEnum.CURRENT_LINE,
+                datetime_iso="2026-10-10T15:00:00",
+            ),
+            {"destination": CallbackDestinationEnum.UNCHANGED},
+        ),
+        (
+            "pending-request-withdrawn",
+            ExtractedCallback(
+                request_turn=2,
+                request_state=CallbackRequestEnum.WITHDRAWN,
+                destination=CallbackDestinationEnum.UNCHANGED,
+            ),
+            {"phone": "80009530098", "destination": CallbackDestinationEnum.ALTERNATE, "asap": True},
+        ),
+        (
+            "appointment-is-not-a-callback",
+            ExtractedCallback(
+                request_turn=None,
+                request_state=CallbackRequestEnum.ABSENT,
+                destination=CallbackDestinationEnum.UNCHANGED,
+            ),
+            {"datetime_iso": "2026-10-10T15:00:00"},
+        ),
+    ]
+    for name, valid, changes in outputs:
+        case = next(case for case in probe.CASES if case.name == name)
+        for defect in (False, True):
+            with subtests.test(case=name, defect=defect):
+                output = valid.model_copy(update=changes) if defect else valid
+                monkeypatch.setattr(
+                    probe.callback_extract_agent,
+                    "run",
+                    AsyncMock(return_value=SimpleNamespace(output=output)),
+                )
+                problems = await probe.run_case(case, probe.CALLER_TIME)
+                assert bool(problems) is defect, problems
 
 
 async def test_callback_probe_requires_the_actual_consent_and_relative_asap_terms(monkeypatch):

@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import orjson
 from pydantic import BaseModel, Field
@@ -16,6 +16,11 @@ from src.infrastructure.yandex import build_default_agent_model
 from src.schemas.call import TeammateRef
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class BaselineControlOutcome(ControlOutcome):
+    pending_actions: list[SideActionEnum] = field(default_factory=list)
 
 
 INTENT_DESCRIPTION = "Смысл последней реплики в контексте: question — понятный вопрос о фактах или условиях; hold — собеседник просит время и сам продолжит; aside — реплика адресована не ассистенту, а кому-то рядом, или это фоновая чужая речь, ассистент не отвечает; other — иная понятная реплика; unknown — смысл неясен"
@@ -191,7 +196,7 @@ class IntentOutcome:
     failed: bool
 
 
-def with_caller_intent(outcome: ControlOutcome, intent: IntentOutcome) -> ControlOutcome:
+def with_caller_intent(outcome: BaselineControlOutcome, intent: IntentOutcome) -> BaselineControlOutcome:
     if intent.failed:
         return outcome
     caller_intent = intent.intent
@@ -295,10 +300,10 @@ async def decide_action(
     announced_handoff: bool,
     completed_actions: Mapping[SideActionEnum, str],
     booking_in_flight: bool,
-) -> ControlOutcome:
+) -> BaselineControlOutcome:
     convo = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
     if not any(m.speaker == SpeakerEnum.CALLER for m in convo):
-        return ControlOutcome(ControlAction.STAY, None, None)
+        return BaselineControlOutcome(ControlAction.STAY, None, None)
 
     roster = "\n".join(_roster_line(i, t.name, t.covers) for i, t in enumerate(teammates, 1))
     caution = f"{ANNOUNCED_HANDOFF_CAUTION}\n\n" if announced_handoff else ""
@@ -320,10 +325,10 @@ async def decide_action(
             result = await control_agent.run(prompt, instructions=instructions)
     except TimeoutError:
         logger.warning(f"Control supervisor timed out after {CONTROL_TIMEOUT}s — staying")
-        return ControlOutcome(ControlAction.STAY, None, None, failed=True)
+        return BaselineControlOutcome(ControlAction.STAY, None, None, failed=True)
     except Exception:
         logger.exception("Control supervisor failed — staying")
-        return ControlOutcome(ControlAction.STAY, None, None, failed=True)
+        return BaselineControlOutcome(ControlAction.STAY, None, None, failed=True)
     elapsed_ms = (time.monotonic() - started) * 1000
     decision = result.output
     actions = decision.actions
@@ -342,7 +347,7 @@ async def decide_action(
         ]
     pending = decision.pending_actions if decision.confidence >= SIDE_ACTION_MIN_CONFIDENCE else []
 
-    outcome = ControlOutcome(
+    outcome = BaselineControlOutcome(
         action=ControlAction.STAY,
         target=None,
         usage=result.usage,

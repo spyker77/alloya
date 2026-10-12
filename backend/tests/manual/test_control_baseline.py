@@ -6,12 +6,12 @@ import orjson
 import pytest
 from pydantic_ai.usage import RunUsage
 
-from src.ai.control import ControlOutcome
 from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
 from tests.manual import _control_baseline as control
 from tests.manual._control_baseline import (
+    BaselineControlOutcome,
     ControlDecision,
     IntentOutcome,
     _roster_line,
@@ -24,7 +24,7 @@ def test_caller_intent_settles_conversation_without_reversing_routing_or_action_
     for intent in CallerIntentEnum:
         for action in ControlAction:
             for actions in ([], [SideActionEnum.OPT_OUT]):
-                outcome = ControlOutcome(
+                outcome = BaselineControlOutcome(
                     action,
                     SALES,
                     RunUsage(),
@@ -53,7 +53,7 @@ def test_caller_intent_settles_conversation_without_reversing_routing_or_action_
 
 def test_a_failed_caller_intent_leaves_the_routing_decision_whole():
     for action in ControlAction:
-        outcome = ControlOutcome(
+        outcome = BaselineControlOutcome(
             action,
             None,
             RunUsage(),

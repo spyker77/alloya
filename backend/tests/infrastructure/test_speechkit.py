@@ -112,7 +112,9 @@ async def test_stopping_streamed_speech_cancels_its_rpc_but_not_the_shared_chann
         assert await anext(speech) == EXPECTED_AUDIO
     await asyncio.wait_for(service.closed.wait(), 1)
     assert not usage.completed
-    assert speechkit.tts_channel().get_state() is not grpc.ChannelConnectivity.SHUTDOWN
+    assert (
+        speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT).get_state() is not grpc.ChannelConnectivity.SHUTDOWN
+    )
 
 
 def hints_of(request) -> dict:
@@ -420,15 +422,15 @@ async def test_synthesis_reuses_one_channel_instead_of_a_handshake_per_line(synt
 
 
 async def test_a_closed_channel_or_a_changed_endpoint_gets_a_fresh_one(synthesizer, monkeypatch):
-    first = speechkit.tts_channel()
-    assert speechkit.tts_channel() is first
+    first = speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)
+    assert speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT) is first
 
     await first.close()
-    second = speechkit.tts_channel()
+    second = speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)
     assert second is not first
 
     monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_ENDPOINT", "127.0.0.1:1")
-    assert speechkit.tts_channel() is not second
+    assert speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT) is not second
 
 
 async def test_a_reused_channel_recovers_after_the_server_restarts(monkeypatch):
@@ -437,12 +439,12 @@ async def test_a_reused_channel_recovers_after_the_server_restarts(monkeypatch):
     monkeypatch.setattr(CONFIG, "SPEECHKIT_TLS", False)
     await server.start()
     try:
-        channel = speechkit.tts_channel()
+        channel = speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)
         assert await synthesize_preview_clip("До сбоя", "irina", "neutral") == EXPECTED_AUDIO
         await server.stop(None)
         with pytest.raises((TimeoutError, grpc.aio.AioRpcError)):
             await synthesize_injected_line("Во время сбоя", "irina", "neutral", 8000, 0.1)
-        assert speechkit.tts_channel() is channel
+        assert speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT) is channel
 
         replacement, replacement_port, service = build_server(port, "127.0.0.1")
         assert replacement_port == port
@@ -450,7 +452,7 @@ async def test_a_reused_channel_recovers_after_the_server_restarts(monkeypatch):
         try:
             assert await synthesize_preview_clip("После сбоя", "irina", "neutral") == EXPECTED_AUDIO
             assert [request.text for request in service.requests] == ["После сбоя"]
-            assert speechkit.tts_channel() is channel
+            assert speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT) is channel
         finally:
             await replacement.stop(None)
     finally:
@@ -476,7 +478,7 @@ async def test_application_drains_calls_before_closing_synthesis(synthesizer, mo
 
     monkeypatch.setattr(main.ShutdownManager, "graceful_shutdown", drain)
     async with main.lifespan(FastAPI()):
-        channel = speechkit.tts_channel()
+        channel = speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)
         assert await synthesize_preview_clip("До завершения", "irina", "neutral") == EXPECTED_AUDIO
     assert channel.get_state() is grpc.ChannelConnectivity.SHUTDOWN
     assert [request.text for request in synthesizer.requests] == ["До завершения", "При завершении"]
@@ -598,10 +600,10 @@ async def test_cancelled_buffered_synthesis_retains_the_submitted_attempt(start_
 
 
 async def test_buffered_synthesis_failure_before_submission_has_no_attempt(monkeypatch):
-    def unavailable():
+    def unavailable(endpoint):
         raise RuntimeError("No transport")
 
-    monkeypatch.setattr(speechkit, "tts_channel", unavailable)
+    monkeypatch.setattr(speechkit, "speechkit_channel", unavailable)
     usage = BufferedSynthesisUsage()
     with pytest.raises(RuntimeError, match="No transport"):
         await synthesize_timed_line("Проверка", "irina", "neutral", 8000, 2.0, usage)

@@ -125,6 +125,14 @@ Deploy the additive backend schema/conversion changes before the frontend: old b
   - `settings/` — one page of tabs: account + workspace, notifications, team members, partner program (referral link, tiers, statements), billing, API keys, compliance
   - `teams/` — assistant teams that hand a call to each other (list, `new`, `[id]`)
 
+## Hosted MCP workflows
+
+`/mcp/n8n` publishes `static/integrations/n8n/alloya-call.json`, verified with n8n 2.42.6 and the regular MCP Client 1.1 (Streamable HTTP, Bearer Auth). It imports inactive, starts with read-only discovery and uses credentials rather than an embedded key. Explicit manual approval of destination, purpose, assistant and source precedes a paid call. Keep the source system's `client_reference` stable across retries; replay protection lasts while the call is retained. No automatic redial or extra AI Agent is involved.
+
+Observation is bounded to 20 reads, 15 seconds apart, without loading recordings or transcripts. A terminal transport status and available analysis are an observation, not proof of business success or final evidence quiescence. Accepted/unknown receipts stay distinct; an empty action list does not prove no external effect. Poll exhaustion does not cancel the call. Production adaptation must preserve authority/budget checks, RU processing of customer data, revocable credentials and execution-retention limits.
+
+The normal suite checks workflow admission/result logic and the shared guide. Run `node frontend/tests/manual/n8n-workflow.mjs run` for the pinned real-engine synthetic failure bank, or `node frontend/tests/manual/n8n-workflow.mjs sdk` for the current backend image's MCP SDK/signature conformance (requires the local `alloya-backend` image). These own their containers and retain results under `backend/output`; they do not dial real numbers or certify physical PSTN, production authorization, voice quality or cluster capacity. Backend protocol/race tests remain the authority for actual admission, key revocation and receipts.
+
 ## Browser-assisted setup
 
 ### Bounded readiness repair coverage
@@ -157,7 +165,23 @@ The bounded continuation saved two synthetic assistants through the normal UI. N
 
 Connection guides subsequently share `website/McpSetupSteps.svelte`: primary instructions use the same typography and numbering; secondary notes explain where the key is entered and which reference remains literal. Claude/Gemini/DeepSeek use supported environment references, VS Code Chat uses a masked input, and AI Studio receives the token directly. Gemini's single-quoted header prevents shell expansion into project settings. Fresh Compose UI, 390/768/1440 layouts, light/dark, keyboard, exact clipboard contents, 4,608 frontend tests and independent review passed. The two conversation omissions were traced to native generation and ending classification, not lost draft facts or playback. Retained ten-case wording and terminal-answer probes did not qualify a runtime repair. No onboarding-quality or conversion improvement is claimed. Evidence: `backend/output/webmcp-polish-20261009.snYTJe`.
 
+The October 11 paired onboarding comparison retained three matching reviewed drafts (dental, repair, delivery) through ordinary UI and native Site tools. Initial entry used six field edits versus two tool calls plus validation; complete trials contained different adversarial challenges and do not establish faster human setup. Contradictory appended instructions remain accepted as unsaved content, with semantic policy explicitly unchecked. The latest earlier saved-assistant bank passed 5/5 plus two refusal controls, but does not qualify these new drafts; their voice checks remain unstarted while generation is unavailable. All comparison drafts were discarded. Evidence: `backend/output/onboarding-comparison-20261011.hJ9Nvn/RESULTS.txt`.
+
 ## Live monitoring
+
+Public demo viewer checks live in `tests/lib/components/website/live-demo-call.test.ts`, mounting the real dialog and mocking only transport. The protected boundary is observable call state, not model behaviour; responsive layout and visual quality require separate browser verification.
+
+Demo statuses, controls, compact hints and errors omit terminal periods, retaining punctuation between sentences. «На связи» appears once public speech is received; `processing` alone also covers dialing, so an empty active snapshot keeps the neutral «Демо-звонок» title. Transcript and summary punctuation remains unchanged.
+
+Demo speech reuses `ChatBubble` and its timestamp tooltip, with `formatMessageTime` shared by call details and transcript export. Times stay hidden until hover, keyboard focus or a touch tap; tapping again or outside dismisses them. Tapping playable speech still seeks the recording. Public snapshots and updates carry the original `created_at`; corrections preserve it, while `updated_at` only orders revisions. Missing timestamps stay absent, never replaced by browser arrival time. Public demo data still excludes internal events, action receipts, configuration and billing.
+
+| Demo viewer state                                   | Required result                                                                                                                              |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Request pending / rejected                          | No claim that the telephone is already ringing; useful demo-specific error, no raw network exception                                         |
+| Connected / ended, empty or long transcript         | Single-line status, identifiable speakers, reachable close control and scrollable transcript/results at narrow and short viewports           |
+| Observation lost, before or after terminal snapshot | Retain received speech/results; do not claim a failed or continuing telephone call; no redial action                                         |
+| Temporary disconnect / retry exhaustion             | Existing bounded reconnect restores the snapshot; exhausted retries remain visibly unavailable; new submissions receive a fresh retry budget |
+| Dismissal / late result                             | Existing scoped pre-answer cancellation and late-analysis handling remain; closing a connected viewer does not cancel the call               |
 
 Dashboard and assistant analytics label `success_rate` as «Доля завершённых»: the existing API counts calls with `COMPLETED` status, not successful customer tasks. Assistant rankings identify completion share, average call duration and average cost—not task effectiveness or response speed. Keep those distinctions in marketing and screenshots; label changes do not redefine the metrics.
 

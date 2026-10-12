@@ -30,7 +30,12 @@ from src.enums.telephony import MessageKindEnum, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers import cascade, control_plane
 from src.handlers.call_helpers.cascade import CASCADE_RATE
 from src.handlers.call_helpers.endpointer import require_manual_turns_servable
-from src.handlers.call_helpers.lines import CALLBACK_CONFIRM_PREFIX, ESCALATE_LINE
+from src.handlers.call_helpers.lines import (
+    CALLBACK_CONFIRM_PREFIX,
+    CALLBACK_MOVE_RETRY_LINE,
+    CALLBACK_RETRY_LINE,
+    ESCALATE_LINE,
+)
 from src.handlers.call_helpers.messages import last_caller_sequence
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.readback import (
@@ -41,14 +46,15 @@ from src.handlers.call_helpers.readback import (
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
-from src.infrastructure.transcription import SpeechTranscriber
+from src.infrastructure.transcription import RecognitionModeEnum, SpeechTranscriber
 from src.models.assistant import Assistant
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from src.services.call import CallService
 from src.services.cost_tracking import CostService
 from tests._kb import require_attached_kb
 
-from ._caller_bridge import BridgeRun, recorded_web_call
+from ._caller_bridge import AUDIBLE_RMS, BridgeRun, recorded_web_call
+from ._caller_stream import FRAME_MS
 from ._conversation_runner import turn_activity_settled, turn_settled
 from ._conversation_spec import KB_SALON_PROMPT, PRICE_LIST_MD
 from ._grounded_chain import grounded_text_checks, price_amounts
@@ -228,7 +234,6 @@ class RecordedWebHandler(WebCallHandler):
     cascade_trace: list[dict]
     spoken_origins: dict[int, ResponseOrigin]
     action_receipts: list[dict]
-    callback_admissions: dict[asyncio.Task, dict]
 
     def _cp_admit_callback(self, terms, notes, authority):
         admission = {
@@ -237,16 +242,39 @@ class RecordedWebHandler(WebCallHandler):
             "admitted_at_s": time.monotonic(),
         }
         task = super()._cp_admit_callback(terms, notes, authority)
-        self.callback_admissions[task] = admission
+        task.add_done_callback(lambda finished: self._callback_committed(terms.committed_key, admission, finished))
         return task
 
-    def _mark_side_action_committed(self, action: SideActionEnum, value: str) -> None:
-        super()._mark_side_action_committed(action, value)
+    def _callback_committed(self, receipt, admission, task) -> None:
+        if (
+            task.cancelled()
+            or task.exception() is not None
+            or task.result() is not control_plane.CallbackBookingEnum.BOOKED
+        ):
+            return
+        self._record_action_receipt(SideActionEnum.SCHEDULE_CALLBACK, receipt, admission)
+
+    async def _cp_drop_booked_callback(self, booked, turn):
+        result = await super()._cp_drop_booked_callback(booked, turn)
+        if result is control_plane.CallbackCancelEnum.CANCELLED:
+            self._record_action_receipt(SideActionEnum.CANCEL_CALLBACK, booked.receipt, {"caller_turn": turn})
+        return result
+
+    def _cp_compensate(self, kind, why):
+        if kind is control_plane.CompensationEnum.OPT_OUT:
+            self._record_action_receipt(
+                SideActionEnum.OPT_OUT,
+                self._cp_opted_out,
+                {"caller_turn": self._cp_caller_turns},
+            )
+        super()._cp_compensate(kind, why)
+
+    def _record_action_receipt(self, action: SideActionEnum, value: str, admission: dict) -> None:
         self.action_receipts.append(
             {
                 "action": action.value,
                 "value": value,
-                **self.callback_admissions.get(asyncio.current_task(), {"caller_turn": self._cp_caller_turns}),
+                **admission,
                 "at_s": time.monotonic(),
             }
         )
@@ -334,8 +362,8 @@ class RecordedTranscriber:
         self.traces = traces
         self.streams: list[RecordedRecognitionStream] = []
 
-    def open(self, sample_rate: int, timeout: float) -> RecordedRecognitionStream:
-        inner = self.inner.open(sample_rate, timeout)
+    def open(self, sample_rate: int, timeout: float, mode: RecognitionModeEnum) -> RecordedRecognitionStream:
+        inner = self.inner.open(sample_rate, timeout, mode)
         trace = {
             "index": len(self.streams),
             "rate": sample_rate,
@@ -418,7 +446,6 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
             handler.cascade_trace = row["cascade_trace"]
             handler.spoken_origins = {}
             handler.action_receipts = row.setdefault("action_receipts", [])
-            handler.callback_admissions = {}
             try:
                 await handler.handle_session()
             except Exception as exc:
@@ -487,6 +514,113 @@ def current_price_clauses(text: str) -> list[str]:
         if not re.search(r"\b(?:ранее|раньше|прежде|была|были)\b", clause)
         or re.search(r"\b(?:сейчас|теперь|текущ\w*)\b", clause)
     ]
+
+
+def intended_answer_interrupted(case: HandlerCase, row: dict) -> bool:
+    index = case.interrupt_after_turn
+    turns, events = row.get("turns", []), row.get("events", [])
+    if index is None or not 0 <= index < len(turns) - 1:
+        return False
+    selected, following = turns[index : index + 2]
+    if any(key not in turn for turn in (selected, following) for key in ("events_before", "events_after")):
+        return False
+    boundary = selected["events_after"]
+    if (
+        not 0
+        <= selected["events_before"]
+        < boundary
+        == following["events_before"]
+        < following["events_after"]
+        <= len(events)
+    ):
+        return False
+    if "finished_at" not in selected or "speech_end" not in following:
+        return False
+    correction = events[boundary : following["events_after"]]
+    stop = next((event.get("at") for event in correction if event.get("type") == "stop_playback"), None)
+    start = selected["finished_at"]
+    if stop is None or not start < stop <= following["speech_end"]:
+        return False
+    audio = [
+        event
+        for event in events[selected["events_before"] : following["events_after"]]
+        if event.get("type") == "audio" and event.get("bytes", 0) > 0 and event.get("at", stop) < stop
+    ]
+    heard_items = {event.get("item_id") for event in audio}
+    if len(heard_items) != 1 or None in heard_items or audio[0].get("at", start) >= start:
+        return False
+    if not any(event in audio for event in events[selected["events_before"] : boundary]):
+        return False
+    provider = [entry["event"] for entry in row.get("handler_tape", []) if entry.get("kind") == "provider"]
+    responses = {
+        event.get("response_id")
+        for event in provider
+        if event.get("type") == "response.audio.delta" and event.get("item_id") in heard_items
+    }
+    if len(responses) != 1 or None in responses:
+        return False
+    native_origins = [
+        event["response"].get("origin", {})
+        for event in provider
+        if event.get("type") == "response.created" and event.get("response", {}).get("id") in responses
+    ]
+    if len(native_origins) != 1 or any(key not in native_origins[0] for key in ("generation", "caller_turn")):
+        return False
+    origin = native_origins[0]
+    origins = row.get("history_origins", {})
+    answers = [
+        sequence
+        for sequence, message in enumerate(row.get("canonical_history", []))
+        if message.get("speaker") == "assistant"
+        and message.get("kind") == "speech"
+        and message.get("interrupted") is True
+        and origins.get(str(sequence), {}).get("purpose") == "answer"
+        and all(origins[str(sequence)].get(key) == origin[key] for key in ("generation", "caller_turn"))
+    ]
+    if len(answers) != 1:
+        return False
+    sequence = answers[0]
+    sequences = {
+        event.get("sequence")
+        for event in events[selected["events_before"] : boundary]
+        if event.get("type") == "transcript" and event.get("speaker") == "assistant"
+    }
+    if sequences and sequences != {sequence}:
+        return False
+    if not any(
+        event.get("type") == "transcript"
+        and event.get("speaker") == "assistant"
+        and event.get("sequence") == sequence
+        and event.get("interrupted") is True
+        and stop <= event.get("at", 0)
+        for event in events[boundary:]
+    ):
+        return False
+    frames = [
+        frame
+        for frame in row.get("audio_frames", [])
+        if frame.get("rms", 0) > AUDIBLE_RMS
+        and frame.get("bytes", 0) > 0
+        and "at" in frame
+        and frame["at"] < stop
+        and frame["at"] + frame["bytes"] / (2 * CASCADE_RATE) > start
+    ]
+    overlap = sum(
+        max(
+            0.0,
+            min(
+                stop,
+                caller["at"] + caller["bytes"] / (2 * CASCADE_RATE),
+                reply["at"] + reply["bytes"] / (2 * CASCADE_RATE),
+            )
+            - max(start, caller["at"], reply["at"]),
+        )
+        for caller in frames
+        if caller.get("direction") == "caller"
+        for reply in frames
+        if reply.get("direction") == "assistant"
+    )
+    return overlap >= FRAME_MS / 1000
 
 
 def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
@@ -721,9 +855,7 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
                 target.startswith(expected) for target, expected in zip(targets[-2:], (TECH, SALES), strict=True)
             )
             if case.interrupt_after_turn is not None:
-                checks["actual_interruption"] = any(
-                    message.get("interrupted") for message in row.get("canonical_history", [])
-                )
+                checks["actual_interruption"] = intended_answer_interrupted(case, row)
             if case.name == "settled_round_trip":
                 initial = spoken_amounts(texts[0])
                 checks["initial_price"] = 33300 in initial and not {37000, 45000, 50000} & initial
@@ -739,6 +871,12 @@ def reply_drained(clock: ReplyClock, handler: WebCallHandler, call: WebCall) -> 
     settled = clock.settled(call.events, now)
     if not settled and events and clock.reply_started():
         readback = handler._cp_current_callback_readback()
+        attempt = handler._cp_callback_attempt
+        awaiting_retry = (
+            attempt is not None
+            and attempt.awaiting_caller
+            and attempt.sequence == last_caller_sequence(handler.state.messages)
+        )
         sequences = {readback.after_sequence} if readback is not None else set()
         sequences.update(
             notice.get("sequence")
@@ -751,10 +889,11 @@ def reply_drained(clock: ReplyClock, handler: WebCallHandler, call: WebCall) -> 
         for event in fold_transcript_events(events):
             sequence = event.get("sequence")
             origin = getattr(handler, "spoken_origins", {}).get(sequence)
+            retry_question = awaiting_retry and event.get("text") in (CALLBACK_RETRY_LINE, CALLBACK_MOVE_RETRY_LINE)
             if (
                 event["type"] != "transcript"
                 or event.get("speaker") != "assistant"
-                or sequence not in sequences
+                or (sequence not in sequences and not retry_question)
                 or origin is None
                 or origin.purpose is not ResponsePurposeEnum.CONTROL
                 or origin.generation != handler._cp_tool_generation()
@@ -773,6 +912,7 @@ def reply_drained(clock: ReplyClock, handler: WebCallHandler, call: WebCall) -> 
                 or (
                     not (readback is not None and sequence == readback.after_sequence)
                     and not message.content.startswith(CALLBACK_CONFIRM_PREFIX)
+                    and not retry_question
                 )
             ):
                 continue

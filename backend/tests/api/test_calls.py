@@ -14,6 +14,7 @@ from src.main import app
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.message import Message
+from src.schemas.call import AssistantConfigSnapshot
 from src.services import call as call_service
 from src.services import call_session as call_session_service
 from src.services.api_key import APIKeyService
@@ -22,6 +23,7 @@ from src.services.demo import (
     DEMO_CALLS_PER_NUMBER_PER_DAY,
     DemoAssistantInfo,
     demo_quota_exceeded,
+    get_demo_context_addendum,
 )
 
 
@@ -1212,7 +1214,11 @@ async def test_demo_call_validation_422(test_client, payload):
     assert response.status_code == 422
 
 
-async def test_demo_call_with_context_appends_addendum(test_client, test_assistant):
+async def test_demo_call_context_survives_queued_snapshot_and_media_preparation(
+    test_client,
+    test_assistant,
+    db_session,
+):
     app.state.demo_assistant = DemoAssistantInfo(
         assistant_id=test_assistant.id,
         workspace_id=test_assistant.workspace_id,
@@ -1226,14 +1232,22 @@ async def test_demo_call_with_context_appends_addendum(test_client, test_assista
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+70000000004", "context": "salons"},
+            json={"phone_number": "+70000000004", "context": "beauty"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
     assert response.status_code == 200
 
-    call = mock_task.kiq.call_args[0][0]
-    assert call
+    queued = await db_session.get(Call, mock_task.kiq.call_args[0][0])
+    snapshot = AssistantConfigSnapshot.model_validate(queued.assistant_config)
+    addendum = get_demo_context_addendum("beauty")
+    assert addendum is not None
+    assert snapshot.raw_system_prompt == f"{test_assistant.system_prompt}\n\n{addendum}"
+    prepared = await call_service.CallService(db_session).prepare_assistant_config(snapshot)
+    assert prepared.system_prompt.count(addendum) == 1
+    assert prepared.assistant_id == test_assistant.id
+    assert prepared.workspace_id == test_assistant.workspace_id
+    assert test_assistant.system_prompt not in ("", snapshot.raw_system_prompt)
 
 
 async def test_demo_call_with_unknown_context_succeeds(test_client, test_assistant):

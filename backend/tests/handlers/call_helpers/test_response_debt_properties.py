@@ -6,7 +6,6 @@ import pytest
 from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
-from src.ai.control import CONTROL_TIMEOUT
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.response_debt import (
@@ -17,7 +16,7 @@ from src.handlers.call_helpers.response_debt import (
     ResponseDebt,
     TickActionEnum,
     TickContext,
-    TruncationActionEnum,
+    TurnSettlement,
     quiet_since,
 )
 from src.handlers.call_helpers.response_output import TurnVerdictEnum
@@ -141,7 +140,6 @@ TICK_FLAGS = (
     "self_speaking",
     "session_live",
     "busy",
-    "routing_pending",
     "tool_in_flight",
 )
 COMPLETION_FLAGS = (
@@ -156,14 +154,12 @@ COMPLETION_FLAGS = (
 NOW = 100.0
 
 QUIET_DEADLINE = TIMEOUTS.PROVIDER_QUIET_DEADLINE
-ROUTING_DEADLINE = CONTROL_TIMEOUT + TIMEOUTS.PROVIDER_QUIET_DEADLINE
 
 
 def tick_contexts(**fixed):
     fields = {
         "now": st.just(NOW),
         "quiet_deadline": st.just(QUIET_DEADLINE),
-        "routing_deadline": st.just(ROUTING_DEADLINE),
         "last_audio_out": st.floats(min_value=0.0, max_value=NOW, allow_nan=False),
         "last_provider_event": st.floats(min_value=0.0, max_value=NOW, allow_nan=False),
         "last_response_request": st.floats(min_value=0.0, max_value=NOW, allow_nan=False),
@@ -185,7 +181,7 @@ debts = st.builds(
     owed_since=st.floats(min_value=0.0, max_value=NOW, allow_nan=False),
     remedy_attempted=st.booleans(),
     cancelled_redrives=st.integers(min_value=0, max_value=MAX_CANCELLED_REDRIVES),
-    answered_turn=st.sampled_from([-1, 2, 3]),
+    settlement=st.sampled_from([None, TurnSettlement(2, None), TurnSettlement(3, None)]),
     reconnects=st.integers(min_value=0, max_value=2),
 )
 
@@ -227,7 +223,6 @@ def test_a_busy_session_only_waits(debt, ctx):
 @given(
     debt=debts,
     ctx=tick_contexts(
-        routing_pending=st.just(False),
         last_provider_event=st.floats(min_value=NOW - QUIET_DEADLINE + 0.01, max_value=NOW, allow_nan=False),
     ),
 )
@@ -280,13 +275,3 @@ def test_a_suppressed_completion_never_touches_the_debt(debt, ctx):
 
     assert debt.decide_on_completion(replace(ctx, suppressed=True)) is CompletionActionEnum.NONE
     assert debt == before
-
-
-@given(repeats=st.integers(min_value=2, max_value=30))
-def test_truncation_never_starts_more_than_one_continuation(repeats):
-    debt = ResponseDebt()
-    actions = []
-    for _ in range(repeats):
-        actions.append(debt.decide_on_truncation())
-        debt.continuation_expected = False
-    assert actions == [TruncationActionEnum.CONTINUE, *[TruncationActionEnum.ESCALATE] * (repeats - 1)]

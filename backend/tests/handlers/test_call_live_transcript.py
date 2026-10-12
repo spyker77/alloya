@@ -168,6 +168,9 @@ async def test_live_revisions_match_committed_sql_rows_with_microsecond_ordering
     async with db_context() as db:
         persisted = await db.get(Message, message_id)
         initial_revision = persisted.updated_at
+        created_at = persisted.created_at
+        assert created_at is not None
+        assert published.await_args.args[1].message.created_at == created_at
         assert published.await_args.args[1].message.updated_at == initial_revision
         assert MessageResponse.model_validate(persisted).updated_at == initial_revision
         base = datetime(2099, 1, 1, microsecond=123400, tzinfo=UTC)
@@ -182,6 +185,7 @@ async def test_live_revisions_match_committed_sql_rows_with_microsecond_ordering
             snapshot = MessageResponse.model_validate(persisted)
         event = published.await_args.args[1].message
         expected = base + timedelta(microseconds=index)
+        assert event.created_at == snapshot.created_at == created_at
         assert event.updated_at == snapshot.updated_at == expected
         assert handler.state.messages[0].updated_at == expected
         assert event.message == snapshot.content == content

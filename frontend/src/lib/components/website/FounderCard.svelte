@@ -36,8 +36,8 @@
 	<div class="relative p-5 sm:p-6">
 		<div class="mb-3 flex items-start justify-between">
 			<div>
-				<h3 class="text-foreground text-lg font-semibold">{name}</h3>
-				<p class="text-primary-700 text-sm font-medium">{role}</p>
+				<h2 class="text-foreground text-lg font-semibold">{name}</h2>
+				<p class="text-muted-foreground text-sm font-medium">{role}</p>
 			</div>
 			{#if telegram}
 				<Button

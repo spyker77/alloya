@@ -4,6 +4,7 @@ import RolePage from '../../../../../src/routes/(website)/assistants/[role]/+pag
 import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 import { websiteRoleMessages } from '$lib/i18n/lookups-website';
 import * as shared from '$lib/i18n/messages-shared';
+import * as m from '$lib/i18n/messages-website';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('https://alloya.ru/assistants/support') } }));
 
@@ -25,6 +26,13 @@ it.each(ASSISTANT_ROLES)('$slug uses descriptive metadata without changing its v
 	expect(messages.metaTitle()).not.toBe(messages.name());
 	expect(document.title).toBe(title);
 	expect(target.querySelector('h1')?.textContent).toBe(messages.name());
+	const actions = target.querySelector('[data-action-layout="adaptive"]')!;
+	const links = [...actions.querySelectorAll('a')];
+	expect(links.map((link) => link.getAttribute('href'))).toEqual(['/register', '/pricing']);
+	expect(links.map((link) => link.textContent?.trim())).toEqual([
+		m.website_pricing_alt_cta_register(),
+		m.website_cta_primary()
+	]);
 	for (const selector of ['meta[property="og:title"]', 'meta[name="twitter:title"]']) {
 		expect(document.querySelector(selector)?.getAttribute('content')).toBe(title);
 	}

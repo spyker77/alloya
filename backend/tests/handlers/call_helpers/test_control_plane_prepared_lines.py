@@ -204,10 +204,10 @@ async def test_auxiliary_synthesis_rejected_or_unsubmitted_input_has_no_cost(
         h.call_id = str(h.call.id)
     monkeypatch.setattr(CostService, "record_cost", staticmethod(RECORD_COST))
 
-    def unavailable():
+    def unavailable(endpoint):
         raise RuntimeError("No transport")
 
-    monkeypatch.setattr(speechkit, "tts_channel", unavailable)
+    monkeypatch.setattr(speechkit, "speechkit_channel", unavailable)
     monkeypatch.setattr(control_plane, "synthesize_timed_line", speechkit.synthesize_timed_line)
     assert await h._cp_synthesize_line("...", h.assistant_config) is None
     assert await h._cp_synthesize_line(LINE, h.assistant_config) is None

@@ -30,6 +30,91 @@ function demoLandingPages(): string[] {
 }
 
 describe('website page composition', () => {
+	it('gives equivalent standalone introductions one lead style, including the client guides', () => {
+		const css = readFileSync(resolve(COMPONENTS, '../../../app.css'), 'utf8');
+		const leadStyle = css.match(/@utility website-lead\s*\{([^}]+)\}/)?.[1] ?? '';
+		expect(leadStyle.split(/[\s;]+/)).toEqual(expect.arrayContaining(['text-lg', 'sm:text-xl', 'leading-relaxed']));
+		for (const path of [
+			join(WEBSITE, 'about/+page.svelte'),
+			join(WEBSITE, 'mcp/+page.svelte'),
+			join(COMPONENTS, 'McpClientPage.svelte')
+		]) {
+			const source = readFileSync(path, 'utf8');
+			const intro = source.match(
+				/<p\b[^>]*class="([^"]+)"[^>]*>\s*\{(?:m\.website_(?:about_mission_description|mcp_intro)\(\)|intro)\}/
+			);
+			expect(intro?.[1].split(/\s+/), path).toContain('website-lead');
+		}
+	});
+
+	it('shares the primary brand colour for contextual links without a separate small-text shade', () => {
+		const css = readFileSync(resolve(COMPONENTS, '../../../app.css'), 'utf8');
+		const button = readFileSync(resolve(COMPONENTS, '../ui/button/button.svelte'), 'utf8');
+		expect(button.match(/link: '([^']+)'/)?.[1].split(/\s+/)).toContain('text-primary');
+		const linkStyle = css.match(/@utility website-text-link\s*\{([^}]+)\}/)?.[1] ?? '';
+		expect(linkStyle.split(/[\s;]+/)).toEqual(
+			expect.arrayContaining([
+				'text-primary',
+				'hover:underline',
+				'focus-visible:underline',
+				'focus-visible:ring-2',
+				'focus-visible:ring-offset-2',
+				'focus-visible:outline-hidden',
+				'pointer-coarse:min-h-11'
+			])
+		);
+		for (const path of [
+			join(COMPONENTS, 'ComparisonSection.svelte'),
+			join(COMPONENTS, 'McpClientPage.svelte'),
+			join(COMPONENTS, 'CookieNotice.svelte'),
+			join(WEBSITE, 'mcp/+page.svelte'),
+			join(WEBSITE, 'contacts/+page.svelte'),
+			join(WEBSITE, 'solutions/missed-calls/+page.svelte')
+		]) {
+			expect(readFileSync(path, 'utf8'), path).toMatch(/<a\b[^>]*class="[^"]*\bwebsite-text-link\b/);
+		}
+		const files = [
+			...pageFiles(),
+			...readdirSync(COMPONENTS)
+				.filter((name) => name.endsWith('.svelte'))
+				.map((name) => join(COMPONENTS, name))
+		];
+		const offenders = files.filter((path) =>
+			[...readFileSync(path, 'utf8').matchAll(/<a\b[^>]*>/g)].some(([tag]) =>
+				/class="[^"]*\btext-primary-\d+(?:\/\d+)?(?=[\s"])/.test(tag)
+			)
+		);
+		expect(offenders).toEqual([]);
+	});
+
+	it('makes registration the primary action when the closing section invites a first trial', () => {
+		for (const path of [
+			'+page.svelte',
+			'platform/+page.svelte',
+			'pricing/+page.svelte',
+			'assistants/[role]/+page.svelte'
+		]) {
+			const source = readFileSync(join(WEBSITE, path), 'utf8');
+			const closing = source.match(/<CtaSection\b[\s\S]*?\/>/g);
+			expect(closing, path).toHaveLength(1);
+			expect(closing![0], path).toContain('primaryHref="/register"');
+			expect(closing![0], path).toContain('primaryLabel={m.website_pricing_alt_cta_register()}');
+			expect(closing![0], path).toContain(
+				`secondaryHref="${path === 'pricing/+page.svelte' ? '/platform' : '/pricing'}"`
+			);
+		}
+	});
+
+	it('gives section boundaries one spacing owner, including comparison, FAQ and CTA blocks', () => {
+		const section = readFileSync(join(COMPONENTS, 'Section.svelte'), 'utf8');
+		expect(section).toContain('pb-24 sm:pb-36 lg:pb-48');
+		expect(section).not.toMatch(/\b(?:pt|py)-\d/);
+		expect(section).not.toMatch(/\bpad\??:/);
+
+		const sections = selfContainedSections();
+		expect(sections).toEqual(expect.arrayContaining(['ComparisonSection', 'FaqSection', 'CtaSection', 'TrustBar']));
+	});
+
 	it('finds the pages and components the guard is meant to cover', () => {
 		expect(pageFiles().length).toBeGreaterThan(10);
 		expect(immersiveHeroes().length).toBeGreaterThanOrEqual(3);

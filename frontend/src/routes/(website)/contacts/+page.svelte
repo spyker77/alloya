@@ -76,7 +76,7 @@
 
 <PageHero title={m.website_contacts_hero_title()} subtitle={m.website_contacts_subtitle()} />
 
-<Section pad="bottom">
+<Section>
 	<div class="website-container max-w-5xl">
 		<div class="grid gap-10 md:grid-cols-2 lg:gap-16">
 			<div class="space-y-10">
@@ -214,9 +214,7 @@
 
 						<CheckboxRow bind:checked={pdConsent} required disabled={sending} variant="compact">
 							{m.website_contacts_form_consent_prefix()}
-							<a href="/privacy" class="text-primary underline underline-offset-2"
-								>{m.website_contacts_form_consent_link()}</a
-							>.
+							<a href="/privacy" class="website-text-link underline">{m.website_contacts_form_consent_link()}</a>.
 						</CheckboxRow>
 
 						<Button type="submit" variant="default" size="lg" class="w-full" disabled={sending} aria-busy={sending}>

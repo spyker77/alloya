@@ -8,6 +8,7 @@ from src.ai.models import stt_billed_seconds
 from src.enums.telephony import AudioSourceEnum, SpeakerEnum
 from src.infrastructure.transcription import (
     STT_STREAM_TIMEOUT_SECONDS,
+    RecognitionModeEnum,
     SpeechTranscriber,
     TranscriptionStream,
     TranscriptUpdate,
@@ -127,7 +128,7 @@ class TranscribedLeg:
     def _open(self) -> bool:
         self.open_attempts += 1
         try:
-            self.stream = self.transcriber.open(self.sample_rate, STT_STREAM_TIMEOUT_SECONDS)
+            self.stream = self.transcriber.open(self.sample_rate, STT_STREAM_TIMEOUT_SECONDS, RecognitionModeEnum.LIVE)
         except Exception:
             logger.warning(f"Call {self.call_id} - could not open {self.speaker.value} transcription", exc_info=True)
             return False

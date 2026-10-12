@@ -6,13 +6,10 @@
 	import { getLocale } from '$lib/i18n/runtime';
 	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
-	import { cn, getErrorMessage, isValidE164, mergeTranscriptRow } from '$lib/utils';
+	import { cn, isValidE164, mergeTranscriptRow } from '$lib/utils';
 	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import { demoCallOrb } from '$lib/stores/demo-call-orb.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import HoneypotField from '$lib/components/HoneypotField.svelte';
-	import { Phone } from '@lucide/svelte';
+	import DemoCallForm from './DemoCallForm.svelte';
 	import {
 		CallStatus,
 		CALL_TERMINAL_STATUS,
@@ -26,16 +23,12 @@
 		WS_CLOSE_AUTH_FAILED,
 		WS_CLOSE_NOT_FOUND,
 		WS_CLOSE_INTERNAL_ERROR,
-		type CallStatusType,
-		type SpeakerType
+		type CallStatusType
 	} from '$lib/constants';
-	import { type DemoCallState } from './DemoCallDialog.svelte';
+	import { type DemoCallState, type DemoTranscriptMessage } from './DemoCallDialog.svelte';
 	import type { Component } from 'svelte';
 
-	type DemoMessage = {
-		speaker: SpeakerType;
-		content: string;
-		interrupted?: boolean;
+	type DemoMessage = DemoTranscriptMessage & {
 		sequence: number;
 		updated_at?: string | null;
 	};
@@ -131,6 +124,7 @@
 			content: message.message,
 			interrupted: Boolean(message.interrupted),
 			sequence: message.sequence,
+			created_at: message.created_at,
 			updated_at: message.updated_at
 		};
 	}
@@ -149,8 +143,6 @@
 
 	function transcriptUnavailable() {
 		callState.transcriptUnavailable = true;
-		callState.step = 'error';
-		callState.errorMessage = m.errors_serviceunavailable();
 		demoCallOrb.stop();
 		wsToken = '';
 		closeWebSocket();
@@ -179,6 +171,7 @@
 						return;
 					}
 					reconnectAttempts = 0;
+					callState.transcriptUnavailable = false;
 					callState.messages = (data.call.messages as DemoWireMessage[])
 						.map(publicMessage)
 						.filter((row): row is DemoMessage => row !== null)
@@ -201,7 +194,7 @@
 						Boolean(data.message.replaces_open_turn),
 						(row) => row,
 						msg,
-						() => msg
+						(current) => ({ ...msg, created_at: current.created_at ?? msg.created_at })
 					);
 					if (messages === callState.messages) return;
 					callState.messages = messages;
@@ -214,6 +207,7 @@
 				} else if (data.type === 'call_ended') {
 					if (data.data) applyAnalysis(data.data);
 					callState.step = 'ended';
+					callState.transcriptUnavailable = false;
 					demoCallOrb.stop();
 					wsToken = '';
 					closeWebSocket();
@@ -236,7 +230,11 @@
 				return;
 			}
 			ws = null;
-			if (callState.step === 'ringing' || callState.step === 'connected') reconnectAfterDrop();
+			if (wsToken) {
+				callState.transcriptUnavailable = true;
+				demoCallOrb.stop();
+				reconnectAfterDrop();
+			}
 		};
 	}
 
@@ -261,6 +259,7 @@
 			if (data) void requestDemoCancellation(data);
 		};
 		cancelSubmission = cancel;
+		reconnectAttempts = 0;
 
 		callState.step = 'ringing';
 		callState.errorMessage = '';
@@ -272,9 +271,6 @@
 		callState.sentimentScore = null;
 
 		try {
-			const controller = new AbortController();
-			const timeout = setTimeout(() => controller.abort(), PUBLIC_API_TIMEOUT_MS);
-
 			const response = await fetch('/demo-call', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
@@ -285,10 +281,8 @@
 					fax_number: faxNumber,
 					rendered_at_ms: renderedAtMs
 				}),
-				signal: controller.signal
+				signal: AbortSignal.timeout(PUBLIC_API_TIMEOUT_MS)
 			});
-
-			clearTimeout(timeout);
 
 			if (!response.ok) {
 				let backendMessage = '';
@@ -296,7 +290,13 @@
 					const errBody = (await response.json()) as { error?: string };
 					backendMessage = (errBody?.error ?? '').trim();
 				} catch {}
-				throw new Error(backendMessage);
+				if (cancelled || cancelSubmission !== cancel) return;
+				callState.step = 'error';
+				callState.errorMessage =
+					response.status >= 500
+						? m.website_testcall_unavailable()
+						: backendMessage || m.website_testcall_unavailable();
+				return;
 			}
 
 			data = await response.json();
@@ -311,11 +311,11 @@
 
 			reachGoal(MetrikaGoal.DemoCall);
 			connectWebSocket();
-		} catch (err) {
+		} catch {
 			if (cancelled || cancelSubmission !== cancel) return;
 			demoCallOrb.stop();
 			callState.step = 'error';
-			callState.errorMessage = getErrorMessage(err, m.errors_generic()) || m.errors_generic();
+			callState.errorMessage = m.website_testcall_unavailable();
 		}
 	}
 
@@ -359,42 +359,7 @@
 </script>
 
 <div class={cn('mx-auto mt-10 w-full max-w-2xl', className)} data-live-demo-call>
-	<form
-		onsubmit={(e) => {
-			e.preventDefault();
-			handleSubmit();
-		}}
-		class="w-full"
-	>
-		<HoneypotField id="demo-call-fax-{instanceId}" bind:value={faxNumber} />
-		<label for="test-call-phone-{instanceId}" class="sr-only">{m.website_testcall_phonelabel()}</label>
-		<div
-			class={cn(
-				'border-input bg-background focus-within:border-primary focus-within:ring-primary/20 flex w-full items-center rounded-full border shadow-[var(--shadow-inset)] transition-colors focus-within:ring-2 [&_input]:focus-visible:ring-0 [&_input]:focus-visible:ring-offset-0',
-				'h-14 pr-1.5 pl-1.5'
-			)}
-		>
-			<PhoneInput
-				id="test-call-phone-{instanceId}"
-				bind:value={phoneNumber}
-				placeholder={m.common_phone_placeholder()}
-				enterkeyhint="send"
-				shape="bare"
-				wrapperClass="min-w-0 flex-1 text-base"
-				class="h-full pl-15"
-			>
-				{#snippet leadingIcon()}
-					<Phone class="h-4.5 w-4.5" />
-				{/snippet}
-			</PhoneInput>
-			<Button type="submit" variant="default" size="default" class="shrink-0" disabled={!isPhoneValid}>
-				{m.website_testcall_submit()}
-			</Button>
-		</div>
-	</form>
-	<p class="text-muted-foreground mt-2 text-sm">
-		{m.website_testcall_consent()}
-	</p>
+	<DemoCallForm {instanceId} bind:faxNumber bind:phoneNumber onsubmit={handleSubmit} />
 </div>
 
 {#if DemoCallDialog}

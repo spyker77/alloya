@@ -87,11 +87,29 @@ def insertion_points(lines: list[str], links: list[QualifierLink]) -> dict[int, 
         for fact_line in set(fact_lines):
             by_section[section_of(lines, fact_line)].append(fact_line)
         for heading, section_facts in by_section.items():
-            anchor = heading if heading >= 0 and len(section_facts) > 1 else min(section_facts)
-            if anchor + 1 < len(lines) and lines[anchor + 1].strip() == text:
+            if heading >= 0 and lines[heading + 1].strip() == text:
                 continue
-            if text not in planned[anchor]:
-                planned[anchor].append(text)
+            end = next(
+                (index for index in range(heading + 1, len(lines)) if lines[index].lstrip().startswith(HEADING_PREFIX)),
+                len(lines),
+            )
+            section_lines = {index for index in range(heading + 1, end) if lines[index].strip()}
+            heading_text = lines[heading].lstrip() if heading >= 0 else ""
+            depth = len(heading_text) - len(heading_text.lstrip(HEADING_PREFIX))
+            has_subsection = end < len(lines) and lines[end].lstrip().startswith(HEADING_PREFIX * (depth + 1))
+            anchors = (
+                [heading]
+                if heading >= 0
+                and not has_subsection
+                and len(section_facts) > 1
+                and set(section_facts) == section_lines
+                else sorted(section_facts)
+            )
+            for anchor in anchors:
+                if anchor + 1 < len(lines) and lines[anchor + 1].strip() == text:
+                    continue
+                if text not in planned[anchor]:
+                    planned[anchor].append(text)
     return planned
 
 

@@ -137,6 +137,9 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
         outcome_summary = call.outcome_summary
         sentiment = call.sentiment
         sentiment_score = call.sentiment_score
+        policy = (call.assistant_config or {}).get("system_prompt")
+        if not isinstance(policy, str) or not policy.strip():
+            policy = None
 
     lock_key = f"self_improve:lock:{assistant_id}"
     async with redis_context() as redis:
@@ -163,6 +166,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
                 sentiment_score=sentiment_score,
                 existing_guidelines=existing_active,
                 knowledge=knowledge,
+                policy=policy,
             )
 
             if reflection is None:

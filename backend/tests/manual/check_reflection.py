@@ -352,6 +352,7 @@ async def main_async(repeats: int, only: list[str], concurrency: int, with_kb: b
                     sentiment_score=-0.6 if case.sentiment == SentimentEnum.NEGATIVE else 0.4,
                     existing_guidelines=list(case.existing),
                     knowledge=case.knowledge if with_kb else "",
+                    policy=None,
                 )
                 if r is None or r.output is None:
                     return None

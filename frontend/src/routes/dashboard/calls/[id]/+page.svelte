@@ -4,7 +4,6 @@
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { callCostLabel, callEndReasonLabel } from '$lib/i18n/lookups-dashboard';
-	import { getLocale } from '$lib/i18n/runtime';
 	import { callCounterparty, callOwnNumber } from '$lib/utils/conversation';
 	import { page } from '$app/state';
 	import { tick, untrack } from 'svelte';
@@ -50,6 +49,7 @@
 		formatLatency,
 		formatRelativeTime,
 		parseUTCDate,
+		formatMessageTime,
 		isConversationTurn,
 		isDisplayableMessage,
 		buildTranscriptRows,
@@ -98,8 +98,6 @@
 	let isLive = $state(false);
 	let liveDurationSeconds = $state<number | null>(null);
 	let liveCost = $state<number | null>(null);
-
-	const locale = $derived(getLocale());
 
 	const displayDuration = $derived.by(() => {
 		if (isLive && liveDurationSeconds !== null) return formatDuration(liveDurationSeconds);
@@ -229,14 +227,6 @@
 		observer.observe(leftColumnEl);
 		return () => observer.disconnect();
 	});
-
-	function formatMessageTime(dateString: string): string {
-		return parseUTCDate(dateString).toLocaleTimeString(locale, {
-			hour: '2-digit',
-			minute: '2-digit',
-			second: '2-digit'
-		});
-	}
 
 	function setupLiveUpdates(callId: string): {
 		cleanup: () => void;
@@ -497,11 +487,7 @@
 			const conversationMessages = call.messages.filter(isConversationTurn);
 			for (const message of conversationMessages) {
 				const speaker = speakerLabel(message.speaker);
-				const timestamp = parseUTCDate(message.created_at).toLocaleTimeString(locale, {
-					hour: '2-digit',
-					minute: '2-digit',
-					second: '2-digit'
-				});
+				const timestamp = formatMessageTime(message.created_at);
 				lines.push(`[${timestamp}] ${speaker}:`);
 				lines.push(message.content);
 				lines.push('');

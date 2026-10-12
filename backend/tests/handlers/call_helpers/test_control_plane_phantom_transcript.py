@@ -103,7 +103,7 @@ async def test_on_the_real_engine_a_breath_cannot_borrow_a_whole_question_but_a_
     assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
     assert h._cp_caller_transcript.open_source == ("item-1", 0)
 
-    h._cp_mark_turn_answered(h._cp_last_accepted_turn)
+    h._cp_mark_turn_answered(h._cp_last_accepted_turn, None)
     h.clock.advance(9.0)
     await spoken_turn(h, 3.5, 0.99)
     await caller_says(h, QUESTION, "item-3")
@@ -228,7 +228,7 @@ async def test_words_spoken_before_a_late_transcript_still_back_the_next_one(fac
     await forward(h, 1.3)
     await commit(h)
     await caller_says(h, GREETING, "item-1")
-    h._cp_mark_turn_answered(h._cp_last_accepted_turn)
+    h._cp_mark_turn_answered(h._cp_last_accepted_turn, None)
     await onset(h)
     await forward(h, 0.8)
     await commit(h)
@@ -236,7 +236,7 @@ async def test_words_spoken_before_a_late_transcript_still_back_the_next_one(fac
     await forward(h, 0.8)
 
     await caller_says(h, "записаться", "item-2")
-    h._cp_mark_turn_answered(h._cp_last_accepted_turn)
+    h._cp_mark_turn_answered(h._cp_last_accepted_turn, None)
     await forward(h, 0.02)
     await commit(h)
     await caller_says(h, "на стрижку", "item-3")
@@ -307,7 +307,7 @@ async def test_a_closed_input_duplicate_after_a_written_off_commit_is_not_booked
     await forward(h, 3.5)
     await commit(h)
     await caller_says(h, QUESTION, "item-1")
-    h._cp_mark_turn_answered(h._cp_last_accepted_turn)
+    h._cp_mark_turn_answered(h._cp_last_accepted_turn, None)
 
     h.clock.advance(9.0)
     await onset(h)
@@ -332,7 +332,7 @@ async def test_a_late_question_after_two_written_off_commits_is_still_answered(f
     await forward(h, 3.5)
     await commit(h)
     await caller_says(h, QUESTION, "item-1")
-    h._cp_mark_turn_answered(h._cp_last_accepted_turn)
+    h._cp_mark_turn_answered(h._cp_last_accepted_turn, None)
 
     h.clock.advance(9.0)
     for reply in ("resp-2", "resp-3"):
@@ -383,7 +383,7 @@ async def test_a_noise_turn_after_a_delivered_answer_owes_nothing_back(factory):
     await commit(h)
     await caller_says(h, QUESTION, "item-1")
     await asyncio.gather(*h._caller_side_tasks)
-    h._cp_mark_turn_answered(h._cp_caller_turns)
+    h._cp_mark_turn_answered(h._cp_caller_turns, None)
     before = requests(h)
 
     await onset(h)
@@ -403,7 +403,7 @@ async def test_a_spoken_repeat_while_the_answer_is_still_playing_is_a_new_caller
     await forward(h, 3.5)
     await commit(h)
     await caller_says(h, QUESTION, "item-1")
-    h._cp_mark_turn_answered(h._cp_caller_turns)
+    h._cp_mark_turn_answered(h._cp_caller_turns, None)
     h.turn.audio_forwarded = True
 
     await onset(h)
@@ -442,7 +442,7 @@ async def number_answered_then_time_with_a_breath_first(h) -> None:
     await silence(h)
     await commit(h)
     await caller_says(h, CALLBACK_NUMBER, "item-1")
-    h._cp_mark_turn_answered(h._cp_caller_turns)
+    h._cp_mark_turn_answered(h._cp_caller_turns, None)
     await onset(h)
     await forward(h, 2.9)
     await silence(h)
@@ -514,7 +514,7 @@ async def test_a_noise_turn_after_the_outrun_words_were_answered_owes_nothing_ba
     await onset(h)
     await caller_says(h, QUESTION, "item-1")
     await asyncio.gather(*h._caller_side_tasks)
-    h._cp_mark_turn_answered(h._cp_caller_turns)
+    h._cp_mark_turn_answered(h._cp_caller_turns, None)
     before = requests(h)
 
     await forward(h, 0.5)

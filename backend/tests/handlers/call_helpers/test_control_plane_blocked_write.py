@@ -18,7 +18,6 @@ from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.response_output import (
     dead_turn_recovery_command,
     endpoint_uncertain_command,
-    midstream_continue_command,
     route_recovery_command,
 )
 from src.handlers.call_helpers.test_mode import DESTRUCTIVE_REFUSED_MESSAGE
@@ -77,7 +76,6 @@ async def test_recovery_directives_leave_the_session_policy_in_charge_and_the_co
     commands = (
         dead_turn_recovery_command(),
         endpoint_uncertain_command(),
-        midstream_continue_command("Адрес:"),
         route_recovery_command(),
     )
     handler._cp_push_session_update = AsyncMock()
@@ -200,7 +198,20 @@ async def test_a_declined_tool_does_not_allow_an_unconstrained_retry():
 
 
 @pytest.mark.parametrize("test_mode", [True, False])
-async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistant_config_factory, test_mode):
+@pytest.mark.parametrize(
+    "provider,withheld,available",
+    [
+        (IntegrationProviderEnum.YCLIENTS, RESCHEDULE, BOOK),
+        (IntegrationProviderEnum.IIKO, "iiko_create_guest", "iiko_find_customer"),
+    ],
+)
+async def test_the_playground_never_offers_a_tool_it_will_always_refuse(
+    assistant_config_factory,
+    test_mode,
+    provider,
+    withheld,
+    available,
+):
     ctx = ToolContext(
         caller_direction=None,
         assistant_config=assistant_config_factory(),
@@ -212,7 +223,7 @@ async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistan
 
     mock_db = AsyncMock()
     mock_result = MagicMock()
-    mock_result.all.return_value = [(IntegrationProviderEnum.YCLIENTS,)]
+    mock_result.all.return_value = [(provider,)]
     mock_db.execute = AsyncMock(return_value=mock_result)
     with (
         patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx,
@@ -224,7 +235,7 @@ async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistan
                 return_value=IntegrationContext(
                     ctx.assistant_config.workspace_id,
                     uuid4(),
-                    IntegrationProviderEnum.YCLIENTS,
+                    provider,
                     "Test",
                     {},
                     {},
@@ -237,13 +248,13 @@ async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistan
         mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
         offered = {tool.get("name") for tool in await dispatcher.build_tools()}
 
-    spec = integration_registry.get(IntegrationProviderEnum.YCLIENTS)
+    spec = integration_registry.get(provider)
     destructive = {tool.name for tool in spec.tools if tool.destructive}
     assert destructive
-    assert RESCHEDULE in destructive
+    assert withheld in destructive
 
     if test_mode:
         assert not (destructive & offered)
-        assert BOOK in offered
+        assert available in offered
     else:
         assert destructive <= offered

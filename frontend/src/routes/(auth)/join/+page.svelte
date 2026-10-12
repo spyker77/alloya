@@ -47,6 +47,10 @@
 	});
 </script>
 
+<svelte:head>
+	<title>{m.settings_joinworkspacetitle()} · {m.meta_titlesuffix()}</title>
+</svelte:head>
+
 <CardHeader class="space-y-1 pb-4 text-center">
 	<Logo variant="hero" href="/" />
 

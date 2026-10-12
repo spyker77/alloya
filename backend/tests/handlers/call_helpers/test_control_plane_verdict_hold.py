@@ -200,7 +200,7 @@ async def test_an_aside_disagreement_never_dispatches_the_proposed_action(factor
     for action in ControlAction:
         for side_action in SideActionEnum:
             origin.control = ControlOutcome(action, None, None, actions=[side_action], intent=CallerIntentEnum.ASIDE)
-            await handler._cp_apply_control_tail(False, False, TurnVerdictEnum.EMPTY, "", origin)
+            await handler._cp_apply_control_tail(False, TurnVerdictEnum.EMPTY, "", origin)
             await asyncio.gather(*(handler._caller_side_tasks or ()))
             await handler._cp_drain_side_actions()
             assert origin.control is None
@@ -349,7 +349,8 @@ async def test_interrupted_recognition_retains_history_and_unknown_cost(
                 closed.set()
 
     class Transcriber:
-        def open(self, sample_rate, timeout):
+        def open(self, sample_rate, timeout, mode):
+            assert mode is transcription.RecognitionModeEnum.CLIP
             assert sample_rate == playback.sample_rate
             return RecognitionStream()
 
@@ -388,6 +389,8 @@ async def test_interrupted_recognition_retains_history_and_unknown_cost(
         row = rows[0]
         assert row.category == CostCategoryEnum.TRANSCRIPT_RECOVERY
         assert row.detail["submitted_bytes"] == row.detail["sent_bytes"] == len(pcm)
+        assert row.detail["send_finished"] is True
+        assert row.detail["finalized_words"] == 3
         assert row.detail["cost_known"] is (outcome == "success")
         if outcome == "success":
             assert row.detail["usage"]["input_audio_second"] == 15
@@ -402,7 +405,9 @@ async def test_interrupted_recognition_retains_history_and_unknown_cost(
 
 
 @LEGS
-@pytest.mark.parametrize("outcome", ["success", "failure", "cancel", "timeout", "missing_usage"])
+@pytest.mark.parametrize(
+    "outcome", ["success", "failure", "cancel", "timeout", "missing_usage", "tail_dead_air", "tail_synthesis"]
+)
 async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
     factory,
     outcome,
@@ -414,6 +419,9 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
     handler = await _cost_handler(factory, lifecycle_leg, test_user, monkeypatch)
     messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в десять")]
     entered = asyncio.Event()
+    retired = asyncio.Event()
+    release = asyncio.Event()
+    tail_cancel = outcome.startswith("tail_")
     requested = []
     output = ExtractedCallback(
         request_turn=0,
@@ -435,8 +443,14 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
             }
         else:
             entered.set()
-            if outcome in ("cancel", "timeout"):
-                await asyncio.Event().wait()
+            if outcome in ("cancel", "timeout") or tail_cancel:
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    if tail_cancel:
+                        retired.set()
+                        await release.wait()
+                    raise
             if outcome == "failure":
                 return httpx2.Response(500, json={"error": {"message": "Callback request failed"}})
             arguments = output.model_dump(mode="json")
@@ -490,11 +504,40 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
     monkeypatch.setattr(cp, "callback_extract_agent", agent)
     if outcome == "timeout":
         monkeypatch.setattr(cp, "CALLBACK_EXTRACT_DEADLINE", 0.1)
+    if tail_cancel:
+        handler.state.messages.extend(messages)
+        monkeypatch.setattr(cp, "can_workspace_make_calls", AsyncMock(return_value=(True, None)))
+
+        async def wait(*args):
+            await asyncio.Event().wait()
+
+        if outcome == "tail_dead_air":
+            handler.clock.mark_activity()
+            monkeypatch.setattr(handler.clock, "wait", wait)
+        else:
+            handler.clock.advance(cp.TIMEOUTS.DEAD_AIR_BUDGET + 1)
+            monkeypatch.setattr(handler, "_cp_synthesize_line", wait)
     before = list(handler.state.messages)
-    task = asyncio.create_task(handler._cp_extract_callback_time(messages))
+    task = asyncio.create_task(
+        handler._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY)
+        if tail_cancel
+        else handler._cp_extract_callback_time(messages)
+    )
+    drain = None
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        if outcome == "cancel":
+        if tail_cancel:
+            handler._cp_tail_task = task
+            handler._cancel_control_tail()
+            await asyncio.wait_for(retired.wait(), 1)
+            drain = asyncio.create_task(handler._cp_drain_costs())
+            await _settle()
+            assert not drain.done()
+            release.set()
+            await drain
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        elif outcome == "cancel":
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -524,8 +567,11 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
         assert handler.state.messages == before and not handler._completed_side_actions
         assert not handler._cp_inference_tasks
     finally:
+        release.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        if drain is not None:
+            await asyncio.gather(drain, return_exceptions=True)
         await handler._cp_drain_costs()
         await client.close()
 

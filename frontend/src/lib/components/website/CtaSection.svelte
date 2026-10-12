@@ -37,7 +37,7 @@
 	const resolvedSecondaryLabel = $derived(secondaryLabel ?? m.website_pricing_alt_cta_register());
 </script>
 
-<Section ariaLabel={sectionLabel} class={cn('relative overflow-hidden', className)}>
+<Section ariaLabel={sectionLabel} class={cn('relative', className)}>
 	<div class="website-container relative">
 		<div
 			class="surface border-surface-border shadow-soft-lg mx-auto max-w-2xl rounded-3xl border p-8 text-center sm:p-12"

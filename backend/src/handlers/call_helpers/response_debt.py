@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from src.handlers.call_helpers.constants import LIMITS
-from src.handlers.call_helpers.response_output import TurnVerdictEnum
+from src.handlers.call_helpers.response_output import ResponseOrigin, TurnVerdictEnum
 
 MAX_CANCELLED_REDRIVES = 2
 
@@ -10,7 +10,6 @@ MAX_CANCELLED_REDRIVES = 2
 class TickActionEnum(StrEnum):
     WAIT = "wait"
     SETTLE = "settle"
-    ESCALATE_ROUTING = "escalate_routing"
     FILLER = "filler"
     REMEDY = "remedy"
     ESCALATE = "escalate"
@@ -28,10 +27,8 @@ QUIET_ACTIONS = frozenset(
 class CompletionActionEnum(StrEnum):
     NONE = "none"
     REDRIVE_ROUTE = "redrive_route"
-    CONTINUE_TRUNCATED = "continue_truncated"
     REDRIVE_CANCELLED = "redrive_cancelled"
     ESCALATE = "escalate"
-    ESCALATE_FABRICATED = "escalate_fabricated"
     REPROMPT = "reprompt"
     TERMINATE = "terminate"
 
@@ -39,30 +36,21 @@ class CompletionActionEnum(StrEnum):
 REMEDY_ACTIONS = frozenset(
     {
         CompletionActionEnum.REDRIVE_ROUTE,
-        CompletionActionEnum.ESCALATE_FABRICATED,
         CompletionActionEnum.REPROMPT,
     }
 )
-
-
-class TruncationActionEnum(StrEnum):
-    NONE = "none"
-    CONTINUE = "continue"
-    ESCALATE = "escalate"
 
 
 @dataclass(frozen=True, slots=True)
 class TickContext:
     now: float
     quiet_deadline: float
-    routing_deadline: float
     last_audio_out: float
     last_provider_event: float
     last_response_request: float
     self_speaking: bool
     session_live: bool
     busy: bool
-    routing_pending: bool
     tool_in_flight: bool
 
 
@@ -84,15 +72,34 @@ def quiet_since(owed_since: float, ctx: TickContext) -> float:
     return max(owed_since, ctx.last_provider_event, ctx.last_response_request)
 
 
+@dataclass(frozen=True, slots=True)
+class TurnSettlement:
+    caller_turn: int
+    response: ResponseOrigin | None
+
+
 @dataclass(slots=True)
 class ResponseDebt:
     owed_since: float = 0.0
     remedy_attempted: bool = False
     cancelled_redrives: int = 0
-    answered_turn: int = -1
-    truncation_remedied: bool = False
+    settlement: TurnSettlement | None = None
     continuation_expected: bool = False
     reconnects: int = 0
+
+    @property
+    def answered_turn(self) -> int:
+        return self.settlement.caller_turn if self.settlement is not None else -1
+
+    @property
+    def answered_by(self) -> ResponseOrigin | None:
+        return self.settlement.response if self.settlement is not None else None
+
+    def mark_answered(self, caller_turn: int, response: ResponseOrigin | None) -> None:
+        self.settlement = TurnSettlement(caller_turn, response)
+
+    def forget_answer(self) -> None:
+        self.settlement = None
 
     @property
     def owed(self) -> bool:
@@ -107,13 +114,6 @@ class ResponseDebt:
         return self.reconnects < LIMITS.MAX_CONSECUTIVE_RECONNECTS
 
     def owe_caller(self, now: float) -> None:
-        self._arm(now)
-        self.truncation_remedied = False
-
-    def owe_remedy(self, now: float) -> None:
-        self._arm(now)
-
-    def _arm(self, now: float) -> None:
         self.owed_since = now
         self.cancelled_redrives = 0
         self.remedy_attempted = False
@@ -127,7 +127,7 @@ class ResponseDebt:
 
     def reopen(self, caller_turn: int, now: float) -> None:
         if self.answered_turn == caller_turn:
-            self.answered_turn = -1
+            self.forget_answer()
             self.owe_caller(now)
 
     def take_remedy(self) -> bool:
@@ -162,11 +162,6 @@ class ResponseDebt:
             return TickActionEnum.SETTLE
         if ctx.busy:
             return TickActionEnum.WAIT
-        owed_for = ctx.now - self.owed_since
-        if ctx.routing_pending:
-            if owed_for < ctx.routing_deadline:
-                return TickActionEnum.WAIT
-            return TickActionEnum.ESCALATE_ROUTING
         if ctx.now - quiet_since(self.owed_since, ctx) < ctx.quiet_deadline:
             return TickActionEnum.WAIT
         if ctx.tool_in_flight:
@@ -191,8 +186,6 @@ class ResponseDebt:
                 return CompletionActionEnum.NONE
             self.remedy_attempted = True
             return CompletionActionEnum.REDRIVE_ROUTE
-        if ctx.verdict is TurnVerdictEnum.TRUNCATED:
-            return CompletionActionEnum.CONTINUE_TRUNCATED
         if ctx.produced:
             return CompletionActionEnum.NONE
         if ctx.verdict is TurnVerdictEnum.CANCELLED:
@@ -208,9 +201,6 @@ class ResponseDebt:
                 return CompletionActionEnum.NONE
             self.settle()
             return CompletionActionEnum.ESCALATE
-        if ctx.verdict is TurnVerdictEnum.FABRICATED:
-            self.remedy_attempted = True
-            return CompletionActionEnum.ESCALATE_FABRICATED
         if ctx.side_acted:
             self.remedy_attempted = True
             return CompletionActionEnum.NONE
@@ -218,14 +208,3 @@ class ResponseDebt:
             return CompletionActionEnum.NONE
         self.remedy_attempted = True
         return CompletionActionEnum.REPROMPT
-
-    def decide_on_truncation(self) -> TruncationActionEnum:
-        if self.continuation_expected:
-            self.truncation_remedied = True
-            return TruncationActionEnum.NONE
-        if self.truncation_remedied:
-            return TruncationActionEnum.ESCALATE
-        self.truncation_remedied = True
-        self.continuation_expected = True
-        self.answered_turn = -1
-        return TruncationActionEnum.CONTINUE

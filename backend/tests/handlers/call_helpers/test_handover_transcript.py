@@ -9,7 +9,7 @@ from src.handlers.call_helpers.handover_transcript import (
     PCM16_BYTES_PER_SAMPLE,
     HandoverTranscriber,
 )
-from src.infrastructure.transcription import TranscriptUpdate
+from src.infrastructure.transcription import RecognitionModeEnum, TranscriptUpdate
 
 SAMPLE_RATE = 8000
 BYTES_PER_SECOND = SAMPLE_RATE * PCM16_BYTES_PER_SAMPLE
@@ -55,7 +55,8 @@ class StubTranscriber:
         self.fail_to_open = fail_to_open
         self.opened: list[int] = []
 
-    def open(self, sample_rate: int, timeout: float):
+    def open(self, sample_rate: int, timeout: float, mode: RecognitionModeEnum):
+        assert mode is RecognitionModeEnum.LIVE
         if self.fail_to_open:
             raise RuntimeError("yandex unavailable")
         self.opened.append(sample_rate)
@@ -316,7 +317,7 @@ async def test_close_drains_admitted_audio_across_planned_rotation(
         monkeypatch.setattr(handover_transcript, "OPEN_RETRY_SECONDS", 0.0)
         open_stream = transcriber.transcriber.open
 
-        def fail_once(sample_rate, timeout):
+        def fail_once(sample_rate, timeout, mode):
             monkeypatch.setattr(transcriber.transcriber, "open", open_stream)
             raise RuntimeError("initial recognition open failed")
 

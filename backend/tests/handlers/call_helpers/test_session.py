@@ -3,14 +3,21 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
+from src.ai.prompt_assembler import (
+    DTMF_CAPTURE_HINT,
+    EXTERNAL_WRITE_CONFIRMATION_RULE,
+    NO_EXTERNAL_WRITES_RULE,
+    assemble_system_prompt,
+)
 from src.enums.assistant import FirstMessageModeEnum
+from src.handlers.call import call_system_message
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.session import build_opening_line
 from src.handlers.call_helpers.state import CallState
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import file_search_realtime
+from src.utils.time_utils import utcnow
 from tests.handlers._factories import make_assistant_config, make_call_handler, make_call_row, make_web_handler
 
 
@@ -186,7 +193,8 @@ def test_native_session_carries_the_effective_catalog_policy():
             "system_message": policy,
             "tools": tools,
         }
-        expected = policy if can_write else f"{policy}\n\n{NO_EXTERNAL_WRITES_RULE}"
+        rule = EXTERNAL_WRITE_CONFIRMATION_RULE if can_write else NO_EXTERNAL_WRITES_RULE
+        expected = f"{policy}\n\n{rule}"
         update = CascadeProvider().build_session_update(config=make_assistant_config(), **common)
         assert update["session"]["instructions"] == expected
         assert update["session"]["tools"] == tools
@@ -214,6 +222,32 @@ async def test_knowledge_only_handlers_keep_the_no_external_action_policy(monkey
         }
     ]
     assert handler._cp_tools.writes == frozenset()
+
+
+@pytest.mark.parametrize("telephone", [False, True], ids=["web", "telephone"])
+async def test_session_only_offers_keypad_input_on_the_telephone_leg(telephone, monkeypatch):
+    policy = "Не назначай перезвон в этой консультации. По просьбе объясни все условия подробно."
+    config = make_assistant_config(
+        system_prompt=assemble_system_prompt(policy, False, False, True, "sofia", utcnow()),
+        raw_system_prompt=policy,
+    )
+    if telephone:
+        handler = make_call_handler(assistant_config=config)
+        handler.system_message = call_system_message(config, handler.call)
+    else:
+        handler = make_web_handler(assistant_config=config, system_message=config.system_prompt)
+    monkeypatch.setattr(handler._cp_tool_dispatcher, "_integration_tool_definitions", AsyncMock(return_value=[]))
+    monkeypatch.setattr(handler._cp_tool_dispatcher, "_mcp_tool_definitions", AsyncMock(return_value=[]))
+    connection = AsyncMock()
+    await handler._cp_push_session_update(connection, handler.system_message)
+    instruction = provider_event(connection.send.await_args.args[0])["session"]["instructions"]
+    assert (DTMF_CAPTURE_HINT in instruction) is telephone
+    assert ("нажать решётку" in instruction) is telephone
+    assert policy in instruction
+    assert "предписывает не вызывать инструмент" not in instruction
+    assert "Компания вправе ограничить использование доступного инструмента" in instruction
+    assert "По прямой просьбе перечисли или объясни подробнее" in instruction
+    assert "одно-три предложения, не больше" not in instruction
 
 
 async def test_initialize_session_scopes_the_opening_line_to_its_reply():

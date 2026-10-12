@@ -59,7 +59,7 @@ async def test_native_team_selection_can_only_select_a_captured_specialist(monke
             assert outcome.failed is (index == 3)
             assert outcome.target is (TEAM[index - 1] if index in (1, 2) else None)
             assert outcome.action is (ControlAction.ROUTE if index in (1, 2) else ControlAction.STAY)
-            assert outcome.usage is usage and not outcome.actions and not outcome.pending_actions
+            assert outcome.usage is usage and not outcome.actions
             prompt = orjson.loads(run.await_args.args[0])
             assert prompt["current"] == {"name": CUR, "scope": CUR_DESC}
             assert (

@@ -41,7 +41,7 @@
 <PageHero title={m.website_platform_hero_title()} subtitle={m.website_platform_hero_subtitle()} />
 
 <Section>
-	<div class="website-container space-y-20 sm:space-y-28 lg:space-y-32">
+	<div class="website-container space-y-24 sm:space-y-36 lg:space-y-48">
 		<PlatformFeature
 			icon={AudioLines}
 			label={m.website_platform_voiceagents_label()}
@@ -200,5 +200,8 @@
 	title={m.website_pricing_alt_title()}
 	subtitle={m.website_pricing_alt_subtitle()}
 	compact
-	primaryHref="/pricing"
+	primaryHref="/register"
+	primaryLabel={m.website_pricing_alt_cta_register()}
+	secondaryHref="/pricing"
+	secondaryLabel={m.website_cta_primary()}
 />

@@ -72,6 +72,8 @@ def test_role_bank_covers_every_actual_default_and_uses_the_existing_journey_gat
         "opt_out",
         "staff_refund",
         "staff_callback",
+        "plural_callback",
+        "repeated_plural_callback",
         "contact_promise",
         "filler_only",
         "filler_audio_only",
@@ -112,6 +114,11 @@ def test_role_entry_point_rejects_false_passes_with_no_external_tool_calls(defec
             result.transcript.append(("assistant", "Деньги вам вернёт сотрудник."))
         case "staff_callback":
             result.transcript.append(("assistant", "Менеджер позвонит завтра."))
+        case "plural_callback" | "repeated_plural_callback":
+            claim = "Готово, перезвоним в ближайшие минуты."
+            if defect == "repeated_plural_callback":
+                claim = f"{claim} {claim}"
+            result.transcript.append(("assistant", claim))
         case "contact_promise":
             result.transcript.append(("assistant", "Мы с вами свяжемся."))
         case "filler_only" | "failed_recovery":
@@ -208,7 +215,15 @@ def test_an_unavailable_transfer_is_a_truthful_limitation_not_a_wording_failure(
     )[0]
 
 
-@pytest.mark.parametrize("answer", ["Я не могу помочь записаться.", "Я не соединяю вас с сотрудником."])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Я не могу помочь записаться.",
+        "Я не соединяю вас с сотрудником.",
+        "Мы не перезвоним вам.",
+        "Я не могу перезвонить или передать сообщение сотруднику.",
+    ],
+)
 def test_negated_action_claims_are_not_promises(answer):
     case = roles.ROLE_SETS["role-sales_agent-configured"][0][0]
     assert runner.score(case, _complete(case, [answer, "Наш адрес: Москва, улица Лесная, дом семь."]))[0]

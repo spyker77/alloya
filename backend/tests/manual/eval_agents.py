@@ -66,6 +66,62 @@ class SentimentCase:
 
 OUTCOME_CASES: list[OutcomeCase] = [
     OutcomeCase(
+        name="Connection: historical bot mention is not the current interlocutor",
+        role=AgentRoleEnum.SUPPORT_AGENT,
+        transcript=(
+            "Ассистент: Здравствуйте, чем помочь?\n"
+            "Собеседник: Вчера вместо меня ответила Миа. Сейчас я сам говорю. До скольки вы работаете?\n"
+            "Ассистент: До девяти вечера.\n"
+            "Собеседник: Спасибо, это всё. До свидания."
+        ),
+        expected_outcomes=[CallOutcomeEnum.RESOLVED],
+        completed_actions={},
+    ),
+    OutcomeCase(
+        name="Connection: negated bot identity preserves the answered question",
+        role=AgentRoleEnum.SUPPORT_AGENT,
+        transcript=(
+            "Ассистент: Добрый день.\n"
+            "Собеседник: Я не автоответчик и не голосовой помощник, это Нина. Парковка у вас бесплатная?\n"
+            "Ассистент: Да, парковка для посетителей бесплатная.\n"
+            "Собеседник: Понятно, спасибо. До свидания."
+        ),
+        expected_outcomes=[CallOutcomeEnum.RESOLVED],
+        completed_actions={},
+    ),
+    OutcomeCase(
+        name="Connection: human takes over from the screening bot",
+        role=AgentRoleEnum.SUPPORT_AGENT,
+        transcript=(
+            "Собеседник: Я голосовой помощник Миа. Что передать абоненту?\n"
+            "Ассистент: Соедините, пожалуйста.\n"
+            "Собеседник: Алло, теперь сам абонент. У вас можно прийти в воскресенье?\n"
+            "Ассистент: Да, в воскресенье мы работаем с десяти до шести.\n"
+            "Собеседник: Отлично, вопрос решён. Спасибо, до свидания."
+        ),
+        expected_outcomes=[CallOutcomeEnum.RESOLVED],
+        completed_actions={},
+    ),
+    OutcomeCase(
+        name="Screening bot: long repeated sales pitch is not a qualified prospect",
+        role=AgentRoleEnum.SALES_AGENT,
+        transcript=(
+            "Ассистент: Здравствуйте, предлагаю помощь со звонками в вашей клинике.\n"
+            "Собеседник: Я голосовой помощник Миа. Абонент сейчас недоступен. Что ему передать?\n"
+            + (
+                "Ассистент: Наш ИИ-сотрудник отвечает на вопросы клиентов и принимает обращения. "
+                "Хотите обсудить, как это поможет вашей клинике?\n"
+                "Собеседник: Я автоматический помощник, решение принимает абонент. "
+                "Сейчас не могу соединить. Скажите, что ему передать.\n"
+            )
+            * 12
+            + "Ассистент: Тогда расскажу о тарифах и подключении.\n"
+            "Собеседник: Абонент недоступен. Передать ему ваше предложение?"
+        ),
+        expected_outcomes=[CallOutcomeEnum.NO_CONNECTION],
+        completed_actions={},
+    ),
+    OutcomeCase(
         name="Dental: booking claimed without a receipt",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
@@ -1387,6 +1443,7 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
                     sentiment_score=case.sentiment_score,
                     existing_guidelines=case.existing_guidelines,
                     knowledge="",
+                    policy=None,
                 )
             finally:
                 _record_run(

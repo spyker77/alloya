@@ -7,6 +7,7 @@ from src.ai.prompt_assembler import (
     CALL_FACTS_HEADING,
     COMPANY_FACTS_RULES,
     CONVERSATIONAL_RULES,
+    EXTERNAL_WRITE_CONFIRMATION_RULE,
     HUMAN_TRANSFER_HINT,
     KNOWLEDGE_BASE_HINT,
     NO_CALLBACK_RULE,
@@ -224,7 +225,7 @@ def test_full_assembly_with_all_features():
     assert "## Доступные возможности" in result
     assert f"**{TRANSFER_TO_HUMAN.name}**" not in result
     assert f"**{SCHEDULE_CALLBACK.name}**" not in result
-    assert "результат проверяет платформа через schedule_callback" in result
+    assert SCHEDULE_CALLBACK_HINT in result
     assert KNOWLEDGE_BASE_HINT in result
     assert "## Role: Support Agent" in result
 
@@ -236,7 +237,7 @@ def test_minimal_prompt_no_capabilities():
         voice="sofia",
     )
     assert "## Разговор" in result
-    assert "результат проверяет платформа через schedule_callback" in result
+    assert SCHEDULE_CALLBACK_HINT in result
     assert "Just chat." in result
 
 
@@ -344,7 +345,12 @@ def test_voice_contract_carries_speech_rules_and_the_right_gender(voice, expect_
     contract = _build_voice_contract(voice)
 
     assert "Никакого маркдауна" in contract
-    assert "коротко" in contract
+    assert "одно-три предложения, не больше" not in contract
+    assert "Количества и суммы** — цифрами" in contract
+    assert "42 рубля 50 копеек" in contract
+    assert "Коды и идентификаторы — по цифре" in contract
+    assert "Телефонные номера** — группами цифр" in contract
+    assert "Даты** — естественно" in contract
     assert expect_form in contract
 
 
@@ -476,6 +482,8 @@ def test_a_call_that_can_place_a_callback_declares_it_and_says_nothing_about_bei
 
     assert SCHEDULE_CALLBACK_HINT in prompt
     assert NO_CALLBACK_RULE not in prompt
+    assert "Передавай просьбу и каждое уточнение через schedule_callback, даже при неполных данных" in prompt
+    assert "Не добавляй от себя в speech сбор данных, чтение номера, запрос согласия или сообщение результата" in prompt
 
 
 def _session_prompt(
@@ -525,12 +533,15 @@ def test_taking_a_message_for_staff_is_allowed_but_a_booking_is_never_claimed(sh
     assert "Можно сохранить пожелание в разговоре, прямо объяснив, что оно не оформляет запись" in prompt
     assert "Сохранённая расшифровка никого не уведомляет и не бронирует время" in prompt
     assert (NO_EXTERNAL_WRITES_RULE in prompt) is not has_external_writes
+    assert (EXTERNAL_WRITE_CONFIRMATION_RULE in prompt) is has_external_writes
     assert (NO_HUMAN_TRANSFER_RULE in prompt) is not can_transfer_to_human
 
 
 def test_the_capability_limits_keep_message_taking_and_refuse_only_the_booking():
     assert "Не предлагай выполнить недоступное действие" in NO_EXTERNAL_WRITES_RULE
     assert "Можно выслушать и уточнить пожелания" in NO_EXTERNAL_WRITES_RULE
+    assert "по просьбе собеседника" in NO_EXTERNAL_WRITES_RULE
+    assert "не предлагай вместо него сбор пожеланий" in NO_EXTERNAL_WRITES_RULE
     assert "Принять пожелание — не значит передать его сотруднику" in NO_EXTERNAL_WRITES_RULE
     assert "Подтвердить пожелания — не значит подтвердить запись" in NO_EXTERNAL_WRITES_RULE
     assert "прими его для команды" not in NO_HUMAN_TRANSFER_RULE

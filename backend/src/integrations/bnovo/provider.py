@@ -239,7 +239,7 @@ async def _run_find_booking_by_phone(
     logger.warning(f"bnovo_booking_scan_capped: pages={BOOKINGS_MAX_PAGES} scanned={scanned}")
     return IntegrationOutcome.read(
         f"Не удалось просмотреть все брони за этот период по номеру {phone}. "
-        "Попросите гостя назвать номер бронирования или сузить даты."
+        "Попросите гостя сузить даты проживания для поиска по телефону."
     )
 
 

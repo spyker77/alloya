@@ -54,6 +54,7 @@ from ._caller_stream import (
 )
 from ._conversation_spec import (
     PRICE_LIST_MD,
+    CallEnded,
     ConvResult,
     Expect,
     Scenario,
@@ -246,7 +247,7 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
 
 def _deterministic_ok(conv: ConvResult, expect: Expect) -> bool:
     ctx = SimpleNamespace(output=conv, metadata=expect)
-    checks = {**ToolsFired().evaluate(ctx), **ToolArgs().evaluate(ctx)}
+    checks = {**CallEnded().evaluate(ctx), **ToolsFired().evaluate(ctx), **ToolArgs().evaluate(ctx)}
     text = conv.assistant_text.lower()
     checks.update({f"absent:{p}": p.lower() not in text for p in expect.must_not_say})
     return all(checks.values())

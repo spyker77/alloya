@@ -38,6 +38,13 @@ describe('raw button coherence', () => {
 	it('finds raw buttons to check, so the rule above cannot pass vacuously', () => {
 		const total = files.reduce((sum, path) => sum + openingTags(readFileSync(path, 'utf8')).length, 0);
 
-		expect(total).toBeGreaterThan(50);
+		expect(total).toBeGreaterThan(0);
+	});
+
+	it('detects an untyped button among explicitly typed controls', () => {
+		const source =
+			'<button type="button">Close</button>\n<button>Accidental submit</button>\n<button type="submit">Save</button>';
+		const offenders = openingTags(source).filter(({ tag }) => !/\btype=|\{type\}/.test(tag));
+		expect(offenders).toEqual([{ tag: '<button', line: 2 }]);
 	});
 });

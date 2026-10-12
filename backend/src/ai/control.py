@@ -26,7 +26,6 @@ class ControlOutcome:
     target: TeammateRef | None
     usage: RunUsage | None
     actions: list[SideActionEnum] = field(default_factory=list)
-    pending_actions: list[SideActionEnum] = field(default_factory=list)
     reason: str | None = None
     confidence: float | None = None
     failed: bool = False

@@ -107,7 +107,7 @@
 
 <PageHero title={m.website_pricing_hero_title()} subtitle={m.website_pricing_hero_subtitle()} subtitleVariant="aside" />
 
-<Section pad="bottom">
+<Section>
 	<div class="website-container">
 		<div class="mx-auto max-w-5xl">
 			<PricingTierCards />
@@ -275,6 +275,8 @@
 	title={m.website_pricing_alt_title()}
 	subtitle={m.website_pricing_alt_subtitle()}
 	compact
-	primaryHref="/platform"
-	primaryLabel={m.website_pricing_alt_cta_platform()}
+	primaryHref="/register"
+	primaryLabel={m.website_pricing_alt_cta_register()}
+	secondaryHref="/platform"
+	secondaryLabel={m.website_pricing_alt_cta_platform()}
 />

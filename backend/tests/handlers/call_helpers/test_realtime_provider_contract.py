@@ -1,9 +1,11 @@
 import base64
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import orjson
 import pytest
 
+from src.ai.prompt_assembler import DTMF_CAPTURE_HINT, assemble_system_prompt
 from src.handlers.call_helpers.cascade import CascadeSession
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.response_lifecycle import ReplyRequestOrigin
@@ -77,3 +79,46 @@ async def test_native_stream_preserves_input_response_identity_and_terminal_outp
         assert done["response"]["output"][0]["content"] == [{"type": "output_audio", "transcript": "Цена 1500 рублей."}]
     assert native_vendor_seams.requests[0]["store"] is False
     assert len(native_vendor_seams.requests) == 1
+
+
+@pytest.mark.parametrize("factory", [make_web_handler, make_call_handler], ids=["web", "telephony"])
+@pytest.mark.parametrize(
+    ("catalog", "write_readback"),
+    [
+        pytest.param([], False, id="callback-only"),
+        pytest.param([{"writes_external": False}], False, id="read-only"),
+        pytest.param([{"writes_external": True}], True, id="callback-and-write"),
+        pytest.param([{}], True, id="unknown-mcp"),
+    ],
+)
+async def test_native_generation_scopes_write_readback_to_the_offered_catalog(
+    monkeypatch,
+    native_vendor_seams,
+    quiet_handler,
+    factory,
+    catalog,
+    write_readback,
+):
+    handler = quiet_handler(factory())
+    handler._cp_caller_turns = 1
+    handler.state.waiting_for_initial_greeting = False
+    handler.state.messages.append(MessageBuilder.caller_message("Сколько стоит?"))
+    handler.system_message = assemble_system_prompt(
+        "Цена 1500 рублей.", False, False, True, "sofia", datetime(2026, 10, 11, tzinfo=UTC)
+    )
+    if factory is make_call_handler:
+        handler.system_message += DTMF_CAPTURE_HINT
+    tools = [
+        {"type": "function", "name": "customer_record", "parameters": {"type": "object"}, **classification}
+        for classification in catalog
+    ]
+    monkeypatch.setattr(CostService, "record_cost", AsyncMock())
+
+    _, events = await run_native_turn(handler, b"", tools)
+
+    assert len(native_vendor_seams.requests) == 1
+    prompt = native_vendor_seams.requests[0]["messages"][0]["content"]
+    assert ("Перед НЕОБРАТИМЫМ" in prompt) is write_readback
+    assert "Перед действием во внешней системе повтори их" not in prompt
+    assert "schedule_callback" in prompt
+    assert any(event["type"] == "response.audio.delta" for event in events)

@@ -62,6 +62,10 @@ def build_enhanced_prompt(base_prompt: str, active_guidelines: list[str]) -> str
     return f"{base_prompt}\n\n## Усвоенные рекомендации\n\n{lines}"
 
 
+def reconcile_duplicate_index(duplicate_of: int | None, existing_guidelines: list[str]) -> int | None:
+    return duplicate_of if duplicate_of is not None and 1 <= duplicate_of <= len(existing_guidelines) else None
+
+
 async def _is_semantic_duplicate(candidate: Guideline, existing_guidelines: list[str]) -> tuple[bool, RunUsage | None]:
     deps = DedupDeps(existing_guidelines=existing_guidelines)
     try:
@@ -75,11 +79,10 @@ async def _is_semantic_duplicate(candidate: Guideline, existing_guidelines: list
         return False, None
 
     verdict = result.output
-    if verdict.duplicate_of is not None:
-        logger.info(
-            f"Dedup dropped {candidate.guideline!r} — duplicates existing #{verdict.duplicate_of}: {verdict.reasoning}"
-        )
-    return verdict.duplicate_of is not None, result.usage
+    duplicate_of = reconcile_duplicate_index(verdict.duplicate_of, existing_guidelines)
+    if duplicate_of is not None:
+        logger.info(f"Dedup dropped {candidate.guideline!r} — duplicates existing #{duplicate_of}: {verdict.reasoning}")
+    return duplicate_of is not None, result.usage
 
 
 async def filter_semantic_duplicates(
@@ -111,6 +114,7 @@ async def run_reflection(
     sentiment_score: float | None,
     existing_guidelines: list[str],
     knowledge: str,
+    policy: str | None,
 ) -> ReflectionRunResult | None:
     def _deps(kb: str) -> ReflectionDeps:
         return ReflectionDeps(
@@ -122,6 +126,7 @@ async def run_reflection(
             sentiment_score=sentiment_score,
             existing_guidelines=existing_guidelines,
             knowledge=kb,
+            policy=policy,
             transcript=transcript,
         )
 

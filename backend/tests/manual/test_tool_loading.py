@@ -667,7 +667,7 @@ async def test_loading_word_alignment_retains_real_playout_gaps(monkeypatch):
     client.handler.provider_ws = None
     client.last_audio = 10.0
     assert not client.reply_finished(0, 12.0)
-    client.handler._cp_mark_turn_answered(client.handler._cp_caller_turns)
+    client.handler._cp_mark_turn_answered(client.handler._cp_caller_turns, None)
     assert client.reply_finished(0, 12.0)
     client.pending.append((bytes(480), "", 0, False))
     assert not client.reply_finished(0, 12.0)

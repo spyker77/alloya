@@ -33,11 +33,7 @@
    - Mono: JetBrains Mono — Code blocks and technical content
 
    2026 Design Principles:
-   - 152-ФЗ compliant; WCAG 2.2 AA accessible except the one documented,
-     deliberate deviation: white-on-primary at 3.70:1
    - Vivid brand precisely placed against clean near-neutral canvas
-   - Tonal scale (--color-primary-50..900) for surfaces; -700 is the brand
-     text variant for body copy (the bright brand itself is 3.70:1 — see below)
    - Pure-black soft shadows at low alpha (was brand-tinted, read muddy)
 
    ═══════════════════════════════════════════════════════════════════════════
@@ -72,11 +68,10 @@
        accept the AA shortfall as a documented deviation. It is a brand
        decision, not an oversight — do NOT "fix" --color-primary.
 
-   ⚠️  BODY TEXT ON LIGHT SURFACES USES THE -700 TOKENS.
+   ⚠️  SEMANTIC STATUS TEXT ON LIGHT SURFACES USES THE -700 TOKENS.
        The bright semantic tokens (--color-warning, --color-success, …) are
        BACKGROUNDS. As text on a light card they measure 2.27:1 and 2.71:1 —
-       far below AA. Use text-warning-700 / text-success-700 / text-error-700
-       / text-primary-700 for anything a user has to read.
+       far below AA. Use text-warning-700 / text-success-700 / text-error-700.
 
    ═══════════════════════════════════════════════════════════════════════════
    COLOR USAGE GUIDE — Use semantic classes, never raw Tailwind colors
@@ -191,7 +186,7 @@
 	--color-primary-400: oklch(72% 0.22 325);
 	--color-primary-500: oklch(65% 0.26 325); /* alias of --color-primary */
 	--color-primary-600: oklch(58% 0.27 325); /* alias of --color-primary-hover */
-	--color-primary-700: oklch(46% 0.22 325); /* use for brand body text on light surfaces (ratio unverified) */
+	--color-primary-700: oklch(46% 0.22 325);
 	--color-primary-800: oklch(38% 0.18 325);
 	--color-primary-900: oklch(28% 0.13 325);
 
@@ -376,7 +371,7 @@
 	--color-primary-400: oklch(63% 0.24 325);
 	--color-primary-500: oklch(65% 0.26 325); /* alias of --color-primary */
 	--color-primary-600: oklch(58% 0.27 325); /* alias of --color-primary-hover */
-	--color-primary-700: oklch(86% 0.13 325); /* lighter brand text on dark bg (ratio unverified) */
+	--color-primary-700: oklch(86% 0.13 325);
 	--color-primary-800: oklch(91% 0.08 325);
 	--color-primary-900: oklch(95% 0.04 325);
 
@@ -481,7 +476,6 @@
 	--color-primary-foreground: var(--color-primary-foreground);
 	--color-primary-hover: var(--color-primary-hover);
 
-	/* Primary tonal scale (text-primary-700 for brand body text on light surfaces) */
 	--color-primary-50: var(--color-primary-50);
 	--color-primary-100: var(--color-primary-100);
 	--color-primary-200: var(--color-primary-200);
@@ -569,6 +563,7 @@
 	--shadow-soft-sm: var(--shadow-soft-sm);
 	--shadow-soft-lg: var(--shadow-soft-lg);
 	--shadow-inset: var(--shadow-inset);
+	--shadow-button: 0 2px 10px color-mix(in srgb, var(--color-primary) 30%, transparent);
 
 	/* Chart colors for data visualization (fill-chart-1, bg-chart-1, etc.) */
 	--color-chart-1: var(--color-chart-1);
@@ -933,6 +928,14 @@ html {
 	@media (min-width: 1024px) {
 		--website-gutter: 2rem;
 	}
+}
+
+@utility website-lead {
+	@apply text-foreground/90 mx-auto max-w-3xl text-center text-lg leading-relaxed text-pretty sm:text-xl;
+}
+
+@utility website-text-link {
+	@apply text-primary ring-offset-background focus-visible:ring-ring font-medium underline-offset-4 hover:underline focus-visible:underline focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden pointer-coarse:min-h-11;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

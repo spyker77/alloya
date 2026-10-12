@@ -17,6 +17,7 @@
 	let { class: className, messages = [], children, ...restProps }: MessageListProps = $props();
 
 	let container: HTMLDivElement;
+	let content: HTMLDivElement;
 	let userHasScrolledUp = $state(false);
 	let scrollTicking = false;
 
@@ -56,6 +57,15 @@
 	});
 
 	$effect(() => {
+		if (!content || typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(() => {
+			if (!userHasScrolledUp && container) container.scrollTo({ top: container.scrollHeight, behavior: 'instant' });
+		});
+		observer.observe(content);
+		return () => observer.disconnect();
+	});
+
+	$effect(() => {
 		if (messages.length > 0 && !userHasScrolledUp && container) {
 			requestAnimationFrame(() => {
 				if (container) {
@@ -71,14 +81,14 @@
 
 <div class={cn('relative flex min-h-0 flex-1 flex-col overflow-hidden', className)} {...restProps}>
 	<div class="flex-1 overflow-y-auto" bind:this={container} onscroll={handleScroll}>
-		{@render children?.()}
+		<div class="flex min-h-full flex-col" bind:this={content}>{@render children?.()}</div>
 	</div>
 
 	{#if userHasScrolledUp}
 		<div class="absolute right-4 bottom-4 z-10">
 			<button
 				type="button"
-				class="glass text-muted-foreground hover:text-foreground border-border shadow-soft-lg cursor-pointer rounded-full border p-2 transition-colors"
+				class="glass text-muted-foreground hover:text-foreground border-border shadow-soft-lg focus-visible:ring-ring inline-flex cursor-pointer items-center justify-center rounded-full border p-2 transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 				onclick={scrollToBottom}
 				title={m.messagelist_scrolltolatest()}
 			>

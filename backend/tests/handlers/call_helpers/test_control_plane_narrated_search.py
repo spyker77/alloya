@@ -431,7 +431,7 @@ async def test_response_retry_has_its_own_quiet_deadline_without_resetting_calle
     owed_since = h.debt.owed_since
     h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.1)
 
-    await h._maybe_recover_dead_turn(False, False, TurnVerdictEnum.EMPTY, "", False)
+    await h._maybe_recover_dead_turn(False, False, TurnVerdictEnum.EMPTY, False)
     assert any(provider_event(call.args[0])["type"] == "response.create" for call in h.provider_ws.send.await_args_list)
     await h._cp_tick_response_debt()
     assert not h._reconnect_requested
@@ -621,12 +621,12 @@ async def test_cancelled_native_speech_keeps_history_and_usage_without_settling_
 
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
     await _lifecycle_event(leg, {"type": "response.output_text.delta", "response_id": response_id, "delta": text})
-    h.turn.routing_pending = delivery != "delivered"
+    h.turn.awaiting_words = delivery != "delivered"
     expected_audio = await deliver_native_audio(leg, monkeypatch, response_id, pcm)
     releasing = None
     if delivery == "releasing":
         monkeypatch.setattr(h, "_cp_send_response_audio", delayed_send)
-        h.turn.routing_pending = False
+        h.turn.awaiting_words = False
         releasing = asyncio.create_task(h._cp_release_patience_now())
         await asyncio.wait_for(entered.wait(), 2)
     done = _lifecycle_done(response_id, text)
@@ -639,15 +639,15 @@ async def test_cancelled_native_speech_keeps_history_and_usage_without_settling_
         if releasing is not None:
             await asyncio.wait_for(releasing, 2)
         elif delivery == "held":
-            h.turn.routing_pending = False
+            h.turn.awaiting_words = False
             await h._cp_release_patience_now()
         await h._cp_drain_history()
 
         assert leg.audio_bytes() == expected_audio
         assert h.debt.answered_turn != h._cp_caller_turns
-        assert h._cp_spawn_control_tail.call_args.args[1] is False
+        assert h._cp_spawn_control_tail.call_args.args[0] is False
         verdict = TurnVerdictEnum.CANCELLED
-        assert h._cp_spawn_control_tail.call_args.args[2] is verdict
+        assert h._cp_spawn_control_tail.call_args.args[1] is verdict
         usage.assert_awaited_once()
         recognize.assert_called_once()
         origin = h._cp_response_origins[response_id]

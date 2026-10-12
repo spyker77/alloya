@@ -17,7 +17,7 @@ import websockets
 
 from src.config import CONFIG
 from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexVoiceEnum
-from src.infrastructure.speechkit import BufferedSynthesisUsage, close_tts_channels, synthesize_timed_line
+from src.infrastructure.speechkit import BufferedSynthesisUsage, close_speechkit_channels, synthesize_timed_line
 from src.utils.time_utils import utcnow
 
 from ._caller_stream import FRAME_BYTES, FRAME_MS, LIVE_WS_URL, CallerCoach, live_caller_cost, live_session_start
@@ -361,7 +361,7 @@ async def collect(args: argparse.Namespace) -> int:
         if source_identity() != manifest["sources"]:
             raise RuntimeError("Measured source changed during final capture")
     finally:
-        await close_tts_channels()
+        await close_speechkit_channels()
     return int(bool(failures))
 
 

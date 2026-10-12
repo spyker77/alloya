@@ -62,14 +62,27 @@
 	import { Tooltip } from '$lib/components/ui/tooltip';
 	import TierCard from '$lib/components/website/TierCard.svelte';
 	import HeroHeading from '$lib/components/website/HeroHeading.svelte';
+	import PageHero from '$lib/components/website/PageHero.svelte';
+	import Section from '$lib/components/website/Section.svelte';
+	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
+	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
+	import FounderCard from '$lib/components/website/FounderCard.svelte';
+	import { CONTACTS } from '$lib/identity';
+	import FaqSection from '$lib/components/website/FaqSection.svelte';
+	import CtaSection from '$lib/components/website/CtaSection.svelte';
+	import { aboutValueMessages, faqItems, PRICING_FAQ_KEYS } from '$lib/i18n/lookups-website';
 	import * as websiteMessages from '$lib/i18n/messages-website';
 	import { STATUS_VARIANTS, StatusBadge, statusVariant } from '$lib/components/ui/status-badge';
 	import {
 		ArrowRight,
+		ExternalLink,
 		Check,
 		CircleCheck,
 		Copy,
 		Inbox,
+		Heart,
+		ShieldCheck,
+		Zap,
 		Mail,
 		Pencil,
 		Phone,
@@ -138,6 +151,7 @@
 	let segment = $state('day');
 	let activeTab = $state('profile');
 	let disclosureOpen = $state(false);
+	let websiteIntroCard = $state(false);
 	let advancedDisclosureOpen = $state(false);
 	let headerActionsVisible = $state(false);
 	let headerLongTitle = $state(false);
@@ -231,8 +245,8 @@
 				</div>
 				<div class="space-y-2">
 					{#each TYPE_SCALE as [cls, sample] (cls)}
-						<div class="flex items-baseline gap-4">
-							<span class="text-muted-foreground w-44 shrink-0 text-[10px]">{cls}</span>
+						<div class="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-4">
+							<span class="text-muted-foreground shrink-0 text-[10px] sm:w-44">{cls}</span>
 							<span class={cls}>{sample}</span>
 						</div>
 					{/each}
@@ -247,8 +261,8 @@
 			<Card>
 				<CardContent class="p-6 text-center">
 					<HeroHeading
-						title={websiteMessages.website_about_hero_title()}
-						subtitle={websiteMessages.website_about_hero_subtitle()}
+						title={websiteMessages.website_partners_hero_title()}
+						subtitle={websiteMessages.website_partners_hero_subtitle()}
 					/>
 				</CardContent>
 			</Card>
@@ -261,6 +275,116 @@
 					/>
 				</CardContent>
 			</Card>
+		</div>
+	</section>
+
+	<section id="website-typography" class="space-y-4">
+		<h2 class="text-xl font-semibold">Website typography: lead, instructions, notes and links</h2>
+		<p class="text-muted-foreground text-sm">
+			About, MCP and its client guides share an 18/20px introduction, below headings and above 16px instructions and
+			14px notes. Contextual links use the same primary fuchsia as the brand, with visible keyboard focus. Its contrast
+			on light surfaces remains a deliberate brand exception, not an accessibility pass.
+		</p>
+		<div class="border-border space-y-10 rounded-2xl border p-6 sm:p-8" data-website-typography>
+			<p class="website-lead">{websiteMessages.website_mcp_intro()}</p>
+			<div class="mx-auto max-w-3xl space-y-4">
+				<h3 class="text-foreground text-lg font-semibold">{websiteMessages.website_mcp_setup_key_title()}</h3>
+				<p class="text-muted-foreground text-base leading-relaxed">{websiteMessages.website_mcp_connect_desc()}</p>
+				<p class="text-muted-foreground text-sm leading-relaxed">{websiteMessages.website_mcp_client_key_input()}</p>
+				<div class="flex flex-wrap gap-x-8 gap-y-4 text-sm">
+					<a href="/technology" class="website-text-link inline-flex items-center gap-1">
+						{websiteMessages.website_vslegacy_technology_link()}
+						<ArrowRight class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+					</a>
+					<a
+						href="https://code.claude.com/docs/en/mcp"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="website-text-link inline-flex items-center gap-1"
+					>
+						{websiteMessages.website_mcp_docs({ client: 'Claude Code' })}
+						<ExternalLink class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+					</a>
+				</div>
+			</div>
+		</div>
+	</section>
+
+	<section id="website-composition" class="space-y-4">
+		<h2 class="text-xl font-semibold">Website composition: hero, introduction, founders, content, FAQ and CTA</h2>
+		<p class="text-muted-foreground text-sm">
+			Real website components and copy, not a miniature. Each section owns the space below it. The hero owns the
+			transition into the first section. Major sections have more separation than headings and related content. The
+			introduction and founders form one group, without another heading. Resize the window to inspect wrapping and
+			rhythm.
+		</p>
+		<SwitchRow
+			title="About introduction in a card"
+			description="Compare the previous card with the plain introduction; production uses plain text."
+			bind:checked={websiteIntroCard}
+		/>
+		<div class="bg-background border-border rounded-2xl border" data-website-composition>
+			<PageHero
+				title={websiteMessages.website_about_hero_title()}
+				subtitle={websiteMessages.website_about_hero_subtitle()}
+				subtitleVariant="aside"
+			/>
+			<Section>
+				<div class="website-container space-y-16 sm:space-y-20 lg:space-y-24">
+					{#if websiteIntroCard}
+						<div class="surface border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
+							<p class="website-lead">
+								{websiteMessages.website_about_mission_description()}
+							</p>
+						</div>
+					{:else}
+						<p class="website-lead">
+							{websiteMessages.website_about_mission_description()}
+						</p>
+					{/if}
+					<div class="mx-auto grid max-w-4xl grid-cols-1 gap-6 md:grid-cols-2">
+						<FounderCard
+							name={websiteMessages.website_about_founder1_name()}
+							role={websiteMessages.website_about_founder1_role()}
+							bio={websiteMessages.website_about_founder1_bio()}
+							initials="EP"
+							photo="/images/team/EP.webp"
+							telegram={CONTACTS.CEO_TELEGRAM_URL}
+						/>
+						<FounderCard
+							name={websiteMessages.website_about_founder2_name()}
+							role={websiteMessages.website_about_founder2_role()}
+							bio={websiteMessages.website_about_founder2_bio()}
+							initials="ES"
+							photo="/images/team/ES.webp"
+							telegram={CONTACTS.CTO_TELEGRAM_URL}
+						/>
+					</div>
+				</div>
+			</Section>
+			<Section>
+				<div class="website-container">
+					<SectionHeading>
+						{#snippet title()}{websiteMessages.website_about_values_title()}{/snippet}
+					</SectionHeading>
+					<div class="mx-auto grid max-w-4xl gap-6 sm:grid-cols-3">
+						{#each [{ key: 'humanity', icon: Heart }, { key: 'simplicity', icon: Zap }, { key: 'reliability', icon: ShieldCheck }] as value (value.key)}
+							<FeatureCard
+								icon={value.icon}
+								title={aboutValueMessages(value.key)?.title() ?? ''}
+								description={aboutValueMessages(value.key)?.description() ?? ''}
+							/>
+						{/each}
+					</div>
+				</div>
+			</Section>
+			<FaqSection items={faqItems(PRICING_FAQ_KEYS.slice(0, 2))} idPrefix="composition-faq" />
+			<CtaSection
+				title={websiteMessages.website_cta_title()}
+				subtitle={websiteMessages.website_cta_subtitle()}
+				compact
+				primaryHref="/pricing"
+			/>
 		</div>
 	</section>
 
@@ -568,11 +692,23 @@
 		<h2 class="text-xl font-semibold">Chat bubbles, idle and active</h2>
 		<Card>
 			<CardContent class="space-y-2 p-6">
-				<ChatBubble role="assistant" content="Ассистент, обычное состояние" isFirstInGroup isLastInGroup />
+				<ChatBubble
+					role="assistant"
+					content="Ассистент, обычное состояние"
+					timestamp="12:00:00"
+					isFirstInGroup
+					isLastInGroup
+				/>
 				<ChatBubble role="assistant" content="Ассистент, активная реплика" isFirstInGroup isLastInGroup active />
-				<ChatBubble role="user" content="Клиент, обычное состояние" isFirstInGroup isLastInGroup />
+				<ChatBubble role="user" content="Клиент, обычное состояние" timestamp="12:00:08" isFirstInGroup isLastInGroup />
 				<ChatBubble role="user" content="Клиент, активная реплика" isFirstInGroup isLastInGroup active />
-				<ChatBubble role="operator" content="Оператор после передачи" isFirstInGroup isLastInGroup />
+				<ChatBubble
+					role="operator"
+					content="Оператор после передачи"
+					timestamp="12:01:00"
+					isFirstInGroup
+					isLastInGroup
+				/>
 				<ChatBubble role="assistant" content={LONG_RU} isFirstInGroup isLastInGroup />
 			</CardContent>
 		</Card>
@@ -591,8 +727,12 @@
 		</div>
 	</section>
 
-	<section class="space-y-4">
+	<section class="space-y-4" id="buttons">
 		<h2 class="text-xl font-semibold">Buttons, every state</h2>
+		<p class="text-muted-foreground text-sm">
+			Tab through the enabled buttons: keyboard focus adds a distinct outer ring without replacing the primary button’s
+			shadow. Disabled and loading buttons stay outside the tab order.
+		</p>
 		<Card>
 			<CardContent class="space-y-3 p-6">
 				{#each BUTTON_VARIANTS as variant (variant)}
@@ -832,9 +972,8 @@
 						{/snippet}
 					</NoticeBanner>
 					<CheckboxRow bind:checked={consentFootnoteOn} variant="compact">
-						Сноска под формой: мелкий текст и ссылка на <a
-							href="/privacy"
-							class="text-primary underline underline-offset-2">политику</a
+						Сноска под формой: мелкий текст и ссылка на <a href="/privacy" class="website-text-link underline"
+							>политику</a
 						>.
 					</CheckboxRow>
 					<FileDropZone
@@ -1121,7 +1260,7 @@
 			<CardHeader><CardTitle>Диалог</CardTitle></CardHeader>
 			<CardContent class="p-6">
 				<MessageList messages={TRANSCRIPT} class="max-h-72 space-y-2">
-					{#each TRANSCRIPT as message, i (i)}
+					{#each [...TRANSCRIPT, ...TRANSCRIPT, ...TRANSCRIPT] as message, i (i)}
 						<ChatBubble role={message.role} content={message.content} isFirstInGroup isLastInGroup />
 					{/each}
 				</MessageList>

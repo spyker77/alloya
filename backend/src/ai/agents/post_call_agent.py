@@ -111,6 +111,25 @@ class CallConclusion(BaseModel):
         return self
 
 
+class NoConnectionReasonEnum(StrEnum):
+    VOICE_ASSISTANT = "voice_assistant"
+    VOICEMAIL = "voicemail"
+    WRONG_NUMBER = "wrong_number"
+    UNAVAILABLE = "unavailable"
+    UNSPECIFIED = "unspecified"
+
+
+class NoConnectionEvidence(BaseModel):
+    reason: NoConnectionReasonEnum
+    caller_turn: int | None = Field(
+        ge=0,
+        description=(
+            "Номер реплики «Собеседник #N», объясняющей, почему не удалось поговорить с нужным абонентом "
+            "в этом звонке; не упоминание другого звонка и не результат платформы. Для неизвестной причины null"
+        ),
+    )
+
+
 class PostCallAnalysis(BaseModel):
     conclusions: list[CallConclusion] = Field(
         max_length=8,
@@ -128,6 +147,10 @@ class PostCallAnalysis(BaseModel):
             "требуется продолжение), UNRESOLVED (не удалось завершить), NO_CONNECTION "
             "(связь не состоялась), ERROR (техническая ошибка)."
         ),
+    )
+    no_connection: NoConnectionEvidence | None = Field(
+        default=None,
+        description="Причина только для outcome=no_connection; для состоявшегося разговора null",
     )
     extracted_data: ExtractedData | None = Field(
         default=None,
@@ -222,6 +245,18 @@ withdrawn — собеседник отозвал прежнюю просьбу,
    - `no_connection`: содержательного разговора не было (нет ответа, занято, автоответчик, неверный номер)
    - `error`: классификация невозможна из-за технической ошибки (пустая расшифровка, искажённая или \
 неразборчивая речь)
+
+Для no_connection укажи no_connection: причину и номер реплики собеседника, которая её объясняет.
+voice_assistant — вместо абонента ответил голосовой помощник, в том числе Миа;
+voicemail — автоответчик предлагает оставить сообщение после сигнала;
+wrong_number — собеседник сообщил, что ошиблись номером;
+unavailable — ответивший сообщил, что нужный абонент недоступен;
+unspecified — причина не установлена, caller_turn=null. Не угадывай причину.
+Речь именно об этом звонке. Рассказ о другом звонке или вопрос о голосовых помощниках — не отсутствие связи.
+Если после автоответчика или помощника состоялся разговор с человеком, оцени его, а не начальный ответ.
+Вопросы помощника «что передать?» не означают интерес абонента, заявку или обещание передать сообщение.
+Настоящие результаты платформы и выполненные телефонные действия сохраняют свой итог, даже если
+нужный абонент не ответил. Для остальных outcome верни no_connection=null.
 
 2. Общая категория учитывает все действующие цели, реально возникшие в разговоре.
 Сбор запрошенных сведений может быть завершён без инструмента: данные остаются в расшифровке.

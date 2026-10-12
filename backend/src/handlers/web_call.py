@@ -266,7 +266,7 @@ class WebCallHandler(ControlPlaneMixin):
         event_type = response.get("type")
         match event_type:
             case "response.output_text.delta" if "delta" in response:
-                self._cp_on_text_delta(response["delta"], self.tools.names)
+                self.turn.on_text_delta(response["delta"])
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
                 await self._cp_caller_turns_reply_started()
                 if self._cp_ending:
