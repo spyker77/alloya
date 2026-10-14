@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.14,<4"
 authors = [{ name = "аллоя", email = "support@alloya.ru" }]
 dependencies = [
-    "fastapi==0.142.2",
+    "fastapi==0.143.0",
     "python-multipart==0.0.32",
     "uvicorn[standard]==0.54.0",
     "openai==3.24.0",
