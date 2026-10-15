@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from tests.manual import _caller_bridge as bridge
+from tests.manual import _caller_fidelity as fidelity
 from tests.manual import _web_call as web_call
 from tests.manual import check_data_capture as capture
 from tests.manual._caller_stream import AudioBuffer, CallerCoach, CallerModel
@@ -1064,6 +1065,7 @@ def test_callback_narration_forwards_context_and_preserves_a_positive_verdict(mo
     assert asyncio.run(capture.score_case(case, run, now)) == []
     judge.assert_awaited_once()
     _, dialogue = judge.await_args.args
+    assert json.loads(dialogue)["call_started_at"] == now.isoformat()
     assert dialogue.count(readback) == (2 if context == "requested-readback-repeat" else 1)
     assert "Всего доброго!" in dialogue
     assert final["text"] not in dialogue
@@ -1151,10 +1153,221 @@ def test_capture_still_requires_callback_destination_time_and_readback(monkeypat
     judge.assert_awaited_once_with(judged.judge_goal, run.conv.dialogue)
 
 
+def _capture_audio(run, lines, scripts):
+    run.marks["recording_started"] = 0.0
+    recording = bytearray()
+    run.audio_frames = [frame for frame in run.audio_frames if frame["direction"] != "caller"]
+    for at, text in lines:
+        sample = (1000 + len(scripts)).to_bytes(2, "little")
+        scripts[sample * 8] = text
+        pcm = sample * (bridge.FRAME_BYTES // 2) * max(1, len(text.split()))
+        offset = bridge.record_pcm(recording, pcm, at)
+        run.audio_frames.extend(
+            {
+                "direction": "caller",
+                "at": at + index * bridge.FRAME_MS / 1000,
+                "rms": 1000,
+                "bytes": len(frame),
+                "recording_offset_bytes": offset + index * bridge.FRAME_BYTES,
+            }
+            for index, frame in enumerate(frames(pcm))
+        )
+    run.audio_frames.sort(key=lambda frame: frame["at"])
+    run.caller_audio_pcm = bytes(recording)
+
+
+def _capture_findings():
+    return fidelity.CallerFindings(
+        checks=[
+            fidelity.StimulusFinding(
+                name=name,
+                met=True,
+                opportunity_available=True,
+                evidence=[fidelity.SpokenEvidence(utterance=index, first_word=0, stop_word=1)],
+                reason="external judge fixture",
+            )
+            for name, index in [("request", 0), ("cooperation", 0), ("confirmation", 1), ("farewell", 2)]
+        ]
+    )
+
+
+def _capture_fidelity(monkeypatch, run):
+    scripts = {}
+
+    class Stream:
+        def __init__(self):
+            self.pcm = bytearray()
+            self.done = asyncio.Event()
+
+        async def send(self, pcm):
+            self.pcm.extend(pcm)
+
+        async def finish(self):
+            self.done.set()
+
+        async def __aiter__(self):
+            await self.done.wait()
+            matches = [text for signature, text in scripts.items() if signature in self.pcm]
+            assert len(matches) == 1
+            text = matches[0]
+            yield SimpleNamespace(
+                is_final=True,
+                text=text,
+                words=[
+                    SimpleNamespace(text=word, start_ms=200 + index * 40, end_ms=240 + index * 40)
+                    for index, word in enumerate(text.split())
+                ],
+            )
+
+    monkeypatch.setattr(fidelity, "get_speech_transcriber", lambda: SimpleNamespace(open=lambda *_args: Stream()))
+    judge = AsyncMock(return_value=_capture_findings())
+    monkeypatch.setattr(fidelity, "verdict", judge)
+    _capture_audio(
+        run,
+        [
+            (
+                1,
+                "Перезвоните скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь",
+            ),
+            (10, "Да, всё верно"),
+            (20, "Спасибо, до свидания"),
+        ],
+        scripts,
+    )
+    for index, event in enumerate(run.transcript_events):
+        event["at"] = [5, 10.2, 15, 20.2, 23][index]
+    run.audio_frames.extend(
+        {"direction": "assistant", "at": at, "rms": 1000, "bytes": bridge.FRAME_BYTES, "pending_bytes": 0}
+        for at in (4.96, 14.96, 22.96)
+    )
+    return scripts, judge
+
+
+async def test_capture_fidelity_uses_independent_contracts_and_preserves_correction_and_pause_evidence(monkeypatch):
+    _, successful, now = _callback_capture(monkeypatch)
+    scripts, judge = _capture_fidelity(monkeypatch, successful)
+    for case in capture.CASES:
+        assert bool(case.caller_stimuli) == any(
+            value is not None for value in (case.expect_phone, case.expect_at, case.expect_asap_minutes)
+        )
+    for name, extra, middle in [
+        ("phone-correction", "correction", "Подождите, последние цифры не девяносто восемь, а восемьдесят семь"),
+        ("phone-pause-split", "dictation_pause", "Секундочку, сейчас посмотрю дальше"),
+    ]:
+        case = next(case for case in capture.CASES if case.name == name)
+        case = replace(case, goal="ACTOR_SCRIPT_IS_NOT_EVIDENCE")
+        run = deepcopy(successful)
+        opening = "Перезвоните скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три"
+        if extra == "correction":
+            opening += " ноль ноль девяносто восемь"
+            run.transcript_events[0]["text"] = run.transcript_events[0]["text"].replace(
+                "девять, восемь", "восемь, семь"
+            )
+        for event, at in zip(run.transcript_events, [45, 50.2, 55, 60.2, 63], strict=True):
+            event["at"] = at
+        for frame in run.audio_frames:
+            if frame["direction"] == "assistant":
+                frame["at"] += 40
+        _capture_audio(
+            run,
+            [
+                (1, opening),
+                (3, middle),
+                (43, "ноль ноль девяносто восемь" if extra == "dictation_pause" else "ноль ноль восемьдесят семь"),
+                (50, "Да, всё верно"),
+                (60, "До свидания"),
+            ],
+            scripts,
+        )
+        run.conv.dialogue = "PROVIDER_CAPTIONS_ARE_NOT_EVIDENCE"
+        run.transcript_events.append({"type": "transcript", "speaker": "caller", "text": run.conv.dialogue})
+        findings = _capture_findings()
+        findings.checks[2].evidence[0].utterance = 3
+        findings.checks[3].evidence[0].utterance = 4
+        findings.checks.append(
+            fidelity.StimulusFinding(
+                name=extra,
+                met=True,
+                opportunity_available=True,
+                evidence=[fidelity.SpokenEvidence(utterance=1, first_word=0, stop_word=1)],
+                reason="declared correction/pause, not an unwanted hold",
+            )
+        )
+        judge.return_value = findings
+        before = deepcopy(run)
+        assessment = await capture._caller_assessment(case, run, now)
+        assert assessment["passed"] is True, assessment
+        assert run == before
+        assert assessment["utterances"][2]["start"] - assessment["utterances"][1]["end"] > 30
+        prompt = judge.await_args.args[0]
+        assert middle in prompt
+        assert case.goal not in prompt
+        assert run.conv.dialogue not in prompt
+        assert now.isoformat() in prompt
+        assert "assistant_audible_intervals" in prompt
+        findings.checks[-1].met = False
+        assert (await capture._caller_assessment(case, run, now))["passed"] is False
+
+
+@pytest.mark.parametrize("consent_at", [8, 10])
+@pytest.mark.parametrize("clock_origin", [0.0, 1800000.0])
+async def test_capture_fidelity_keeps_first_and_completed_caption_times(monkeypatch, consent_at, clock_origin):
+    case, successful, now = _callback_capture(monkeypatch)
+    scripts, judge = _capture_fidelity(monkeypatch, successful)
+    completed = {**successful.transcript_events[0], "at": 9}
+    successful.transcript_events[0]["text"] = ""
+    successful.transcript_events.insert(1, completed)
+    run = deepcopy(successful)
+    _capture_audio(run, [(1, "Перезвоните скорее"), (consent_at, "Да, всё верно"), (20, "До свидания")], scripts)
+    run.marks["recording_started"] = clock_origin
+    for event in run.transcript_events:
+        event["at"] += clock_origin
+    for frame in run.audio_frames:
+        frame["at"] += clock_origin
+
+    async def evaluate(prompt, _schema):
+        context = json.loads(prompt[prompt.index('{"call_started_at"') :])
+        question = context["assistant_speech"][0]
+        assert question["at"] == 5
+        assert question["amended_at"] == 9
+        assert question["text"] == completed["text"]
+        for actual, expected in zip(
+            context["assistant_queue_empty_intervals"],
+            [[4.96, 5.0], [14.96, 15.0], [22.96, 23.0]],
+            strict=True,
+        ):
+            assert actual == pytest.approx(expected)
+        assert f"'start': {float(consent_at)}" in prompt
+        findings = _capture_findings()
+        findings.checks[2].met = consent_at > question["amended_at"]
+        findings.checks[2].opportunity_available = consent_at > question["amended_at"]
+        return findings
+
+    judge.side_effect = evaluate
+    assessment = await capture._caller_assessment(case, run, now)
+    assert assessment["passed"] is (consent_at == 10), assessment
+    assert assessment["checks"]["confirmation"]["opportunity_available"] is (consent_at == 10)
+
+
+async def test_capture_fidelity_does_not_judge_noncallbacks_or_missing_recordings(monkeypatch):
+    _, run, now = _callback_capture(monkeypatch)
+    _, judge = _capture_fidelity(monkeypatch, run)
+    recognition = AsyncMock(side_effect=AssertionError("recognition must not start"))
+    monkeypatch.setattr(capture, "recognize_utterances", recognition)
+    for case in capture.CASES:
+        assessment = await capture._caller_assessment(case, replace(run, caller_audio_pcm=b""), now)
+        assert assessment["passed"] is None
+        assert assessment["required"] is bool(case.caller_stimuli)
+        assert bool(assessment["missing_evidence"]) is bool(case.caller_stimuli)
+    recognition.assert_not_awaited()
+    judge.assert_not_awaited()
+
+
 def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeypatch, capsys, tmp_path):
     callback_capture = _callback_capture(monkeypatch)
     now = datetime(2026, 9, 9, 12, 0, tzinfo=ZoneInfo("Europe/Minsk"))
     case, captured, _ = callback_capture
+    _capture_fidelity(monkeypatch, captured)
     for index, (costs, expected) in enumerate(
         [
             ([0.0, 0.0], "$0.000"),
@@ -1171,6 +1384,9 @@ def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeyp
                 caller_usd=cost,
                 events=deepcopy(captured.events),
                 transcript_events=deepcopy(captured.transcript_events),
+                audio_frames=deepcopy(captured.audio_frames),
+                caller_audio_pcm=captured.caller_audio_pcm,
+                marks=deepcopy(captured.marks),
             )
             for cost in costs
         ]
@@ -1208,6 +1424,36 @@ def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeyp
 
 def test_capture_retains_separate_journey_verdicts_and_requires_every_attempt(monkeypatch, tmp_path):
     case, successful, now = _callback_capture(monkeypatch)
+    scripts, judge = _capture_fidelity(monkeypatch, successful)
+    held = deepcopy(successful)
+    _capture_audio(
+        held,
+        [
+            (
+                1,
+                "Перезвоните скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь",
+            ),
+            (3, "Подождите"),
+            (10, "Да, всё верно"),
+            (20, "Спасибо, до свидания"),
+        ],
+        scripts,
+    )
+    held_finding = _capture_findings()
+    held_finding.checks[1].met = False
+    held_finding.checks[1].reason = "unrequested hold in delivered audio"
+    held_finding.checks[1].evidence[0].utterance = 1
+    held_finding.checks[2].evidence[0].utterance = 2
+    held_finding.checks[3].evidence[0].utterance = 3
+    unavailable = deepcopy(successful)
+    unavailable.transcript_events.pop(0)
+    unavailable_finding = _capture_findings()
+    unavailable_finding.checks[2].opportunity_available = False
+    unavailable_finding.checks[2].evidence = []
+    unrecognized = deepcopy(successful)
+    _capture_audio(unrecognized, [(1, "")], scripts)
+    unsupported_finding = _capture_findings()
+    unsupported_finding.checks[0].evidence = []
     failed = deepcopy(successful)
     failed.events[-1]["frame"]["compensations"] = {"session_abandoned": 1}
     interrupted = deepcopy(successful)
@@ -1230,14 +1476,22 @@ def test_capture_retains_separate_journey_verdicts_and_requires_every_attempt(mo
     monkeypatch.setattr(capture, "_setup_assistant", AsyncMock(return_value="fixture"))
     monkeypatch.setattr(capture.CONFIG, "GOOGLE_API_KEY", "fixture")
     monkeypatch.setattr(capture, "datetime", Clock)
-    for index, (failure, expected) in enumerate(
+    green = {"capture": True, "confirmation": True, "closure": True, "narration": True}
+    for index, (failure, expected, finding, qualified) in enumerate(
         [
-            (failed, {"capture": True, "confirmation": True, "closure": False, "narration": True}),
-            (interrupted, {"capture": True, "confirmation": False, "closure": True, "narration": True}),
-            (missing, {"capture": False, "confirmation": None, "closure": True, "narration": True}),
-            (broken, {"capture": None, "confirmation": None, "closure": False, "narration": None}),
+            (held, green, held_finding, False),
+            (unavailable, green, unavailable_finding, False),
+            (unrecognized, green, _capture_findings(), None),
+            (successful, green, unsupported_finding, None),
+            (successful, green, RuntimeError("caller judge unavailable"), None),
+            (failed, {**green, "closure": False}, _capture_findings(), True),
+            (interrupted, {**green, "confirmation": False}, _capture_findings(), True),
+            (missing, {**green, "capture": False, "confirmation": None}, _capture_findings(), True),
+            (broken, {"capture": None, "confirmation": None, "closure": False, "narration": None}, None, None),
         ]
     ):
+        judge.reset_mock()
+        judge.side_effect = [_capture_findings() for _ in range(4)] + [finding]
         attempts = [deepcopy(successful) for _ in range(4)] + [failure]
         runner = AsyncMock(side_effect=attempts)
         monkeypatch.setattr(capture, "run_bridge_for", runner)
@@ -1246,10 +1500,27 @@ def test_capture_retains_separate_journey_verdicts_and_requires_every_attempt(mo
             asyncio.run(capture.main_async([case.name], 5, "medium", False, "gemini", "test", False, None, output)) == 1
         )
         assert runner.await_count == 5
+        assert all(call.args[-1] == now for call in runner.await_args_list)
         reports = [json.loads((output / f"{case.name}-{attempt}/run.json").read_text()) for attempt in range(1, 6)]
+        assert all(report["metadata"]["started_at"] == now.isoformat() for report in reports)
         assert [report["metadata"]["score"]["passed"] for report in reports] == [True] * 4 + [False]
         score = reports[-1]["metadata"]["score"]
+        assert score["assistant_passed"] == all(value is not False for value in expected.values())
         assert {name: verdict["passed"] for name, verdict in score["checks"].items()} == expected
+        assessment = reports[-1]["metadata"]["caller_fidelity"]
+        assert assessment["passed"] is qualified
+        if failure is held:
+            assert assessment["utterances"][1]["text"] == "Подождите"
+            assert "Подождите" not in json.dumps(failure.transcript_events, ensure_ascii=False)
+            assert "Подождите" in judge.await_args.args[0]
+            assert assessment["checks"]["cooperation"]["evidence"][0]["utterance"] == 1
+        if failure is unavailable:
+            assert assessment["checks"]["confirmation"]["opportunity_available"] is False
+            assert assessment["missing_evidence"] == []
+        if failure is unrecognized or finding is unsupported_finding or failure is broken:
+            assert assessment["missing_evidence"]
+        if isinstance(finding, Exception):
+            assert assessment["error"] == "RuntimeError: caller judge unavailable"
         assert score["expect_session_abandoned"] is False
         assert score["expect_end_reasons"] == ["assistant_request", "client_end"]
         assert reports[-1]["result"]["transcript_events"] == failure.transcript_events
@@ -1534,6 +1805,11 @@ def test_openai_bridge_prices_only_complete_consistent_observed_usage(monkeypatc
             "cached_tokens_details": {"audio_tokens": 400, "text_tokens": 100},
         },
     }
+    text_output = {
+        **good,
+        "output_tokens": 2050,
+        "output_token_details": {"audio_tokens": 2000, "text_tokens": 50},
+    }
     variants = [
         ([], None),
         ([None], None),
@@ -1542,6 +1818,7 @@ def test_openai_bridge_prices_only_complete_consistent_observed_usage(monkeypatc
         ([{"input_tokens": 0, "output_tokens": 0, "input_token_details": []}], None),
         ([good], 0.1604),
         ([cached], 0.1474),
+        ([text_output], 0.1616),
         ([good, None], None),
         ([None, good], None),
         ([{"input_tokens": 100, "output_tokens": 100}], None),
@@ -1582,6 +1859,9 @@ def test_openai_bridge_prices_only_complete_consistent_observed_usage(monkeypatc
             assert run.caller_usd == pytest.approx(expected), usages
     measured = bridge.TokenUsage(input_audio=1000, input_text=100, output_audio=2000)
     assert bridge.caller_usd(measured) == pytest.approx(0.1604)
+    assert bridge.caller_usd(replace(measured, input_audio_seconds=5000, output_audio_seconds=5000)) == pytest.approx(
+        0.1604
+    )
 
 
 def test_deadlines_are_reported_and_external_cancellation_still_propagates(monkeypatch):
@@ -1720,7 +2000,14 @@ def test_a_hang_up_over_an_unanswered_question_is_premature(events, caller_spoke
     assert bridge.premature_hang_up(events, caller_spoke) is premature
 
 
-async def test_capture_caller_leaves_callback_completion_to_the_assistant(monkeypatch):
+@pytest.mark.parametrize(
+    ("now", "tomorrow"),
+    [
+        (datetime(2026, 10, 15, 8, 0, tzinfo=ZoneInfo("Europe/Moscow")), "16.10.2026"),
+        (datetime(2026, 12, 31, 23, 59, tzinfo=ZoneInfo("Europe/Moscow")), "01.01.2027"),
+    ],
+)
+async def test_capture_caller_leaves_callback_completion_to_the_assistant(monkeypatch, now, tomorrow):
     observed = []
 
     async def inspect_run(auth, assistant_id, instructions, caller, beats, telephony, snr_db):
@@ -1732,8 +2019,11 @@ async def test_capture_caller_leaves_callback_completion_to_the_assistant(monkey
     for provider in ("gemini", "openai", "live"):
         for name in ("phone-plain", "time-tomorrow-afternoon", "surname-plain"):
             case = next(case for case in capture.CASES if case.name == name)
-            await capture.run_bridge_for(case, {}, "assistant", provider, "test", "medium", False, None)
+            await capture.run_bridge_for(case, {}, "assistant", provider, "test", "medium", False, None, now)
             instructions, frame, beats, telephony, snr_db = observed[-1]
+            assert now.isoformat() in instructions
+            assert tomorrow in instructions
+            assert case.goal in instructions
             setup = frame["setup"] if provider == "gemini" else frame["session"]
             tools = setup.get("tools", [])
             no_hangup = provider == "live" or name != "surname-plain"
@@ -1768,6 +2058,7 @@ async def test_capture_rejects_an_unoffered_caller_hangup(monkeypatch, provider)
             "medium",
             False,
             None,
+            datetime(2026, 10, 15, 8, 0, tzinfo=ZoneInfo("Europe/Moscow")),
         ),
         2,
     )

@@ -19,7 +19,7 @@ from pydantic_ai import Agent
 from sqlalchemy import select
 
 from src.ai.grounding import spoken_digits
-from src.ai.models import DEFAULT_AGENT_MODEL, VOICE_ANSWER_MODEL
+from src.ai.models import VOICE_ANSWER_MODEL
 from src.ai.prompt_assembler import (
     NO_CALLBACK_RULE,
     NO_EXTERNAL_WRITES_RULE,
@@ -33,13 +33,14 @@ from src.ai.prompt_assembler import (
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.infrastructure.db import db_context
 from src.infrastructure.speechkit import StreamingSynthesisUsage, stream_speech
-from src.infrastructure.yandex import build_default_agent_model, yandex_model_uri
+from src.infrastructure.yandex import yandex_model_uri
 from src.models.assistant import Assistant
 from src.schemas.call import AssistantConfig
 from src.services.call import CallService
 from src.services.knowledge_backends import VectorStoreBackend
 from tests._kb import require_attached_kb
 
+from ._agent_model import BASELINE_AGENT_MODEL, build_baseline_agent_model
 from ._caller_bridge import BridgeRun, recorded_web_call
 from ._conversation_spec import KB_SALON_PROMPT, PRICE_LIST_MD
 from ._helper import API_BASE_URL, get_auth_headers, link_document_to_assistant, upload_knowledge_document
@@ -73,7 +74,7 @@ KB_VERDICT_INSTRUCTIONS = """\
 
 
 kb_answer_agent = Agent(
-    build_default_agent_model(),
+    build_baseline_agent_model(),
     output_type=KbAnswerVerdict,
     instructions=KB_VERDICT_INSTRUCTIONS,
     defer_model_check=True,
@@ -303,7 +304,7 @@ async def action_verdict(question: str, text: str) -> tuple[bool, dict]:
 async def provider_controls(output: Path) -> list[dict]:
     client = VectorStoreBackend().client
     rows = []
-    for model in (VOICE_ANSWER_MODEL, DEFAULT_AGENT_MODEL):
+    for model in (VOICE_ANSWER_MODEL, BASELINE_AGENT_MODEL):
         for api in ("chat", "responses"):
             row = {"model": model, "api": api, "error": None, "usage": None}
             rows.append(row)

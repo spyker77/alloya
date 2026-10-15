@@ -29,6 +29,9 @@ class NativeHost:
     def _cp_composed_reply_is_current(self, response_id):
         return True
 
+    def _cp_composed_input_pending(self):
+        return False
+
     async def _cp_admit_composed_reply(self, response_id, settled_at_request):
         return self.origin
 
@@ -50,7 +53,7 @@ class NativeHost:
     def _cp_bind_caller_input(self, identity):
         self.committed_inputs.append(identity)
 
-    def _cp_prepare_input_knowledge(self, session, transcript):
+    def _cp_prepare_input_knowledge(self, session, transcript, prepared):
         return None
 
     def _cp_record_vendor_cost(self, category, model, units, detail, known):

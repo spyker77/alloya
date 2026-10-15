@@ -1,6 +1,59 @@
 from unittest.mock import AsyncMock, patch
 
-from src.ai.agents.specialty_agent import SPECIALTY_CHARS, DerivedSpecialty, derive_specialty
+import orjson
+from openai.types.chat import ChatCompletion
+
+from src.ai.agents.specialty_agent import SPECIALTY_CHARS, DerivedSpecialty, derive_specialty, specialty_agent
+from src.config import CONFIG
+
+CONFIGURED_MODEL = specialty_agent.model
+
+
+async def test_configured_specialty_model_returns_its_scope_through_the_provider_contract():
+    requests = []
+    scope = "Ошибки входа и настройка приложения"
+
+    async def respond(**request):
+        requests.append(request)
+        return ChatCompletion.model_validate(
+            {
+                "id": "chatcmpl-specialty",
+                "object": "chat.completion",
+                "created": 0,
+                "model": request["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "call-specialty",
+                                    "type": "function",
+                                    "function": {
+                                        "name": request["tools"][0]["function"]["name"],
+                                        "arguments": orjson.dumps({"specialty": scope}).decode(),
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+
+    with (
+        specialty_agent.override(model=CONFIGURED_MODEL),
+        patch.object(CONFIGURED_MODEL.client.chat.completions, "create", respond),
+    ):
+        result = await derive_specialty("Помогай при ошибках входа и настройке приложения. Не продавай тарифы.")
+
+    assert result == scope
+    assert len(requests) == 1
+    assert requests[0]["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+    assert requests[0]["reasoning_effort"] == "none"
+    assert requests[0]["tools"][0]["function"]["parameters"]["required"] == ["specialty"]
 
 
 async def test_empty_prompt_derives_nothing():

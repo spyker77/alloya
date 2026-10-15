@@ -265,11 +265,11 @@ that hostname here, and the `app` trusts the cert through `SSL_CERT_FILE` (publi
 no other https call loses its trust store).
 
 One real inbound call drives `stack/write_tape.json` — the module fixture posts the same file to `fake-yandex`
-per call and the test unpacks it, so the scripted `function_call`s and the expected effects cannot drift. Seven scripted
+per call and the test unpacks it, so the scripted `function_call`s and the expected effects cannot drift. Eight scripted
 writes over one call cover: a declared write reaching the vendor with the caller's line injected server-side, an
-identical repeat replayed from the ledger instead of rewritten, a value never read back aloud nudged **once**
-and then let through, a write the vendor accepts and never answers settling as outcome-unknown and never being
-retried, and `MAX_WRITES_PER_CALL` refusing the extra write while the call keeps talking. All five assert on
+identical repeat replayed from the ledger instead of rewritten, two attempts with an unread value both
+refused without vendor access, a write the vendor accepts and never answers settling as outcome-unknown and never being
+retried, then a third admitted write and `MAX_WRITES_PER_CALL` refusing the extra write while the call keeps talking. All five assert on
 what the **vendor** received and what the caller was told — never on internal call counts.
 
 ## Layer 4 — live events (`test_live_events.py`, `make e2e-live`)

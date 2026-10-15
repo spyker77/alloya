@@ -16,6 +16,7 @@ from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import orjson
@@ -23,6 +24,7 @@ from fastapi.websockets import WebSocketDisconnect
 from openai.types.chat import ChatCompletion
 
 from src.ai.eou.detector import EndOfUtterance
+from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers import call as call_module
@@ -1076,6 +1078,12 @@ class NativeWorld(World):
             (message["content"] for message in reversed(request["messages"]) if message["role"] == "user"),
             "",
         )
+        try:
+            annotated = orjson.loads(question)
+        except orjson.JSONDecodeError:
+            annotated = None
+        if isinstance(annotated, dict) and annotated.get("speaker") == "caller" and "turn" in annotated:
+            question = annotated["content"]
         speech = GREETING if question == "Начни разговор с заданной первой реплики." else f"Ваш вопрос: {question}."
         return ChatCompletion.model_validate(
             {
@@ -1098,6 +1106,7 @@ class NativeWorld(World):
                                         "arguments": orjson.dumps(
                                             {
                                                 "basis": "Условия компании учтены",
+                                                "callback": None,
                                                 "action": "stay",
                                                 "actions": [],
                                                 "intent": "question",
@@ -1262,6 +1271,20 @@ class NativeWorld(World):
     def patches(self) -> ExitStack:
         stack = super().patches()
         stack.enter_context(patch.object(cascade, "uuid4", self.uuid))
+        stack.enter_context(
+            patch.object(
+                control_plane,
+                "uuid4",
+                lambda: UUID(int=self.stream("injected-uuid").getrandbits(128), version=4),
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                cascade,
+                "current_business_time",
+                lambda: (SIMULATED_EPOCH + timedelta(seconds=self.now)).astimezone(ZoneInfo(CONFIG.TIMEZONE)),
+            )
+        )
         stack.enter_context(patch.object(cascade, "get_speech_transcriber", Mock(return_value=self)))
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=self.generate)))
         stack.enter_context(patch.object(cascade, "get_yandex_vector_store_client", Mock(return_value=client)))

@@ -3,21 +3,33 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import openpyxl
+import orjson
 import pytest
+from openai.types.chat import ChatCompletion
+from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.usage import RequestUsage
 from sqlalchemy import select
 
-from src.ai.agents.reflection_agent import Guideline, ReflectionResult
+from src.ai.agents.dedup_agent import dedup_agent
+from src.ai.agents.reflection_agent import Guideline, ReflectionResult, reflection_agent
 from src.ai.self_improve import MAX_ACTIVE_GUIDELINES, ReflectionRunResult
 from src.enums.assistant import AssistantGuidelineStatusEnum
+from src.enums.billing import CostCategoryEnum
+from src.enums.common import CurrencyEnum
 from src.enums.telephony import CallOutcomeEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
 from src.models.assistant_guideline import AssistantGuideline
+from src.models.cost_event import CostEvent
 from src.models.message import Message
+from src.services.call import CallService
 from src.taskiq.tasks.reflection import (
     MAX_KNOWLEDGE_CHARS,
     _conversation_turns,
     _knowledge_excerpt,
     reflect_on_call_task,
 )
+
+CONFIGURED_REFLECTION_MODEL = reflection_agent.model
 
 
 def _make_guideline(text: str = "Подтверди номер телефона перед завершением звонка."):
@@ -170,7 +182,15 @@ async def test_reflect_returns_skipped_when_call_not_found(db_session):
     assert "call_not_found" in result.get("reason", "")
 
 
-async def test_reflect_deduplicates_against_existing_guidelines(db_session, test_user, create_assistant, create_call):
+@pytest.mark.parametrize("dedup_failure", [None, "validation", "timeout"])
+async def test_reflect_deduplicates_against_existing_guidelines(
+    db_session,
+    test_user,
+    create_assistant,
+    create_call,
+    dedup_failure,
+    monkeypatch,
+):
     assistant = await create_assistant(self_improve_enabled=True, system_prompt="Ты помощник.")
     call = await create_call(
         owner=test_user,
@@ -191,22 +211,128 @@ async def test_reflect_deduplicates_against_existing_guidelines(db_session, test
     db_session.add(existing)
     await db_session.commit()
 
-    mock_result = ReflectionRunResult(
-        output=ReflectionResult(
-            lapse_turn=2,
-            guidelines=[_make_guideline("Подтверди номер телефона перед завершением звонка.")],
-        ),
-        reflection_usage=None,
-        dedup_usage=None,
-    )
-    with patch(
-        "src.taskiq.tasks.reflection.run_reflection",
-        new=AsyncMock(return_value=mock_result),
+    duplicate = _make_guideline("Перед завершением разговора повтори номер телефона.")
+    fresh = _make_guideline("Если собеседник не понял вопрос, переформулируй его.")
+    attempts = {duplicate.guideline: 0, fresh.guideline: 0}
+
+    requests = []
+
+    async def reflect(**request):
+        requests.append(request)
+        output = ReflectionResult(lapse_turn=2, guidelines=[duplicate, fresh])
+        return ChatCompletion.model_validate(
+            {
+                "id": "chatcmpl-reflection",
+                "object": "chat.completion",
+                "created": 0,
+                "model": request["model"],
+                "usage": {
+                    "prompt_tokens": 1000,
+                    "completion_tokens": 100,
+                    "total_tokens": 1100,
+                    "prompt_tokens_details": {"cached_tokens": 200},
+                },
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "call-reflection",
+                                    "type": "function",
+                                    "function": {
+                                        "name": request["tools"][0]["function"]["name"],
+                                        "arguments": orjson.dumps(output.model_dump()).decode(),
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+
+    def deduplicate(messages, info):
+        prompt = next(part.content for part in messages[0].parts if part.part_kind == "user-prompt")
+        candidate = duplicate if duplicate.guideline in prompt else fresh
+        attempts[candidate.guideline] += 1
+        is_duplicate = candidate is duplicate
+        if is_duplicate and dedup_failure == "timeout" and attempts[candidate.guideline] == 2:
+            raise TimeoutError()
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    info.output_tools[0].name,
+                    {
+                        "duplicate_of": ("invalid-index" if dedup_failure else 1) if is_duplicate else None,
+                        "reasoning": "Повтор номера уже указан"
+                        if is_duplicate
+                        else "Переформулировки вопроса в списке нет",
+                    },
+                )
+            ],
+            usage=RequestUsage(input_tokens=500, output_tokens=50, cache_read_tokens=100),
+        )
+
+    monkeypatch.setattr(CONFIGURED_REFLECTION_MODEL.client.chat.completions, "create", reflect)
+    with (
+        reflection_agent.override(model=CONFIGURED_REFLECTION_MODEL),
+        dedup_agent.override(model=FunctionModel(deduplicate)),
     ):
         result = await reflect_on_call_task(str(call.id))
 
     assert result["status"] == "completed"
-    assert result["guidelines_created"] == 0
+    assert len(requests) == 1
+    assert requests[0]["model"].endswith("/deepseek-v4.1-flash")
+    assert requests[0]["reasoning_effort"] == "low"
+    kept = [duplicate, fresh] if dedup_failure else [fresh]
+    assert result["guidelines_created"] == len(kept)
+    assert attempts == {duplicate.guideline: 2 if dedup_failure else 1, fresh.guideline: 1}
+    learned = list(
+        await db_session.scalars(
+            select(AssistantGuideline).where(
+                AssistantGuideline.source_call_id == call.id,
+            )
+        )
+    )
+    assert {row.guideline for row in learned} == {guideline.guideline for guideline in kept}
+    assert all(
+        row.excerpt_turns
+        == [
+            {"speaker": "caller", "text": "Здравствуйте, я хочу записаться.", "interrupted": False},
+            {"speaker": "assistant", "text": "Конечно, на какое время?", "interrupted": False},
+        ]
+        for row in learned
+    )
+    await db_session.refresh(assistant)
+    assert existing.guideline in assistant.enhanced_system_prompt
+    assert fresh.guideline in assistant.enhanced_system_prompt
+    assert (duplicate.guideline in assistant.enhanced_system_prompt) is bool(dedup_failure)
+    config = await CallService(db_session).load_assistant_config(assistant.id, assistant.workspace_id)
+    assert config.raw_system_prompt == assistant.enhanced_system_prompt
+    costs = list(await db_session.scalars(select(CostEvent).where(CostEvent.call_id == call.id)))
+    assert len(costs) == 2
+    by_category = {cost.category: cost for cost in costs}
+    for category, model, amount, input_tokens, cached_tokens, output_tokens in (
+        (CostCategoryEnum.SELF_LEARNING, "deepseek-v4.1-flash", 0.305, 800, 200, 100),
+        (CostCategoryEnum.SELF_LEARNING_DEDUP, "deepseek-v4.1-flash", 0.4575, 1200, 300, 150)
+        if dedup_failure == "validation"
+        else (CostCategoryEnum.SELF_LEARNING_DEDUP, "deepseek-v4.1-flash", 0.305, 800, 200, 100),
+    ):
+        cost = by_category[category]
+        assert cost.source == model
+        assert cost.workspace_id == assistant.workspace_id
+        assert cost.currency is CurrencyEnum.RUB
+        assert cost.detail["provider_currency"] == "RUB"
+        assert cost.detail["provider_amount"] == pytest.approx(amount)
+        assert cost.amount_minor == round(amount * 100)
+        assert cost.detail["usage"] == {
+            "input_text_token": input_tokens,
+            "cached_input_text_token": cached_tokens,
+            "output_text_token": output_tokens,
+        }
 
 
 async def test_reflect_skips_when_at_capacity(db_session, test_user, create_assistant, create_call):

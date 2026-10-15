@@ -13,12 +13,10 @@ from src.enums.assistant import CapabilityIssueEnum
 from src.enums.integration import IntegrationStatusEnum
 from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
 from src.enums.telephony import CallDirectionEnum
-from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.readback import (
-    MAX_READBACK_REFUSALS,
     READBACK_REQUIRED_MESSAGE,
+    ReadbackEvidence,
     missing_readbacks,
-    retained_assistant_speech,
 )
 from src.handlers.call_helpers.test_mode import (
     DESTRUCTIVE_REFUSED_MESSAGE,
@@ -120,12 +118,10 @@ class ToolContext:
 @dataclass
 class ToolDispatcher:
     ctx: ToolContext
-    transcript: list[MessageInput]
     has_knowledge: bool = field(default=False, init=False)
     knowledge_checked: bool = field(default=False, init=False)
     vector_store_id: str | None = field(default=None, init=False)
     ledger: WriteLedger = field(default_factory=WriteLedger, init=False)
-    readback_refusals: dict[str, int] = field(default_factory=dict, init=False)
     mcp_discovered: dict[UUID, McpCatalog] = field(default_factory=dict, init=False)
     integration_targets: dict[str, IntegrationContext] = field(default_factory=dict, init=False)
     integration_destinations: dict[UUID, bytes] = field(default_factory=dict, init=False)
@@ -357,8 +353,9 @@ class ToolDispatcher:
         arguments: dict,
         generation: int,
         is_current: Callable[[], bool],
+        readback: Callable[[], ReadbackEvidence],
     ) -> IntegrationOutcome | None:
-        outcome = await self._execute_mcp_tool(tool_name, arguments, generation, is_current)
+        outcome = await self._execute_mcp_tool(tool_name, arguments, generation, is_current, readback)
         self._meter_tool(tool_name, outcome)
         return outcome
 
@@ -368,6 +365,7 @@ class ToolDispatcher:
         arguments: dict,
         generation: int,
         is_current: Callable[[], bool],
+        readback: Callable[[], ReadbackEvidence],
     ) -> IntegrationOutcome | None:
         ctx = self.ctx
         if (
@@ -414,7 +412,13 @@ class ToolDispatcher:
             return IntegrationOutcome.declined(MCP_UNREACHABLE_MESSAGE)
         original = tool_name[len(_mcp_prefix(match.id)) :]
 
-        key, blocked, reserved = await self._guard_write(tool_name, arguments, frozenset(), str(target.connection_id))
+        key, blocked, reserved = await self._guard_write(
+            tool_name,
+            arguments,
+            frozenset(),
+            str(target.connection_id),
+            readback,
+        )
         if generation != self.generation or not is_current():
             if reserved:
                 self.ledger.abandon(key)
@@ -570,6 +574,7 @@ class ToolDispatcher:
         arguments: dict,
         server_supplied: frozenset[str],
         destination: str,
+        readback: Callable[[], ReadbackEvidence],
     ) -> tuple[str, IntegrationOutcome | None, bool]:
         key = write_key(tool_name, arguments, destination)
         is_write = tool_name in self.write_tools
@@ -590,12 +595,9 @@ class ToolDispatcher:
             return key, None, False
 
         spoken_args = {k: v for k, v in arguments.items() if k not in server_supplied}
-        if declared_write and (missing := missing_readbacks(spoken_args, retained_assistant_speech(self.transcript))):
-            self.readback_refusals[key] = seen = self.readback_refusals.get(key, 0) + 1
-            if seen <= MAX_READBACK_REFUSALS:
-                logger.info(f"Session {self.ctx.session_id} - '{tool_name}' not read back: {missing} — refusing")
-                return key, IntegrationOutcome.readback_required(READBACK_REQUIRED_MESSAGE, tuple(missing)), False
-            logger.warning(f"Session {self.ctx.session_id} - '{tool_name}' read-back unproven after {seen}; allowing")
+        if declared_write and (missing := missing_readbacks(spoken_args, readback())):
+            logger.info(f"Session {self.ctx.session_id} - '{tool_name}' not read back: {missing} — refusing")
+            return key, IntegrationOutcome.readback_required(READBACK_REQUIRED_MESSAGE, tuple(missing)), False
 
         if self.ledger.at_cap(declared_write):
             logger.warning(f"Session {self.ctx.session_id} - cap reached, refusing '{tool_name}'")
@@ -625,8 +627,9 @@ class ToolDispatcher:
         arguments: dict,
         generation: int,
         is_current: Callable[[], bool],
+        readback: Callable[[], ReadbackEvidence],
     ) -> IntegrationOutcome | None:
-        outcome = await self._execute_integration_tool(tool_name, arguments, generation, is_current)
+        outcome = await self._execute_integration_tool(tool_name, arguments, generation, is_current, readback)
         self._meter_tool(tool_name, outcome)
         return outcome
 
@@ -636,6 +639,7 @@ class ToolDispatcher:
         arguments: dict,
         generation: int,
         is_current: Callable[[], bool],
+        readback: Callable[[], ReadbackEvidence],
     ) -> IntegrationOutcome | None:
         ctx = self.ctx
         if (
@@ -670,6 +674,7 @@ class ToolDispatcher:
             arguments,
             server_supplied,
             str(target.connection_id),
+            readback,
         )
         if generation != self.generation or not is_current():
             if reserved:

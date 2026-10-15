@@ -219,7 +219,7 @@ async def test_the_playground_never_offers_a_tool_it_will_always_refuse(
         session_id="test",
         test_mode=test_mode,
     )
-    dispatcher = ToolDispatcher(ctx=ctx, transcript=[])
+    dispatcher = ToolDispatcher(ctx=ctx)
 
     mock_db = AsyncMock()
     mock_result = MagicMock()

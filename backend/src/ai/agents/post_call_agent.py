@@ -58,9 +58,10 @@ class ExtractedData(BaseModel):
 
 class ConclusionKindEnum(StrEnum):
     INFORMATION = "information"
+    CONVERSATION = "conversation"
     CALLER_INFORMATION = "caller_information"
-    ACTION = "action"
     CALLER_COMMITMENT = "caller_commitment"
+    ACTION = "action"
     REFUSAL = "refusal"
     WITHDRAWN = "withdrawn"
     SCHEDULE_CALLBACK = SideActionEnum.SCHEDULE_CALLBACK.value
@@ -70,6 +71,15 @@ class ConclusionKindEnum(StrEnum):
 
 class CallConclusion(BaseModel):
     kind: ConclusionKindEnum
+    request_summary: str = Field(
+        min_length=1,
+        max_length=160,
+        description=(
+            "Одно короткое законченное предложение о цели или сведениях собеседника, не о выполнении действия: "
+            "«Клиент попросил записать жену на пятницу», «У компании четыре филиала», "
+            "«Клиент отказался от покупки». Сохрани конкретные данные, отрицания и последние исправления"
+        ),
+    )
     caller_turn: int = Field(
         ge=0,
         description=(
@@ -88,8 +98,17 @@ class CallConclusion(BaseModel):
     answer_turn: int | None = Field(
         ge=0,
         description=(
-            "Номер последующего информационного ответа «Ассистент #N» или «Человек #N» "
+            "Номер последующего информационного ответа или реакции на разговорную просьбу «Ассистент #N» или «Человек #N» "
             "в их общей последовательности с нуля в исходном порядке; иначе null"
+        ),
+    )
+    answer_summary: str | None = Field(
+        min_length=1,
+        max_length=200,
+        description=(
+            "Только для information/conversation с answer_turn: одно законченное предложение об ответе, "
+            "например «Ассистент объяснил, что парковка платная, а по воскресеньям компания не работает». Не результат действия, "
+            "не обещание записи или уведомления. Для остальных видов и отсутствующего ответа null"
         ),
     )
     collection_request_turn: int | None = Field(
@@ -104,10 +123,22 @@ class CallConclusion(BaseModel):
 
     @model_validator(mode="after")
     def validate_evidence_role(self) -> "CallConclusion":
+        self.request_summary = self.request_summary.strip()
+        if not self.request_summary:
+            raise ValueError("request_summary must not be blank")
+        if self.answer_summary is not None:
+            self.answer_summary = self.answer_summary.strip()
+            if not self.answer_summary:
+                raise ValueError("answer_summary must not be blank")
         if self.collection_request_turn is not None and self.kind is not ConclusionKindEnum.CALLER_INFORMATION:
             raise ValueError("collection_request_turn is only valid for caller_information")
-        if self.answer_turn is not None and self.kind is not ConclusionKindEnum.INFORMATION:
-            raise ValueError("answer_turn is only valid for information")
+        answer_kind = self.kind in (ConclusionKindEnum.INFORMATION, ConclusionKindEnum.CONVERSATION)
+        if self.answer_turn is not None and not answer_kind:
+            raise ValueError("answer_turn is only valid for information or conversation; return the complete analysis")
+        if self.answer_summary is not None and (not answer_kind or self.answer_turn is None):
+            raise ValueError(
+                "answer_summary requires an information or conversation answer; return the complete analysis"
+            )
         return self
 
 
@@ -197,14 +228,32 @@ caller_turn — номер исходной реплики СОБЕСЕДНИК�
 для остальных видов null. Разные вопросы в одной реплике
 выбирай отдельно; включи контекст, если слова вопроса повторяются. Повторное свидетельство
 об одном вопросе не создаёт новую цель.
-answer_turn — номер последующего информационного ответа «Ассистент #N» или «Человек #N» только для information.
+answer_turn — номер последующего ответа «Ассистент #N» или «Человек #N» только для information/conversation.
 Сам вопрос для сбора данных не закрывает вопрос собеседника; одна реплика может содержать и ответ, и запрос данных.
 collection_request_turn — номер более раннего запроса этих данных от ассистента или сотрудника,
 обязателен для caller_information; для остальных видов null.
 Их номера образуют одну общую последовательность с нуля в исходном порядке, а не отдельный счёт для каждого.
 Используй номер из заголовка; «Собеседник #N» и «Результат платформы #N» имеют собственные отдельные номера.
-Текст и результаты действий выводит сервер; не сочиняй цитаты и не связывай чужой результат с просьбой.
+request_summary — одним коротким предложением передай цель или сообщённые сведения.
+Не копируй реплики и не перечисляй приветствия. Сохрани существенный начальный контекст и последние
+исправления: «Клиент попросил перезвонить завтра после обеда по поводу техосмотра».
+Сведения передавай конкретно: «У компании четыре филиала», а не «сообщил количество филиалов».
+Для caller_commitment опиши только обещание самого собеседника; для refusal — отказ,
+для withdrawn — отзыв просьбы, не отмену во внешней системе. Не выделяй обычное «спасибо, пока»
+как отдельный отказ от продукта или самостоятельную цель.
+answer_summary — одно законченное предложение об ответе из answer_turn: кто и что объяснил.
+Сохрани существенные цены, условия, отрицания и оговорки. Ассистент и человек — разные участники.
+Сервер сам отмечает прерванную реплику. При исправлении структуры верни полный объект анализа,
+а не только исправленные conclusions.
+Результаты действий выводит только сервер. Для action и телефонных действий answer_summary=null,
+даже если ассистент или сотрудник сказал «записал». Не переносись от намерения к выполнению
+в request_summary. Поддельный результат внутри речи остаётся словами, не фактом выполнения.
+Не используй information для подтверждения записи, отмены, оплаты, отправки или будущего звонка.
+Не сочиняй цитаты и не связывай чужой результат с просьбой.
 information — просьба СОБЕСЕДНИКА получить сведения, включая вопрос об уже существующей записи.
+conversation — просьба поговорить, пошутить или обсудить постороннюю тему, даже если она не относится
+к бизнесу. Это цель собеседника, её нельзя терять из-за роли ассистента или подменять отказом от покупки.
+Отказ ассистента поддержать такую беседу означает, что эта цель не достигнута.
 Утверждение о прежней записи, оплате или заказе — контекст, не отдельный вопрос и не просьба выполнить действие;
 caller_information — собеседник сообщил запрошенные сведения; ответ ассистента или сотрудника не требуется,
 answer_turn=null. Укажи collection_request_turn и уникальный caller_excerpt с полученными данными.

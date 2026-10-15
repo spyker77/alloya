@@ -14,7 +14,14 @@ from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTru
 from src.infrastructure.db import db_context, lock_and_refresh
 from src.infrastructure.numbers.factory import rental_cost_source_for
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import RENEWAL_DUE_LEAD, Payment, Subscription, mark_low_balance_alert
+from src.models.billing import (
+    LOW_BALANCE_THRESHOLD_MINOR,
+    RENEWAL_DUE_LEAD,
+    BillingPlan,
+    Payment,
+    Subscription,
+    mark_low_balance_alert,
+)
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.services.billing import rental_renewal_allowed
@@ -196,7 +203,7 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
         else:
             now = utcnow()
             await apply_balance_delta(db, subscription, -fee, BalanceReasonEnum.PHONE_RENTAL, {"phone_id": str(pid)})
-            if mark_low_balance_alert(subscription):
+            if fee > 0 and mark_low_balance_alert(subscription):
                 low_balance_workspace_id = workspace_id
             record_rental_cost(
                 db,
@@ -250,25 +257,32 @@ async def charge_phone_renewals_task() -> dict[str, Any]:
 async def notify_low_balance_task(workspace_id: str) -> dict[str, Any]:
     wid = UUID(workspace_id)
     async with db_context() as db:
-        subscription = (
-            await db.execute(select(Subscription).where(Subscription.workspace_id == wid))
-        ).scalar_one_or_none()
+        wallet = (
+            await db.execute(
+                select(Subscription.credit_balance, BillingPlan.currency)
+                .join(BillingPlan, BillingPlan.id == Subscription.plan_id)
+                .where(Subscription.workspace_id == wid)
+            )
+        ).one_or_none()
+        if wallet is None:
+            return {"status": "skipped", "reason": "no_owner_or_subscription"}
+        if wallet.credit_balance >= LOW_BALANCE_THRESHOLD_MINOR:
+            return {"status": "skipped", "reason": "balance_recovered"}
         owner = await get_workspace_owner(db, wid)
-    if subscription is None or owner is None:
+    if owner is None:
         return {"status": "skipped", "reason": "no_owner_or_subscription"}
 
-    balance = format_amount(subscription.credit_balance, CurrencyEnum.RUB)
-    await dispatch_notification_task.kiq(
+    balance = format_amount(wallet.credit_balance, wallet.currency)
+    return await dispatch_notification_task(
         user_id=str(owner.id),
         event=NotificationEventEnum.BALANCE_LOW.value,
         subject="Баланс заканчивается",
         body_text=(
-            f"На балансе осталось {balance}. Пополните баланс, чтобы звонки не прерывались — "
-            f"при нуле исходящие и приём звонков сверх пакета останавливаются."
+            f"На балансе осталось {balance}. Пополните его для звонков сверх пакета и аренды номеров. "
+            "Минуты из действующего пакета доступны и при нулевом балансе."
         ),
         link=CONFIG.BILLING_URL,
     )
-    return {"status": "sent"}
 
 
 @broker.task(schedule=[{"cron": "15 4 * * *"}])

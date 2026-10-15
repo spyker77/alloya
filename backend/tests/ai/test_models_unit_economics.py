@@ -3,11 +3,16 @@ from dataclasses import replace
 import pytest
 
 from src.ai.models import (
-    DEFAULT_AGENT_MODEL,
+    CALLBACK_MODEL,
+    DEDUP_MODEL,
+    ENDING_MODEL,
+    FRAUD_MODEL,
     MODEL_REGISTRY,
     POST_CALL_MODEL,
+    REFLECTION_MODEL,
     STREAMING_STT_MODEL,
     SYNTHESIS_MODEL,
+    TEAM_MODEL,
     VOICE_ANSWER_MODEL,
     Unit,
 )
@@ -15,8 +20,11 @@ from src.enums.common import CurrencyEnum
 from tests.manual.sim_unit_economics import (
     CALL_SHAPES,
     CALLBACK_AGENT,
+    DEDUP_AGENT,
     END_AGENT,
+    FRAUD_AGENT,
     POST_CALL_AGENT,
+    REFLECTION_AGENT,
     TEAM_AGENT,
     active_plans,
     agent_call_rub,
@@ -103,10 +111,17 @@ def test_interrupted_requests_and_operator_recognition_are_not_free():
     assert compute_call_cost(CALL_SHAPES[1], assume).transfer_stt == 0
 
 
-def test_historical_sts_tariffs_cannot_affect_native_scenarios(monkeypatch):
-    shape, assume = CALL_SHAPES[1], central_assumptions()
+@pytest.mark.parametrize("model", ["speech-realtime-max-tts-live", "aliceai-llm-flash"])
+def test_historical_tariffs_cannot_affect_native_scenarios(monkeypatch, model):
+    shape = CALL_SHAPES[1]
+    assume = replace(
+        central_assumptions(),
+        team_routes_per_caller_turn=1,
+        callback_extractions_per_call=3,
+        reflections_per_call=1,
+    )
     before = compute_call_cost(shape, assume)
-    spec = MODEL_REGISTRY["speech-realtime-max-tts-live"]
+    spec = MODEL_REGISTRY[model]
     monkeypatch.setitem(MODEL_REGISTRY, spec.id, replace(spec, rates=dict.fromkeys(spec.rates, 1000)))
     assert compute_call_cost(shape, assume) == before
 
@@ -145,23 +160,37 @@ def test_generation_is_priced_at_the_shipped_answer_model_not_the_agent_model(mo
     shape, assume = CALL_SHAPES[1], central_assumptions()
     answer_model = VOICE_ANSWER_MODEL
     before = compute_call_cost(shape, assume).generation
-    for model in (DEFAULT_AGENT_MODEL, answer_model):
+    for model in ("aliceai-llm-flash", answer_model):
         spec = MODEL_REGISTRY[model]
         monkeypatch.setitem(MODEL_REGISTRY, model, replace(spec, rates=dict.fromkeys(spec.rates, 0.0)))
         after = compute_call_cost(shape, assume).generation
-        assert (after == before) is (model == DEFAULT_AGENT_MODEL)
+        assert (after == before) is (model == "aliceai-llm-flash")
     assert after == 0
     assert before > 0
 
 
-def test_post_call_estimate_uses_its_qualified_role_model_not_the_default_agent(monkeypatch):
+@pytest.mark.parametrize(
+    "agent,model",
+    [
+        (TEAM_AGENT, TEAM_MODEL),
+        (CALLBACK_AGENT, CALLBACK_MODEL),
+        (END_AGENT, ENDING_MODEL),
+        (POST_CALL_AGENT, POST_CALL_MODEL),
+        (FRAUD_AGENT, FRAUD_MODEL),
+        (REFLECTION_AGENT, REFLECTION_MODEL),
+        (DEDUP_AGENT, DEDUP_MODEL),
+    ],
+    ids=["team", "callback", "ending", "post-call", "fraud", "reflection", "dedup"],
+)
+def test_agent_estimate_uses_its_qualified_role_model_not_the_historical_default(monkeypatch, agent, model):
     shape, assume = CALL_SHAPES[1], central_assumptions()
-    before = agent_call_rub(POST_CALL_AGENT, shape, assume)
-    for model in (DEFAULT_AGENT_MODEL, POST_CALL_MODEL):
-        spec = MODEL_REGISTRY[model]
-        monkeypatch.setitem(MODEL_REGISTRY, model, replace(spec, rates=dict.fromkeys(spec.rates, 0.0)))
-        after = agent_call_rub(POST_CALL_AGENT, shape, assume)
-        assert (after == before) is (model == DEFAULT_AGENT_MODEL)
+    assert agent.model == model
+    before = agent_call_rub(agent, shape, assume)
+    for priced_model in ("aliceai-llm-flash", model):
+        spec = MODEL_REGISTRY[priced_model]
+        monkeypatch.setitem(MODEL_REGISTRY, priced_model, replace(spec, rates=dict.fromkeys(spec.rates, 0.0)))
+        after = agent_call_rub(agent, shape, assume)
+        assert (after == before) is (priced_model == "aliceai-llm-flash")
     assert after == 0
     assert before > 0
 

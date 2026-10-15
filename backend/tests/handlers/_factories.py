@@ -176,13 +176,13 @@ def make_web_handler(**overrides) -> WebCallHandler:
             assistant_id=handler.assistant_id,
             session_id=session_id,
             test_mode=True,
-        ),
-        transcript=handler.state.messages,
+        )
     )
     handler.provider_ws = AsyncMock()
     handler.provider_ws.recognized = None
     handler.provider_ws.state.name = "OPEN"
     handler.send_to_browser = AsyncMock(return_value=True)
+    handler.receive_task = None
     handler.ending_task = None
     for name, value in overrides.items():
         setattr(handler, name, value)
@@ -303,8 +303,7 @@ def make_openai_web_handler(**overrides) -> WebCallHandler:
             assistant_config=handler.assistant_config,
             assistant_id=uuid4(),
             session_id="leak-web",
-        ),
-        transcript=handler.state.messages,
+        )
     )
     handler.send_to_browser = AsyncMock(return_value=True)
     handler._handle_tool_call = AsyncMock()

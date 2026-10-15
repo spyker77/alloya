@@ -34,6 +34,9 @@ describe('app shell accessibility', () => {
 		expect(SORTABLE_HEAD).toContain('aria-sort={isActive');
 		expect(SORTABLE_HEAD).toContain("'ascending'");
 		expect(SORTABLE_HEAD).toContain("'descending'");
+		const button = SORTABLE_HEAD.match(/<button\b[\s\S]*?<\/button>/)?.[0];
+		expect(button).toContain('pointer-coarse:min-h-11');
+		expect(button).toContain('pointer-coarse:min-w-11');
 	});
 
 	it('marks current destinations on desktop, mobile, and website navigation', () => {

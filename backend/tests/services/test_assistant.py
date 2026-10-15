@@ -4,9 +4,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic_ai.models.test import TestModel
 from sqlalchemy import Select, func, select, update
 
 from src.ai.agents.reflection_agent import Guideline, ReflectionResult
+from src.ai.agents.specialty_agent import specialty_agent
 from src.ai.self_improve import build_enhanced_prompt, normalize_guideline
 from src.enums.assistant import (
     AssistantGuidelineStatusEnum,
@@ -98,6 +100,63 @@ async def test_update_assistant_not_found(db_session, test_user):
     updated = await assistant_service.update_assistant(uuid4(), update_data, test_user.workspace_id)
 
     assert updated is None
+
+
+async def test_derived_scope_survives_save_update_clone_and_team_projection(
+    db_session,
+    create_assistant,
+    create_team,
+    test_user,
+):
+    coordinator = await create_assistant(name="Координатор")
+    initial_scope = "Ошибки входа и настройка приложения"
+    initial_prompt = "Помогай при ошибках входа и настройке приложения. Тарифы не продавай."
+    with specialty_agent.override(model=TestModel(custom_output_args={"specialty": initial_scope})):
+        member = await create_assistant(name="Поддержка", system_prompt=initial_prompt, description="Общая поддержка")
+    await create_team(member_ids=[coordinator.id, member.id], entry_assistant_id=coordinator.id)
+    service = AssistantService(db_session)
+    await db_session.refresh(member)
+    config = await CallService(db_session).load_assistant_config(coordinator.id, test_user.workspace_id)
+    assert member.specialty == initial_scope
+    assert config.teammates[0].assistant_id == member.id
+    assert config.teammates[0].covers == initial_scope
+
+    changed_scope = "Счета и сверка оплаты подписки"
+    changed_prompt = "Отвечай за счета и сверку оплаты подписки. Ошибки входа ведёт другой сотрудник."
+    with specialty_agent.override(model=TestModel(custom_output_args={"specialty": changed_scope})):
+        await service.update_assistant(member.id, AssistantUpdate(system_prompt=changed_prompt), test_user.workspace_id)
+    await db_session.refresh(member)
+    config = await CallService(db_session).load_assistant_config(coordinator.id, test_user.workspace_id)
+    assert member.specialty == changed_scope
+    assert member.system_prompt == changed_prompt
+    assert config.teammates[0].covers == changed_scope
+
+    with patch.object(
+        specialty_agent,
+        "run",
+        new=AsyncMock(side_effect=AssertionError("unexpected derivation")),
+    ) as run:
+        await service.update_assistant(
+            member.id,
+            AssistantUpdate(system_prompt=changed_prompt, description="Счета клиента"),
+            test_user.workspace_id,
+        )
+        clone = await service.clone_assistant(member.id, test_user.workspace_id)
+    run.assert_not_awaited()
+    await db_session.refresh(clone)
+    assert clone.specialty == changed_scope
+
+    with patch.object(specialty_agent, "run", new=AsyncMock(side_effect=TimeoutError())):
+        await service.update_assistant(
+            member.id,
+            AssistantUpdate(system_prompt="Отвечай за вопросы по доставке заказов"),
+            test_user.workspace_id,
+        )
+    await db_session.refresh(member)
+    config = await CallService(db_session).load_assistant_config(coordinator.id, test_user.workspace_id)
+    assert member.specialty is None
+    assert config.teammates[0].specialty is None
+    assert config.teammates[0].covers == "Счета клиента"
 
 
 async def test_update_assistant_wrong_user(db_session, create_assistant, create_test_user):

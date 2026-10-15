@@ -48,6 +48,100 @@ def _echo_tokens(text: str) -> list[str]:
 
 
 ECHO_OVERLAP_MIN_TOKENS = 3
+ECHO_NUMBER_WORDS = {
+    word: value
+    for value, forms in (
+        (0, ("ноль", "нуль", "нуля")),
+        (1, ("один", "одна", "одно", "одну", "одного", "одной")),
+        (2, ("два", "две", "двух")),
+        (3, ("три", "трех")),
+        (4, ("четыре", "четырех")),
+        (5, ("пять", "пяти")),
+        (6, ("шесть", "шести")),
+        (7, ("семь", "семи")),
+        (8, ("восемь", "восьми")),
+        (9, ("девять", "девяти")),
+        (10, ("десять", "десяти")),
+        (11, ("одиннадцать", "одиннадцати")),
+        (12, ("двенадцать", "двенадцати")),
+        (13, ("тринадцать", "тринадцати")),
+        (14, ("четырнадцать", "четырнадцати")),
+        (15, ("пятнадцать", "пятнадцати")),
+        (16, ("шестнадцать", "шестнадцати")),
+        (17, ("семнадцать", "семнадцати")),
+        (18, ("восемнадцать", "восемнадцати")),
+        (19, ("девятнадцать", "девятнадцати")),
+        (20, ("двадцать", "двадцати")),
+        (30, ("тридцать", "тридцати")),
+        (40, ("сорок", "сорока")),
+        (50, ("пятьдесят", "пятидесяти")),
+        (60, ("шестьдесят", "шестидесяти")),
+        (70, ("семьдесят", "семидесяти")),
+        (80, ("восемьдесят", "восьмидесяти")),
+        (90, ("девяносто", "девяноста")),
+        (100, ("сто", "ста")),
+        (200, ("двести", "двухсот")),
+        (300, ("триста", "трехсот")),
+        (400, ("четыреста", "четырехсот")),
+        (500, ("пятьсот", "пятисот")),
+        (600, ("шестьсот", "шестисот")),
+        (700, ("семьсот", "семисот")),
+        (800, ("восемьсот", "восьмисот")),
+        (900, ("девятьсот", "девятисот")),
+    )
+    for word in forms
+}
+ECHO_NUMBER_SCALES = {
+    word: value
+    for value, forms in (
+        (1000, ("тысяча", "тысячи", "тысяч", "тысячу")),
+        (1000000, ("миллион", "миллиона", "миллионов")),
+        (1000000000, ("миллиард", "миллиарда", "миллиардов")),
+    )
+    for word in forms
+}
+
+
+def _echo_number(words: list[str], start: int) -> tuple[int, int]:
+    total = group = 0
+    limit = 1000
+    scale_limit = 1000000000000
+    end = start
+    while end < len(words):
+        value = ECHO_NUMBER_WORDS.get(words[end])
+        scale = ECHO_NUMBER_SCALES.get(words[end])
+        if value is not None and value < limit:
+            if value == 0:
+                if end == start:
+                    return 0, end + 1
+                break
+            group += value
+            limit = 100 if value >= 100 else 10 if value >= 20 else 1
+        elif scale is not None and scale < scale_limit and (group or end == start):
+            total += (group or 1) * scale
+            group = 0
+            limit = 1000
+            scale_limit = scale
+        else:
+            break
+        end += 1
+    return total + group, end
+
+
+def _numeric_echo_tokens(text: str) -> list[str]:
+    words = "".join(c if c.isalnum() or c.isspace() else f" {c} " for c in text.lower().replace("ё", "е")).split()
+    tokens: list[str] = []
+    index = 0
+    while index < len(words):
+        value, end = _echo_number(words, index)
+        if end > index:
+            tokens.append(str(value))
+            index = end
+        else:
+            if words[index].isalnum():
+                tokens.append(words[index])
+            index += 1
+    return tokens
 
 
 def is_self_echo(transcript: str, spoken: str | None) -> bool:
@@ -65,6 +159,12 @@ def echoes_our_words(transcript: str, spoken: str | None) -> bool:
     if len(heard) < ECHO_OVERLAP_MIN_TOKENS:
         return False
     ours = _echo_tokens(spoken)
+    if any(ours[start : start + len(heard)] == heard for start in range(len(ours) - len(heard) + 1)):
+        return True
+    heard = _numeric_echo_tokens(transcript)
+    if len(heard) < ECHO_OVERLAP_MIN_TOKENS:
+        return False
+    ours = _numeric_echo_tokens(spoken)
     return any(ours[start : start + len(heard)] == heard for start in range(len(ours) - len(heard) + 1))
 
 

@@ -431,7 +431,7 @@ async def settle_call_usage(usage: CallUsage) -> int:
                 "plan_id": str(plan.id),
             },
         )
-        notify_low_balance = mark_low_balance_alert(subscription)
+        notify_low_balance = settlement.billed_minor > 0 and mark_low_balance_alert(subscription)
         charge.amount_minor = actual_debit
         charge.detail = {
             "bundle_seconds": settlement.bundle_seconds,

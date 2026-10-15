@@ -4,12 +4,17 @@ import io
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import docx
 import openpyxl
+import orjson
 import pytest
+from openai.types.chat import ChatCompletion
 
+from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
+from src.config import CONFIG
 from src.services import knowledge_extraction
 from src.services.knowledge import KnowledgeService, indexable_payload
 from src.services.knowledge_backends import FakeKnowledgeBackend
@@ -31,6 +36,7 @@ XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml
 EXTRACTION_MODULE = "src.services.knowledge_extraction"
 EXTRACTION_ENTRY_POINTS = frozenset({"extract", "extract_off_loop"})
 DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+CONFIGURED_KB_MODEL = kb_qualifier_agent.model
 
 
 def build_xlsx() -> bytes:
@@ -124,18 +130,18 @@ async def test_binary_uploads_reach_the_store_as_normalized_markdown(
     assert payload.data.decode("utf-8").endswith("<!--normalized-->")
 
 
-async def test_a_scan_upload_keeps_its_original_bytes_and_type(db_session, monkeypatch):
-    async def explode(text: str) -> str:
-        raise AssertionError("normalization must not run on an unextractable scan")
-
-    monkeypatch.setattr("src.services.knowledge.normalize_knowledge_text", explode)
+@pytest.mark.parametrize("data", [SCAN_PDF_BYTES, b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"], ids=["ascii", "binary"])
+async def test_a_scan_upload_keeps_its_original_bytes_and_type(db_session, monkeypatch, data):
+    normalize = AsyncMock(return_value="changed PDF")
+    monkeypatch.setattr("src.services.knowledge.normalize_knowledge_text", normalize)
     doc = SimpleNamespace(id=uuid4(), filename="скан.pdf", content_type="application/pdf")
 
-    payload = await indexable_payload(doc.filename, doc.content_type, doc.id, SCAN_PDF_BYTES)
+    payload = await indexable_payload(doc.filename, doc.content_type, doc.id, data)
 
-    assert payload.data == SCAN_PDF_BYTES
+    assert payload.data == data
     assert payload.filename == "скан.pdf"
     assert payload.content_type == "application/pdf"
+    normalize.assert_not_awaited()
 
 
 async def test_normalization_failure_still_ships_the_extracted_markdown(db_session, monkeypatch):
@@ -165,20 +171,70 @@ async def test_text_files_keep_their_identity_exactly_as_before(db_session, monk
     assert payload.data.decode("utf-8") == "Стрижка 2000 ₽. ½"
 
 
-async def test_the_store_receives_markdown_not_the_workbook(db_session, create_knowledge_document, monkeypatch):
-    async def stamp(text: str) -> str:
-        return text + "\n<!--normalized-->"
+@pytest.mark.parametrize("mode", ["success", "validation_repair", "invalid", "timeout"])
+async def test_the_store_receives_markdown_not_the_workbook(db_session, create_knowledge_document, monkeypatch, mode):
+    requests = []
 
-    monkeypatch.setattr("src.services.knowledge.normalize_knowledge_text", stamp)
+    async def respond(**request):
+        requests.append(request)
+        if mode == "timeout":
+            raise TimeoutError()
+        links = (
+            [{"fact_line": 1, "qualifier_line": 5}]
+            if mode == "success" or (mode == "validation_repair" and len(requests) == 2)
+            else "invalid"
+        )
+        return ChatCompletion.model_validate(
+            {
+                "id": "chatcmpl-qualifier",
+                "object": "chat.completion",
+                "created": 0,
+                "model": request["model"],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 30, "total_tokens": 130},
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "call-qualifier",
+                                    "type": "function",
+                                    "function": {
+                                        "name": request["tools"][0]["function"]["name"],
+                                        "arguments": orjson.dumps({"links": links}).decode(),
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(CONFIGURED_KB_MODEL.client.chat.completions, "create", respond)
     doc = await create_knowledge_document(filename="прайс.xlsx", content_type=XLSX_CONTENT_TYPE)
     service = KnowledgeService(db_session)
 
-    await service.process_document(doc, build_xlsx())
+    with kb_qualifier_agent.override(model=CONFIGURED_KB_MODEL):
+        await service.process_document(doc, build_xlsx())
 
     stored_name, stored_bytes = FakeKnowledgeBackend._read_file(doc.vector_store_file_id)
-    assert stored_name.endswith(".md")
-    assert "Услуга: Окрашивание; Цена, ₽: 4500" in stored_bytes.decode("utf-8")
-    assert stored_bytes.decode("utf-8").endswith("<!--normalized-->")
+    condition = "- Позиция: Окрашивание; Условие: краска НЕ входит, от 1200 ₽"
+    expected = (
+        "## Прайс\n"
+        "- Услуга: Окрашивание; Цена, ₽: 4500; Минут: 180\n"
+        + (f"{condition}\n" if mode in ("success", "validation_repair") else "")
+        + "- Услуга: Маникюр; Цена, ₽: 2200; Минут: 90\n\n"
+        + f"## Условия\n{condition}"
+    )
+    assert stored_name == "прайс.md"
+    assert stored_bytes.decode("utf-8") == expected
+    assert len(requests) == (2 if mode in ("validation_repair", "invalid") else 1)
+    for request in requests:
+        assert request["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+        assert request["reasoning_effort"] == "low"
 
 
 def test_an_oversized_extraction_is_truncated_rather_than_thrown_away(monkeypatch):

@@ -1,6 +1,6 @@
 import pytest
 
-from src.handlers.call_helpers.readback import missing_readbacks
+from src.handlers.call_helpers.readback import ReadbackEvidence, ReadbackSpeech, missing_readbacks
 
 BOOKING = {"phone": "+79623332211", "datetime": "2026-05-01T11:00:00"}
 
@@ -32,4 +32,4 @@ BOOKING = {"phone": "+79623332211", "datetime": "2026-05-01T11:00:00"}
     ],
 )
 def test_the_gate_accepts_exactly_the_confirmation_shapes_the_product_wants(shape, spoken, expected):
-    assert missing_readbacks(BOOKING, spoken) == expected
+    assert missing_readbacks(BOOKING, ReadbackEvidence(2.0, (ReadbackSpeech(spoken, 1.0),))) == expected

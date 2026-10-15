@@ -7,6 +7,7 @@ import pytest
 
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
+from src.handlers.call_helpers.readback import ReadbackEvidence
 from src.handlers.call_helpers.test_mode import TEST_MARKER, mark_test_arguments
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.integrations import registry
@@ -35,8 +36,7 @@ async def _add(db_session, workspace_id, url: str) -> McpConnection:
 
 def _dispatcher(config) -> ToolDispatcher:
     return ToolDispatcher(
-        ctx=ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="scoping"),
-        transcript=[],
+        ctx=ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="scoping")
     )
 
 
@@ -154,8 +154,7 @@ async def test_iiko_upsert_preserves_existing_guests_in_playground_at_dispatch(
     patch_integration_client(IikoCloudClient, vendor)
     config = assistant_config_factory(enabled_mcp_connection_ids=[])
     dispatcher = ToolDispatcher(
-        ToolContext(config, config.assistant_id, "iiko-upsert", None, caller_phone="+70000000001", test_mode=test_mode),
-        [],
+        ToolContext(config, config.assistant_id, "iiko-upsert", None, caller_phone="+70000000001", test_mode=test_mode)
     )
     await offer_integrations(dispatcher, [CREATE_GUEST], monkeypatch)
     dispatcher.integration_targets[CREATE_GUEST.name] = replace(
@@ -169,6 +168,7 @@ async def test_iiko_upsert_preserves_existing_guests_in_playground_at_dispatch(
         {"first_name": "Аня", "last_name": "Петрова"},
         dispatcher.generation,
         lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
     )
 
     if test_mode:

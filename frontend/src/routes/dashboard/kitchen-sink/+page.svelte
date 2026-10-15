@@ -1169,6 +1169,9 @@
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Table</h2>
+		<p class="text-muted-foreground text-sm">
+			Сортировка: компактно для мыши, область нажатия не меньше 44 × 44 px для касания
+		</p>
 		<Card>
 			<CardContent class="p-0">
 				<Table.Root>

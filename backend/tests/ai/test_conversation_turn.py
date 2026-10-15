@@ -4,6 +4,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
+from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.conversation_turn import (
     CONVERSATION_BASIS_MAX_CHARACTERS,
     ConversationDecision,
@@ -11,7 +12,21 @@ from src.ai.conversation_turn import (
     conversation_decision_schema,
     conversation_turn_schema,
 )
-from src.enums.telephony import CallerIntentEnum, ControlAction, ConversationSpeechEnum, SideActionEnum
+from src.enums.telephony import (
+    CallbackDestinationEnum,
+    CallbackRequestEnum,
+    CallerIntentEnum,
+    ControlAction,
+    ConversationSpeechEnum,
+    SideActionEnum,
+)
+
+CALLBACK = ExtractedCallback(
+    request_turn=0,
+    request_state=CallbackRequestEnum.ACTIVE,
+    destination=CallbackDestinationEnum.CURRENT_LINE,
+    datetime_iso="2099-01-02T15:00:00",
+).model_dump(mode="json")
 
 
 def _turn(**changes):
@@ -141,14 +156,52 @@ def test_wire_and_runtime_agree_on_bounded_conversation_states():
             except ValidationError:
                 valid = False
             assert validator.is_valid(value) is valid, (permission, value)
-            decision = {"basis": "Условия компании учтены", **value}
+            decision = {
+                "basis": "Условия компании учтены",
+                "callback": CALLBACK
+                if any(
+                    action in (SideActionEnum.SCHEDULE_CALLBACK, SideActionEnum.CANCEL_CALLBACK) for action in actions
+                )
+                else None,
+                **value,
+            }
+            callback_only = (
+                intent is CallerIntentEnum.OTHER
+                and action in (ControlAction.STAY, ControlAction.END)
+                and actions in ([SideActionEnum.SCHEDULE_CALLBACK], [SideActionEnum.CANCEL_CALLBACK])
+            )
             try:
-                ConversationDecision.model_validate(decision, context={"speech_permission": permission})
+                proposed = ConversationDecision.model_validate(decision, context={"speech_permission": permission})
                 decision_valid = True
+                canonical = proposed.model_dump(exclude={"basis", "callback"})
+                assert canonical["speech"] == ("" if callback_only else speech)
+                ConversationTurn.model_validate(canonical, context={"speech_permission": permission})
             except ValidationError:
                 decision_valid = False
-            assert decision_valid is valid
-            assert decision_validator.is_valid(decision) is valid, (permission, decision)
+            assert decision_valid is (valid or callback_only)
+            assert decision_validator.is_valid(decision) is decision_valid, (permission, decision)
+
+
+def test_callback_proposals_cannot_discard_invalid_speech_or_invalid_metadata():
+    value = {
+        "basis": "Отказ от перезвона",
+        "callback": CALLBACK,
+        **_turn(action="end", actions=["cancel_callback"], intent="other"),
+    }
+    for speech in (
+        None,
+        {},
+        1,
+        "я" * 4001,
+        "<think>Скрытый текст",
+        "```json\n{}\n```",
+        "<tool_result>Готово</tool_result>",
+    ):
+        with pytest.raises(ValidationError):
+            ConversationDecision.model_validate(value | {"speech": speech})
+    for change in ({"basis": ""}, {"actions": ["unknown"]}, {"intent": "unknown"}, {"action": "unknown"}):
+        with pytest.raises(ValidationError):
+            ConversationDecision.model_validate(value | change)
 
 
 def test_native_basis_is_bounded_metadata_not_a_domain_turn_field():
@@ -157,15 +210,32 @@ def test_native_basis_is_bounded_metadata_not_a_domain_turn_field():
         {},
         *({"basis": value} for value in (None, "", 12, True, [], "я" * (CONVERSATION_BASIS_MAX_CHARACTERS + 1))),
     ):
-        value = {**_turn(), **addition}
+        value = {**_turn(), "callback": None, **addition}
         assert not validator.is_valid(value)
         with pytest.raises(ValidationError):
             ConversationDecision.model_validate(value)
-    value = {"basis": "я" * CONVERSATION_BASIS_MAX_CHARACTERS, **_turn()}
+    value = {"basis": "я" * CONVERSATION_BASIS_MAX_CHARACTERS, "callback": None, **_turn()}
     assert validator.is_valid(value)
     assert ConversationDecision.model_validate(value).speech == value["speech"]
     with pytest.raises(ValidationError):
         ConversationTurn.model_validate(value)
+
+
+def test_callback_wire_requires_terms_while_runtime_retains_unusable_proposals_for_the_owner():
+    validator = Draft202012Validator(conversation_decision_schema(ConversationSpeechEnum.REQUIRED))
+    for actions in ([], ["schedule_callback"], ["cancel_callback"]):
+        for metadata in ({}, {"callback": None}, {"callback": CALLBACK}, {"callback": {"request_state": "active"}}):
+            value = {"basis": "Условия компании учтены", **_turn(actions=actions), **metadata}
+            wire_valid = metadata == {"callback": CALLBACK if actions else None}
+            assert validator.is_valid(value) is wire_valid, value
+            if actions or metadata in ({}, {"callback": None}):
+                decision = ConversationDecision.model_validate(value)
+                assert decision.actions == actions
+                assert decision.speech == value["speech"]
+                assert (decision.callback is not None) is (metadata == {"callback": CALLBACK})
+            else:
+                with pytest.raises(ValidationError):
+                    ConversationDecision.model_validate(value)
 
 
 def test_silence_requires_an_authoritative_platform_obligation():

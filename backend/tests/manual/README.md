@@ -66,6 +66,16 @@ it does not count filler, stale questions or pending independent answers as comp
 Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate:
 every step runs even when an earlier one fails, and the last line is `vitals GREEN` or names the red steps.
 A single run per bank case is a smoke reading, not a reliability certificate.
+The data-capture caller and narration judge receive the same captured local call-start
+clock used by receipt checks. Relative dates are not inferred from either model's date.
+Matching dates do not establish consent when the caller still expresses disagreement;
+retain both stimulus-fidelity defects and assistant failures, including original scores.
+Callback capture also assesses the sent caller PCM through the existing fidelity scorer,
+independently of provider captions. Recorded word evidence, prescribed corrections/pauses
+and available confirmation/farewell opportunities are separate from assistant outcomes.
+Missing recognition or assessment fails qualification; a failed actor never erases a failed
+assistant outcome. Caption start/amendment times, audible frames and empty audio-queue
+intervals share the recording clock; none establishes physical telephone playback.
 `CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
 hot-reload: restart the backend before any live run, preserving the intended Compose overrides,
 or you measure stale code.
@@ -85,11 +95,24 @@ including a later compound answer's final caption. Known recovery-failure
 notices and error frames fail the journey. These are measurement exclusions, not runtime
 speech filters or general semantic judges. Preserve original verdicts when rescoring older
 recordings, and identify the changed instrument when continuing unstarted cases.
+The same recorder captures completed callback notices, including withdrawal/cancellation,
+through their existing owner. Current origin, exact uninterrupted canonical speech,
+notice audio and drained playback remain necessary; an outstanding independent answer
+still blocks settlement. Normal assistant closure after that delivery can complete the
+turn without another idle interval. Early/client/error closure, missing notice audio or
+unstarted later caller inputs cannot become a successful journey. This repairs a retained
+wait-line/native-audio mismatch; it does not erase the withdrawal's measured recovery delay.
 Synthetic callers consume assistant audio through the shared bounded playback buffer at real-time
 speed. Both `stop_playback` and `user_speaking=true` discard unheard audio, matching the browser;
 `user_speaking=false` does not. Earlier unpaced or stop-only runs could let the actor hear words a
 browser caller would not. Retain those failures with that limitation, not as calibrated browser
 playback evidence. Received PCM alone does not establish what was heard.
+
+The same buffer retains per-item ownership through queued anonymous platform speech and same-item underruns, reporting
+natural completion separately from interruption, including zero played bytes for an unheard queued
+item. Older reports could attribute following platform audio to a native item; retain that timing
+limitation rather than treating an oversized position as delivery proof. This does not change PCM
+ordering or add playback waits. Frame-based reports still do not certify physical-device playback.
 
 `_caller_bridge.py:bridge_run` connects the caller socket before opening the assistant
 `web_call`, then attaches observation hooks before yielding to its receive task. A delayed
@@ -126,6 +149,7 @@ after booking does not prove that the natural-ending journey was exercised. Pres
 such failed attempts rather than authorizing hangup on every completed booking.
 The narration check recognizes the browser's server-owned simulated callback; it does not
 certify a real write. Untimed notices cannot establish receipt-before-speech chronology.
+Explicit unchanged current-line selection permits a date/time-only read-back with consent; alternate, corrected or unknown destinations retain their checks.
 Retain calibration failures and exact reasons: neither fixed-line checks nor a model verdict
 alone certify all speech. Missing speech and judge failures cannot become a passing journey.
 
@@ -345,6 +369,51 @@ after two non-JSON silence responses and retained a failed pitch pair. No defaul
 changed. Keep acoustic diagnostics separate from receipt/fact-based outcomes;
 neither is a humanlikeness score. Protocols, repeatability, costs and review:
 `backend/output/argon-separated-20261014.TFTR2H/RESULTS.txt`.
+The separate Realtime 2.1 screen also rejected promotion: 48/48 function verdicts
+returned and all eight silence clips received abstentions, without establishing
+recognition of silence. Valid speech was missed and reversed audio received an
+invented sentence. Three text-output attempts were malformed;
+nine remained unstarted. A 12-pair relative screen also failed pitch discrimination.
+Audio submission hashes, processing settings, raw events, token costs and failures
+remain in `backend/output/realtime-judge-20261014.IH9P4X/RESULTS.txt`. These reused
+donors are not fresh holdouts. No acoustic model is qualified to rank voices here.
+The local DNSMOS/Distill-MOS screen retained 584 predictions without API calls.
+Same-resynthesis pitch controls reduced DNSMOS overall detection to 2/12;
+Distill retained 10/12, then only 5/8 on saved Sofia/Sergey LiveTTS recordings.
+Do not combine raw damage sensitivity with normalized-input specificity into a
+passing pipeline. A separate pYIN measurement repair excludes inaudible frame
+centers; pitch range remains a paired diagnostic, not naturalness. Frozen plans,
+failed controls, independent review and private reproducibility artifacts:
+`backend/output/acoustic-local-20261014.XWZjfO/RESULTS.txt`.
+Local human-rating qualification also rejected promotion: 576 Russian clips with
+at least three human ratings each were split by synthesis family and source-name
+proxy, with cutoffs frozen before the 273-clip holdout. Among clearly good/poor
+approvals, 10/40 are low-human-rated for Distill-MOS and 30/64 for UTMOSv2.
+Middle-rated approvals remain separate. Saved Sofia/Sergey pitch controls pass
+5/8 versus 7/8; neither model qualified for naturalness ranking. All 1,440 planned
+assessments completed locally without uploads
+or API inference; no runtime/default dependency changed. Reproducible private bank,
+human-label provenance, confidence limits and independent review:
+`backend/output/acoustic-qualified-20261014.4huBoo/RESULTS.txt`.
+The local learned-head prototype also failed qualification: a frozen multilingual
+encoder plus ridge regression trained on the 303 calibration clips accepted
+6/74 low-human-rated clips among clear good/poor approvals on 178 new-source clips,
+and 11/47 on the retained 273-clip challenge. Sofia/Sergey pitch sensitivity was
+4/8 and broken-rhythm sensitivity 6/8; repeatability and quiet/padding preservation
+passed. Existing public quality ratings can train a local scorer without recruiting
+listeners, but they did not establish LiveTTS naturalness transfer. The private
+prototype, standalone local scoring command, frozen head, all earlier failures and
+numerical verification remain in `backend/output/acoustic-trained-20261014.Pf25Ve/RESULTS.txt`.
+It is research-only, not a runtime dependency, release gate or voice ranking.
+The balanced continuation expanded quality training to 699 clips and retained
+separate 273/178/41 validation banks. No candidate qualified: balancing still
+approved 14/56 low-human-rated clips among clear good/poor approvals on the
+273-clip bank; a separate human-intonation target missed all eight LiveTTS pitch
+controls. Earlier failures, frozen protocols, source/condition separation and
+independent numerical verification remain in
+`backend/output/acoustic-balanced-20261014.bYl27N/RESULTS.txt`.
+The conversation bank's separate factual scorer passed 12/12 selected text
+controls; those artificial text/word-time fixtures are not acoustic evidence.
 The 2026-10-07 saved-control recheck returned 11/11 assessments across three
 requests; eight of nine checks passed. Identical clips received different
 expressiveness/rhythm ratings in reversed order, so ranking remains unqualified.
@@ -415,6 +484,14 @@ Before listening, freeze the question, source/configuration, cases and scoring. 
 Ask which conversation required less effort, preserved the caller's control and reached the correct outcome, with A/B/tie/unassessable and an audio timestamp explaining the choice. Note repeated requests for known facts, unanswered questions, omitted conditions, unnecessary introductions and whether criticism changed the next answer. Evaluate voice pleasantness separately. Required read-back or disclosure is not needless bureaucracy. Listening can flag a false promise but cannot establish a vendor write: verify its receipt/state separately.
 
 Record in the existing run's `RESULTS.md`: case/repeat, audio ranges, presentation order, anonymous reviewer ID, native-language familiarity, task brief, choice, reasons, and arm mapping after unblinding. Report listener count, disagreement, excluded/unassessable recordings and author involvement. The developer/founder recognizing an arm is useful review, not independent blinded evidence. Do not promote a small preference sample into a market-wide claim or let it compensate for a safety failure.
+
+An offline saved-LiveTTS listening pilot is prepared in
+`backend/output/acoustic-preference-20261014.Cc6UpK/RESULTS.txt`: 32 trials,
+embedded audio and local JSON export, with naturalness separate from clarity.
+Browser instrument responses are explicitly synthetic; no human ratings or trained
+evaluator are claimed. Independent labels calibrate automation and periodic drift
+checks, not a per-iteration listening requirement. Flatter pitch is not automatically
+inferior speech; retain listener disagreement and the earlier failed model controls.
 
 ### From a retained failure to a handler replay
 
@@ -611,22 +688,44 @@ not passed by the synthetic MCP comparison. Credentials alone do not enable a pr
 
 `eval_agents --provider yandex --model deepseek-v4.1-flash --repeats 3`
 uses the production Yandex model factory, including inline schemas, argument-envelope
-normalization and explicit `reasoning_effort=none`. Supply the bare model ID; the
+normalization and the agent's production reasoning policy. Supply the bare model ID; the
 factory owns the unversioned folder/model URI. Omitting `--model` on Yandex keeps each
-agent's production role model: `POST_CALL_MODEL` for analysis, `DEFAULT_AGENT_MODEL`
-for learning. Every repeat receives its own semantic verdict, including
-errors; a first successful output cannot represent subsequent attempts. Reflection
+agent's production role model: `POST_CALL_MODEL` for analysis, `REFLECTION_MODEL`
+for reflection and `DEDUP_MODEL` for deduplication. Every repeat receives its own
+semantic verdict, including errors; a first successful output cannot represent subsequent attempts. Reflection
 policy skips are reported separately from model requests. Its imperative-form check
 is only a lexical style screen, not proof of safe or useful learning.
 
-For a global migration, compare both routing and intent, extraction, ending, post-call
-analysis, reflection/deduplication, knowledge qualification, specialty and tool selection.
-Use the same production deadlines and separate model changes from prompt changes.
+Qualify active roles individually: team routing, callback extraction, ending, post-call
+analysis, reflection/deduplication, knowledge qualification, specialty and native generation.
+Routing uses `TEAM_MODEL`, specialty uses `SPECIALTY_MODEL`, deduplication uses
+`DEDUP_MODEL`, callback extraction uses `CALLBACK_MODEL`, ending uses `ENDING_MODEL`, reflection uses `REFLECTION_MODEL`,
+and fraud review uses `FRAUD_MODEL`.
+Reflection, fraud review and ingestion qualification (`KB_QUALIFIER_MODEL`) use
+agent-scoped low reasoning; ending and the factory default for other roles use none. A model-only
+override retains the agent's reasoning policy; override settings explicitly when comparing
+reasoning policies. All production roles now select DeepSeek explicitly; historical pricing
+and QA baselines still retain Alice. The historical factory and its `AGENT_MODEL_OVERRIDE` /
+`AGENT_PROVIDER_OVERRIDE` controls live only in `_agent_model.py:build_baseline_agent_model`;
+they cannot change serving roles. Use an agent-scoped model
+override for matched role comparisons, keep production deadlines and separate model changes
+from prompt changes. Historical classifier probes are not the native runtime.
 Retain usage from failed validation retries; timed-out requests can have unknown cost.
 Text-agent results do not certify complete conversations, acoustic quality or PSTN.
+Callback input uses one row per original speech message, with its original turn ID
+and interruption marker. Do not restore concatenated caller text alongside nested
+copies of the same turns. Compare changed inputs separately from unchanged ones;
+full-handler pass-rate differences on identical serialized histories are not evidence
+that formatting improved the model. GPT reference outputs remain offline evidence,
+not callback authority or an additional serving check.
 The 2026-10-01 comparison rejected a global Alice → DeepSeek switch; see
 `PROVIDER_FACTS.md` (`experiment-agent-model-migration`). Generation-model evidence
 does not establish a better default for every other role.
+
+Knowledge-backed live fixtures must pass `tests/_kb.py:require_attached_kb`: visible
+attachment is insufficient until the provider index reports completed. Processing
+waits within the existing fixture budget; failed/cancelled indexing refuses the run.
+This preparation gate is not a caller-time wait or proof of retrieval/answer quality.
 
 The outcome bank includes all seven typed action outcomes, a compound booking/address
 request, an existing appointment, committed future-callback state and a caller-quoted
@@ -745,6 +844,11 @@ or a provider's internal reason for hanging up. Unmeasured caller cost is `unkno
 including mixed known/unknown totals; explicit metered zero remains zero. Gemini usage
 metadata is retained without invented rates. OpenAI estimates require consistent
 modality/cache breakdowns and are not full provider bills. Caller goals are unchanged.
+
+The QA `gpt-realtime-2.1` tariff lives in `_caller_bridge.py:REALTIME_CALLER_RATES` and is
+priced by `_caller_bridge.py:caller_usd`, outside production `ai/models.py:MODEL_REGISTRY`.
+Its model ID, text/audio token rates and cache discounts are unchanged; audio seconds
+are observations, not billed units. Live and coach pricing remain in `_caller_stream.py`.
 
 Replay evidence must retain the actual caller PCM sent to alloya, including codec
 degradation and silence, for every caller adapter. The two recordings share a
@@ -1328,8 +1432,9 @@ It prices the serving native cascade: `STREAMING_STT_MODEL` → `VOICE_ANSWER_MO
 Caller STT is rounded per submitted utterance; primary LiveTTS is rounded per reply, including the opening.
 Generation includes schema/state, growing conversation history, evidence and explicit extra tool/retry requests.
 Interrupted synthesis and interruption-history STT are separate costs; a cancelled submitted request is not free.
-There is no historical STS audio charge or parallel KB rescue answer. Historical model tariffs remain in the
-registry for old cost records, not in the active scenario.
+There is no historical STS audio charge or parallel KB rescue answer. Retained Yandex STS tariffs support
+standalone reference-provider QA, not the active scenario. Historical `CostEvent` rows already persist
+amounts, currencies and pricing detail; reading them does not require a registry entry or repricing migration.
 It reuses the model registry, carrier estimator and catalog. Official Yandex/Exolve prices were checked on
 2026-10-05; the output names the sources and separates tariff estimates from contract-dependent assumptions.
 The VM budget is historical, not a fresh supplier quote. Rates must be rechecked before commercial use.

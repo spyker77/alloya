@@ -1,7 +1,5 @@
 import asyncio
-import json
 import logging
-import unicodedata
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -199,6 +197,7 @@ NONFINAL_ACTION_OUTCOMES = {
 OUTCOME_SUMMARY_LIMIT = 280
 SUMMARY_LIMIT = 600
 NO_ACTION_CONFIRMATION = "Подтверждений выполнения нет"
+UNVERIFIED_ACTION_LINK = "Связь результата действия с просьбой не установлена"
 UNANSWERED_QUESTIONS = "Остались вопросы без ответа"
 REPORT_DETAIL_POINTER = "Подробности — в резюме"
 REPORT_ACTION_SUMMARIES = {
@@ -239,23 +238,13 @@ def _quote_event(
     return index, row
 
 
-def _literal(text: str) -> str:
-    quoted = orjson.dumps(text).decode()
-    return "".join(
-        json.dumps(char, ensure_ascii=True)[1:-1]
-        if unicodedata.category(char) == "Cf" or char in "\u2028\u2029"
-        else char
-        for char in quoted
-    )
-
-
 def reconcile_conclusions(
     analysis: PostCallAnalysis,
     messages: list[MessageInput],
     completed_actions: Mapping[SideActionEnum, str],
 ) -> tuple[CallOutcomeEnum, str, str]:
     events = []
-    statement_groups: dict[int, list[tuple[int, str]]] = {}
+    statement_groups: dict[tuple[int, str], list[tuple[int, str]]] = {}
     action_requests = []
     invalid = False
     unanswered_questions: set[tuple[int, str | None]] = set()
@@ -287,24 +276,26 @@ def reconcile_conclusions(
         if conclusion.kind is ConclusionKindEnum.CALLER_INFORMATION and conclusion.answer_turn is not None:
             invalid = True
             continue
-        statements = statement_groups.setdefault(request[0], [])
-        caller_text = request[1].content
-        event = (request[0], f"Собеседник: {_literal(caller_text)}")
+        request_text = conclusion.request_summary.rstrip(".")
+        if conclusion.kind in (ConclusionKindEnum.CALLER_INFORMATION, ConclusionKindEnum.CALLER_COMMITMENT):
+            request_text = f"Со слов собеседника: {request_text}"
+        event = (request[0], request_text)
+        statements = statement_groups.setdefault(event, [])
         if event not in statements:
             statements.append(event)
         events.append(event)
         match conclusion.kind:
-            case ConclusionKindEnum.INFORMATION:
+            case ConclusionKindEnum.INFORMATION | ConclusionKindEnum.CONVERSATION:
                 answer = _quote_event(conclusion.answer_turn, messages, ANSWER_SPEAKERS)
                 if answer is not None and answer[0] > request[0]:
-                    speaker_label = ANSWER_SPEAKER_LABELS[answer[1].speaker]
-                    label = (
-                        f"{speaker_label} (реплика прервана)" if answer[1].interrupted else f"{speaker_label} ответил"
-                    )
-                    event = (answer[0], f"{label}: {_literal(answer[1].content)}")
-                    if event not in statements:
-                        statements.append(event)
-                    events.append(event)
+                    if conclusion.answer_summary is not None:
+                        text = conclusion.answer_summary.rstrip(".")
+                        if answer[1].interrupted:
+                            text = f"{ANSWER_SPEAKER_LABELS[answer[1].speaker]} (ответ прерван): {text}"
+                        event = (answer[0], text)
+                        if event not in statements:
+                            statements.append(event)
+                        events.append(event)
                     if conclusion.caller_excerpt is not None:
                         answered_questions.add((request[0], conclusion.caller_excerpt))
                 else:
@@ -326,37 +317,27 @@ def reconcile_conclusions(
                 raise ValueError(f"Unsupported post-call conclusion kind: {conclusion.kind}")
         if conclusion.kind is not ConclusionKindEnum.CALLER_INFORMATION:
             has_goal_evidence = True
-    if statement_groups or analysis.outcome is CallOutcomeEnum.NO_CONNECTION:
-        opening = next(
-            (
-                (index, row)
-                for index, row in enumerate(messages)
-                if row.speaker is SpeakerEnum.CALLER
-                and row.kind is MessageKindEnum.SPEECH
-                and is_meaningful_transcript(row.content)
-            ),
-            None,
-        )
-        if opening is not None and opening[0] not in statement_groups:
-            event = (opening[0], f"Собеседник: {_literal(opening[1].content)}")
-            statement_groups[opening[0]] = [event]
-            events.append(event)
     results = []
     statuses = []
     prior_statuses = []
-    for index, row in enumerate(messages):
-        if row.speaker is SpeakerEnum.SYSTEM and row.kind is MessageKindEnum.ACTION:
-            receipt = recorded_outcome(row)
-            if receipt is not None:
-                earlier = bool(action_requests) and index < min(action_requests)
-                prefix = "Ранее, до этой просьбы: " if earlier else ""
-                results.append(
-                    f"{prefix}Действие {len(results) + 1}: {REPORT_ACTION_SUMMARIES[receipt.outcome].lower()}"
-                )
-                events.append((index, results[-1]))
-                statuses.append((index, receipt.outcome))
-                if earlier:
-                    prior_statuses.append(receipt.outcome)
+    receipts = [
+        (index, receipt)
+        for index, row in enumerate(messages)
+        if row.speaker is SpeakerEnum.SYSTEM
+        and row.kind is MessageKindEnum.ACTION
+        and (receipt := recorded_outcome(row)) is not None
+    ]
+    for index, receipt in receipts:
+        earlier = bool(action_requests) and index < min(action_requests)
+        prefix = "Ранее, до этой просьбы: " if earlier else ""
+        if len(receipts) > 1:
+            prefix += f"Действие {len(results) + 1}: "
+        result = REPORT_ACTION_SUMMARIES[receipt.outcome]
+        results.append(f"{prefix}{result.lower() if prefix else result}")
+        events.append((index, results[-1]))
+        statuses.append((index, receipt.outcome))
+        if earlier:
+            prior_statuses.append(receipt.outcome)
     phone_results = [PHONE_ACTION_SUMMARIES[action] for action in completed_actions]
     confirmed_progress = any(
         index > request and status is IntegrationOutcomeStatusEnum.CONFIRMED
@@ -403,6 +384,8 @@ def reconcile_conclusions(
         and any(not any(index > request for index, _ in statuses) for request in action_requests)
         else []
     )
+    if confirmed_progress:
+        caveats.append(UNVERIFIED_ACTION_LINK)
     if unanswered_questions - answered_questions:
         caveats.append(UNANSWERED_QUESTIONS)
     summary = ". ".join([*(text for _, text in sorted(set(events))), *phone_results, *caveats]) or (
@@ -453,7 +436,7 @@ def reconcile_conclusions(
                     compact.append("Есть действия без подтверждённого выполнения")
             compact.append(detail)
         selected = set()
-        for _, statements in sorted(statement_groups.items()):
+        for _, statements in sorted(statement_groups.items(), reverse=True):
             for event in statements:
                 if event is not statements[0] and statements[0] not in selected:
                     continue

@@ -25,6 +25,7 @@ from src.handlers.call_helpers.caller_turn_engine import (
     StopSelfSpeech,
     YieldOwnSpeech,
 )
+from src.handlers.call_helpers.caller_vad import CallerVad, VadEvent
 from src.handlers.call_helpers.constants import (
     CALL_VAD_SILENCE_EXTENSION_MS,
     CALL_VAD_SILENCE_MS,
@@ -37,6 +38,7 @@ from src.handlers.call_helpers.constants import (
     MANUAL_RESUME_AFTER_COMMIT_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
     MANUAL_SPEECH_LOOKBACK_MS,
+    MANUAL_SPEECH_ONSET_MS,
     eou_rung_thresholds,
 )
 
@@ -79,14 +81,53 @@ def reach_endpointing(e):
 
 def test_a_finished_utterance_commits_once_and_asks_for_the_reply():
     e = engine()
+    started_at = e.clock()
     intents = reach_endpointing(e)
+    e.clock.advance_ms(700)
     scored = e.endpoint_scored(e.score_in_flight, True, 0.91)
 
     assert kinds(intents) == [NotifyCallerSpeaking, ScoreEndpoint]
     assert kinds(scored) == [MarkSpeechStopped, CommitCallerTurn, RequestReply]
     assert scored[1].reason is EndpointReasonEnum.MODEL
+    assert scored[1].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
     assert scored[2].kind is ReplyKindEnum.TURN
     assert e.state is CallerTurnState.AWAITING_REPLY
+
+
+def test_commit_receiver_onset_estimate_accounts_for_vad_debounce():
+    for began, echo_free, own_speech in product((9.97, 10.1), (False, True), (False, True)):
+        clock = FakeClock()
+        clock.now = began
+        e = engine(clock, echo_free_input=echo_free)
+        vad = CallerVad()
+        if own_speech:
+            e.self_speech_started()
+        for _ in range(MANUAL_SPEECH_ONSET_MS // 20):
+            clock.advance_ms(20)
+            e.caller_audio(FRAME, RATE)
+            event = vad.observe(True, 20)
+            if event is VadEvent.SPEECH_STARTED:
+                e.voice_started()
+        assert event is VadEvent.SPEECH_STARTED
+        notified_at = clock()
+        assert notified_at == pytest.approx(began + 0.06)
+        clock.advance_ms(MANUAL_BARGE_IN_MIN_VOICE_MS)
+        e.caller_audio(FRAME, RATE)
+        e.voice_ended()
+        committed = take(e.endpoint_scored(e.score_in_flight, True, 0.99), CommitCallerTurn)[0]
+
+        assert committed.started_at == pytest.approx(began)
+        assert (committed.started_at >= 10.0) is (began == 10.1)
+        assert committed.vad_closed_at == clock()
+        assert e.committed_at == clock()
+        if committed.provisional:
+            assert take(e.confirm_provisional_turn(), ConfirmCallerTurn)[0].spoke_at == notified_at
+
+    e = engine()
+    e.state = CallerTurnState.SPEAKING
+    e.voice_ended()
+    committed = take(e.endpoint_scored(e.score_in_flight, True, 0.99), CommitCallerTurn)[0]
+    assert committed.started_at is None
 
 
 @pytest.mark.parametrize("echo_free", [False, True])
@@ -125,7 +166,7 @@ def test_only_speech_and_onset_lookback_fund_transcription(awaiting_reply):
     replay = CallerReplay(30)
     for intent in audio:
         replay.forwarded(intent.frames, intent.rate, intent.speech_frames)
-    replay.committed()
+    replay.committed(False, e.clock())
     assert replay.settled(None).consumed_speech_seconds == pytest.approx(0.34)
     e.voice_ended()
     assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].speech_frames == 0
@@ -146,7 +187,7 @@ def test_onset_lookback_bounds_large_transport_chunks_without_losing_their_tail(
     replay = CallerReplay(30)
     for intent in admitted:
         replay.forwarded(intent.frames, intent.rate, intent.speech_frames)
-    replay.committed()
+    replay.committed(False, e.clock())
     assert replay.settled(None).consumed_speech_seconds == pytest.approx(0.34)
 
 
@@ -171,7 +212,7 @@ def test_quiet_listening_prefix_survives_a_pause_without_funding_idle_speech():
         replay = CallerReplay(30)
         for intent in audio:
             replay.forwarded(intent.frames, intent.rate, intent.speech_frames)
-        replay.committed()
+        replay.committed(False, clock())
         credited_seconds = replay.settled(None).consumed_speech_seconds
         assert sent_seconds == pytest.approx(1.32)
         assert credited_seconds == pytest.approx((MANUAL_SPEECH_LOOKBACK_MS + 20) / 1000)
@@ -181,7 +222,8 @@ def test_quiet_listening_prefix_survives_a_pause_without_funding_idle_speech():
 
 def test_quiet_listening_prefix_expires_and_cannot_cross_playback_or_session_boundaries():
     for echo_free, boundary in product(
-        (False, True), ("expired", "self_speech_started", "playout_started", "session_replaced")
+        (False, True),
+        ("expired", "self_speech_started", "playout_started", "session_replaced"),
     ):
         clock = FakeClock()
         e = engine(clock, echo_free_input=echo_free)
@@ -251,7 +293,7 @@ def test_pending_commit_continuation_preserves_unsubmitted_audio_without_minting
             assert b"".join(forwarded.frames) == b"".join(frames)
             replay = CallerReplay(30)
             replay.forwarded(forwarded.frames, RATE, forwarded.speech_frames)
-            replay.committed()
+            replay.committed(False, clock())
             credit = min(len(b"".join(frames)) / (RATE * 2), MANUAL_SPEECH_LOOKBACK_MS / 1000)
             assert replay.settled(None).consumed_speech_seconds == pytest.approx(credit)
             assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
@@ -455,6 +497,7 @@ def test_a_barged_in_turn_commits_like_any_other():
     e = engine(clock)
     e.self_speech_started()
     e.caller_audio(FRAME, RATE)
+    started_at = clock()
     e.voice_started()
     emitted: list = []
     while not emitted:
@@ -466,6 +509,7 @@ def test_a_barged_in_turn_commits_like_any_other():
     committed = e.endpoint_scored(score.score_id, True, 0.9)
 
     assert take(committed, CommitCallerTurn)[0].reason is EndpointReasonEnum.MODEL
+    assert take(committed, CommitCallerTurn)[0].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
     assert take(committed, RequestReply)[0].kind is ReplyKindEnum.TURN
 
 
@@ -499,7 +543,9 @@ def test_playback_ending_preserves_pending_speech_without_admitting_an_interrupt
         for frame in frames[:2]:
             emitted.extend(e.caller_audio(frame, RATE))
         if onset_started:
+            started_at = clock()
             emitted.extend(e.voice_started())
+            clock.advance_ms(100)
             e.self_speech_started()
             e.playout_started()
         first, last = (
@@ -515,7 +561,9 @@ def test_playback_ending_preserves_pending_speech_without_admitting_an_interrupt
         if not finish_first:
             emitted.extend(last())
         if not onset_started:
+            started_at = clock()
             emitted.extend(e.voice_started())
+        clock.advance_ms(100)
         for frame in frames[3:]:
             emitted.extend(e.caller_audio(frame, RATE))
         assert tuple(frame for intent in take(emitted, ForwardCallerAudio) for frame in intent.frames) == tuple(frames)
@@ -526,6 +574,7 @@ def test_playback_ending_preserves_pending_speech_without_admitting_an_interrupt
         assert score.frames == tuple(frames)
         committed = e.endpoint_scored(score.score_id, True, 0.99)
         assert len(take(committed, CommitCallerTurn)) == len(take(committed, RequestReply)) == 1
+        assert take(committed, CommitCallerTurn)[0].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
 
 
 def test_a_barge_after_a_capped_turn_restarts_the_score_ladder_at_rung_zero(monkeypatch):
@@ -642,8 +691,10 @@ def test_a_turn_that_began_through_our_clip_stays_provisional_after_the_clip_end
     clock = FakeClock()
     e = engine(clock, echo_free_input=False)
     e.self_speech_started()
+    started_at = clock()
     e.voice_started()
     e.caller_audio(FRAME, RATE)
+    clock.advance_ms(700)
     e.self_speech_finished()
     score = take(e.silence_began(), ScoreEndpoint)[0]
     e.voice_ended()
@@ -651,6 +702,7 @@ def test_a_turn_that_began_through_our_clip_stays_provisional_after_the_clip_end
     committed = e.endpoint_scored(score.score_id, True, 0.99)
 
     assert take(committed, CommitCallerTurn)[0].provisional is True
+    assert take(committed, CommitCallerTurn)[0].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
     assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
     assert e.provisional_pending is True
     e.void_provisional_turn()
@@ -1470,12 +1522,13 @@ def test_a_confirmed_talk_over_remembers_when_the_caller_began_not_when_it_was_c
     began = clock()
     e.voice_started()
     clock.advance_ms(1500)
-    _speak_a_turn(e, clock)
+    committed = take(_speak_a_turn(e, clock), CommitCallerTurn)[0]
     clock.advance_ms(700)
 
     confirmed = take(e.confirm_provisional_turn(), ConfirmCallerTurn)[0]
 
     assert confirmed.spoke_at == began
+    assert committed.started_at == began - MANUAL_SPEECH_ONSET_MS / 1000
 
 
 def test_retracting_a_provisional_turn_whose_reply_started_frees_the_engine():
@@ -1855,8 +1908,10 @@ def test_a_replaced_session_frees_a_turn_that_awaited_the_old_session_s_reply():
 def test_a_turn_still_being_spoken_survives_a_replaced_session_and_commits_afterwards():
     clock = FakeClock()
     e = engine(clock, echo_free_input=False)
+    started_at = clock()
     e.voice_started()
     e.caller_audio(FRAME, RATE)
+    clock.advance_ms(700)
 
     e.session_replaced()
 
@@ -1865,6 +1920,7 @@ def test_a_turn_still_being_spoken_survives_a_replaced_session_and_commits_after
     e.voice_ended()
     committed = e.endpoint_scored(score.score_id, True, 0.99)
     assert take(committed, CommitCallerTurn)[0].provisional is False
+    assert take(committed, CommitCallerTurn)[0].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
     assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
 
 

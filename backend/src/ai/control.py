@@ -6,6 +6,7 @@ import orjson
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.call_end_agent import call_end_agent
+from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.team_agent import team_agent
 from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
@@ -30,6 +31,7 @@ class ControlOutcome:
     confidence: float | None = None
     failed: bool = False
     intent: CallerIntentEnum = CallerIntentEnum.UNKNOWN
+    callback: ExtractedCallback | None = None
 
     @property
     def acted(self) -> bool:

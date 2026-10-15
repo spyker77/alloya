@@ -362,9 +362,7 @@ async def run_attempt(
     vendor.injection = case.injection
 
     dispatcher = LoadingDispatcher(
-        ToolContext(config, handler.assistant_id, handler.session_id, None, test_mode=False),
-        handler.state.messages,
-        vendor,
+        ToolContext(config, handler.assistant_id, handler.session_id, None, test_mode=False), vendor
     )
     handler.dispatcher = dispatcher
     costs = []

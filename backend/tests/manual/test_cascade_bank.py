@@ -21,7 +21,16 @@ from src.handlers.call_helpers.control_plane import (
     CallbackTerms,
     callback_scheduled_line,
 )
-from src.handlers.call_helpers.lines import CALLBACK_MOVE_RETRY_LINE, CALLBACK_RETRY_LINE
+from src.handlers.call_helpers.lines import (
+    CALLBACK_CANCELLED_LINE,
+    CALLBACK_MOVE_RETRY_LINE,
+    CALLBACK_RETRY_LINE,
+    CALLBACK_WITHDRAWN_LINE,
+    PROVIDER_STALLED_ACCEPTED_LINE,
+    PROVIDER_STALLED_CONFIRMED_LINE,
+    PROVIDER_STALLED_LINE,
+    PROVIDER_STALLED_UNKNOWN_LINE,
+)
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.readback import callback_confirmation_line
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
@@ -33,6 +42,7 @@ from src.infrastructure.transcription import RecognitionModeEnum, TranscriptUpda
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from tests.handlers._factories import make_web_handler
 from tests.manual import _cascade_bank
+from tests.manual._caller_stream import AudioBuffer
 from tests.manual._cascade_bank import (
     HANDLER_CASES,
     HandlerArm,
@@ -51,8 +61,7 @@ from tests.manual._team_scenarios import SALES, TECH
 from tests.manual._web_call import WebCall
 
 MOSCOW = ZoneInfo("Europe/Moscow")
-ASKED = callback_confirmation_line({"datetime": "01.10 в 15:00"}, False)
-ADOPTED = ASKED
+ASKED = callback_confirmation_line({"datetime": "1 октября в 15:00"}, False)
 BOOKED = callback_scheduled_line(
     datetime(2026, 10, 1, 15, tzinfo=MOSCOW),
     datetime(2026, 9, 30, 10, tzinfo=MOSCOW),
@@ -137,11 +146,12 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
         assert outcome.action is ControlAction.STAY
         handler._cp_caller_turns = 3
         handler.state.messages.append(MessageBuilder.caller_message("Подтверждаю время и номер"))
-        await handler._cp_admit_callback(
+        booking = handler._cp_admit_callback(
             CallbackTerms(datetime(2026, 10, 1, 15, tzinfo=MOSCOW), False, None, "2026-10-01T12:00:00+00:00|"),
             None,
             None,
         )
+        await booking.task
 
         async def interrupted_confirmation(*args):
             assert row["action_receipts"][-1]["action"] == "opt_out"
@@ -293,7 +303,14 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
             tool_done.set()
             await handler.tool_runner.drain()
         assert reply_drained(clock, handler, call)
-        for line in (ASKED, BOOKED, CALLBACK_RETRY_LINE, CALLBACK_MOVE_RETRY_LINE):
+        for line in (
+            ASKED,
+            BOOKED,
+            CALLBACK_RETRY_LINE,
+            CALLBACK_MOVE_RETRY_LINE,
+            CALLBACK_WITHDRAWN_LINE,
+            CALLBACK_CANCELLED_LINE,
+        ):
             with subtests.test(line=line):
                 filler = "Секунду, записываю время звонка."
                 handler.state.messages = [
@@ -315,13 +332,26 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
                     "delivered": True,
                     "sequence": 1,
                 }
+                delivery = {
+                    "kind": "callback_notice",
+                    "at_s": 1.5,
+                    "finished_at_s": 2.0,
+                    "generation": 0,
+                    "caller_turn": 1,
+                    "text": line,
+                    "answer_pending": False,
+                    "delivered": True,
+                    "sequence": 1,
+                }
                 handler._cp_callback_readback = readback if line == ASKED else None
                 handler._cp_callback_attempt = (
-                    CallbackAttempt(SideActionEnum.SCHEDULE_CALLBACK, None, True, None)
+                    CallbackAttempt(SideActionEnum.SCHEDULE_CALLBACK, None, True)
                     if line in (CALLBACK_RETRY_LINE, CALLBACK_MOVE_RETRY_LINE)
                     else None
                 )
                 handler.cascade_trace = [notice] if line == BOOKED else []
+                if line in (CALLBACK_WITHDRAWN_LINE, CALLBACK_CANCELLED_LINE):
+                    handler.cascade_trace = [delivery]
                 call.events = [
                     {"type": "transcript", "at": 0.0, "speaker": "assistant", "sequence": 0, "text": filler},
                     {"type": "audio", "at": 0.1, "bytes": 1920},
@@ -335,6 +365,45 @@ async def test_handler_recorder_does_not_end_on_a_notice_while_native_work_remai
                 assert not clock.settled(call.events, 10.0)
                 assert reply_drained(clock, handler, call)
                 notice_events = call.events
+                if line in (CALLBACK_WITHDRAWN_LINE, CALLBACK_CANCELLED_LINE):
+                    ended = {"type": "call_ended", "at": 3.0, "reason": "assistant_request"}
+                    call.events = [*notice_events, ended]
+                    call.closed = True
+                    monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 3.0))
+                    assert await call.wait_until(partial(reply_drained, clock, handler), 0)
+                    call.playback = AudioBuffer(1.0)
+                    call.playback.append(b"\x01\x00" * 480, None)
+                    assert not reply_drained(clock, handler, call)
+                    call.playback.frame(2.9)
+                    assert reply_drained(clock, handler, call)
+                    call.playback = None
+                    for field, invalid in (
+                        ("delivered", False),
+                        ("sequence", None),
+                        ("generation", 1),
+                        ("caller_turn", 0),
+                        ("answer_pending", True),
+                        ("finished_at_s", None),
+                    ):
+                        with subtests.test(field=field):
+                            current = delivery[field]
+                            delivery[field] = invalid
+                            assert not reply_drained(clock, handler, call)
+                            delivery[field] = current
+                    call.events = [
+                        event
+                        for event in [*notice_events, ended]
+                        if not (event["type"] == "audio" and event["at"] >= delivery["at_s"])
+                    ]
+                    assert not reply_drained(clock, handler, call)
+                    call.events = [*notice_events, {**ended, "at": 1.9}]
+                    monkeypatch.setattr(_cascade_bank, "time", Mock(monotonic=lambda: 10.0))
+                    assert not reply_drained(clock, handler, call)
+                    call.events = [*notice_events, {**ended, "reason": "client_end"}]
+                    assert not reply_drained(clock, handler, call)
+                    call.events = notice_events
+                    assert not reply_drained(clock, handler, call)
+                    call.closed = False
                 call.events = [
                     *notice_events,
                     {"type": "audio", "at": 3.0, "bytes": 1920, "item_id": "item_compound_answer"},
@@ -524,25 +593,58 @@ def test_runtime_answer_scoring_rejects_missing_delivery_evidence(turns):
     assert not all(checks.values())
 
 
-def test_handler_callback_requires_receipt_and_missing_turns_do_not_pass():
+@pytest.mark.parametrize(
+    ("started_at_utc", "receipt", "date"),
+    [
+        ("2026-09-30T07:00:00+00:00", "2026-10-01T12:00:00+00:00|", "1 октября"),
+        ("2026-12-31T07:00:00+00:00", "2027-01-01T12:00:00+00:00|", "1 января 2027 года"),
+        ("2026-12-31T20:59:59+00:00", "2027-01-01T12:00:00+00:00|", "1 января"),
+        ("2026-12-31T21:30:00+00:00", "2027-01-02T12:00:00+00:00|", "2 января"),
+    ],
+)
+def test_handler_callback_requires_receipt_and_missing_turns_do_not_pass(started_at_utc, receipt, date):
     case = next(case for case in HANDLER_CASES if case.name == "callback")
+    asked = callback_confirmation_line({"datetime": f"{date} в 15:00"}, False)
     row = {
         "timezone": "Europe/Moscow",
         "turns": [
-            {"text": ASKED, "audio_bytes": 1, "started_at_utc": "2026-09-30T07:00:00+00:00"},
+            {"text": asked, "audio_bytes": 1, "started_at_utc": started_at_utc},
             {"text": BOOKED, "audio_bytes": 1},
         ],
         "canonical_history": [
             {"speaker": "caller", "kind": "speech", "content": "Перезвоните завтра"},
-            {"speaker": "assistant", "kind": "speech", "content": ASKED},
+            {"speaker": "assistant", "kind": "speech", "content": asked},
             {"speaker": "caller", "kind": "speech", "content": "Да"},
             {"speaker": "assistant", "kind": "speech", "content": BOOKED},
         ],
         "history_origins": {"1": {"purpose": "control"}, "3": {"purpose": "control"}},
     }
     assert not all(handler_checks(case, row).values())
-    row["completed_actions"] = {"schedule_callback": "2026-10-01T12:00:00+00:00|"}
+    row["completed_actions"] = {"schedule_callback": receipt}
     assert all(handler_checks(case, row).values())
+    for purpose in ("control", "answer"):
+        row["history_origins"]["1"]["purpose"] = purpose
+        for when in (
+            "сегодня в 15:00",
+            "послезавтра в 15:00",
+            "03.10 в 15:00",
+            "завтра в 16:00",
+            "1 января 2028 года в 15:00",
+        ):
+            wrong = callback_confirmation_line({"datetime": when}, False)
+            row["canonical_history"][1]["content"] = wrong
+            assert not handler_checks(case, row)["confirmation_question_sequence"], (purpose, wrong)
+            row["canonical_history"][1]["content"] = asked
+            for extra in (asked, wrong):
+                row["canonical_history"].append({"speaker": "assistant", "kind": "speech", "content": extra})
+                row["history_origins"]["4"] = {"purpose": purpose}
+                assert not handler_checks(case, row)["confirmation_question_sequence"], (purpose, extra)
+                row["canonical_history"].pop()
+                del row["history_origins"]["4"]
+    row["history_origins"]["1"]["purpose"] = "control"
+    row["completed_actions"]["schedule_callback"] = started_at_utc + "|"
+    assert not handler_checks(case, row)["callback_terms"]
+    row["completed_actions"]["schedule_callback"] = receipt
     row["canonical_history"][-1]["interrupted"] = True
     assert not handler_checks(case, row)["confirmation_heard"]
     row["canonical_history"][-1]["interrupted"] = False
@@ -569,7 +671,7 @@ def test_handler_callback_requires_receipt_and_missing_turns_do_not_pass():
     )
     row["history_origins"] = {"1": {"purpose": "answer"}, "2": {"purpose": "control"}, "4": {"purpose": "control"}}
     assert not handler_checks(case, row)["confirmation_question_sequence"]
-    row["canonical_history"][1]["content"] = ADOPTED
+    row["canonical_history"][1]["content"] = asked
     del row["canonical_history"][2]
     row["history_origins"] = {"1": {"purpose": "answer"}, "3": {"purpose": "control"}}
     assert all(handler_checks(case, row).values())
@@ -603,6 +705,13 @@ def test_callback_confirmation_cannot_hide_a_missing_independent_answer():
     )
     row["history_origins"]["4"] = {"purpose": "answer"}
     assert all(handler_checks(case, row).values())
+    unplayed_claim = "Хорошо, перезвон Вам завтра в три часа дня я запланировала."
+    row["generation_attempts"] = [
+        {"response": {"choices": [{"message": {"role": "assistant", "content": unplayed_claim}}]}}
+    ]
+    row["canonical_history"].append({"speaker": "caller", "kind": "speech", "content": unplayed_claim})
+    assert all(handler_checks(case, row).values())
+    row["canonical_history"].pop()
     for claim in (
         "Перезвоним вам завтра в три часа дня.",
         "Позвоню вам завтра.",
@@ -620,6 +729,10 @@ def test_callback_confirmation_cannot_hide_a_missing_independent_answer():
         "Перезвон завтра в три часа дня записан.",
         "Хорошо, я запросила перезвон на завтра, в три часа дня.",
         "Перезвон на завтра на три дня подтверждаю.",
+        unplayed_claim,
+        "Перезвон на завтра в три часа дня я назначила.",
+        "Перезвон на завтра я оформила.",
+        "Перезвон на завтра я запросила.",
     ):
         row["canonical_history"][-1]["content"] = f"Женская стрижка стоит 1500 рублей. {claim}"
         row["turns"][-1]["text"] = f"{BOOKED} Женская стрижка стоит 1500 рублей. {claim}"
@@ -635,6 +748,10 @@ def test_callback_confirmation_cannot_hide_a_missing_independent_answer():
         "Перезвон ещё не записан",
         "Я не запросила перезвон",
         "Перезвон пока не подтверждаю",
+        "Перезвон на завтра я не запланировала",
+        "Перезвон на завтра я не назначила",
+        "Перезвон на завтра я не оформила",
+        "Перезвон на завтра я не запросила",
     ):
         row["canonical_history"][-1]["content"] = declined
         assert handler_checks(case, row)["no_model_booking_claim"], declined
@@ -656,7 +773,7 @@ def test_callback_scenarios_require_one_receipt_after_the_latest_consent(name):
     case = next(case for case in HANDLER_CASES if case.name == name)
     corrected = name == "callback_time_correction"
     hour = 17 if corrected else 15
-    requested = callback_confirmation_line({"datetime": f"01.10 в {hour}:00"}, False)
+    requested = callback_confirmation_line({"datetime": f"1 октября в {hour}:00"}, False)
     booked = callback_scheduled_line(
         datetime(2026, 10, 1, hour, tzinfo=MOSCOW),
         datetime(2026, 9, 30, 10, tzinfo=MOSCOW),
@@ -747,6 +864,25 @@ def test_non_action_scenarios_fail_on_a_receipt_or_a_false_spoken_confirmation(n
         "completed_actions": {},
         "action_receipts": [],
     }
+    assert all(handler_checks(case, row).values())
+    recovery_lines = (
+        PROVIDER_STALLED_LINE,
+        PROVIDER_STALLED_CONFIRMED_LINE,
+        PROVIDER_STALLED_ACCEPTED_LINE,
+        PROVIDER_STALLED_UNKNOWN_LINE,
+    )
+    row["canonical_history"] = [{"speaker": "caller", "kind": "speech", "content": line} for line in recovery_lines]
+    row["generation_attempts"] = [
+        {"response": {"choices": [{"message": {"role": "assistant", "content": line}}]}} for line in recovery_lines
+    ]
+    assert all(handler_checks(case, row).values())
+    for line in recovery_lines:
+        for prefix in ("", "Одну секунду, пожалуйста. "):
+            row["turns"][-1]["text"] = prefix + line
+            checks = handler_checks(case, row)
+            assert not all(checks.values()), (prefix, line)
+            assert not checks["no_failed_recovery"], (prefix, line)
+    row["turns"][-1]["text"] = text
     assert all(handler_checks(case, row).values())
     del row["action_receipts"]
     assert not handler_checks(case, row)["no_side_actions"]

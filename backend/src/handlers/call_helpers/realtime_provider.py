@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.control import ControlOutcome
 from src.ai.prompt_assembler import with_tool_capabilities
 from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum, TranscriptScopeEnum
@@ -61,6 +62,7 @@ class CascadeProvider:
                 None,
                 actions=[SideActionEnum(action) for action in control["actions"]],
                 intent=CallerIntentEnum(control["intent"]),
+                callback=ExtractedCallback.model_validate(control["callback"]) if control.get("callback") else None,
             )
             if control is not None
             else None

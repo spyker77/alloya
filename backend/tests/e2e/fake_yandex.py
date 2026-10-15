@@ -325,6 +325,7 @@ class FakeYandex:
             "arguments": orjson.dumps(
                 {
                     "basis": "Условия компании учтены",
+                    "callback": None,
                     "action": action,
                     "actions": [],
                     "intent": "question" if action == "stay" else "other",

@@ -525,6 +525,8 @@ def test_capture_rejects_an_ignored_model_override(monkeypatch, capsys):
 
 def test_the_player_reports_utterances_the_way_the_widget_does():
     buffer = AudioBuffer(60)
+    buffer.append(b"", "empty-item")
+    assert buffer.take_transitions() == []
     chunk = b"\x01\x02" * (FRAME_BYTES // 2)
     buffer.append(chunk, "item-1")
     buffer.append(chunk, "item-1")
@@ -534,7 +536,7 @@ def test_the_player_reports_utterances_the_way_the_widget_does():
     assert buffer.take_transitions() == []
     buffer.frame(0.08)
     assert buffer.take_transitions() == [
-        {"type": "playback_position", "item_id": "item-1", "played_ms": 80},
+        {"type": "playback_position", "item_id": "item-1", "played_ms": 80, "stopped": False},
         {"type": "playback", "active": False},
     ]
 
@@ -544,7 +546,7 @@ def test_the_player_reports_utterances_the_way_the_widget_does():
     assert buffer.clear() == FRAME_BYTES
     assert buffer.take_transitions() == [
         {"type": "playback", "active": True},
-        {"type": "playback_position", "item_id": "item-2", "played_ms": 40},
+        {"type": "playback_position", "item_id": "item-2", "played_ms": 40, "stopped": True},
         {"type": "playback", "active": False},
     ]
 
@@ -558,4 +560,69 @@ def test_the_player_reports_utterances_the_way_the_widget_does():
     buffer.append(chunk, "item-4")
     buffer.frame(3.04)
     buffer.frame(3.08)
-    assert buffer.take_transitions()[-2] == {"type": "playback_position", "item_id": "item-4", "played_ms": 40}
+    assert buffer.take_transitions() == [
+        {"type": "playback", "active": True},
+        {"type": "playback_position", "item_id": "item-3", "played_ms": 40, "stopped": False},
+        {"type": "playback_position", "item_id": "item-4", "played_ms": 40, "stopped": False},
+        {"type": "playback", "active": False},
+    ]
+    buffer.append(chunk, "item-4")
+    buffer.frame(4.0)
+    buffer.frame(4.04)
+    assert buffer.take_transitions() == [
+        {"type": "playback", "active": True},
+        {"type": "playback_position", "item_id": "item-4", "played_ms": 80, "stopped": False},
+        {"type": "playback", "active": False},
+    ]
+    buffer.append(chunk * 2, "item-4")
+    buffer.frame(5.0)
+    assert buffer.clear() == FRAME_BYTES
+    assert buffer.take_transitions() == [
+        {"type": "playback", "active": True},
+        {"type": "playback_position", "item_id": "item-4", "played_ms": 120, "stopped": True},
+        {"type": "playback", "active": False},
+    ]
+    buffer.append(chunk, "item-4")
+    buffer.frame(6.0)
+    buffer.frame(6.04)
+    assert buffer.take_transitions() == [
+        {"type": "playback", "active": True},
+        {"type": "playback_position", "item_id": "item-4", "played_ms": 40, "stopped": False},
+        {"type": "playback", "active": False},
+    ]
+    assert buffer.clear() == 0
+    buffer.append(chunk, "item-4")
+    buffer.frame(7.0)
+    buffer.frame(7.04)
+    assert buffer.take_transitions() == [
+        {"type": "playback", "active": True},
+        {"type": "playback_position", "item_id": "item-4", "played_ms": 40, "stopped": False},
+        {"type": "playback", "active": False},
+    ]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_queued_native_and_platform_audio_keep_their_playback_owners(stopped):
+    buffer = AudioBuffer(60)
+    first = b"\x01\x02" * (FRAME_BYTES // 4)
+    platform = b"\x03\x04" * (FRAME_BYTES // 2)
+    last = b"\x05\x06" * (FRAME_BYTES // 4)
+    buffer.append(first, "item-first")
+    buffer.append(platform, None)
+    buffer.append(last, "item-last")
+    assert buffer.take_transitions() == [{"type": "playback", "active": True}]
+    assert buffer.frame(0) == first + platform[: FRAME_BYTES // 2]
+    assert buffer.take_transitions() == []
+    if stopped:
+        assert buffer.clear() == FRAME_BYTES
+    else:
+        assert buffer.frame(0.04) == platform[FRAME_BYTES // 2 :] + last
+        assert buffer.take_transitions() == []
+        assert buffer.frame(0.08) == bytes(FRAME_BYTES)
+    assert buffer.take_transitions() == [
+        {"type": "playback_position", "item_id": "item-first", "played_ms": 20, "stopped": stopped},
+        {"type": "playback_position", "item_id": "item-last", "played_ms": 0 if stopped else 20, "stopped": stopped},
+        {"type": "playback", "active": False},
+    ]
+    assert buffer.frame(0.12) == bytes(FRAME_BYTES)
+    assert buffer.take_transitions() == []

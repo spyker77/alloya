@@ -12,7 +12,7 @@ from src.ai.models import (
 from src.enums.assistant import ModelProviderEnum, YandexVoiceEnum
 from src.enums.common import CurrencyEnum
 
-_PER_M = 1_000_000
+PER_M = 1_000_000
 
 
 def test_registry_spec_id_matches_dict_key():
@@ -51,21 +51,22 @@ def test_registry_chat_models_have_positive_input_price():
 
 def test_price_usage_sums_line_items():
     cost = price_usage("gpt-6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
-    assert cost == pytest.approx((500 * 2.0 + 100 * 10.0) / _PER_M)
+    assert cost == pytest.approx((500 * 2.0 + 100 * 10.0) / PER_M)
 
 
 def test_price_usage_ignores_units_a_model_does_not_bill():
     cost = price_usage("gpt-6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
-    assert cost == pytest.approx(500 * 2.0 / _PER_M)
+    assert cost == pytest.approx(500 * 2.0 / PER_M)
 
 
 def test_price_usage_empty_units_is_zero():
     assert price_usage("gpt-6-sol", {}) == 0.0
 
 
-def test_price_usage_unknown_model_raises():
-    with pytest.raises(KeyError, match="nonexistent-model"):
-        price_usage("nonexistent-model", {Unit.INPUT_TEXT_TOKEN: 1})
+@pytest.mark.parametrize("model", ["nonexistent-model", "gpt-realtime-2.1"])
+def test_price_usage_unknown_model_raises(model):
+    with pytest.raises(KeyError, match=model):
+        price_usage(model, {Unit.INPUT_TEXT_TOKEN: 1})
 
 
 def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
@@ -77,7 +78,7 @@ def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
     }
     total = price_usage("speech-realtime-260528", units)
 
-    text = (1_000 * 100 + 500 * 200) / _PER_M
+    text = (1_000 * 100 + 500 * 200) / PER_M
     audio = 60.0 * 0.0264 + 20.0 * 0.0203
     assert total == pytest.approx(text + audio)
     assert text > 0
@@ -87,9 +88,9 @@ def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
     "model,unbilled_unit",
     [
         ("speech-realtime-260528", Unit.OUTPUT_AUDIO_TOKEN),
-        ("gpt-realtime-2.1", Unit.OUTPUT_AUDIO_SECOND),
+        ("speech-realtime-max-tts-live", Unit.OUTPUT_AUDIO_TOKEN),
     ],
-    ids=["yandex-bills-audio-per-second", "openai-bills-audio-per-token"],
+    ids=["yandex-bills-audio-per-second", "yandex-max-bills-audio-per-second"],
 )
 def test_realtime_model_ignores_unbilled_audio_unit(model, unbilled_unit):
     base = {Unit.OUTPUT_TEXT_TOKEN: 100}
@@ -98,7 +99,7 @@ def test_realtime_model_ignores_unbilled_audio_unit(model, unbilled_unit):
 
 def test_registry_realtime_models_with_voices():
     realtime_with_voices = {mid: s for mid, s in MODEL_REGISTRY.items() if s.voices}
-    assert len(realtime_with_voices) >= 2
+    assert realtime_with_voices
     for spec in realtime_with_voices.values():
         assert all(isinstance(v, str) for v in spec.voices)
 

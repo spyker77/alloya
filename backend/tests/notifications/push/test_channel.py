@@ -108,6 +108,13 @@ def test_a_new_call_without_an_outcome_or_id_still_lands_on_the_calls_list():
     assert message["tag"] == "new_call:latest"
 
 
+def test_low_balance_push_does_not_claim_package_calls_stop():
+    message = push_message(_personal_payload(event=NotificationEventEnum.BALANCE_LOW, facts=NotificationFacts()))
+
+    assert message["body"] == "Пополните баланс для звонков сверх пакета и аренды номеров"
+    assert message["url"] == "/dashboard/settings?tab=billing"
+
+
 async def test_send_refuses_without_vapid_keys(monkeypatch):
     monkeypatch.setattr("src.notifications.push.channel.CONFIG.VAPID_PRIVATE_KEY", "")
 

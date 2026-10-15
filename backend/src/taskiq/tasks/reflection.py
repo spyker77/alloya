@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from src.ai.agents.reflection_agent import ExcerptTurn
-from src.ai.models import DEFAULT_AGENT_MODEL
+from src.ai.models import DEDUP_MODEL, REFLECTION_MODEL
 from src.ai.self_improve import (
     KNOWLEDGE_TIMEOUT,
     MAX_ACTIVE_GUIDELINES,
@@ -172,16 +172,16 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
             if reflection is None:
                 return {"status": "failed", "reason": "reflection_error"}
 
-            for usage, category in (
-                (reflection.reflection_usage, CostCategoryEnum.SELF_LEARNING),
-                (reflection.dedup_usage, CostCategoryEnum.SELF_LEARNING_DEDUP),
+            for usage, category, model in (
+                (reflection.reflection_usage, CostCategoryEnum.SELF_LEARNING, REFLECTION_MODEL),
+                (reflection.dedup_usage, CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL),
             ):
                 if usage:
                     await CostService.record_chat_completion(
                         workspace_id,
                         call_uuid,
                         category,
-                        DEFAULT_AGENT_MODEL,
+                        model,
                         usage.input_tokens,
                         usage.output_tokens,
                         cached_tokens=usage.cache_read_tokens,

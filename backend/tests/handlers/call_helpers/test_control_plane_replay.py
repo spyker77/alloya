@@ -27,10 +27,11 @@ from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import CALLBACK_DONE_WHISPER, CALLBACK_NOT_TOLD_SUFFIX
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.readback import ReadbackEvidence, ReadbackSpeech
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_debt import MAX_CANCELLED_REDRIVES
 from src.handlers.call_helpers.response_lifecycle import CompletionFailureReasonEnum, CompletionStatusEnum
-from src.handlers.call_helpers.response_output import route_recovery_command
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum, route_recovery_command
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
 from src.infrastructure.transcription import TranscriptUpdate
 from src.integrations.base import IntegrationOutcome
@@ -218,8 +219,7 @@ async def test_telephony_replay_normalizes_forwards_and_discards_bargein_tail():
 
 
 async def _reconnect_closed_session(host):
-    await host._request_reconnect()
-    await host.provider_ws.close()
+    await host._cp_recover_unresponsive_session(True)
     await host._cp_pump_provider()
 
 
@@ -678,6 +678,7 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
             arguments,
             dispatcher.generation,
             lambda: h.provider_ws is old,
+            readback=lambda: ReadbackEvidence(2.0, (ReadbackSpeech(readback, 1.0),)),
         )
         == outcome
     )
@@ -748,6 +749,7 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
                 arguments,
                 dispatcher.generation,
                 lambda: h.provider_ws is fresh,
+                readback=lambda: ReadbackEvidence(None, ()),
             )
             == outcome
         )
@@ -1069,6 +1071,71 @@ async def test_a_reconnect_replays_a_supervisor_hint_where_it_was_given(monkeypa
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
+@pytest.mark.parametrize("silent", [False, True], ids=["spoken", "silent"])
+async def test_reconnect_retains_native_decisions_without_reviving_their_authority(leg, silent, monkeypatch):
+    h, chunk, texts = _delivery_leg(leg)
+    h.provider_ws = _Tape(h, [])
+    h._cp_on_accepted_caller_turn()
+    await h._cp_commit_caller_turn(
+        "Подождите, посмотрю календарь" if silent else "Сколько дней гарантия?", TurnPlacementEnum.NEW_TURN, None, False
+    )
+    response_id = f"resp_{uuid4().hex}"
+    created = native_response_created(h, response_id)
+    await h._cp_dispatch_provider_event(created)
+    answer = "Гарантия — сто восемьдесят дней."
+    completion = _lifecycle_done(response_id, answer)
+    completion["control"] = {
+        "action": "stay",
+        "target": None,
+        "actions": [],
+        "intent": "hold" if silent else "question",
+    }
+    if silent:
+        completion["response"]["output"] = []
+    else:
+        await h._cp_dispatch_provider_event(_audio(f"item_{response_id}", chunk) | {"response_id": response_id})
+    await h._cp_dispatch_provider_event(completion)
+    await h._cp_await_tail()
+    await h._cp_drain_history()
+    origins = h._cp_response_origins
+    origin = origins[response_id]
+    decision = origin.control
+    assert decision is not None and decision.intent.value == completion["control"]["intent"]
+    assert origin.purpose is ResponsePurposeEnum.ANSWER
+    assert origin.completion_status is CompletionStatusEnum.COMPLETED
+    assert (origin.playback is None) is silent
+    assert texts(h) == ([] if silent else [answer])
+    history = list(h.state.messages)
+    h.clock.advance(1)
+    fresh = _Tape(h, [])
+    monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=fresh))
+
+    await h._cp_reconnect_session()
+
+    assert h.provider_ws is fresh and h._cp_active_response_id is None
+    assert h._cp_response_origins is origins
+    assert next(reversed(origins.values())) is origin
+    assert origin.retired and origin.control is decision
+    assert not h._cp_composed_reply_is_current(response_id)
+    delivered = _delivered_audio_count(leg, h)
+    for event in (created, _audio(f"item_{response_id}", chunk) | {"response_id": response_id}, completion):
+        await h._cp_dispatch_provider_event(event)
+    await h._cp_await_tail()
+    await h._cp_drain_history()
+    assert _delivered_audio_count(leg, h) == delivered
+    assert h._cp_active_response_id is None
+    assert h.state.messages == history and origin.control is decision
+    assert (h._cp_compensations or {}).get("hold_granted", 0) == int(silent)
+
+    h._cp_on_accepted_caller_turn()
+    fresh_id = f"resp_{uuid4().hex}"
+    await h._cp_dispatch_provider_event(native_response_created(h, fresh_id))
+    assert h._cp_composed_reply_is_current(fresh_id)
+    assert not h._cp_composed_reply_is_current(response_id)
+    assert origin.control is decision
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
 async def test_the_fresh_session_connects_while_the_reconnect_bridge_plays(leg, monkeypatch):
     h, _chunk, _texts = _delivery_leg(leg)
     h.realtime = CascadeProvider()
@@ -1332,7 +1399,7 @@ async def test_a_native_read_receipt_survives_reconnect_exactly_once(
     h._cp_play_reengagement = AsyncMock(return_value=True)
     h.provider_ws = _Tape(h, [])
     h._cp_on_accepted_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     read_task = asyncio.create_task(
         h._cp_dispatch_off_band_tool(
             FIND_AVAILABLE_SLOTS.name,
@@ -1550,7 +1617,7 @@ async def test_a_native_synthesis_failure_recovers_from_only_heard_canonical_his
     clock.advance(1)
     question = "Расскажите, сколько это стоит"
     h._cp_on_accepted_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     partial = "Первый — «Росток» за 9 900 рублей."
     answer = "«Оазис» стоит 99 000 рублей в месяц, включено 10 000 минут."
     generated = f"{partial} {answer}"
@@ -1560,6 +1627,7 @@ async def test_a_native_synthesis_failure_recovers_from_only_heard_canonical_his
     generate = client.chat.completions.create
     attempts = 0
     continuation_started = asyncio.Event()
+    continuation_released = asyncio.Event()
     received = bytearray()
 
     async def synthesize(fragments, voice, role, rate, timeout, usage):
@@ -1603,7 +1671,7 @@ async def test_a_native_synthesis_failure_recovers_from_only_heard_canonical_his
         result = await generate(**request)
         if wordless_interruption and attempts == 2:
             continuation_started.set()
-            await asyncio.Event().wait()
+            await continuation_released.wait()
         if continuation_fails and attempts == 2:
             raise RuntimeError("Generation unavailable before continuation audio")
         native_vendor_seams.reply["speech"] = answer
@@ -1629,14 +1697,20 @@ async def test_a_native_synthesis_failure_recovers_from_only_heard_canonical_his
         clock.advance(0.6)
         assert playback.played_ms(clock.now()) == 600
         await h._cp_own_playout(False)
+        started_at = clock.now()
         await h._cp_run_caller_intent(NotifyCallerSpeaking(True))
         await h._cp_run_caller_intent(NotifyCallerSpeaking(False))
         rate = h._cp_audio_rate
         frames = (b"\x10\x27" * (rate // 50),) * 100
         await h._cp_run_caller_intent(ForwardCallerAudio(frames, rate, len(frames)))
-        input_id = h.provider_ws.input.identity
-        await h._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, clock.now(), 0, False))
+        current_input = h.provider_ws.input
+        input_id = current_input.identity
+        await h._cp_run_caller_intent(
+            CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, clock.now(), 0, False, started_at)
+        )
         await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+        await asyncio.wait({current_input.task})
+        continuation_released.set()
         return continuation_id, input_id
 
     interruption = asyncio.create_task(interrupt_continuation()) if wordless_interruption else None
@@ -1644,16 +1718,15 @@ async def test_a_native_synthesis_failure_recovers_from_only_heard_canonical_his
         _session, events = await run_native_turn(h, b"", [])
         interrupted = await interruption if interruption is not None else None
     finally:
+        continuation_released.set()
         if interruption is not None:
             interruption.cancel()
             await asyncio.gather(interruption, return_exceptions=True)
 
-    expected_attempts = 3 if continuation_fails or wordless_interruption else 2
+    expected_attempts = 3 if continuation_fails else 2
     assert len(native_vendor_seams.requests) == expected_attempts
     assert native_vendor_seams.synthesized == [generated, answer]
-    assert len([event for event in events if event["type"] == "response.created"]) == expected_attempts + int(
-        wordless_interruption
-    )
+    assert len([event for event in events if event["type"] == "response.created"]) == expected_attempts
     assert sum(
         event["type"] == "response.done" and event["response"]["status"] == "failed" for event in events
     ) == 1 + int(continuation_fails)
@@ -1664,14 +1737,11 @@ async def test_a_native_synthesis_failure_recovers_from_only_heard_canonical_his
     if interrupted is not None:
         continuation_id, input_id = interrupted
         assert received
-        assert not any(
-            event["type"] == "response.output_audio.delta" and event["response_id"] == continuation_id
-            for event in events
-        )
+        assert h._cp_response_origins[continuation_id].audio_admitted
         assert any(
             event["type"] == "response.done"
             and event["response"]["id"] == continuation_id
-            and event["response"]["status"] == "cancelled"
+            and event["response"]["status"] == "completed"
             for event in events
         )
         transcription = next(
@@ -1680,10 +1750,11 @@ async def test_a_native_synthesis_failure_recovers_from_only_heard_canonical_his
         assert transcription["item_id"] == input_id
         assert transcription["transcript"] == "" and not transcription["incomplete"]
         assert [m.content for m in h.state.messages if m.speaker is SpeakerEnum.CALLER] == [question]
-        assert (h._cp_compensations or {}).get("wordless_turn_retracted") == 1
-        assert (h._cp_compensations or {}).get("owed_reply_redriven") == 1
+        assert not (h._cp_compensations or {}).get("wordless_turn_retracted")
+        assert not (h._cp_compensations or {}).get("owed_reply_redriven")
     follow_up = native_vendor_seams.requests[-1]["messages"]
-    assert sum(item.get("role") == "user" and item.get("content") == question for item in follow_up) == 1
+    question_content = orjson.dumps({"speaker": "caller", "turn": 0, "content": question}).decode()
+    assert sum(item.get("role") == "user" and item.get("content") == question_content for item in follow_up) == 1
     assert partial in str(follow_up)
     assert generated not in str(follow_up)
 

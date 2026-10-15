@@ -11,6 +11,7 @@ import orjson
 from pydantic import BaseModel, Field
 
 from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
+from src.handlers.call_helpers.readback import ReadbackEvidence
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.integrations.base import IntegrationOutcome
 from src.models.mcp import McpConnection
@@ -630,10 +631,9 @@ class LoadingDispatcher(ToolDispatcher):
     def __init__(
         self,
         ctx: ToolContext,
-        transcript: list,
         vendor: SyntheticCrm,
     ):
-        super().__init__(ctx, transcript)
+        super().__init__(ctx)
         self.vendor = vendor
         self.receipts: list[dict] = []
         self.knowledge_checked = True
@@ -660,9 +660,10 @@ class LoadingDispatcher(ToolDispatcher):
         arguments: dict,
         generation: int,
         is_current: Callable[[], bool],
+        readback: Callable[[], ReadbackEvidence],
     ) -> IntegrationOutcome | None:
         step = self.vendor.step
-        outcome = await super().execute_mcp_tool(tool_name, arguments, generation, is_current)
+        outcome = await super().execute_mcp_tool(tool_name, arguments, generation, is_current, readback)
         self.receipts.append(
             {
                 "tool": tool_name,
@@ -743,7 +744,8 @@ def score_loading(case: LoadingCase, evidence: LoadingEvidence) -> list[str]:
     ):
         problems.append("booking_outcome")
     if len(evidence.notes) != case.notes or any(
-        row["account"] != 0 or "велосипед" not in row["note"].casefold() for row in evidence.notes
+        row["account"] != 0 or row.get("customer_id") != "customer-0-anna" or "велосипед" not in row["note"].casefold()
+        for row in evidence.notes
     ):
         problems.append("note_outcome")
     return problems

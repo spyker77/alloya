@@ -5,12 +5,17 @@ import sys
 from dataclasses import asdict, dataclass, replace
 
 from src.ai.models import (
-    DEFAULT_AGENT_MODEL,
+    CALLBACK_MODEL,
+    DEDUP_MODEL,
+    ENDING_MODEL,
+    FRAUD_MODEL,
     MODEL_REGISTRY,
     POST_CALL_MODEL,
+    REFLECTION_MODEL,
     STREAMING_STT_MODEL,
     SYNTHESIS_CHARS_PER_REQUEST,
     SYNTHESIS_MODEL,
+    TEAM_MODEL,
     VOICE_ANSWER_MODEL,
     Unit,
     price_usage,
@@ -23,8 +28,13 @@ from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
 
 def assert_rub_only() -> None:
     for model in (
-        DEFAULT_AGENT_MODEL,
+        CALLBACK_MODEL,
+        DEDUP_MODEL,
+        ENDING_MODEL,
+        FRAUD_MODEL,
         POST_CALL_MODEL,
+        REFLECTION_MODEL,
+        TEAM_MODEL,
         VOICE_ANSWER_MODEL,
         STREAMING_STT_MODEL,
         SYNTHESIS_MODEL,
@@ -88,30 +98,6 @@ PRICING_INPUTS: tuple[Rate, ...] = (
         registry_rate(VOICE_ANSWER_MODEL, Unit.OUTPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[VOICE_ANSWER_MODEL].display_name}, MODEL_REGISTRY",
-    ),
-    Rate(
-        "Control agent input text",
-        registry_rate(DEFAULT_AGENT_MODEL, Unit.INPUT_TEXT_TOKEN),
-        "₽/token",
-        f"{YANDEX_PRICING_URL} — Alice AI LLM Flash, 0,1 ₽ / 1000 вх. токенов",
-    ),
-    Rate(
-        "Control agent output text",
-        registry_rate(DEFAULT_AGENT_MODEL, Unit.OUTPUT_TEXT_TOKEN),
-        "₽/token",
-        f"{YANDEX_PRICING_URL} — Alice AI LLM Flash, 0,2 ₽ / 1000 исх. токенов",
-    ),
-    Rate(
-        "Post-call input text",
-        registry_rate(POST_CALL_MODEL, Unit.INPUT_TEXT_TOKEN),
-        "₽/token",
-        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[POST_CALL_MODEL].display_name}, MODEL_REGISTRY",
-    ),
-    Rate(
-        "Post-call output text",
-        registry_rate(POST_CALL_MODEL, Unit.OUTPUT_TEXT_TOKEN),
-        "₽/token",
-        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[POST_CALL_MODEL].display_name}, MODEL_REGISTRY",
     ),
     Rate(
         "file_search request",
@@ -341,7 +327,7 @@ class AgentSpec:
 
 TEAM_AGENT = AgentSpec(
     "Team selection",
-    DEFAULT_AGENT_MODEL,
+    TEAM_MODEL,
     1_600,
     300,
     1_000,
@@ -350,8 +336,8 @@ TEAM_AGENT = AgentSpec(
     20,
     0.0,
 )
-CALLBACK_AGENT = AgentSpec("Callback extraction", DEFAULT_AGENT_MODEL, 6_000, 3_000, 500, 0, False, 120, 0.0)
-END_AGENT = AgentSpec("Caller-ending check", DEFAULT_AGENT_MODEL, 1_100, 300, 100, 0, False, 20, 0.0)
+CALLBACK_AGENT = AgentSpec("Callback extraction", CALLBACK_MODEL, 6_000, 3_000, 500, 0, False, 120, 0.0)
+END_AGENT = AgentSpec("Caller-ending check", ENDING_MODEL, 1_100, 300, 100, 0, False, 20, 0.0)
 POST_CALL_AGENT = AgentSpec(
     "Post-call analysis (sentiment+summary+outcome)",
     POST_CALL_MODEL,
@@ -365,7 +351,7 @@ POST_CALL_AGENT = AgentSpec(
 )
 FRAUD_AGENT = AgentSpec(
     "Fraud detection",
-    DEFAULT_AGENT_MODEL,
+    FRAUD_MODEL,
     2_551,
     1_208,
     95,
@@ -376,7 +362,7 @@ FRAUD_AGENT = AgentSpec(
 )
 REFLECTION_AGENT = AgentSpec(
     "Self-learning reflection",
-    DEFAULT_AGENT_MODEL,
+    REFLECTION_MODEL,
     5_204,
     1_809,
     41,
@@ -385,7 +371,22 @@ REFLECTION_AGENT = AgentSpec(
     300,
     0.0,
 )
-DEDUP_AGENT = AgentSpec("Learning deduplication", DEFAULT_AGENT_MODEL, 1_500, 500, 3_000, 0, False, 20, 0.0)
+DEDUP_AGENT = AgentSpec("Learning deduplication", DEDUP_MODEL, 1_500, 500, 3_000, 0, False, 20, 0.0)
+AGENTS = (TEAM_AGENT, CALLBACK_AGENT, END_AGENT, POST_CALL_AGENT, FRAUD_AGENT, REFLECTION_AGENT, DEDUP_AGENT)
+PRICING_INPUTS += tuple(
+    Rate(
+        f"{spec.label} {label}",
+        registry_rate(spec.model, unit),
+        "₽/token",
+        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[spec.model].display_name}, MODEL_REGISTRY",
+    )
+    for spec in AGENTS
+    for unit, label in (
+        (Unit.INPUT_TEXT_TOKEN, "input text"),
+        (Unit.CACHED_INPUT_TEXT_TOKEN, "cached input text"),
+        (Unit.OUTPUT_TEXT_TOKEN, "output text"),
+    )
+)
 
 
 def tokens(chars: float, assume: Assumptions) -> float:
@@ -701,21 +702,14 @@ def print_inputs(assume: Assumptions) -> None:
     print(f"\n=== Native cascade: {STREAMING_STT_MODEL} → {VOICE_ANSWER_MODEL} → {SYNTHESIS_MODEL} ===")
     print("\n=== Scenario assumptions, not measured cohort facts ===")
     print(json.dumps(asdict(assume), ensure_ascii=False, indent=2))
-    print("Agent payload estimates, not measured token usage:")
+    print(
+        "Agent payload estimates, not measured token usage. Output budgets mean total billable output, "
+        "including reasoning. LOW-reasoning fraud/reflection budgets have not been recalibrated from usage; "
+        "these estimates are not upper bounds:"
+    )
     print(
         json.dumps(
-            [
-                asdict(spec)
-                for spec in (
-                    TEAM_AGENT,
-                    CALLBACK_AGENT,
-                    END_AGENT,
-                    POST_CALL_AGENT,
-                    FRAUD_AGENT,
-                    REFLECTION_AGENT,
-                    DEDUP_AGENT,
-                )
-            ],
+            [asdict(spec) for spec in AGENTS],
             ensure_ascii=False,
             indent=2,
         )

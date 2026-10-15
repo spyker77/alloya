@@ -50,6 +50,7 @@ class ResponseOrigin:
     provisional: bool = False
     dispatched_tool: bool = False
     control: ControlOutcome | None = None
+    caller_source: tuple[int, str] | None = None
 
 
 class TurnVerdictEnum(StrEnum):

@@ -1,4 +1,5 @@
 import math
+from collections import deque
 from enum import StrEnum
 
 import numpy as np
@@ -63,8 +64,9 @@ class AudioBuffer:
         self.max_bytes = int(PCM_RATE * 2 * max_seconds)
         self.pending = bytearray()
         self.playing_until = 0.0
-        self.item_id: str | None = None
-        self.played_bytes = 0
+        self.segments: deque[tuple[str | None, int]] = deque()
+        self.played: dict[str, int] = {}
+        self.last_item: str | None = None
         self.active = False
         self.transitions: list[dict] = []
 
@@ -73,13 +75,24 @@ class AudioBuffer:
             raise ValueError("PCM16 event contains an incomplete sample")
         if len(self.pending) + len(pcm) > self.max_bytes:
             raise BufferError("Caller harness playback queue exceeded its run budget")
-        if not self.active or (item_id is not None and item_id != self.item_id):
-            self.item_id = item_id
-            self.played_bytes = 0
+        if not pcm:
+            return
         if not self.active:
+            prior = self.played.get(item_id, 0) if item_id is not None and item_id == self.last_item else 0
+            self.played.clear()
+            if item_id is not None:
+                self.played[item_id] = prior
             self.active = True
             self.transitions.append({"type": "playback", "active": True})
+        if item_id is not None:
+            self.played.setdefault(item_id, 0)
+        size = len(pcm)
+        if self.segments and self.segments[-1][0] == item_id:
+            _, prior = self.segments.pop()
+            size += prior
+        self.segments.append((item_id, size))
         self.pending.extend(pcm)
+        self.last_item = item_id
 
     def frame(self, now: float) -> bytes:
         if not math.isfinite(now) or now < 0:
@@ -88,9 +101,17 @@ class AudioBuffer:
         del self.pending[:FRAME_BYTES]
         if pcm:
             self.playing_until = now + len(pcm) / (PCM_RATE * 2)
-            self.played_bytes += len(pcm)
+            remaining = len(pcm)
+            while remaining:
+                item_id, size = self.segments.popleft()
+                consumed = min(remaining, size)
+                if item_id is not None:
+                    self.played[item_id] += consumed
+                remaining -= consumed
+                if consumed < size:
+                    self.segments.appendleft((item_id, size - consumed))
         elif self.active and now >= self.playing_until:
-            self._utterance_ended()
+            self._utterance_ended(False)
         return pcm.ljust(FRAME_BYTES, b"\x00")
 
     def drained(self, now: float) -> bool:
@@ -99,18 +120,22 @@ class AudioBuffer:
     def clear(self) -> int:
         size = len(self.pending)
         self.pending.clear()
+        self.segments.clear()
         if self.active:
-            self._utterance_ended()
+            self._utterance_ended(True)
+        self.played.clear()
+        self.last_item = None
         return size
 
-    def _utterance_ended(self) -> None:
+    def _utterance_ended(self, stopped: bool) -> None:
         self.active = False
-        if self.item_id is not None:
+        for item_id, played_bytes in self.played.items():
             self.transitions.append(
                 {
                     "type": "playback_position",
-                    "item_id": self.item_id,
-                    "played_ms": self.played_bytes * 1000 // (PCM_RATE * 2),
+                    "item_id": item_id,
+                    "played_ms": played_bytes * 1000 // (PCM_RATE * 2),
+                    "stopped": stopped,
                 }
             )
         self.transitions.append({"type": "playback", "active": False})

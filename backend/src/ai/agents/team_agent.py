@@ -1,7 +1,8 @@
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
-from src.infrastructure.yandex import build_default_agent_model
+from src.ai.models import TEAM_MODEL
+from src.infrastructure.yandex import build_yandex_agent_model
 
 TEAM_SELECTION_INSTRUCTIONS = """\
 Выбери ответственного за явную текущую просьбу собеседника: 0 — текущий ассистент, положительный номер — специалист из серверного списка.
@@ -17,7 +18,7 @@ class TeamSelection(BaseModel):
 
 
 team_agent = Agent(
-    build_default_agent_model(),
+    build_yandex_agent_model(TEAM_MODEL),
     output_type=TeamSelection,
     instructions=TEAM_SELECTION_INSTRUCTIONS,
     retries=0,

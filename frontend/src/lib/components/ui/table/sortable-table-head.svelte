@@ -34,7 +34,7 @@
 	<button
 		type="button"
 		onclick={() => ontoggle(column)}
-		class="hover:text-foreground inline-flex cursor-pointer touch-manipulation items-center gap-1.5 font-medium transition-colors"
+		class="hover:text-foreground inline-flex cursor-pointer touch-manipulation items-center gap-1.5 font-medium transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 		class:text-foreground={isActive}
 		class:text-muted-foreground={!isActive}
 	>

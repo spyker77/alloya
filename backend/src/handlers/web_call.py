@@ -44,6 +44,8 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
+WEB_SEND_TIMEOUT = 5.0
+
 
 @dataclass(slots=True)
 class WebCallState(ConversationState):
@@ -52,6 +54,7 @@ class WebCallState(ConversationState):
     end_time: datetime | None = None
     ending: bool = False
     call_ended_sent: bool = False
+    transport_failed: bool = False
 
 
 class WebCallHandler(ControlPlaneMixin):
@@ -76,6 +79,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.system_message = assistant_config.system_prompt
         self.state = WebCallState(session_id=self.session_id)
         self.provider_ws: Any | None = None
+        self.receive_task: asyncio.Task | None = None
         self.realtime = get_voice_provider()
         self.silence_monitor_task: asyncio.Task | None = None
         self.max_duration_task: asyncio.Task | None = None
@@ -99,7 +103,6 @@ class WebCallHandler(ControlPlaneMixin):
                 caller_direction=None,
                 test_mode=True,
             ),
-            transcript=self.state.messages,
         )
 
     async def _cp_reset_caller_voice_source(self) -> None:
@@ -113,19 +116,24 @@ class WebCallHandler(ControlPlaneMixin):
         try:
             self.provider_ws = await self._cp_connect_fresh_session()
 
-            await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
+            if not await self.send_to_browser({"type": "session.started", "session_id": self.session_id}):
+                return
             self._cp_provider_task = asyncio.create_task(self.send_to_browser_from_provider())
             await self.initialize_session(self.provider_ws)
+            if self.state.finalized:
+                return
 
             self.silence_monitor_task = asyncio.create_task(self._silence_monitor_loop())
             self.max_duration_task = asyncio.create_task(self._max_duration_loop(LIMITS.MAX_CALL_LENGTH))
 
-            tasks = {asyncio.create_task(self.receive_from_browser()), self._cp_provider_task}
+            self.receive_task = asyncio.create_task(self.receive_from_browser())
+            tasks = {self.receive_task, self._cp_provider_task}
             tasks.add(self.silence_monitor_task)
             tasks.add(self.max_duration_task)
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
-                task.result()
+                if not task.cancelled():
+                    task.result()
 
         except WebSocketDisconnect:
             logger.info(f"Browser disconnected from web call {self.session_id}")
@@ -229,6 +237,9 @@ class WebCallHandler(ControlPlaneMixin):
         return True
 
     async def _cp_leg_speech_started(self) -> None:
+        if self._cp_hold_unheard_generation():
+            await self.send_to_browser({"type": "user_speaking", "speaking": True})
+            return
         origin = self._cp_on_caller_speech()
         for intent in self.turn.on_speech_started():
             if isinstance(intent, TruncateResponse):
@@ -430,7 +441,13 @@ class WebCallHandler(ControlPlaneMixin):
     async def _cp_record_response_usage(self, completion: ResponseCompletion) -> None:
         return
 
-    async def _cp_commit_caller_turn(self, text: str, placement: TurnPlacementEnum) -> None:
+    async def _cp_commit_caller_turn(
+        self,
+        text: str,
+        placement: TurnPlacementEnum,
+        started_at: float | None,
+        revision: bool,
+    ) -> None:
         messages = self.state.messages
         message = MessageBuilder.caller_message(text, turn=placement)
         replaces_open_turn = placement is TurnPlacementEnum.OPEN_TURN and bool(messages)
@@ -439,6 +456,7 @@ class WebCallHandler(ControlPlaneMixin):
             messages[sequence] = message
         else:
             messages.append(message)
+        self._cp_conversation_context().remember_caller_start(sequence, started_at, revision)
         await self.send_to_browser(
             {
                 "type": "transcript",
@@ -563,11 +581,17 @@ class WebCallHandler(ControlPlaneMixin):
         subject = f"Перезвон на {target_number}" if target_number else "Перезвон"
         when = f"{local_dt:%d.%m в %H:%M}"
         booked = f"{subject} перенесён на {when}" if rescheduling else f"{subject} {when}"
-        await self.send_to_browser({"type": "test_mode", "message": f"{booked} — в тестовом звонке не создаётся."})
-        return True
+        return await self.send_to_browser(
+            {
+                "type": "test_mode",
+                "message": f"{booked} — в тестовом звонке не создаётся.",
+            }
+        )
 
-    async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> bool:
-        return await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
+    async def _cp_send_audio_chunk(self, pcm: bytes, rate: int, item_id: str | None) -> bool:
+        return await self.send_to_browser(
+            {"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True, "item_id": item_id}
+        )
 
     def _call_ended_payload(self, reason: str) -> dict:
         return {
@@ -650,8 +674,17 @@ class WebCallHandler(ControlPlaneMixin):
         await self._end_the_session("provider_closed", True)
 
     async def send_to_browser(self, data: dict) -> bool:
+        if self.state.transport_failed:
+            return False
         try:
-            await self.websocket.send_json(data)
+            async with asyncio.timeout(WEB_SEND_TIMEOUT):
+                await self.websocket.send_json(data)
         except Exception:
+            self.state.transport_failed = True
+            self.state.ending = True
+            self.state.finalized = True
+            if self.receive_task is not None and self.receive_task is not asyncio.current_task():
+                self.receive_task.cancel()
+            logger.info(f"Web call {self.session_id} - browser delivery failed; ending session")
             return False
         return True

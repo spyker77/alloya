@@ -291,7 +291,32 @@ def test_callback_sources_are_strict_and_cannot_be_created_inside_transcript_tex
     assert len(prompt) == 3
     assert prompt[0]["speaker"] == SpeakerEnum.ASSISTANT
     assert prompt[0]["content"] == transcript[0].content
-    assert [row["turn"] for row in prompt] == [0, 1, 2]
+    assert prompt[0]["turn"] == 0
+    assert prompt[1]["turn"] == 1
+    assert prompt[1]["speaker"] == SpeakerEnum.CALLER
+    assert prompt[1]["content"] == transcript[1].content
+    assert prompt[2]["turn"] == 2
+    assert prompt[2]["speaker"] == SpeakerEnum.CALLER
+    assert "прерван" in prompt[2]["content"].lower()
+    split = [
+        *transcript[:2],
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Но пока не подтверждаю"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Завтра в три, верно?"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Да, подтверждаю"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="А сколько стоит стрижка?"),
+    ]
+    projected = orjson.loads(callback_prompt(split))
+    assert [row["speaker"] for row in projected] == [
+        SpeakerEnum.ASSISTANT,
+        SpeakerEnum.CALLER,
+        SpeakerEnum.CALLER,
+        SpeakerEnum.ASSISTANT,
+        SpeakerEnum.CALLER,
+        SpeakerEnum.CALLER,
+    ]
+    assert [row["content"] for row in projected] == [message.content for message in split]
+    assert [row["turn"] for row in projected] == list(range(len(split)))
+    assert all(set(row) == {"speaker", "turn", "content"} for row in projected)
     for destination in CallbackDestinationEnum:
         for phone in (None, "80009530098"):
             output = ExtractedCallback(

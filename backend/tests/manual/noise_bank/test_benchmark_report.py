@@ -1,11 +1,17 @@
+import hashlib
+import io
 import json
+import wave
+import zipfile
 
 import pytest
 
+from tests.e2e import _benchmark_bank as bank
 from tests.manual.noise_bank import benchmark_report as report
 
 NO_REPLY = "turn 2: no reply within QA budget"
 NEVER_QUIET = "turn 4: playback did not settle within QA budget"
+SELECTED_V2 = "correction/clean,correction/street_5,correction/quiet_clean,hold/clean"
 
 
 def _row(
@@ -189,18 +195,23 @@ def test_the_report_is_written_from_every_shard_of_every_arm(tmp_path):
     assert json.loads((tmp_path / "report.json").read_text())["alloya"]["all"]["attempts"] == 2
 
 
-def test_a_scenario_check_is_rated_only_in_the_cell_that_scripted_it():
+@pytest.mark.parametrize("scenario,check", [("followup", "ended_by_assistant"), ("hold", "hold_respected")])
+def test_a_scenario_check_is_rated_only_in_the_cell_that_scripted_it(scenario, check):
     runs = [
-        _row("alloya", "followup", "clean", 0, 900, None, None, ended_by_assistant=True),
-        _row("alloya", "followup", "clean", 1, 950, None, None, ended_by_assistant=False),
+        _row("alloya", scenario, "clean", 0, 900, None, None, **{check: True}),
+        _row("alloya", scenario, "clean", 1, 950, None, None, **{check: False}),
         _row("alloya", "question", "clean", 0, 800, None, None),
     ]
 
     table = report.tabulate(runs)["alloya"]
 
-    assert table["followup/clean"].scenario == {"ended_by_assistant": report.wilson(1, 2)}
+    assert table[f"{scenario}/clean"].scenario == {check: report.wilson(1, 2)}
     assert table["question/clean"].scenario == {}
     assert table[report.ALL].scenario == {}
+    for status in ("unstarted", "running", "failed"):
+        runs[1].update(status=status, checks=None)
+        table = report.tabulate(runs)["alloya"]
+        assert table[f"{scenario}/clean"].scenario == {check: report.wilson(1, 2)}
 
 
 def test_the_question_calls_are_broken_down_by_question_and_by_caller_voice(tmp_path):
@@ -283,10 +294,12 @@ def test_failed_unstarted_and_unfinished_attempts_never_become_success_or_zero_c
     ]
 
 
-def test_root_plan_retains_a_missing_shard_and_all_42_identities(tmp_path):
+def test_root_plan_retains_a_missing_shard_and_all_42_identities(tmp_path, monkeypatch):
+    monkeypatch.setattr(report, "preflight_sources", lambda *args: {})
     directory = tmp_path / "pilot"
-    manifest_path = report.write_v1_plan(
+    manifest_path = report.write_plan(
         directory,
+        "v1",
         "alloya",
         6,
         2,
@@ -374,9 +387,10 @@ def test_root_plan_retains_a_missing_shard_and_all_42_identities(tmp_path):
 def test_v1_root_plan_rejects_invalid_arms_shards_repeats_and_case_filters(tmp_path, arms, repeats, shards, cases):
     directory = tmp_path / "pilot"
 
-    with pytest.raises(ValueError, match="invalid v1 benchmark plan"):
-        report.write_v1_plan(
+    with pytest.raises(ValueError, match="invalid benchmark plan"):
+        report.write_plan(
             directory,
+            "v1",
             arms,
             repeats,
             shards,
@@ -390,10 +404,12 @@ def test_v1_root_plan_rejects_invalid_arms_shards_repeats_and_case_filters(tmp_p
     assert not directory.exists()
 
 
-def test_v1_root_plan_accepts_other_positive_divisible_native_benchmarks(tmp_path):
+def test_v1_root_plan_accepts_other_positive_divisible_native_benchmarks(tmp_path, monkeypatch):
+    monkeypatch.setattr(report, "preflight_sources", lambda *args: {})
     directory = tmp_path / "comparison"
-    path = report.write_v1_plan(
+    path = report.write_plan(
         directory,
+        "v1",
         "alloya alice_answers",
         2,
         1,
@@ -726,6 +742,155 @@ def test_recognition_and_judge_costs_keep_failed_requests_unknown_and_currencies
 
 def test_cache_preflight_fails_without_creating_or_synthesizing_a_missing_asset(tmp_path):
     with pytest.raises(FileNotFoundError):
-        report.preflight_v1(tmp_path)
+        report.preflight_sources(tmp_path, "v1", bank.planned_attempts("v1", 0, 1, ()))
 
     assert list(tmp_path.iterdir()) == []
+
+
+def _v2_cache(tmp_path, monkeypatch):
+    attempts = bank.planned_attempts("v2", 0, 2, tuple(SELECTED_V2.split(",")))
+    pcm = (b"\x00\x10\x00\xf0") * 1200
+    clips = tmp_path / report.mixer.CLIP_DIR.relative_to(report.mixer.BACKEND_DIR)
+    demand = tmp_path / report.mixer.DEMAND_DIR.relative_to(report.mixer.BACKEND_DIR)
+    clips.mkdir(parents=True)
+    demand.mkdir(parents=True)
+    (clips / f"{hashlib.sha256(report.V1_QUESTION.encode()).hexdigest()}.pcm").write_bytes(pcm)
+    for row in attempts:
+        for turn in bank.v2_turns(row["case"], row["repeat"]):
+            key = f"{row['voice']}\n{row['speed']}\n{turn.text}"
+            (clips / f"{hashlib.sha256(key.encode()).hexdigest()}.pcm").write_bytes(pcm)
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(report.mixer.RATE)
+        output.writeframes(pcm)
+    archive = demand / "STRAFFIC_16k.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("STRAFFIC/ch01.wav", audio.getvalue())
+    monkeypatch.setitem(report.mixer.DEMAND_ARCHIVES, "STRAFFIC", hashlib.md5(archive.read_bytes()).hexdigest())
+    return attempts, clips
+
+
+def test_selected_v2_plan_retains_eight_calls_fourteen_answers_and_a_missing_shard(tmp_path, monkeypatch):
+    attempts, _ = _v2_cache(tmp_path, monkeypatch)
+    monkeypatch.setattr(report.mixer, "BACKEND_DIR", tmp_path)
+    monkeypatch.setattr(report.mixer, "CLIP_DIR", tmp_path / "output/answer-policy-20260921.5TpnV8/caller-clips")
+    monkeypatch.setattr(report.mixer, "DEMAND_DIR", tmp_path / "output/noise-soundscapes-20260921.vIAPmp")
+    directory = tmp_path / "pilot"
+    path = report.write_plan(directory, "v2", "alloya", 2, 2, SELECTED_V2, {})
+    manifest = json.loads(path.read_text())
+    planned = manifest["planned_attempts"]
+    assert len(planned) == len({row["id"] for row in planned}) == 8
+    assert sum(row["planned_questions"] for row in planned) == 14
+    assert manifest["runner_bounds"]["max_evaluation_recognitions"] == 14
+    assert manifest["runner_bounds"]["max_evaluation_judgments"] == 14
+    assert manifest["runner_bounds"]["capture_timeout_s"] == 180
+    assert {row["voice"] for row in planned} == {"filipp", "jane"}
+    assert {row["speed"] for row in planned} == {1.0}
+    assert [sum(row["shard"] == shard for row in planned) for shard in (0, 1)] == [4, 4]
+    assert (
+        bank.planned_attempts("v2", 0, 1, tuple(SELECTED_V2.split(",")))
+        + bank.planned_attempts("v2", 1, 1, tuple(SELECTED_V2.split(",")))
+        == attempts
+    )
+    before_start = report.cell(report.load_runs(directory))
+    assert before_start.attempts == before_start.unstarted == 8
+    assert before_start.planned_question_turns == 14
+    assert before_start.heard_grounded == report.wilson(0, 8)
+    runs = directory / "alloya/shard-0/runs"
+    runs.mkdir(parents=True)
+    for declared in planned[:4]:
+        row = _semantic(
+            _row("alloya", declared["case"], declared["condition"], 0, 800, None, None),
+            (0, 1) if declared["case"] == "correction" else (1,),
+        )
+        row.update({**declared, "status": "completed"})
+        (runs / f"{row['id']}.json").write_text(json.dumps(row))
+    report.write_report(directory)
+    assert "Every call plays the same recorded caller question" not in (directory / "REPORT.md").read_text()
+    after = report.cell(report.load_runs(directory))
+    assert (after.completed, after.unstarted, after.planned_question_turns) == (4, 4, 14)
+    assert after.heard_grounded == report.wilson(4, 8)
+    assert json.loads(path.read_text()) == manifest
+    observed = runs / f"{planned[0]['id']}.json"
+    original = json.loads(observed.read_text())
+    for field, value in (
+        ("voice", "ermil"),
+        ("speed", 1.15),
+        ("caller_gain_db", -12.0),
+        ("planned_says", 1),
+        ("suite", "v1"),
+    ):
+        observed.write_text(json.dumps({**original, field: value}))
+        with pytest.raises(ValueError, match="input identity changed"):
+            report.load_runs(directory)
+
+
+@pytest.mark.parametrize(
+    "cases,repeats,shards",
+    [
+        ("correction/missing", 2, 2),
+        ("unknown", 2, 2),
+        ("correction/clean,", 2, 2),
+        ("correction/clean,correction/clean", 2, 2),
+        (SELECTED_V2, 3, 2),
+        (SELECTED_V2, 2, 0),
+    ],
+)
+def test_v2_root_plan_rejects_invalid_selection_before_creating_output(tmp_path, cases, repeats, shards):
+    directory = tmp_path / "pilot"
+    with pytest.raises(ValueError):
+        report.write_plan(directory, "v2", "alloya", repeats, shards, cases, {})
+    assert not directory.exists()
+
+
+def test_v2_cache_failure_keeps_the_root_denominator_without_replacements(tmp_path, monkeypatch):
+    monkeypatch.setattr(report.mixer, "BACKEND_DIR", tmp_path)
+    monkeypatch.setattr(report.mixer, "CLIP_DIR", tmp_path / "clips")
+    monkeypatch.setattr(report.mixer, "DEMAND_DIR", tmp_path / "demand")
+    directory = tmp_path / "pilot"
+    with pytest.raises(FileNotFoundError):
+        report.write_plan(directory, "v2", "alloya", 2, 2, SELECTED_V2, {})
+    result = report.cell(report.load_runs(directory))
+    assert result.attempts == result.unstarted == 8
+    assert result.planned_question_turns == 14
+    assert (directory / "REPORT.md").is_file()
+    assert not (tmp_path / "clips").exists()
+    assert "cache_preflight" not in json.loads((directory / "manifest.json").read_text())
+
+
+def test_v2_cached_sources_pin_selected_pcm_noise_and_post_normalization_quiet_gain(tmp_path, monkeypatch):
+    attempts, clips = _v2_cache(tmp_path, monkeypatch)
+    frozen = report.preflight_sources(tmp_path, "v2", attempts)
+    assert len(frozen["sources"]) == 10
+    assert len(frozen["prepared"]) == 8
+    clean = frozen["prepared"]["0-correction-clean"]
+    quiet = frozen["prepared"]["0-correction-quiet_clean"]
+    for normal, low in zip(clean, quiet, strict=True):
+        assert normal["source_sha256"] == low["source_sha256"]
+        assert normal["pcm_sha256"] != low["pcm_sha256"]
+        assert low["caller_gain_db"] == -12.0
+        regular_clip = bank.voiced_clip(clips, normal["text"], "filipp", 1.0, frozen["caller_reference_rms"], 0.0)
+        quiet_clip = bank.voiced_clip(clips, normal["text"], "filipp", 1.0, frozen["caller_reference_rms"], -12.0)
+        assert quiet_clip.samples == pytest.approx(regular_clip.samples * 10 ** (-12 / 20))
+    subset = report.preflight_sources(tmp_path, "v2", attempts[:1])
+    report.verify_preflight(frozen, subset)
+    clip = tmp_path / clean[1]["source"]
+    original = clip.read_bytes()
+    clip.write_bytes((b"\x00\x20\x00\xe0") * (len(original) // 4))
+    with pytest.raises(ValueError, match="cached benchmark input changed"):
+        report.verify_preflight(frozen, report.preflight_sources(tmp_path, "v2", attempts[:1]))
+    for invalid in (b"", b"\x01", b"\x00\x00" * 100):
+        clip.write_bytes(invalid)
+        with pytest.raises(ValueError, match="invalid cached PCM16"):
+            report.preflight_sources(tmp_path, "v2", attempts[:1])
+
+
+def test_v2_rotation_distinguishes_twenty_pairs_from_the_full_cartesian_cycle():
+    short = bank.planned_attempts("v2", 0, 20, ("question/clean",))
+    full = bank.planned_attempts("v2", 0, 192, ("question/clean",))
+    assert len({(row["question"], row["voice"], row["speed"]) for row in short}) == 20
+    assert {(row["question"], row["voice"], row["speed"]) for row in full} == {
+        (question.key, voice, speed) for question in bank.QUESTIONS for voice, speed in bank.CALLER_VARIANTS
+    }

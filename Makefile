@@ -229,12 +229,10 @@ benchmark_shard = $(word 2,$(subst ., ,$*))
 e2e-benchmark:  ## Native telephony noise bank against REAL Yandex (spend): BENCHMARK_ARMS=alloya or alice_answers; BENCHMARK_REPEATS=20, BENCHMARK_SHARDS=2, BENCHMARK_SUITE=v2; BENCHMARK_CASES narrows cases; reports in backend/output/benchmark-<id>
 	@$(foreach arm,$(BENCHMARK_ARMS),test -n "$(BENCHMARK_DISPATCHER_$(arm))" -a -n "$(BENCHMARK_BACKEND_$(arm))" || { echo "Unknown benchmark arm $(arm): define BENCHMARK_DISPATCHER_$(arm) and BENCHMARK_BACKEND_$(arm)"; exit 2; };)
 	@id=$$(date +%Y%m%d-%H%M%S)-$$$$; started=$$(date +%s); status=0; \
-	if test "$(BENCHMARK_SUITE)" = v1; then \
-	  (cd backend && uv run python -m tests.manual.noise_bank.benchmark_report output/benchmark-$$id --plan-v1 \
+	(cd backend && uv run python -m tests.manual.noise_bank.benchmark_report output/benchmark-$$id --plan "$(BENCHMARK_SUITE)" \
 	    --arms "$(BENCHMARK_ARMS)" --repeats "$(BENCHMARK_REPEATS)" --shards "$(BENCHMARK_SHARDS)" --cases "$(BENCHMARK_CASES)" \
 	    --eou-model-path "$(or $(E2E_EOU_MODEL_PATH),/usr/local/share/alloya/smart-turn-v3.2.onnx)" \
 	    --speech-gate-model-path /usr/local/share/alloya/silero-vad.onnx) || exit $$?; \
-	fi; \
 	HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -f compose.test.yml --profile e2e build -q || status=$$?; \
 	if test $$status = 0; then \
 	  $(MAKE) -s --no-print-directory -k -j$(words $(benchmark_stacks)) $(benchmark_stacks) BENCHMARK_ID=$$id E2E_BUILD=--no-build E2E_QUIET=1 || status=$$?; \

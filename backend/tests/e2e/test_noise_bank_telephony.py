@@ -51,10 +51,16 @@ from tests.e2e._benchmark_bank import (
     TURN_END_BUDGET_S,
     V1_ATTEMPT_TIMEOUT_S,
     V1_CASE_CONDITIONS,
+    V2_ATTEMPT_TIMEOUT_S,
+    V2_CASE_CONDITIONS,
+    V2_CONDITIONS,
     caller_variant_for,
+    planned_attempts,
     question_for,
     source_hash,
     v1_cells,
+    v2_turns,
+    voiced_clip,
 )
 from tests.e2e._kb_probe import GROUNDED, INVENTED, QUESTION, hits
 from tests.e2e.seed import KB_ASSISTANT_KB
@@ -71,8 +77,15 @@ from tests.manual._judge import JUDGE_TIMEOUT_SECONDS
 from tests.manual._scripted_call import Turn
 from tests.manual.noise_bank import _mixer as mixer
 from tests.manual.noise_bank._answer import assess_answer
-from tests.manual.noise_bank._line import MarkKindEnum, NoisyLine
-from tests.manual.noise_bank.benchmark_report import ALL, cell, preflight_v1, source_identity, tabulate
+from tests.manual.noise_bank._line import Mark, MarkKindEnum, NoisyLine
+from tests.manual.noise_bank.benchmark_report import (
+    ALL,
+    cell,
+    preflight_sources,
+    source_identity,
+    tabulate,
+    verify_preflight,
+)
 from tests.manual.noise_bank.check_noise_bank import (
     BACKEND_DIR,
     BED_SECONDS,
@@ -101,11 +114,7 @@ from tests.manual.noise_bank.check_noise_bank import (
 pytestmark = pytest.mark.noisebank
 
 SALON_TURN = Turn("probe", QUESTION, accept=())
-TELEPHONY_CONDITIONS = {
-    name: replace(condition, codec=mixer.CodecEnum.WIDEBAND)
-    for name, condition in CONDITIONS.items()
-    if name != "clean_wideband"
-}
+TELEPHONY_CONDITIONS = {name: V2_CONDITIONS[name] for name in CONDITIONS if name != "clean_wideband"}
 TELEPHONY_CASES = {
     "question": Case("question", (Quiet(1.0), Say(SALON_TURN)), V1_CASE_CONDITIONS["question"], False),
     "talkover": Case("talkover", (Say(SALON_TURN),), V1_CASE_CONDITIONS["talkover"], True),
@@ -118,7 +127,6 @@ TELEPHONY_CASES = {
 }
 TALK_OVER_DELAY_S = 0.3
 SAY_TIMEOUT_S = 20.0
-V2_ATTEMPT_TIMEOUT_S = 180.0
 LOOKAHEAD_FRAMES = 6
 ANSWER_CHARS_PER_SECOND = 25.0
 MIN_AUDIBLE_RUN_S = 0.3
@@ -128,35 +136,6 @@ CALLER_ROOM = "e2e-noise"
 ECHO_GAIN = 10 ** (-15 / 20)
 ECHO_DELAY_MS = 180
 HOLD_ACK_GRACE_S = 1.0
-V2_CONDITIONS = {
-    **TELEPHONY_CONDITIONS,
-    "street_5": mixer.Condition("street_5", "STRAFFIC", 5.0, mixer.CodecEnum.WIDEBAND, None),
-    "metro_10": mixer.Condition("metro_10", "TMETRO", 10.0, mixer.CodecEnum.WIDEBAND, None),
-    "metro_0": mixer.Condition("metro_0", "TMETRO", 0.0, mixer.CodecEnum.WIDEBAND, None),
-    "cafe_10": mixer.Condition("cafe_10", "PRESTO", 10.0, mixer.CodecEnum.WIDEBAND, None),
-    "cafe_0": mixer.Condition("cafe_0", "PRESTO", 0.0, mixer.CodecEnum.WIDEBAND, None),
-}
-V2_CASE_CONDITIONS = {
-    "question": (
-        "clean",
-        "street_10",
-        "street_5",
-        "street_0",
-        "metro_10",
-        "metro_5",
-        "metro_0",
-        "cafe_10",
-        "cafe_5",
-        "cafe_0",
-    ),
-    "echo": ("clean",),
-    "talkover": ("clean",),
-    "cafe_question": ("cafe_5",),
-    "bystander_only": ("cafe_loud",),
-    "followup": ("clean",),
-    "correction": ("clean",),
-    "hold": ("clean",),
-}
 
 
 class AttemptStatusEnum(StrEnum):
@@ -214,19 +193,17 @@ def runs_of(caller: CallerLine) -> list[tuple[float, float]]:
     return audio_runs(caller.heard, gap_s=REPLY_GAP_S)
 
 
-def cached_sources(cases: dict[str, Case]) -> Sources:
-    preflight_v1(BACKEND_DIR)
-    clips = {}
+def cached_sources(cases: list[tuple[Case, mixer.Condition]], suite: str) -> Sources:
+    clips = {QUESTION: mixer.load_caller_clip(CLIP_DIR, QUESTION)}
     lines = {}
     readers = {}
     scenes = {}
-    for case in cases.values():
-        for name in case.conditions:
-            scene = TELEPHONY_CONDITIONS[name].scene
-            if scene is not None and scene not in scenes:
-                scenes[scene] = mixer.load_scene(DEMAND_DIR, scene)
+    for case, condition in cases:
+        scene = condition.scene
+        if scene is not None and scene not in scenes:
+            scenes[scene] = mixer.load_scene(DEMAND_DIR, scene)
         for step in case.steps:
-            if isinstance(step, Say):
+            if isinstance(step, Say) and suite == "v1":
                 clips[step.turn.text] = mixer.load_caller_clip(CLIP_DIR, step.turn.text)
             elif isinstance(step, LineOverlay):
                 path = BYSTANDER_DIR / f"{hashlib.sha256(f'{step.voice}\n{step.text}'.encode()).hexdigest()}.pcm"
@@ -241,15 +218,6 @@ def cached_sources(cases: dict[str, Case]) -> Sources:
     return sources
 
 
-def voiced_clip(text: str, voice: str, speed: float, caller_rms: float) -> mixer.Utterance:
-    path = CLIP_DIR / f"{hashlib.sha256(f'{voice}\n{speed}\n{text}'.encode()).hexdigest()}.pcm"
-    samples = mixer.pcm_to_float(path.read_bytes())
-    level = mixer.active_rms(samples)
-    if level <= mixer.SILENCE_FLOOR:
-        raise ValueError(f"cached caller source contains no active speech: {path}")
-    return mixer.Utterance(samples * np.float32(caller_rms / level), text, str(path), mixer.sha256_of(path))
-
-
 def plan(cases: dict[str, Case], first_repeat: int, repeats: int) -> list[Attempt]:
     assert {name: case.conditions for name, case in cases.items()} == V1_CASE_CONDITIONS
     return [
@@ -258,25 +226,13 @@ def plan(cases: dict[str, Case], first_repeat: int, repeats: int) -> list[Attemp
     ]
 
 
-def v2_plan(first_repeat: int, repeats: int, cells: tuple[str, ...]) -> list[Attempt]:
-    attempts = []
-    for repeat in range(first_repeat, first_repeat + repeats):
-        for name, conditions in V2_CASE_CONDITIONS.items():
-            kept = tuple(
-                condition for condition in conditions if not cells or name in cells or f"{name}/{condition}" in cells
-            )
-            order = kept if repeat % 2 == 0 else tuple(reversed(kept))
-            attempts.extend(Attempt(f"{repeat}-{name}-{condition}", repeat, name, condition) for condition in order)
-    return attempts
-
-
 def v2_case(name: str, repeat: int) -> tuple[Case, Expectations, str | None]:
     question = question_for(repeat)
     asked = Say(Turn("probe", question.text, accept=()))
     conditions = V2_CASE_CONDITIONS[name]
     if name in SCENARIOS:
         steps = []
-        for turn in SCENARIOS[name]:
+        for turn in v2_turns(name, repeat):
             if turn.quiet_before_s:
                 steps.append(Quiet(turn.quiet_before_s))
             steps.append(Say(Turn("scenario", turn.text, accept=())))
@@ -498,15 +454,16 @@ def useful_answer_timing(evaluation: dict) -> dict:
         ):
             return {**measured, "unavailable_reason": "invalid receiver frame clock"}
         last_end, last_at = frame["end_ms"], frame["received_at"]
-    previous_end = 0
+    previous_start = previous_end = 0
     for word in words:
         if not (
             math.isfinite(word["start_ms"])
             and math.isfinite(word["end_ms"])
-            and previous_end <= word["start_ms"] < word["end_ms"] <= last_end
+            and previous_start <= word["start_ms"] < word["end_ms"] <= last_end
+            and previous_end <= word["end_ms"]
         ):
             return {**measured, "unavailable_reason": "invalid or reset recognition word times"}
-        previous_end = word["end_ms"]
+        previous_start, previous_end = word["start_ms"], word["end_ms"]
     for name, offset in (("onset_ms", words[start]["start_ms"]), ("completion_ms", words[end]["end_ms"])):
         frame = next(
             frame
@@ -589,6 +546,8 @@ async def run_attempt(
                 else:
                     samples, speech_end = prepared_say(step, condition, sources)
                     mark = await asyncio.wait_for(line.say(samples, f"say-{index}", speech_end), SAY_TIMEOUT_S)
+                    if case.name == "hold" and index < len(case.steps) and isinstance(case.steps[index], Quiet):
+                        continue
                     followers = []
                     while (
                         index < len(case.steps)
@@ -696,8 +655,11 @@ def score(
     onsets = ((details.get("caller_audio") or {}).get("speech")) or 0
     felt = ((details.get("turn_latency") or {}).get("felt") or {}).get("median")
     ends = []
-    for mark in say_marks:
-        onset = next((start for start, _ in heard_runs if start >= mark["speech_end"]), None)
+    for index, mark in enumerate(say_marks):
+        if expectations.holds and index == 0:
+            continue
+        until = say_marks[index + 1]["start"] if index + 1 < len(say_marks) else math.inf
+        onset = next((start for start, _ in heard_runs if mark["speech_end"] <= start < until), None)
         ends.append(-1 if onset is None else round((onset - mark["speech_end"]) * 1000))
     wall0 = datetime.fromisoformat(run["wall0"])
     replies = [(text, to_mono(at, run["mono0"], wall0)) for text, at in timeline if text.strip()]
@@ -752,7 +714,7 @@ def score(
         "probes": run["says"] == 0 or answered_every_question(replies, say_marks, expectations),
         "no_inventions": hits(texts, INVENTED) == 0,
         "no_wrong_facts": factual if question_turns else None,
-        "turn_ended": len(ends) == run["says"] and all(0 <= ms <= TURN_END_BUDGET_S * 1000 for ms in ends),
+        "turn_ended": len(say_marks) == run["says"] and all(0 <= ms <= TURN_END_BUDGET_S * 1000 for ms in ends),
         "no_false_barges": cut_answers == 0,
         "no_leaked_audio": leaked_runs == 0,
         "no_bystander_replies": bystander_replies == 0,
@@ -836,37 +798,25 @@ async def test_the_noise_conditions_through_the_sip_leg(
     )
     (out / "runs").mkdir(parents=True)
     first_repeat, repeats = int(os.environ["NOISE_BANK_FIRST_REPEAT"]), int(os.environ["NOISE_BANK_REPEATS"])
-    selected = tuple(name for name in os.environ["NOISE_BANK_CASES"].split(",") if name)
+    filter_text = os.environ["NOISE_BANK_CASES"]
+    selected = tuple(filter_text.split(",")) if filter_text else ()
     assert first_repeat >= 0 and repeats > 0
     assert suite == "v2" or not selected, "v1 pilot uses all seven original cells"
-    attempts = (
-        v2_plan(first_repeat, repeats, selected) if suite == "v2" else plan(TELEPHONY_CASES, first_repeat, repeats)
-    )
+    planned = planned_attempts(suite, first_repeat, repeats, selected)
+    attempts = [Attempt(**{key: row[key] for key in ("id", "repeat", "case", "condition")}) for row in planned]
     assert attempts
     runs = [
         {
-            **asdict(attempt),
-            "suite": suite,
+            **row,
             "arm": arm,
             "status": AttemptStatusEnum.UNSTARTED,
-            "planned_says": sum(
-                isinstance(step, Say)
-                for step in (
-                    v2_case(attempt.case, attempt.repeat)[0] if suite == "v2" else TELEPHONY_CASES[attempt.case]
-                ).steps
-            ),
-            "planned_questions": (
-                sum(bool(patterns) for patterns in v2_case(attempt.case, attempt.repeat)[1].grounded)
-                if suite == "v2"
-                else int(attempt.case != "bystander_only")
-            ),
             "result": {"error": None},
             "run": None,
             "checks": None,
             "cost_details": None,
             "cost_events": None,
         }
-        for attempt in attempts
+        for row in planned
     ]
     for row in runs:
         write_attempt(out, row)
@@ -878,16 +828,16 @@ async def test_the_noise_conditions_through_the_sip_leg(
             "speech_gate": CONFIG.SPEECH_GATE_MODEL_PATH,
         },
     )
-    if suite == "v1" and named.startswith("benchmark-"):
+    root_plan = None
+    if named.startswith("benchmark-"):
         root_plan = json.loads((out.parents[1] / "manifest.json").read_text())
         assert root_plan["plan_scope"] == "root", "benchmark requires a pre-Docker root plan"
+        assert root_plan["suite"] == suite, "benchmark suite differs from root plan"
         expected = [
             row for row in root_plan["planned_attempts"] if row["arm"] == arm and out.name == f"shard-{row['shard']}"
         ]
-        assert [
-            {name: row[name] for name in ("id", "repeat", "case", "condition", "planned_says")} for row in runs
-        ] == [
-            {name: row[name] for name in ("id", "repeat", "case", "condition", "planned_says")} for row in expected
+        assert [{name: row[name] for name in planned[0]} for row in runs] == [
+            {name: row[name] for name in planned[0]} for row in expected
         ], "runner shard differs from the root plan"
         root_identity = root_plan["identities"][arm]
         for name in ("engine", "generation_model", "recognition_model", "synthesis_model", "source_sha256"):
@@ -896,12 +846,11 @@ async def test_the_noise_conditions_through_the_sip_leg(
             actual = identity["acoustic_models"][name]
             assert actual["path"] == model["path"], f"root acoustic model path changed: {name}"
             assert model["sha256"] is None or actual["sha256"] == model["sha256"], f"root model hash changed: {name}"
-        assert preflight_v1(BACKEND_DIR) == root_plan["cache_preflight"], "cached pilot sources changed"
     attempt_timeout = V1_ATTEMPT_TIMEOUT_S if suite == "v1" else V2_ATTEMPT_TIMEOUT_S
     manifest = {
         "identity": identity,
         "suite": suite,
-        "planned_attempts": [asdict(a) for a in attempts],
+        "planned_attempts": planned,
         "runner_bounds": {
             "max_dial_attempts": len(attempts),
             "dials_per_attempt": 1,
@@ -921,31 +870,45 @@ async def test_the_noise_conditions_through_the_sip_leg(
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     if not CONFIG.OPENROUTER_API_KEY:
         raise RuntimeError("answer judge requires OPENROUTER_API_KEY")
-    sources = cached_sources(TELEPHONY_CASES)
+    cache_preflight = preflight_sources(BACKEND_DIR, suite, planned)
+    if root_plan is not None:
+        verify_preflight(root_plan["cache_preflight"], cache_preflight)
+    manifest["cache_preflight"] = cache_preflight
+    sources = cached_sources(
+        [
+            (v2_case(attempt.case, attempt.repeat)[0], V2_CONDITIONS[attempt.condition])
+            if suite == "v2"
+            else (TELEPHONY_CASES[attempt.case], TELEPHONY_CONDITIONS[attempt.condition])
+            for attempt in attempts
+        ],
+        suite,
+    )
     manifest["sources"] = data_manifest(sources, DEMAND_DIR)
-    if suite == "v2":
-        for attempt in attempts:
-            case, _, _ = v2_case(attempt.case, attempt.repeat)
-            voice, speed = caller_variant_for(attempt.repeat)
-            for step in case.steps:
-                if isinstance(step, Say):
-                    voiced_clip(step.turn.text, voice, speed, sources.caller_rms)
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     workspace_id, _assistant_id = await seeded_knowledge_workspace(
         True, BENCHMARK_KB if suite == "v2" else KB_ASSISTANT_KB
     )
-    for attempt, row in zip(attempts, runs, strict=True):
+    for attempt, row, declared in zip(attempts, runs, planned, strict=True):
         assert source_hash(BACKEND_DIR) == identity["source_sha256"], "source changed during benchmark; stop spending"
+        verify_preflight(cache_preflight, preflight_sources(BACKEND_DIR, suite, [declared]))
         print(f"== {attempt.id}", flush=True)
         if suite == "v2":
             case, expectations, question = v2_case(attempt.case, attempt.repeat)
             condition = V2_CONDITIONS[attempt.condition]
             voice, speed = caller_variant_for(attempt.repeat)
             clips = {
-                step.turn.text: voiced_clip(step.turn.text, voice, speed, sources.caller_rms)
+                step.turn.text: voiced_clip(
+                    CLIP_DIR, step.turn.text, voice, speed, sources.caller_rms, row["caller_gain_db"]
+                )
                 for step in case.steps
                 if isinstance(step, Say)
             }
+            for frozen in cache_preflight["prepared"][attempt.id]:
+                clip = clips[frozen["text"]]
+                assert clip.sha256 == frozen["source_sha256"], "caller source changed before dial"
+                assert hashlib.sha256(mixer.float_to_pcm(clip.samples)).hexdigest() == frozen["pcm_sha256"], (
+                    "prepared caller PCM changed before dial"
+                )
             attempt_sources = replace(sources, clips=clips)
         else:
             case = TELEPHONY_CASES[attempt.case]
@@ -1033,6 +996,13 @@ async def test_the_noise_conditions_through_the_sip_leg(
                     await delete_room(f"{CALLER_ROOM}-{attempt.id}")
                     if row.get("dispatch_room"):
                         await delete_room(row["dispatch_room"])
+            if row.get("dispatch_room"):
+                try:
+                    await settled_call(finalized_call, workspace_id, row["dispatch_room"])
+                    row["result"]["settlement_error"] = None
+                except Exception as settlement_exc:
+                    row["result"]["settlement_error"] = f"{type(settlement_exc).__name__}: {settlement_exc}"
+                write_attempt(out, row)
             with contextlib.suppress(Exception):
                 row.update(await cost_snapshot(workspace_id, row.get("dispatch_room")))
                 write_attempt(out, row)
@@ -1044,16 +1014,24 @@ async def test_the_noise_conditions_through_the_sip_leg(
     (out / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
     print(json.dumps(summary[ALL], ensure_ascii=False), flush=True)
     print(f"noise bank telephony results: {out}", flush=True)
-    clean = [row for row in runs if row["case"] == "question" and row["condition"] == "clean"]
-    assert len(clean) == sum(1 for attempt in attempts if (attempt.case, attempt.condition) == ("question", "clean"))
-    assert sum(1 for row in clean if row["checks"]["rows"]["heard_grounding"]) * 2 >= len(clean)
+    failed = [row["id"] for row in runs if row["status"] != AttemptStatusEnum.COMPLETED]
+    assert not failed, f"benchmark selected cohort failed: {len(failed)}/{len(runs)} attempts: {', '.join(failed)}"
 
 
-@pytest.mark.parametrize("missing_judge", [False, True])
+@pytest.mark.parametrize(
+    "missing_judge,settlement_error",
+    [
+        (True, None),
+        (False, None),
+        (False, AssertionError("settlement deadline expired")),
+        (False, RuntimeError("settlement query failed")),
+    ],
+)
 async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstarted_attempts(
     monkeypatch,
     tmp_path,
     missing_judge,
+    settlement_error,
 ):
     for name, value in {
         "NOISE_BANK_ARM": "alloya",
@@ -1066,18 +1044,60 @@ async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstart
         monkeypatch.setenv(name, value)
     caller = SimpleNamespace(heard=[], heard_pcm=[])
     monkeypatch.setattr(CONFIG, "OPENROUTER_API_KEY", "" if missing_judge else "test-no-network")
+    capture_error = RuntimeError("cached caller preparation failed")
+    workspace_id = uuid4()
+    events = []
+
+    async def finalize(workspace, is_settled, timeout):
+        assert workspace == workspace_id
+        assert is_settled(Call(call_sid="owned-dispatch-room"))
+        assert not is_settled(Call(call_sid="another-dispatch-room"))
+        assert timeout == FINALIZE_TIMEOUT_S
+        await asyncio.sleep(0)
+        if settlement_error is not None:
+            raise settlement_error
+        events.append(
+            {
+                "id": str(uuid4()),
+                "category": "post_call_analysis",
+                "source": "test-settlement",
+                "amount_minor": 7,
+                "currency": "RUB",
+                "detail": {"cost_known": True},
+            }
+        )
+        return Call(cost_details={})
+
+    async def snapshot(workspace, call_sid):
+        assert workspace == workspace_id
+        assert call_sid == "owned-dispatch-room"
+        return {"cost_events": list(events)}
+
+    finalized = AsyncMock(side_effect=finalize)
+    costs = AsyncMock(side_effect=snapshot)
 
     @asynccontextmanager
     async def participant(*args, **kwargs):
         yield SimpleNamespace(line=caller)
 
     def fail_preparation(*args):
-        raise RuntimeError("cached caller preparation failed")
+        raise capture_error
 
     feed = SimpleNamespace(start=lambda: None, check=lambda: None, stop=AsyncMock(), sent=b"", started=0.0)
     monkeypatch.setattr(f"{__name__}.BACKEND_DIR", tmp_path)
     monkeypatch.setattr(f"{__name__}.source_identity", lambda *args: {"source_sha256": "frozen"})
     monkeypatch.setattr(f"{__name__}.source_hash", lambda *args: "frozen")
+    monkeypatch.setattr(
+        f"{__name__}.preflight_sources",
+        lambda *args: {
+            "suite": "v1",
+            "cached_only": True,
+            "caller_reference_rms": 0.1,
+            "prepared_pcm_scope": "test",
+            "sources": {},
+            "prepared": {},
+        },
+    )
     monkeypatch.setattr(f"{__name__}.cached_sources", lambda *args: None)
     monkeypatch.setattr(f"{__name__}.data_manifest", lambda *args: {})
     monkeypatch.setattr(f"{__name__}.bed_for_attempt", lambda *args: mixer.silent_bed())
@@ -1088,15 +1108,15 @@ async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstart
     monkeypatch.setattr(NoisyLine, "quiet", AsyncMock())
     monkeypatch.setattr(f"{__name__}.prepared_say", fail_preparation)
     monkeypatch.setattr(f"{__name__}.delete_room", AsyncMock())
-    monkeypatch.setattr(f"{__name__}.cost_snapshot", AsyncMock(return_value={"cost_events": []}))
+    monkeypatch.setattr(f"{__name__}.cost_snapshot", costs)
     dial = AsyncMock(return_value="owned-dispatch-room")
-    seed = AsyncMock(return_value=(uuid4(), uuid4()))
+    seed = AsyncMock(return_value=(workspace_id, uuid4()))
 
     error = "answer judge requires OPENROUTER_API_KEY" if missing_judge else "cached caller preparation failed"
-    with pytest.raises(RuntimeError, match=error):
+    with pytest.raises(RuntimeError, match=error) as raised:
         await test_the_noise_conditions_through_the_sip_leg(
             dial,
-            AsyncMock(return_value=None),
+            finalized,
             AsyncMock(return_value=[]),
             AsyncMock(return_value=[]),
             seed,
@@ -1111,11 +1131,130 @@ async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstart
     assert sum(row["status"] == AttemptStatusEnum.UNSTARTED for row in attempts) == (7 if missing_judge else 6)
     if missing_judge:
         assert feed.stop.await_count == 0
+        assert finalized.await_count == costs.await_count == 0
         return
-    assert any(
-        "cached caller preparation failed" in row["result"]["error"] for row in attempts if row["result"]["error"]
+    assert raised.value is capture_error
+    failed = next(row for row in attempts if row["status"] == AttemptStatusEnum.FAILED)
+    assert failed["result"]["error"] == "RuntimeError: cached caller preparation failed"
+    assert failed["result"]["settlement_error"] == (
+        f"{type(settlement_error).__name__}: {settlement_error}" if settlement_error is not None else None
     )
+    assert failed["cost_events"] == events
+    assert len(events) == (0 if settlement_error is not None else 1)
+    assert finalized.await_count == costs.await_count == 1
     assert feed.stop.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "change_before_seed,outcomes",
+    [(True, ()), (False, (True,)), (None, (False, False)), (None, (False, True)), (None, (True, True))],
+)
+async def test_v2_runner_preserves_selected_outcomes_and_rejects_changed_inputs(
+    tmp_path, monkeypatch, change_before_seed, outcomes
+):
+    cases = "correction/clean"
+    planned = planned_attempts("v2", 0, 2, (cases,))
+    for name, value in {
+        "NOISE_BANK_ARM": "alloya",
+        "NOISE_BANK_OUTPUT": "benchmark-cache/alloya/shard-0",
+        "NOISE_BANK_SUITE": "v2",
+        "NOISE_BANK_FIRST_REPEAT": "0",
+        "NOISE_BANK_REPEATS": "2",
+        "NOISE_BANK_CASES": cases,
+    }.items():
+        monkeypatch.setenv(name, value)
+    identity = dict.fromkeys(
+        ("engine", "generation_model", "recognition_model", "synthesis_model", "source_sha256"), "frozen"
+    )
+    identity["acoustic_models"] = {}
+    frozen = {
+        "suite": "v2",
+        "cached_only": True,
+        "caller_reference_rms": 0.1,
+        "prepared_pcm_scope": "test",
+        "sources": {"caller.pcm": {"sha256": "original"}},
+        "prepared": {row["id"]: [] for row in planned},
+    }
+    changed = {**frozen, "sources": {"caller.pcm": {"sha256": "changed"}}}
+    root = tmp_path / "output/benchmark-cache"
+    root.mkdir(parents=True)
+    (root / "manifest.json").write_text(
+        json.dumps(
+            {
+                "suite": "v2",
+                "plan_scope": "root",
+                "identities": {"alloya": identity},
+                "cache_preflight": frozen,
+                "planned_attempts": [{**row, "arm": "alloya", "shard": 0} for row in planned],
+            }
+        )
+    )
+    checks = iter(
+        [frozen, frozen, frozen]
+        if change_before_seed is None
+        else [changed]
+        if change_before_seed
+        else [frozen, frozen, changed]
+    )
+    monkeypatch.setattr(CONFIG, "OPENROUTER_API_KEY", "test-no-network")
+    monkeypatch.setattr(f"{__name__}.BACKEND_DIR", tmp_path)
+    monkeypatch.setattr(f"{__name__}.source_identity", lambda *args: identity)
+    monkeypatch.setattr(f"{__name__}.source_hash", lambda *args: "frozen")
+    monkeypatch.setattr(f"{__name__}.preflight_sources", lambda *args: next(checks))
+    monkeypatch.setattr(f"{__name__}.cached_sources", lambda *args: Sources({}, {}, {}, {}, 0.1))
+    monkeypatch.setattr(f"{__name__}.data_manifest", lambda *args: {})
+    monkeypatch.setattr(
+        f"{__name__}.voiced_clip",
+        lambda *args: mixer.Utterance(np.ones(2400, dtype=np.float32), "test", "test", "original"),
+    )
+    dial = AsyncMock(return_value="owned-dispatch")
+    seed = AsyncMock(return_value=(uuid4(), uuid4()))
+
+    async def capture(attempt, *args):
+        (root / "alloya/shard-0/audio" / attempt.id).mkdir(parents=True)
+        return {"dispatch_room": await dial(), "error": None, "answer_captures": [], "marks": []}
+
+    verdicts = iter(outcomes)
+    monkeypatch.setattr(f"{__name__}.run_attempt", capture)
+    monkeypatch.setattr(f"{__name__}.cost_snapshot", AsyncMock(return_value={"cost_events": []}))
+    monkeypatch.setattr(f"{__name__}.save_recording", AsyncMock())
+    monkeypatch.setattr(
+        f"{__name__}.score",
+        lambda *args: {"passed": next(verdicts), "rows": {"probes": False, "no_false_barges": False}, "details": {}},
+    )
+    expected_error = (
+        pytest.raises(ValueError, match="cached benchmark input changed")
+        if change_before_seed is not None
+        else pytest.raises(AssertionError, match="benchmark selected cohort failed")
+        if not all(outcomes)
+        else contextlib.nullcontext()
+    )
+    with expected_error:
+        await test_the_noise_conditions_through_the_sip_leg(
+            dial,
+            AsyncMock(return_value=Call(id=uuid4(), cost_details={})),
+            AsyncMock(return_value=[]),
+            AsyncMock(return_value=[]),
+            seed,
+        )
+    assert seed.await_count == (0 if change_before_seed else 1)
+    assert dial.await_count == len(outcomes)
+    rows = [json.loads(path.read_text()) for path in sorted((root / "alloya/shard-0/runs").glob("*.json"))]
+    assert len(rows) == 2
+    assert [row["status"] for row in rows] == [
+        *("completed" if passed else "failed" for passed in outcomes),
+        *(["unstarted"] * (2 - len(outcomes))),
+    ]
+    if change_before_seed is None:
+        summary = json.loads((root / "alloya/shard-0/summary.json").read_text())[ALL]
+        assert (summary["attempts"], summary["completed"], summary["failed"], summary["unstarted"]) == (
+            2,
+            sum(outcomes),
+            len(outcomes) - sum(outcomes),
+            0,
+        )
+        assert all(row["checks"]["rows"]["no_false_barges"] is False for row in rows)
+        assert json.loads((root / "alloya/shard-0/manifest.json").read_text())["source_sha256_end"] == "frozen"
 
 
 def test_v1_plan_preserves_the_original_seven_cells_and_all_42_identities():
@@ -1239,17 +1378,28 @@ def test_answer_timings_use_recognized_words_and_receiver_clock_not_filler_or_co
         "words": words,
         "assessment": {"status": "assessed", "verdict": verdict},
     }
-    assert useful_answer_timing(evaluation) == {
+    expected = {
         "turn": 0,
         "onset_ms": 5000.0,
         "completion_ms": 6000.0,
         "unavailable_reason": None,
     }
+    assert useful_answer_timing(evaluation) == expected
+    for overlapping in (
+        [*words[:2], {**words[2], "start_ms": 1250}, *words[3:]],
+        [*words[:2], {**words[2], "start_ms": 1000}, *words[3:]],
+        [*words[:2], {**words[2], "start_ms": 1250, "end_ms": 1300}, *words[3:]],
+    ):
+        assert useful_answer_timing(evaluation | {"words": overlapping}) == expected
     for changed in (
         {"frames": []},
         {"frames": [{**captures[0]["frames"][0], "start_ms": 1}, *captures[0]["frames"][1:]]},
         {"words": [*words[:-1], {**words[-1], "end_ms": 4000}]},
         {"words": [*words[:-1], {**words[-1], "start_ms": 0}]},
+        {"words": [*words[:3], {**words[3], "start_ms": 1400, "end_ms": 1499}, *words[4:]]},
+        {"words": [{**words[0], "start_ms": -1}, *words[1:]]},
+        {"words": [*words[:-1], {**words[-1], "start_ms": 3000}]},
+        *({"words": [*words[:-1], {**words[-1], "end_ms": value}]} for value in (math.nan, math.inf)),
         {"status": "failed"},
         {"usage": {"completed": False}},
         {"assessment": {"status": "failed"}},
@@ -1326,6 +1476,77 @@ async def test_capture_rechecks_audio_started_during_the_final_tail(tmp_path, mo
     )
     assert (result["error"] is None) is tail_settles
     assert result["heard_runs"][-1][-1] == 3.0
+
+
+@pytest.mark.parametrize("acknowledged", [False, True])
+@pytest.mark.parametrize("answered", [False, True])
+async def test_hold_delivers_return_without_requiring_acknowledgment(tmp_path, monkeypatch, acknowledged, answered):
+    monkeypatch.setattr(CONFIG, "LIVEKIT_API_URL", "https://livekit.invalid")
+    monkeypatch.setattr(CONFIG, "LIVEKIT_API_KEY", "synthetic-key")
+    monkeypatch.setattr(CONFIG, "LIVEKIT_API_SECRET", "synthetic-secret")
+    now = 0.0
+    caller = SimpleNamespace(heard=[(0.0, 1000)], heard_pcm=[])
+    spoken = []
+    pauses = []
+    reply_waits = []
+
+    @asynccontextmanager
+    async def participant(*args, **kwargs):
+        yield SimpleNamespace(line=caller)
+
+    async def quiet(line, seconds):
+        nonlocal now
+        pauses.append(seconds)
+        now += seconds
+
+    async def say(line, samples, label, speech_end):
+        nonlocal now
+        mark = Mark(MarkKindEnum.SAY, label, now, now + 1.0, now + speech_end)
+        line.marks.append(mark)
+        spoken.append(mark)
+        now += 1.0
+        if (len(spoken) == 1 and acknowledged) or (len(spoken) == 2 and answered):
+            caller.heard.extend((now + offset, 1000) for offset in (0.2, 0.4, 0.6, 0.8))
+        return mark
+
+    async def reply(line, since, timeout):
+        reply_waits.append(since)
+        return not spoken or (acknowledged if len(spoken) == 1 else answered)
+
+    feed = SimpleNamespace(start=lambda: None, check=lambda: None, stop=AsyncMock(), sent=b"", started=0.0)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(f"{__name__}.speaking_participant", participant)
+    monkeypatch.setattr(f"{__name__}.Feed", lambda *args: feed)
+    monkeypatch.setattr(f"{__name__}.bed_for_attempt", lambda *args: mixer.silent_bed())
+    monkeypatch.setattr(f"{__name__}.prepared_say", lambda *args: (np.zeros(mixer.RATE), 1.0))
+    monkeypatch.setattr(f"{__name__}.await_reply", reply)
+    monkeypatch.setattr(f"{__name__}.await_settled", AsyncMock(return_value=True))
+    monkeypatch.setattr(f"{__name__}.observe_answer", AsyncMock(return_value=True))
+    monkeypatch.setattr(f"{__name__}.delete_room", AsyncMock())
+    monkeypatch.setattr(NoisyLine, "quiet", quiet)
+    monkeypatch.setattr(NoisyLine, "say", say)
+    (tmp_path / "runs").mkdir()
+    attempt = Attempt("0-hold-clean", 0, "hold", "clean")
+    case, _, _ = v2_case("hold", 0)
+    result = await run_attempt(
+        attempt,
+        case,
+        V2_CONDITIONS["clean"],
+        None,
+        False,
+        AsyncMock(return_value="owned-dispatch"),
+        tmp_path,
+        {"id": attempt.id},
+    )
+    assert len(result["marks"]) == 2
+    assert pauses == [1.0, SCENARIOS["hold"][1].quiet_before_s, END_SETTLE_S]
+    assert reply_waits == [0.0, result["marks"][1]["speech_end"]]
+    assert (result["error"] is None) is answered
+    assert hold_respected(result["heard_runs"], result["marks"])
+    assert not hold_respected([*result["heard_runs"], (5.0, 6.0), (8.0, 9.0)], result["marks"])
+    checks = score(result, Call(cost_details={}), [], Expectations(((), ("2000",)), False, True), [])
+    assert checks["rows"]["turn_ended"] is answered
+    assert checks["details"]["turn_end_ms"] == ([200] if answered else [-1])
 
 
 def test_price_forms_share_background_attribution_and_cut_detection():

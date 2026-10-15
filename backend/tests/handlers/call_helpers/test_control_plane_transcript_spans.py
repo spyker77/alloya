@@ -3,6 +3,7 @@ import base64
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import orjson
 import pytest
 
 from src.enums.telephony import CallerIntentEnum, SpeakerEnum, TurnPlacementEnum
@@ -22,6 +23,7 @@ from tests.handlers._factories import native_response_created, run_native_turn
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _assert_lifecycle_history
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event, _Tape
 from tests.handlers._turn_replay import spoken_turn
+from tests.handlers._wire import wire_frames
 
 LEGS = pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
 
@@ -145,16 +147,46 @@ async def test_native_input_identity_distinguishes_a_revision_from_new_speech(
 ):
     first = "да я здесь подскажите сколько стоит мой номер"
     latest = "да я здесь подскажите сколько стоит маникюр"
-    for new_speech in (False, True):
-        with subtests.test(new_speech=new_speech):
+    for new_speech, held_reply in ((False, False), (True, False), (False, True)):
+        with subtests.test(new_speech=new_speech, held_reply=held_reply):
             leg = await lifecycle_leg(make_leg)
+            h = leg.h
             input_id = CallerInput(None).identity
             await transcribe(leg, first, input_id)
+            if held_reply:
+                response_id = f"resp_held_revision_{uuid4().hex}"
+                await _lifecycle_event(leg, native_response_created(h, response_id))
+                assert await h._cp_admit_composed_reply(response_id, True) is not None
+                origin = h._cp_response_origins[response_id]
+                assert origin.caller_source == (0, first)
+                h.turn.awaiting_words = True
+                await _lifecycle_event(leg, _lifecycle_audio(response_id))
+                await _lifecycle_event(leg, _lifecycle_done(response_id, "Цена номера — тысяча рублей."))
+                assert h.turn.held_deltas and h.turn.held_commit is not None
+                assert h.turn.awaiting_words and not origin.audio_admitted
+                assert origin.history is None
+                h._cp_orphan_until = h.clock.now() + 1
+                before = len(wire_frames(h.provider_ws))
             if new_speech:
                 await leg.h._cp_run_caller_intent(NotifyCallerSpeaking(True))
                 await leg.h._cp_run_caller_intent(NotifyCallerSpeaking(False))
                 input_id = CallerInput(None).identity
             await transcribe(leg, latest, input_id)
+
+            if held_reply:
+                assert origin.retired and origin.caller_source == (0, first)
+                assert not h.turn.held_deltas and h.turn.held_commit is None
+                assert h.debt.answered_turn != h._cp_caller_turns
+                assert h.debt.answered_by is None
+                assert origin.history is None and not origin.audio_admitted
+                if leg.name == "web":
+                    assert not any(call.args[0].get("type") == "audio" for call in h.send_to_browser.await_args_list)
+                else:
+                    h.telephony.send_audio.assert_not_awaited()
+                requests = [
+                    event for event in wire_frames(h.provider_ws)[before:] if event["type"] == "response.create"
+                ]
+                assert len(requests) == 1
 
             offset = None if leg.name == "web" else 2000 - AUDIO.OFFSET_REWIND_MS
             expected = [(first, offset, None)] if new_speech else []
@@ -218,9 +250,10 @@ async def test_segmented_question_reaches_retrieval_and_playback_as_one_request(
             assert backend.search.await_args.args == ("vs-segmented", query)
             await run_native_turn(h, b"", [])
             request = native_vendor_seams.requests[-1]
-            assert [message["content"] for message in request["messages"] if message["role"] == "user"] == list(
-                segments
-            )
+            assert [message["content"] for message in request["messages"] if message["role"] == "user"] == [
+                orjson.dumps({"speaker": "caller", "turn": turn, "content": segment}).decode()
+                for turn, segment in enumerate(segments)
+            ]
             assert any(message.get("role") == "tool" and reply in message["content"] for message in request["messages"])
             payloads = (
                 [
@@ -312,28 +345,61 @@ async def test_a_fresh_session_keeps_a_deliberately_repeated_question(make_leg, 
 
 @LEGS
 @pytest.mark.parametrize("initial", ["", FIRST])
-async def test_native_item_echo_is_not_published_as_new_caller_speech(make_leg, initial, lifecycle_leg, db_session):
+async def test_native_item_provenance_preserves_caller_repetition_but_not_carrier_echo(
+    make_leg,
+    initial,
+    lifecycle_leg,
+    db_session,
+):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
     if initial:
         await transcribe(leg, initial, CallerInput(None).identity)
+    input_id = CallerInput(None).identity
+
+    async def hear_during_playback(seconds):
+        h.clock.on_wait = None
+        assert h._cp_self_speech == IDLE_REENGAGE_LINE
+        await spoken_turn(h, 2.0, 0.99)
+        h._cp_replay.bind_input(input_id)
+        assert h.caller_turn.provisional_pending
+
+    if leg.name == "telephony":
+        h.clock.on_wait = hear_during_playback
     h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
     h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x02\x00" * 1200, ()))
     await h._cp_play_reengagement(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN, ResponsePurposeEnum.CONTROL)
+    assert h.clock.on_wait is None
     await h._cp_drain_history()
     history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
     assert [row[0] for row in history] == ([initial] if initial else []) + [IDLE_REENGAGE_LINE]
     turn = h._cp_caller_turns
+    if leg.name == "web":
+        await spoken_turn(h, 2.0, 0.99)
+        h._cp_replay.bind_input(input_id)
+        assert not h.caller_turn.provisional_pending
+        assert h._cp_caller_turns == turn + 1
+    assert h._cp_replay.is_current_input(input_id)
+    turn = h._cp_caller_turns
 
-    await transcribe(leg, IDLE_REENGAGE_LINE, CallerInput(None).identity)
+    await transcribe(leg, IDLE_REENGAGE_LINE, input_id)
 
-    assert h._cp_caller_turns == turn
+    assert h._cp_caller_turns == turn + int(leg.name == "web")
+    if leg.name == "web":
+        history.append((IDLE_REENGAGE_LINE, None, None))
     await _assert_lifecycle_history(leg, db_session, history)
 
-    await transcribe(leg, FAREWELL, CallerInput(None).identity)
+    farewell_started_at = h.clock.now()
+    await spoken_turn(h, 2.0, 0.99)
+    assert h.clock.now() > farewell_started_at
+    if leg.name == "telephony":
+        assert h.state.speech.last_speech_start_offset_ms == int(farewell_started_at * 1000)
+    farewell_id = CallerInput(None).identity
+    h._cp_replay.bind_input(farewell_id)
+    await transcribe(leg, FAREWELL, farewell_id)
 
     assert h._launch_control_decision.call_args.args[0][-1].content == FAREWELL
-    offset = None if leg.name == "web" else int(h.clock.now() * 1000) - AUDIO.OFFSET_REWIND_MS
+    offset = None if leg.name == "web" else int(farewell_started_at * 1000) - AUDIO.OFFSET_REWIND_MS
     await _assert_lifecycle_history(leg, db_session, [*history, (FAREWELL, offset, None)])
 
 
@@ -612,7 +678,7 @@ async def test_native_hold_receipt_cannot_extend_silence_in_a_replacement_contex
     h = leg.h
     h._cp_spawn_control_tail = type(h)._cp_spawn_control_tail.__get__(h)
     h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn("Подождите, посмотрю календарь", TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn("Подождите, посмотрю календарь", TurnPlacementEnum.NEW_TURN, None, False)
     history = [(message.content, message.audio_offset_ms, message.citations) for message in h.state.messages]
     response_id = "resp_native_hold"
     await _lifecycle_event(leg, native_response_created(h, response_id))
@@ -625,7 +691,8 @@ async def test_native_hold_receipt_cannot_extend_silence_in_a_replacement_contex
         await _lifecycle_event(leg, receipt)
         assert h._cp_caller_intent is CallerIntentEnum.HOLD
         assert not h._cp_holding
-        assert await h._resolve_pending_control(None) is None
+        decision = h._cp_response_origins[response_id].control
+        assert decision is not None and decision.intent is CallerIntentEnum.HOLD
         match change:
             case "caller":
                 h._cp_on_caller_speech()
@@ -638,11 +705,11 @@ async def test_native_hold_receipt_cannot_extend_silence_in_a_replacement_contex
     finally:
         h._cp_tail_lock.release()
     await h._cp_await_tail()
+    assert h._cp_response_origins[response_id].control is decision
     assert h._cp_holding is (change == "none")
     assert (h._cp_compensations or {}).get(CompensationEnum.HOLD_GRANTED.value, 0) == int(change == "none")
     if change == "none":
         assert h.debt.answered_turn == h._cp_caller_turns
-        assert h._cp_response_origins[response_id].control is None
     else:
         assert h.debt.answered_turn != h._cp_caller_turns
     await _assert_lifecycle_history(leg, db_session, history)

@@ -1,4 +1,3 @@
-import os
 from functools import cache
 from typing import Any
 
@@ -13,16 +12,12 @@ from pydantic_ai.profiles import InlineDefsJsonSchemaTransformer
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
 
-from src.ai.models import DEFAULT_AGENT_MODEL
 from src.config import CONFIG
-from src.infrastructure.timeweb import get_timeweb_provider
 
 YANDEX_TIMEOUT = httpx2.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0)
 YANDEX_MAX_RETRIES = 0
 YANDEX_DATA_LOGGING_HEADER = "x-data-logging-enabled"
 YANDEX_DATA_LOGGING_OFF = {YANDEX_DATA_LOGGING_HEADER: "false"}
-
-TIMEWEB_PROVIDER = "timeweb"
 
 
 def yandex_model_uri(model: str) -> str:
@@ -100,14 +95,3 @@ def build_yandex_agent_model(model: str) -> YandexChatModel:
         settings=OpenAIChatModelSettings(openai_reasoning_effort="none"),
         profile={"json_schema_transformer": InlineDefsJsonSchemaTransformer},
     )
-
-
-def build_default_agent_model() -> OpenAIChatModel:
-    model = os.environ.get("AGENT_MODEL_OVERRIDE") or DEFAULT_AGENT_MODEL
-    if os.environ.get("AGENT_PROVIDER_OVERRIDE") == TIMEWEB_PROVIDER:
-        return OpenAIChatModel(
-            model,
-            settings=OpenAIChatModelSettings(openai_reasoning_effort="none"),
-            provider=get_timeweb_provider(),
-        )
-    return build_yandex_agent_model(model)

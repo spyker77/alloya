@@ -51,6 +51,24 @@ using the repaired instrument; independent transcript adjudication does not repl
 
 ## The turn-taking benchmark
 
+The frozen 2026-10-14 native rerun is complete: 42/42 pilot attempts, then 380/380 v2 attempts,
+with no replacements. The full bank has 196 strict passes / 184 failures; 119 failures are first-audio-only.
+Original automated factual outcomes are 310/360 question calls, not successful conversations.
+Useful-answer timing is available for 376/440 planned question turns; onset p50/p90 5.43/9.78s,
+required-answer-clause completion 8.14/12.69s. Background-only suppression is 11/20.
+Independent review reconciled the report, while local ASR disagreements, missing stimuli, repeated
+echo answers and closure failures remain separately retained. No runtime change or acoustic evaluator
+promotion. Evidence, cost gaps, source identity and publication limits:
+`backend/output/technology-cascade-20261014.tLcwDZ/RESULTS.txt`.
+
+The 2026-10-17 v1 pilot ran all 42 planned calls on Yandex, without replacements: 32 strict passes,
+33/36 grounded answers and 2/6 background-only suppression. Clean questions passed 6/6; useful onset
+p50/p90 was 3.37/4.40s and required-answer completion 5.95/6.87s. Two missed answers followed KB-prefetch
+timeouts; another café question lost its service name in recognition. The faster clean sample does not establish better mixed-condition
+reliability or production clearance. The same-recording October 14 pilot remains unchanged; a prior startup
+abort retains 42 unstarted rows separately. Frozen source, costs, failures and gate caveats:
+`backend/output/model-defaults-pilot-20261017.UwLBDq/RESULTS.txt`.
+
 `make e2e-benchmark` uses the existing native telephony bank and report. Current defaults are `BENCHMARK_ARMS=alloya`,
 `BENCHMARK_REPEATS=20`, `BENCHMARK_SHARDS=2`, `BENCHMARK_SUITE=v2`. `alloya` runs streaming STT → validated native generation →
 LiveTTS with manual endpointing. The historical `provider_turns` and `provider_raw` STS arms are retired; they are not native
@@ -82,7 +100,7 @@ For each repeat `0`–`5`, IDs are `<repeat>-question-clean`, `<repeat>-question
 noise-offset key. Shard 0 owns repeats 0–2 and shard 1 owns 3–5, 21 calls each; shards do not each repeat all six.
 This is 36 question calls and six bystander-only calls. No resampling policy, facts or caller voice changes.
 
-`Makefile:e2e-benchmark` calls `benchmark_report.py:write_v1_plan` before any Docker build/start. The root `manifest.json`
+`Makefile:e2e-benchmark` calls `benchmark_report.py:write_plan` for either suite before any Docker build/start. The root `manifest.json`
 declares all 42 identities, their two shard assignments, 36 planned questions, native model/source identity and acoustic
 model paths. Root planning repeats cache preflight before the build and never synthesizes. The shared cell registry is
 `tests/e2e/_benchmark_bank.py:V1_CASE_CONDITIONS`; no independent report registry is used. General v1 benchmark inputs remain
@@ -93,8 +111,13 @@ unplanned or wrong-shard observations. A failed build or shard still produces th
 
 `test_noise_bank_telephony.py:test_the_noise_conditions_through_the_sip_leg` also writes its 21 shard rows as `unstarted` before
 seeding; admission becomes `running`, then `completed` or `failed`. It verifies root identities, declared model paths and cached
-source hashes before seeding/dialing. Unexpected runner exceptions stop the shard;
-later attempts stay unstarted. No failed attempt is replaced, and each identity permits one dial with zero runner retries.
+source hashes before seeding/dialing. Ordinary behavior failures continue through the selected cohort; after retaining all rows
+and writing its summary, the runner fails if any selected attempt failed its substantive checks. This applies to filtered
+cohorts without `question/clean`; lexical, duration and run-count diagnostics do not become gates.
+Unexpected runner exceptions stop the shard; later attempts stay unstarted. After a dispatched capture fails, cleanup waits
+for the existing completed-call/ended-session boundary before its cost snapshot. A settlement failure is retained separately
+as `result.settlement_error`, and the original capture exception remains `result.error` and is re-raised. The snapshot is still
+attempted after settlement failure and remains partial. No failed attempt is replaced, and each identity permits one dial with zero runner retries.
 The v1 capture bound is 90 s per attempt, followed by a separate 90 s finalization wait. Greeting/reply-audio waits are 12 s.
 After first audio, capture continues at least through caller speech-end + 12 s before accepting quiet, then has up to 12 s
 to settle. This prevents a filler and its pause from ending observation early; it is not a guarantee of observing every later
@@ -107,7 +130,7 @@ instrument per factual question, excluding hold/goodbye turns. Failed recognitio
 no monetary ceiling is implemented. KB ingest/qualification, cached-source construction,
 infrastructure and carrier invoices are outside per-call cost snapshots. Do not infer a spending cap from 42 calls.
 
-`benchmark_report.py:preflight_v1` is callable before Docker and needs no service configuration, credentials or network. Before
+`benchmark_report.py:preflight_sources` is callable before Docker and needs no service configuration, credentials or network. Before
 any KB seeding or dial, it requires the existing caller and bystander PCM16 caches and published-hash DEMAND archives.
 The original v1 telephony cells use cached bystander lines, not reader overlays. Missing, empty or invalid sources fail without
 synthesizing replacements. V2 also requires
@@ -140,7 +163,9 @@ The separate bystander-only suppression guard still gates its calls; the report 
 First audio may be filler, control speech or a greeting tail. Useful-answer onset/completion instead use the first complete
 answer-bearing clause selected by exact inclusive word references, including necessary qualifiers. An earlier wrong claim
 invalidates the result, rather than selecting the later correction as a fast success. The whole recognized clip must have
-valid monotonic times; references and exact quotations must match. `capture_answers` retains per-frame sample offsets and
+valid monotonic start/end coordinates and positive durations; adjacent ASR words may overlap without either coordinate
+moving backwards. Validate the entire clip, not only the selected answer. References and exact quotations must match.
+`capture_answers` retains per-frame sample offsets and
 receipt clocks in `receiver_timing.json`; `useful_answer_timing` maps each word boundary to the containing frame's receipt time.
 Gaps between received frames are not compressed into clip time. These are ASR-estimated, frame-quantized receiver times,
 not exact acoustic alignment or physical-device playout. Caller speech-end is the existing paced-send estimate. Invalid/missing
@@ -168,14 +193,55 @@ The one-arm pilot measures absolute native performance; no EOU-versus-provider c
 `BENCHMARK_SUITE` picks the suite (`v2` by default; `make e2e-noisebank` stays on `v1`). **v1** is the bank above:
 one recorded question in one voice, seven case/conditions. **v2** (`tests/e2e/_benchmark_bank.py`) attaches its richer
 salon price list through the same owned knowledge-workspace fixture. It rotates 16 knowledge-base questions over
-12 caller variants (six SpeechKit voices at speeds 1.0 and 1.15; bystander and assistant voices excluded), so every
-question meets every voice. Clips are normalized to v1's caller speech level: SNR has the same meaning in both suites.
+12 caller variants (six SpeechKit voices at speeds 1.0 and 1.15; bystander and assistant voices excluded).
+The full rotation takes 192 repeats per rotating cell; the default 20 covers 20 distinct question/voice pairs,
+not their Cartesian product. Missing cached combinations fail preflight without synthesis. Clips are normalized
+to v1's caller speech level; quiet gain is applied afterward and does not rescale the background reference.
 
-The 17 v2 cells cover clean, street, metro and café questions at 10, 5 and 0 dB; echo at −15 dB after 180 ms;
+The 19 v2 cells cover clean, street, metro and café questions at 10, 5 and 0 dB; echo at −15 dB after 180 ms;
 talk-over; café bystanders; bystander-only; and follow-up, correction and hold (`SCENARIOS`). Pattern probes check
 expected text between caller lines, not semantic or heard grounding. Goodbye must end from our side
-(`ended_by_assistant`); hold must remain quiet after acknowledgment until the caller returns (`hold_respected`).
+(`ended_by_assistant`); hold permits silent waiting or acknowledgment, then must remain quiet until the caller
+returns (`hold_respected`). The harness sends the return after the scripted pause without requiring an
+acknowledgment. Reply latency excludes the hold request; the return question still requires its own answer.
 Reports also break down question calls by question and caller voice. `BENCHMARK_CASES` (for example `echo,hold`)
 selects cases; `question/clean` selects one cell. Each attempt keeps `audio/<attempt>/turn_tape.json`.
+
+The bounded v2 pilot selects correction/clean, correction/street_5, correction/quiet_clean and hold/clean,
+with two repeats: filipp and jane at speed 1.0. Eight planned calls contain fourteen factual-answer windows;
+the hold acknowledgment is excluded from factual evaluation. Both caller lines in quiet_clean receive −12 dB
+after reference normalization, before the shared line gain and SIP resampling. This is digitally attenuated
+speech, not a recorded whisper. Correction waits for the preceding answer; hold explicitly requests waiting.
+Neither cell qualifies interrupted corrections or unfinished-question continuation.
+
+After source freeze and instrument qualification, the coordinated paid command is:
+
+```sh
+caffeinate -is make e2e-benchmark BENCHMARK_ARMS=alloya BENCHMARK_SUITE=v2 BENCHMARK_REPEATS=2 BENCHMARK_SHARDS=1 BENCHMARK_CASES=correction/clean,correction/street_5,correction/quiet_clean,hold/clean
+```
+
+One stack avoids concurrent-call contention in this small timing sample; missing-shard controls also exercise a two-shard plan.
+The 2026-10-14 pilot retained six factually correct correction calls (one late) and two invalid hold attempts:
+the old harness never sent the return after silent waiting. The repaired runner passed a separate two-call
+hold cohort. Original failures and denominators remain unchanged; no general latency or noise-resistance
+improvement is established. Source identities, costs and interpretation:
+`backend/output/realtime-judge-20261014.IH9P4X/BENCHMARK_RESULTS.txt`.
+
+`_benchmark_bank.py:planned_attempts` is shared by the root planner and runner. Unknown/empty filter entries,
+duplicate filters and non-divisible repeat/shard counts fail before infrastructure starts. Root planning records
+all selected identities, caller variants, gain and answer counts before cache validation, so failed cache validation,
+builds and absent shards retain the denominator. `--plan v1` and the existing `--plan-v1` CLI select the same owner.
+`benchmark_report.py:preflight_sources` freezes only required reference/caller/bystander/noise sources, with raw
+hashes and selected v2 PCM hashes after normalization/gain. No replacement audio is synthesized. The runner checks
+the root plan before seeding and the selected inputs again before each dial; prepared caller bytes must match too.
+Cross-platform normalized PCM mismatches fail closed. Received caller mixtures and receiver recordings remain
+separate transport artifacts. First-audio timing, acoustic judgments and complete semantic answer outcomes stay
+separate; a factual pass is not a calibrated naturalness score or physical-PSTN qualification.
+
+Public reproducibility requires a separate provenance and disclosure review. Eligible material may include synthetic
+scripts/fixture facts, permitted stimuli or reconstruction recipes, input hashes, transform/selection schedules,
+outcome definitions and reviewed aggregate results with missing-attempt counts. Serving prompts, private judge inputs,
+control tapes, internal configuration/history, credentials and raw run bundles remain private. The report is an internal
+artifact, not a publication bundle. This harness performs no automatic export, publication or website update.
 
 For speech-preservation failures, retain raw SIP input, noise-suppression output and audio actually submitted to recognition separately. An experimental AEC arm also retains its exact far-end reference and output. The current bridge has no server-side AEC; older banks include the retired processor. Compare recognition and waveform evidence at each boundary before changing endpoint policy. Qualify quiet genuine speech from the first assistant playback burst, not only loud synthetic double-talk. Echo-only rejection remains a separate required control. Local SIP, a paced handler seam and physical PSTN are distinct evidence; retained setup failures are not completed calls.

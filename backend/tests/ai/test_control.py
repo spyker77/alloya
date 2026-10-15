@@ -1,15 +1,15 @@
 from functools import partial
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import orjson
 import pytest
+from openai.types.chat import ChatCompletion
 from pydantic_ai.usage import RunUsage
 
 from src.ai import control
-from src.ai.agents.team_agent import TeamSelection
 from src.ai.control import TRANSCRIPT_TURNS, ControlOutcome, _format_transcript, decide_route
+from src.config import CONFIG
 from src.enums.telephony import ControlAction, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
@@ -38,6 +38,9 @@ TEAM = [SALES, TECH]
 
 
 CUR, CUR_DESC = "Координатор", "приём обращений и маршрутизация"
+CONFIGURED_TEAM_MODEL = control.team_agent.model
+CONFIGURED_ENDING_MODEL = control.call_end_agent.model
+CONFIGURED_ENDING_RUN = control.call_end_agent.run
 
 
 def _caller(text: str) -> MessageInput:
@@ -47,20 +50,60 @@ def _caller(text: str) -> MessageInput:
 async def test_native_team_selection_can_only_select_a_captured_specialist(monkeypatch, subtests):
     for index in (0, 1, 2, 3):
         with subtests.test(index=index):
-            usage = RunUsage(input_tokens=20, output_tokens=2)
-            run = AsyncMock(return_value=SimpleNamespace(output=TeamSelection(target_index=index), usage=usage))
-            monkeypatch.setattr(control.team_agent, "run", run)
+            requests = []
+
+            async def respond(selected, captured, **request):
+                captured.append(request)
+                return ChatCompletion.model_validate(
+                    {
+                        "id": "chatcmpl-team",
+                        "object": "chat.completion",
+                        "created": 0,
+                        "model": request["model"],
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 2, "total_tokens": 22},
+                        "choices": [
+                            {
+                                "index": 0,
+                                "finish_reason": "tool_calls",
+                                "message": {
+                                    "role": "assistant",
+                                    "tool_calls": [
+                                        {
+                                            "id": "call-team",
+                                            "type": "function",
+                                            "function": {
+                                                "name": request["tools"][0]["function"]["name"],
+                                                "arguments": orjson.dumps({"target_index": selected}).decode(),
+                                            },
+                                        }
+                                    ],
+                                },
+                            }
+                        ],
+                    }
+                )
+
+            monkeypatch.setattr(
+                CONFIGURED_TEAM_MODEL.client.chat.completions,
+                "create",
+                partial(respond, index, requests),
+            )
             request = _caller("Поправлю: десять лицензий. Теперь помогите с ошибкой")
             late_answer = MessageInput(
                 speaker=SpeakerEnum.ASSISTANT,
                 content="Десять лицензий стоят тридцать две тысячи рублей",
             )
-            outcome = await decide_route([request, late_answer], TEAM, CUR, CUR_DESC)
+            with control.team_agent.override(model=CONFIGURED_TEAM_MODEL):
+                outcome = await decide_route([request, late_answer], TEAM, CUR, CUR_DESC)
             assert outcome.failed is (index == 3)
             assert outcome.target is (TEAM[index - 1] if index in (1, 2) else None)
             assert outcome.action is (ControlAction.ROUTE if index in (1, 2) else ControlAction.STAY)
-            assert outcome.usage is usage and not outcome.actions
-            prompt = orjson.loads(run.await_args.args[0])
+            assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (20, 2)
+            assert not outcome.actions
+            assert len(requests) == 1
+            assert requests[0]["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+            assert requests[0]["reasoning_effort"] == "none"
+            prompt = orjson.loads(requests[0]["messages"][-1]["content"])
             assert prompt["current"] == {"name": CUR, "scope": CUR_DESC}
             assert (
                 prompt["request"]
@@ -89,8 +132,78 @@ async def test_native_team_selection_skips_absent_work_and_preserves_failures(mo
             assert outcome.failed and outcome.usage is None and outcome.target is None
 
 
+async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usage(monkeypatch, subtests):
+    monkeypatch.setattr(control.call_end_agent, "run", CONFIGURED_ENDING_RUN)
+    for output, finished in (
+        ({"question_pending": False, "caller_closes": False}, False),
+        ({"question_pending": False, "caller_closes": True}, True),
+        ({"question_pending": True, "caller_closes": False}, False),
+        ({"question_pending": True, "caller_closes": True}, False),
+        ({"caller_closes": True}, False),
+        ({"question_pending": "false", "caller_closes": True}, False),
+    ):
+        with subtests.test(output=output):
+            requests = []
+
+            async def respond(selected, captured, **request):
+                captured.append(request)
+                return ChatCompletion.model_validate(
+                    {
+                        "id": "chatcmpl-ending",
+                        "object": "chat.completion",
+                        "created": 0,
+                        "model": request["model"],
+                        "usage": {"prompt_tokens": 30, "completion_tokens": 24, "total_tokens": 54},
+                        "choices": [
+                            {
+                                "index": 0,
+                                "finish_reason": "tool_calls",
+                                "message": {
+                                    "role": "assistant",
+                                    "tool_calls": [
+                                        {
+                                            "id": "call-ending",
+                                            "type": "function",
+                                            "function": {
+                                                "name": request["tools"][0]["function"]["name"],
+                                                "arguments": orjson.dumps(selected).decode(),
+                                            },
+                                        }
+                                    ],
+                                },
+                            }
+                        ],
+                    }
+                )
+
+            monkeypatch.setattr(
+                CONFIGURED_ENDING_MODEL.client.chat.completions,
+                "create",
+                partial(respond, output, requests),
+            )
+            messages = [
+                _caller("Назовите адрес, и на этом всё"),
+                MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Наш адрес — Садовая, восемь"),
+            ]
+            usage = RunUsage()
+            with control.call_end_agent.override(model=CONFIGURED_ENDING_MODEL):
+                assert await control.caller_finished(messages, usage) is finished
+            expected_requests = 1 if isinstance(output.get("question_pending"), bool) else 2
+            assert len(requests) == expected_requests
+            assert (usage.input_tokens, usage.output_tokens, usage.requests) == (
+                30 * expected_requests,
+                24 * expected_requests,
+                expected_requests,
+            )
+            assert requests[0]["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+            assert requests[0]["reasoning_effort"] == "none"
+            assert orjson.loads(requests[0]["messages"][-1]["content"]) == [
+                {"speaker": message.speaker, "content": message.content, "interrupted": False} for message in messages
+            ]
+
+
 async def test_call_ending_check_fails_closed_without_losing_received_usage(caller_finished):
-    caller_finished.return_value.output.finished = False
+    caller_finished.return_value.output.caller_closes = False
     messages = [_caller("Заказ отмените, перезвон оставьте")]
 
     async def answer(failure, prompt, usage):

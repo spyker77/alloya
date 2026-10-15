@@ -9,22 +9,27 @@ from pathlib import Path
 from src.ai.models import STREAMING_STT_MODEL, SYNTHESIS_MODEL, VOICE_ANSWER_MODEL
 from tests.e2e._benchmark_bank import (
     END_SETTLE_S,
+    ENDS_WITH_GOODBYE,
     FINALIZE_TIMEOUT_S,
     GREETING_SETTLE_S,
     GREETING_TIMEOUT_S,
     RESPONSE_TIMEOUT_S,
     TURN_END_BUDGET_S,
     V1_ATTEMPT_TIMEOUT_S,
+    V2_ATTEMPT_TIMEOUT_S,
+    V2_CONDITIONS,
+    planned_attempts,
     source_hash,
-    v1_cells,
+    v2_turns,
+    voiced_clip,
 )
 from tests.manual.noise_bank import _mixer as mixer
 
 Z_95 = 1.96
 ALL = "all"
 SCENARIO_ROWS = {
-    "ended_by_assistant": "the goodbye ended the call",
-    "hold_respected": "quiet through the hold",
+    "ended_by_assistant": ("the goodbye ended the call", ENDS_WITH_GOODBYE),
+    "hold_respected": ("quiet through the hold", frozenset({"hold"})),
 }
 BROKEN_DOWN_CASE = "question"
 ARM_TITLES = {
@@ -43,16 +48,26 @@ V1_BYSTANDER_TEXTS = (
 )
 
 
-def preflight_v1(backend_dir: Path) -> dict:
+def preflight_sources(backend_dir: Path, suite: str, attempts: list[dict]) -> dict:
     demand = backend_dir / mixer.DEMAND_DIR.relative_to(mixer.BACKEND_DIR)
     clips = backend_dir / mixer.CLIP_DIR.relative_to(mixer.BACKEND_DIR)
     bystanders = backend_dir / "output/noise-bank-bystanders"
-    paths = [clips / f"{hashlib.sha256(V1_QUESTION.encode()).hexdigest()}.pcm"]
-    paths.extend(
-        bystanders / f"{hashlib.sha256(f'alena\n{text}'.encode()).hexdigest()}.pcm" for text in V1_BYSTANDER_TEXTS
-    )
+    reference = clips / f"{hashlib.sha256(V1_QUESTION.encode()).hexdigest()}.pcm"
+    paths = {reference}
+    scenes = set()
+    for row in attempts:
+        condition = V2_CONDITIONS[row["condition"]]
+        if condition.scene:
+            scenes.add(condition.scene)
+        if row["case"] in ("cafe_question", "bystander_only"):
+            texts = V1_BYSTANDER_TEXTS[:2] if row["case"] == "cafe_question" else V1_BYSTANDER_TEXTS[2:]
+            paths.update(bystanders / f"{hashlib.sha256(f'alena\n{text}'.encode()).hexdigest()}.pcm" for text in texts)
+        if suite == "v2":
+            for turn in v2_turns(row["case"], row["repeat"]):
+                key = f"{row['voice']}\n{row['speed']}\n{turn.text}"
+                paths.add(clips / f"{hashlib.sha256(key.encode()).hexdigest()}.pcm")
     sources = {}
-    for path in paths:
+    for path in sorted(paths):
         pcm = path.read_bytes()
         if not pcm or len(pcm) % 2 or mixer.active_rms(mixer.pcm_to_float(pcm)) <= mixer.SILENCE_FLOOR:
             raise ValueError(f"invalid cached PCM16 source: {path}")
@@ -61,14 +76,40 @@ def preflight_v1(backend_dir: Path) -> dict:
             "bytes": len(pcm),
             "rate": mixer.RATE,
         }
-    for scene in ("STRAFFIC", "TMETRO", "PRESTO"):
+    for scene in sorted(scenes):
         mixer.load_scene(demand, scene)
         path = demand / f"{scene}_16k.zip"
         sources[str(path.relative_to(backend_dir))] = {
             "sha256": mixer.sha256_of(path),
             "published_md5": mixer.DEMAND_ARCHIVES[scene],
         }
-    return {"suite": "v1", "cached_only": True, "sources": sources}
+    caller_rms = mixer.active_rms(mixer.pcm_to_float(reference.read_bytes()))
+    prepared = {}
+    if suite == "v2":
+        for row in attempts:
+            prepared[row["id"]] = [
+                {
+                    "text": turn.text,
+                    "source": str(Path(clip.source).relative_to(backend_dir)),
+                    "source_sha256": clip.sha256,
+                    "pcm_sha256": hashlib.sha256(mixer.float_to_pcm(clip.samples)).hexdigest(),
+                    "bytes": len(clip.samples) * 2,
+                    "rate": mixer.RATE,
+                    "caller_gain_db": row["caller_gain_db"],
+                }
+                for turn in v2_turns(row["case"], row["repeat"])
+                for clip in [
+                    voiced_clip(clips, turn.text, row["voice"], row["speed"], caller_rms, row["caller_gain_db"])
+                ]
+            ]
+    return {
+        "suite": suite,
+        "cached_only": True,
+        "sources": sources,
+        "caller_reference_rms": caller_rms,
+        "prepared_pcm_scope": "24 kHz PCM16 after normalization/caller gain, before line gain and SIP resampling",
+        "prepared": prepared,
+    }
 
 
 def source_identity(backend_dir: Path, arm: str, acoustic_model_paths: dict[str, str]) -> dict:
@@ -103,8 +144,24 @@ def source_identity(backend_dir: Path, arm: str, acoustic_model_paths: dict[str,
     }
 
 
-def write_v1_plan(
-    directory: Path, arms: str, repeats: int, shards: int, cases: str, acoustic_model_paths: dict[str, str]
+def verify_preflight(frozen: dict, actual: dict) -> None:
+    for name in ("suite", "cached_only", "caller_reference_rms", "prepared_pcm_scope"):
+        if actual[name] != frozen[name]:
+            raise ValueError(f"cached benchmark input changed: {name}")
+    for group in ("sources", "prepared"):
+        for name, value in actual[group].items():
+            if frozen[group].get(name) != value:
+                raise ValueError(f"cached benchmark input changed: {group}/{name}")
+
+
+def write_plan(
+    directory: Path,
+    suite: str,
+    arms: str,
+    repeats: int,
+    shards: int,
+    cases: str,
+    acoustic_model_paths: dict[str, str],
 ) -> Path:
     selected_arms = tuple(arms.split())
     if (
@@ -114,26 +171,22 @@ def write_v1_plan(
         or repeats < 1
         or shards < 1
         or repeats % shards
-        or cases
+        or suite not in ("v1", "v2")
+        or (suite == "v1" and cases)
     ):
         raise ValueError(
-            "invalid v1 benchmark plan: known native arms, positive divisible repeats/shards, no case filter"
+            "invalid benchmark plan: known suite/native arms, positive divisible repeats/shards, v1 has no case filter"
         )
+    selected = planned_attempts(suite, 0, repeats, tuple(cases.split(",")) if cases else ())
     planned = [
         {
-            "id": f"{repeat}-{case}-{condition}",
-            "repeat": repeat,
-            "case": case,
-            "condition": condition,
+            **row,
             "arm": arm,
-            "shard": repeat // (repeats // shards),
-            "planned_says": int(case != "bystander_only"),
-            "planned_questions": int(case != "bystander_only"),
-            "suite": "v1",
+            "shard": row["repeat"] // (repeats // shards),
             "status": AttemptStatusEnum.UNSTARTED,
         }
         for arm in selected_arms
-        for repeat, case, condition in v1_cells(0, repeats)
+        for row in selected
     ]
     directory.mkdir(parents=True)
     path = directory / "manifest.json"
@@ -141,7 +194,7 @@ def write_v1_plan(
         json.dumps(
             {
                 "plan_scope": "root",
-                "suite": "v1",
+                "suite": suite,
                 "identities": {
                     arm: source_identity(mixer.BACKEND_DIR, arm, acoustic_model_paths) for arm in selected_arms
                 },
@@ -150,11 +203,11 @@ def write_v1_plan(
                     "max_dial_attempts": len(planned),
                     "dials_per_attempt": 1,
                     "runner_retries": 0,
-                    "max_evaluation_recognitions": sum(row["planned_says"] for row in planned),
+                    "max_evaluation_recognitions": sum(row["planned_questions"] for row in planned),
                     "evaluation_retries": 0,
                     "max_evaluation_judgments": sum(row["planned_questions"] for row in planned),
                     "judge_timeout_s": 60,
-                    "capture_timeout_s": V1_ATTEMPT_TIMEOUT_S,
+                    "capture_timeout_s": V1_ATTEMPT_TIMEOUT_S if suite == "v1" else V2_ATTEMPT_TIMEOUT_S,
                     "finalize_timeout_s": FINALIZE_TIMEOUT_S,
                     "monetary_ceiling": None,
                 },
@@ -163,6 +216,12 @@ def write_v1_plan(
             indent=2,
         )
     )
+    try:
+        manifest = json.loads(path.read_text())
+        manifest["cache_preflight"] = preflight_sources(mixer.BACKEND_DIR, suite, selected)
+        path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
+    finally:
+        write_report(directory)
     return path
 
 
@@ -272,6 +331,9 @@ def load_runs(directory: Path) -> list[dict]:
             and row.get("planned_questions", expected["planned_questions"]) != expected["planned_questions"]
         ):
             raise ValueError(f"attempt question plan changed: {path}")
+        for name in ("suite", "planned_says", "question", "voice", "speed", "caller_gain_db"):
+            if name in row and name in expected and row[name] != expected[name]:
+                raise ValueError(f"attempt input identity changed: {path}: {name}")
         planned[key] = {**expected, **row}
         observed.add(key)
     return list(planned.values())
@@ -533,8 +595,8 @@ def cell(rows: list[dict]) -> Cell:
         ),
         scenario={
             name: count(rows, name)
-            for name in SCENARIO_ROWS
-            if rows and all(name in (row.get("checks") or {}).get("rows", {}) for row in rows)
+            for name, (_, cases) in SCENARIO_ROWS.items()
+            if rows and all(row["case"] in cases for row in rows)
         },
     )
 
@@ -575,7 +637,7 @@ def mean_text(value: float | None) -> str:
 
 
 def scenario_text(c: Cell) -> str:
-    return "; ".join(f"{SCENARIO_ROWS[name]} {rate_text(rate)}" for name, rate in c.scenario.items()) or "—"
+    return "; ".join(f"{SCENARIO_ROWS[name][0]} {rate_text(rate)}" for name, rate in c.scenario.items()) or "—"
 
 
 def cost_text(c: Cell) -> str:
@@ -603,17 +665,12 @@ def render(
     by_voice: dict[str, dict[str, Cell]],
 ) -> str:
     arms = list(table)
-    varied = bool(by_question)
-    callers = (
-        "A repeat asks one of 16 knowledge-base questions in one of 12 caller voices (6 SpeechKit voices at two "
-        "speeds), rotated so every question meets every voice; multi-turn scenarios script the caller's lines"
-        if varied
-        else "Every call plays the same recorded caller question"
-    )
     lines = [
         f"# Turn-taking benchmark {benchmark}",
         "",
-        f"Short synthetic calls over local loopback SIP into the production bridge and app. {callers}. "
+        "Short synthetic calls over local loopback SIP into the production bridge and app. "
+        "Calls use retained caller recordings for selected questions, scripted multi-turn journeys or background controls. "
+        "The current manifest declares each selected case, caller variant and transform; a subset is not full cross-product coverage. "
         "No physical PSTN, real-customer or naturalness claim. Rates carry 95 % Wilson intervals and retain every "
         "planned attempt, including failed, unfinished and unstarted attempts. First-audio time runs from caller "
         "speech end to receiver audio energy; it can include fillers, control notices or a trailing greeting. "
@@ -814,7 +871,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("benchmark", type=Path, nargs="?")
     parser.add_argument("--preflight-v1", action="store_true")
-    parser.add_argument("--plan-v1", action="store_true")
+    parser.add_argument("--plan", choices=("v1", "v2"))
+    parser.add_argument("--plan-v1", dest="plan", action="store_const", const="v1")
     parser.add_argument("--arms")
     parser.add_argument("--repeats", type=int)
     parser.add_argument("--shards", type=int)
@@ -822,7 +880,7 @@ def main() -> None:
     parser.add_argument("--eou-model-path")
     parser.add_argument("--speech-gate-model-path")
     args = parser.parse_args()
-    if args.plan_v1:
+    if args.plan:
         if (
             args.benchmark is None
             or args.arms is None
@@ -832,25 +890,25 @@ def main() -> None:
             or not args.eou_model_path
             or not args.speech_gate_model_path
         ):
-            parser.error(
-                "--plan-v1 requires a fresh directory, arms/repeats/shards/cases and both acoustic model paths"
-            )
-        path = write_v1_plan(
+            parser.error("--plan requires a fresh directory, arms/repeats/shards/cases and both acoustic model paths")
+        path = write_plan(
             args.benchmark,
+            args.plan,
             args.arms,
             args.repeats,
             args.shards,
             args.cases,
             {"eou": args.eou_model_path, "speech_gate": args.speech_gate_model_path},
         )
-        try:
-            manifest = json.loads(path.read_text())
-            manifest["cache_preflight"] = preflight_v1(mixer.BACKEND_DIR)
-            path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
-        finally:
-            print(write_report(args.benchmark))
+        print(path)
     elif args.preflight_v1:
-        print(json.dumps(preflight_v1(mixer.BACKEND_DIR), ensure_ascii=False, indent=2))
+        print(
+            json.dumps(
+                preflight_sources(mixer.BACKEND_DIR, "v1", planned_attempts("v1", 0, 1, ())),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     elif args.benchmark is not None:
         print(write_report(args.benchmark))
     else:

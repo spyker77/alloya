@@ -13,7 +13,7 @@ Run from the repository root and retain the complete verdict, including ERROR an
 | API contract | `make generate-api`, `make frontend-generate`, then `make check-api` and affected frontend gates |
 | Cross-cutting voice/media | `make e2e-matrix`; focused targets for isolated iteration |
 | Iterating on backend code | `make backend-test-changed`: the mirror tests of every changed `src`/`scripts` module plus every changed test module on the warm stack (`backend/scripts/mirror_tests.py`); never a substitute for the gate |
-| Prompt/control behavior | Restart the development backend, then `make vitals`; additional matched live cases by risk |
+| Final prompt/control candidate | Restart the development backend, then `make vitals`; additional matched live cases by risk |
 | Documentation only | Citation/matrix checker, local links/anchors, preserved scenario IDs and evidence; no paid or full runtime gate solely for prose |
 
 `make all` runs local lint/test/frontend-build gates. GitHub additionally checks Helm and security; inspect the current workflow before claiming parity. A local pass does not mean a remote workflow ran. Backend lint owns its guard list in the Makefile; do not duplicate a versioned count here.
@@ -27,6 +27,17 @@ E2E and paid/model evaluation remain local and risk-based, never scheduled, per-
 Desktop audio comparisons require an awake host throughout capture and playback. On macOS, use a run-scoped `caffeinate -is <command>`, not permanent power-setting changes. Retain sleep/clock-discontinuity and transport failures as invalid attempts, stop before spending on further calls, and do not pool their latency with awake runs. Record effective EOU/speech-gate model paths and hashes: a fallback path is not the production acoustic configuration.
 
 `src/__init__.py` disables ONNX Runtime's third-party telemetry before native inference imports. The [provider's full opt-out](https://github.com/microsoft/onnxruntime/blob/v1.30.0/docs/Privacy.md#disabling-telemetry) prevents its background uploader from starting; the post-import API cannot prevent initialization telemetry. Standalone acoustic experiments importing ONNX before the application must set `ORT_DISABLE_TELEMETRY=1` before Python starts. This does not change inference or replace a complete process/cleanup verdict.
+
+### Diagnosis before live qualification
+
+Use the existing run notes and runners, not a new tracking system. The inner loop must make an implementation decision; release gates qualify the resulting candidate.
+
+- Start with one retained failure and a legitimate counterexample. Identify the first divergence between captured input, recognition, model decision, admission, execution and heard delivery. Separate application defects, model semantics, upstream waits and instrument failures; do not tune prompts to repair missing audio or unanswered HTTP requests.
+- State the causal hypothesis, predicted observation and rejection condition before a change. Reproduce through the existing owner with saved outputs, virtual time and external fakes wherever possible. Reconstructed requests remain labelled reconstructions, not exact production replays.
+- Before paid comparisons, exercise the actual production validator and scorer with retained bad outputs and valid controls. Price presence, a valid schema or a receipt alone cannot certify the whole answer. Use independent review to challenge these expectations before scaling a costly experiment, as well as reviewing the final repair.
+- Use a small, separately declared pilot for model-dependent uncertainty. Specify its budget and stopping conditions before sending requests. A decisive safety regression rejects that candidate; preserve attempts and unstarted cases rather than completing a larger bank that cannot qualify it. Required final banks retain their full planned denominator and release criteria.
+- Reopen a rejected approach only when new evidence changes its causal premise. Repeated prompt/schema variants without that evidence stop the branch, not the overall authorized task: move to the next supported cause autonomously. If a necessary tradeoff exceeds the user's constraints, report that boundary instead of disguising it as another repair.
+- Run broad gates after a candidate survives focused controls and review, not to debug every variant or close every conversation turn. Do not rerun unchanged live banks without a specific new question, such as verified provider recovery; retained failures still count. Final-candidate gates remain mandatory. Record elapsed time, spend and the customer failure actually removed; test volume, line count and reports are not progress measures.
 
 ### Reading the behaviour matrix
 

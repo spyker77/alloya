@@ -4,12 +4,13 @@ import grpc
 import pytest
 
 from src.ai.agents.specialty_agent import derive_specialty, specialty_agent
-from src.infrastructure.yandex import build_default_agent_model
+from src.ai.models import SPECIALTY_MODEL
+from src.infrastructure.yandex import build_yandex_agent_model
 from tests._network_guard import NetworkEgressRefused, grpc_target_hosts
 
 
 async def test_a_provider_call_the_code_swallows_is_still_refused_and_reported(_block_network_egress):
-    with specialty_agent.override(model=build_default_agent_model()):
+    with specialty_agent.override(model=build_yandex_agent_model(SPECIALTY_MODEL)):
         specialty = await derive_specialty("Ты — администратор салона.")
 
     assert specialty is None

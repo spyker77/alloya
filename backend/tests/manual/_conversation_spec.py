@@ -7,12 +7,12 @@ from pathlib import Path
 import websockets
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
 
-from src.ai.models import DEFAULT_AGENT_MODEL
 from src.config import CONFIG
 from src.enums.telephony import MessageRoleEnum
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from tests._kb import require_attached_kb
 
+from ._agent_model import BASELINE_AGENT_MODEL
 from ._helper import (
     get_or_create_assistant_by_name,
     link_document_to_assistant,
@@ -411,7 +411,7 @@ SCENARIOS: list[Scenario] = [
 
 _client = None
 
-PERSONA_MODEL_URI = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_AGENT_MODEL}/latest"
+PERSONA_MODEL_URI = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{BASELINE_AGENT_MODEL}/latest"
 
 
 def _llm():

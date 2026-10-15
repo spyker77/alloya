@@ -68,15 +68,16 @@ def reconcile_duplicate_index(duplicate_of: int | None, existing_guidelines: lis
 
 async def _is_semantic_duplicate(candidate: Guideline, existing_guidelines: list[str]) -> tuple[bool, RunUsage | None]:
     deps = DedupDeps(existing_guidelines=existing_guidelines)
+    usage = RunUsage()
     try:
         async with asyncio.timeout(DEDUP_TIMEOUT):
-            result = await dedup_agent.run(f"Рекомендация-кандидат:\n\n{candidate.guideline}", deps=deps)
+            result = await dedup_agent.run(f"Рекомендация-кандидат:\n\n{candidate.guideline}", deps=deps, usage=usage)
     except TimeoutError:
         logger.warning(f"Dedup check timed out after {DEDUP_TIMEOUT}s — keeping candidate")
-        return False, None
+        return False, usage if usage.requests else None
     except Exception:
         logger.exception("Dedup agent failed — keeping candidate")
-        return False, None
+        return False, usage if usage.requests else None
 
     verdict = result.output
     duplicate_of = reconcile_duplicate_index(verdict.duplicate_of, existing_guidelines)

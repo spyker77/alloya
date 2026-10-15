@@ -1,14 +1,11 @@
 import re
+from dataclasses import dataclass
 from datetime import datetime
-
-from src.enums.telephony import MessageKindEnum, SpeakerEnum
-from src.handlers.call_helpers.messages import MessageInput
 
 READBACK_FIELDS = ("phone", "phone_number", "datetime", "date", "time")
 TIME_FIELDS = ("datetime", "date", "time")
 
 READBACK_WINDOW_TURNS = 3
-MAX_READBACK_REFUSALS = 1
 SPOKEN_DIGITS = ("ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять")
 HOUR_LEAD_WORDS = frozenset({"в", "на", "к"})
 HOUR_TAIL_WORDS = frozenset({"час", "часа", "часов", "утра", "дня", "вечера", "ночи"})
@@ -33,6 +30,18 @@ READBACK_FIELD_LABELS = {
     "date": "дату",
     "time": "время",
 }
+
+
+@dataclass(frozen=True)
+class ReadbackSpeech:
+    content: str
+    delivered_at: float | None
+
+
+@dataclass(frozen=True)
+class ReadbackEvidence:
+    caller_started_at: float | None
+    speech: tuple[ReadbackSpeech, ...]
 
 
 def offered_tool(tool_name: str, tool_defs: list[dict]) -> str | None:
@@ -199,17 +208,28 @@ def value_was_read_back(name: str, value: str, spoken: str) -> bool:
     return wanted in digits_of(normalize_spoken(spoken))
 
 
-def missing_readbacks(arguments: dict, spoken: str) -> list[str]:
-    return [
-        name
-        for name in READBACK_FIELDS
-        if (raw := arguments.get(name)) is not None and not value_was_read_back(name, raw, spoken)
-    ]
-
-
-def retained_assistant_speech(messages: list[MessageInput]) -> str:
-    said = [m for m in messages if m.speaker is SpeakerEnum.ASSISTANT and m.kind is MessageKindEnum.SPEECH]
-    return " ".join(m.content for m in said[-READBACK_WINDOW_TURNS:])
+def missing_readbacks(arguments: dict, evidence: ReadbackEvidence) -> list[str]:
+    missing = []
+    for name in READBACK_FIELDS:
+        raw = arguments.get(name)
+        if raw is None or not readback_target(name, raw):
+            continue
+        latest = None
+        for row in reversed(evidence.speech):
+            if row.delivered_at is None:
+                break
+            if value_was_read_back(name, raw, row.content):
+                latest = row
+                break
+        if (
+            latest is not None
+            and latest.delivered_at is not None
+            and evidence.caller_started_at is not None
+            and evidence.caller_started_at >= latest.delivered_at
+        ):
+            continue
+        missing.append(name)
+    return missing
 
 
 def confirmation_question_words(text: str) -> list[str] | None:

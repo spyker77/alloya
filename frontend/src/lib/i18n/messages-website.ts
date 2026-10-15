@@ -1180,31 +1180,42 @@ export const website_sections_verticalroles = (): string => 'Подходящи�
 export const website_sections_verticalstats = (): string => 'Статистика отрасли';
 export const website_sections_verticaltrust = (): string => 'Безопасность и соответствие';
 export const website_sections_verticalusecases = (): string => 'Сценарии использования';
-export const website_technology_alloya_f1 = (): string => 'Дожидается, пока собеседник договорит, даже с паузами';
-export const website_technology_alloya_f2 = (): string => 'Слышит, когда его перебивают';
-export const website_technology_alloya_f3 = (): string => 'Не отвечает сам себе на линиях с эхом';
-export const website_technology_alloya_f4 = (): string => 'Не сбивается от шума улицы и метро';
-export const website_technology_alloya_f5 = (): string => 'Продолжает разговор после сбоя связи с нейросетью';
+export const website_technology_alloya_f1 = (): string => 'Определяет, когда собеседник закончил фразу';
+export const website_technology_alloya_f2 = (): string => 'Управляет паузами и перебиваниями';
+export const website_technology_alloya_f3 = (): string => 'Сопоставляет услышанную речь со своим ответом';
+export const website_technology_alloya_f4 = (): string => 'Подготавливает звук телефонной линии к распознаванию';
+export const website_technology_alloya_f5 = (): string => 'Управляет восстановлением после сбоев связи';
 export const website_technology_alloya_f6 = (): string => 'Решает, когда завершить звонок или позвать человека';
-export const website_technology_alloya_f7 = (): string => 'Проверяет ответ по вашим документам, прежде чем произнести';
+export const website_technology_alloya_f7 = (): string => 'Передаёт модели сведения из ваших документов';
 export const website_technology_alloya_label = (): string => 'Движок аллоя';
 export const website_technology_alloya_title = (): string => 'Ведёт разговор';
 export const website_technology_benchmark_subtitle = (): string =>
-	'Исторические замеры предыдущей версии на Yandex Realtime: конец фразы определял движок аллоя или сама модель. Эти результаты не описывают скорость и качество текущей версии.';
-export const website_technology_benchmark_title = (): string => 'Как проверяли разговор в шуме.';
+	'Улица, кафе, метро. Перебивания, поправки и чужие разговоры. Проверяем не удачную реплику, а весь звонок.';
+export const website_technology_benchmark_title = (): string => 'Не только в тишине.';
 export const website_technology_calls = (p: { count: number }): string =>
 	`${p.count} ${plural(p.count, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонка' })}`;
 export const website_technology_cta_subtitle = (): string =>
-	'Оставьте номер на главной, и ассистент позвонит. Перебейте его на полуслове — он услышит.';
+	'Оставьте номер на главной, и ассистент позвонит. Задайте вопрос, уточните детали — оцените разговор сами.';
 export const website_technology_cta_title = (): string => 'Услышьте сами.';
 export const website_technology_hero_subtitle = (): string =>
 	'Яндекс распознаёт речь, формулирует ответ и произносит его. Когда ассистенту говорить, а когда слушать, решает аллоя.';
 export const website_technology_hero_title = (): string => 'Нейросети Яндекса. Разговор ведёт аллоя.';
 export const website_technology_meta_description = (): string =>
-	'Как устроен голосовой ИИ-ассистент аллоя: нейросети Яндекса, управление разговором и проверки на звонках. Исторические замеры и границы их применимости.';
+	'Как устроен голосовой ИИ-ассистент аллоя: нейросети Яндекса, управление разговором и проверки на звонках. Результаты тестов в шуме, задержки и ограничения.';
 export const website_technology_meta_title = (): string => 'Технологии голосового ИИ-ассистента · аллоя';
-export const website_technology_method_body = (p: { perCondition: string }): string =>
-	`Звонящий задаёт один из 16 вопросов о салоне одним из 12 синтезированных голосов. Ответ засчитан, если прозвучал нужный факт из базы знаний. Время — от конца фразы до первого звука ответа; оно зависит от линии стенда, поэтому показываем разницу. ${p.perCondition} на условие дают разброс до ±15 процентных пунктов — меньшие различия не выдаём за преимущество.`;
+export const website_technology_method_title = (): string => 'Как проверяли';
+export const website_technology_method_sample_title = (): string => 'Что проверяли';
+export const website_technology_method_sample = (p: { perCondition: string }): string =>
+	`16 вопросов о салоне, шесть синтезированных голосов в двух темпах и записи шума. ${p.perCondition} на условие — выбранные сочетания, не все возможные.`;
+export const website_technology_method_line_title = (): string => 'Как звонили';
+export const website_technology_method_line = (): string =>
+	'Текущая версия: распознавание, генерация ответа и синтез речи. Локальный SIP-стенд, звук 8 кГц. Не сеть мобильного оператора.';
+export const website_technology_method_scoring_title = (): string => 'Как оценивали';
+export const website_technology_method_scoring = (p: { calls: number; unknown: number }): string =>
+	`Все ${p.calls} звонков проведены один раз, без замены неудачных попыток. Оценка автоматическая. В таблице учитываем полноту и достоверность ответов, в общем итоге — ещё задержку и ход разговора. Когда звонящий молчит, ожидаем тишину. В ${p.unknown} звонках оценка ответов неполная.`;
+export const website_technology_method_scope_title = (): string => 'Чего замер не доказывает';
+export const website_technology_method_scope = (): string =>
+	'Полнота ответа не означает отсутствие повторов. Качество перебиваний этим замером не подтверждено; естественность голоса не оценивали.';
 export const website_technology_outof = (p: { hits: number; total: number }): string => `${p.hits} из ${p.total}`;
 export const website_technology_row_cafe = (): string => 'Кафе: шум и разговор за соседним столиком';
 export const website_technology_row_cafesilent = (): string => 'Кафе: звонящий молчит, рядом громко говорят';
@@ -1212,26 +1223,58 @@ export const website_technology_row_clean = (): string => 'Тишина';
 export const website_technology_row_metro = (): string => 'Метро, шум на 5 дБ тише голоса';
 export const website_technology_row_street0 = (): string => 'Улица, шум громкостью с голос';
 export const website_technology_row_street10 = (): string => 'Улица, шум на 10 дБ тише голоса';
-export const website_technology_row_talkover = (): string => 'Вопрос поверх приветствия ассистента';
+export const website_technology_row_street5 = (): string => 'Улица, шум на 5 дБ тише голоса';
+export const website_technology_row_metro10 = (): string => 'Метро, шум на 10 дБ тише голоса';
+export const website_technology_row_metro0 = (): string => 'Метро, шум громкостью с голос';
+export const website_technology_row_cafe10 = (): string => 'Кафе, шум на 10 дБ тише голоса';
+export const website_technology_row_cafe5 = (): string => 'Кафе, шум на 5 дБ тише голоса';
+export const website_technology_row_cafe0 = (): string => 'Кафе, шум громкостью с голос';
+export const website_technology_row_echo = (): string => 'Эхо ответа в линии';
+export const website_technology_row_followup = (): string => 'Второй вопрос и прощание';
+export const website_technology_row_correction = (): string => 'Поправка после ответа';
+export const website_technology_row_correction_street = (): string => 'Поправка на улице, шум на 5 дБ тише';
+export const website_technology_row_correction_quiet = (): string => 'Поправка, голос ослаблен на 12 дБ';
+export const website_technology_row_hold = (): string => 'Просьба подождать и вопрос через 10 секунд';
+export const website_technology_row_talkover = (): string => 'Вопрос во время приветствия';
 export const website_technology_split_subtitle = (): string =>
 	'Нейросети умеют слушать и говорить. Разговаривать по телефону их учит аллоя.';
 export const website_technology_split_title = (): string => 'Кто что делает.';
-export const website_technology_stat_bystander_label = (p: { baseline: string }): string =>
-	`ответа на чужие разговоры за звонок в кафе — против ${p.baseline} у встроенного определения`;
-export const website_technology_stat_quiet_speed_label = (): string => 'раньше первый ответ в тишине — медиана';
-export const website_technology_stat_source = (p: { date: string; calls: string }): string =>
-	`Замеры предыдущей версии: ${p.date}, ${p.calls}.`;
-export const website_technology_stat_speed_label = (): string => 'раньше первый ответ — медиана по всем условиям';
-export const website_technology_table_caption = (p: { total: number }): string =>
-	`В колонках — сколько звонков из ${p.total} получили ответ на вопрос, а когда звонящий молчит — в скольких ассистент не ответил на чужие разговоры. Прочерк — разница в пределах разброса.`;
-export const website_technology_table_col_alloya = (): string => 'Движок аллоя';
-export const website_technology_table_col_baseline = (): string => 'Встроенное определение';
+export const website_technology_stat_bystander_label = (): string => 'Чужая речь';
+export const website_technology_stat_bystander_detail = (): string =>
+	'Звонков с нежелательным ответом, когда сам звонящий молчал';
+export const website_technology_stat_grounded_label = (): string => 'Ответы по делу';
+export const website_technology_stat_grounded_detail = (): string => 'Звонков, где все ответы прошли проверку';
+export const website_technology_stat_timing_label = (): string => 'Ожидание ответа';
+export const website_technology_stat_timing_detail = (): string => 'Медиана для полных и достоверных ответов';
+export const website_technology_stat_source = (p: { date: string }): string => `Тестовый стенд · ${p.date}`;
+export const website_technology_timing_coverage = (p: {
+	observed: string;
+	missing: number;
+	unassessed: number;
+}): string =>
+	`Время рассчитано для ${p.observed} вопросов — только по полным и достоверным ответам. Все вопросы записаны. Не вошли в расчёт: ${p.unassessed} без оценки, ${p.missing - p.unassessed} без зачтённого ответа.`;
+export const website_technology_timing_onset = (): string => 'Начало содержательного ответа';
+export const website_technology_timing_completion = (): string => 'Завершение ответной фразы';
+export const website_technology_timing_values = (p: { median: string; p90: string }): string =>
+	`Медиана ${p.median} · p90 ${p.p90}`;
+export const website_technology_timing_clock = (): string =>
+	'От конца вопроса до приёма аудио на стенде, по распознанным словам. Не до первого звука и не до воспроизведения на телефоне. Завершение — конец необходимой ответной фразы, а не всей реплики. p90: 90% измерений укладываются в это время.';
+export const website_technology_results_note = (): string =>
+	'Даже в зачтённых звонках встречались повторы. Ещё исправляем долгие паузы, пропущенные ответы и реакцию на чужую речь.';
+export const website_technology_results_total = (p: { passed: string }): string =>
+	`Автоматическая оценка: ${p.passed} звонков зачтены`;
+export const website_technology_results_failed = (p: { failed: number }): string =>
+	`Не получили зачёт: ${website_technology_calls({ count: p.failed })}. Учитываем ответы, задержку и ход разговора.`;
+export const website_technology_table_caption = (): string =>
+	'Время — медиана для полных и достоверных ответов с замером. Прочерк — нет измерения.';
+export const website_technology_table_col_outcome = (): string => 'Зачтено звонков';
+export const website_technology_table_col_timing = (): string => 'Вопросы с замером';
 export const website_technology_table_col_condition = (): string => 'Условие';
-export const website_technology_table_col_sooner = (): string => 'Первый ответ раньше на';
-export const website_technology_table_title = (): string => 'По условиям';
+export const website_technology_table_col_onset = (): string => 'До ответа';
+export const website_technology_table_title = (): string => 'Результаты по условиям';
 export const website_technology_testing_live_description = (): string =>
-	'Звоним ассистенту по телефонной линии под шум улицы, метро и кафе и проверяем, что он услышал и что ответил.';
-export const website_technology_testing_live_title = (): string => 'Живые звонки в шуме';
+	'Это замер выше: записи голоса и шума, настоящие речевые сервисы. Локальный SIP-стенд — не сеть мобильного оператора.';
+export const website_technology_testing_live_title = (): string => 'Разговоры в шуме';
 export const website_technology_testing_paired_description = (): string =>
 	'Новое поведение сравниваем со старым на одних и тех же вопросах и одинаковом шуме, а не на удачных примерах.';
 export const website_technology_testing_paired_title = (): string => 'Сравнение на одинаковых звонках';
@@ -1239,8 +1282,8 @@ export const website_technology_testing_redfirst_description = (): string =>
 	'Каждую найденную ошибку сначала воспроизводим тестом и только потом чиним — так она не вернётся незаметно.';
 export const website_technology_testing_redfirst_title = (): string => 'Сначала тест, потом исправление';
 export const website_technology_testing_simulated_description = (): string =>
-	'Каждое изменение проходит тысячи разговоров с паузами, перебиваниями, шумом и сбоями связи.';
-export const website_technology_testing_simulated_title = (): string => 'Тысячи смоделированных звонков';
+	'Тысячи последовательностей пауз, перебиваний и сбоев — без речевых сервисов. Проверяют логику, в число звонков выше не входят.';
+export const website_technology_testing_simulated_title = (): string => 'Программные симуляции';
 export const website_technology_testing_subtitle = (): string =>
 	'Ошибку в разговоре дешевле поймать до звонка вашего клиента.';
 export const website_technology_testing_title = (): string => 'Как мы проверяем.';

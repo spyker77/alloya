@@ -16,6 +16,7 @@ from src.handlers.call_helpers.constants import (
     MANUAL_RESUME_AFTER_COMMIT_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
     MANUAL_SPEECH_LOOKBACK_MS,
+    MANUAL_SPEECH_ONSET_MS,
     eou_rung_thresholds,
 )
 
@@ -60,6 +61,7 @@ class CommitCallerTurn:
     vad_closed_at: float
     rescores: int
     provisional: bool
+    started_at: float | None
 
 
 @dataclass(frozen=True)
@@ -208,6 +210,8 @@ class CallerTurnEngine:
     def _release_pending_speech(self, rate: int) -> list[CallerIntent]:
         frames = tuple(self._barge)
         started_at = self.clock() if self._barge_started_at is None else self._barge_started_at
+        if self._speaking_since is None:
+            self._speaking_since = started_at
         self._clear_barge()
         self._held.clear()
         resumed = self._note_resume(started_at)
@@ -459,7 +463,10 @@ class CallerTurnEngine:
 
     def _commit(self, reason: EndpointReasonEnum, probability: float) -> list[CallerIntent]:
         now = self.clock()
-        spoke_at = self.vad_closed_at if self._speaking_since is None else self._speaking_since
+        started_at = self._speaking_since
+        spoke_at = self.vad_closed_at if started_at is None else started_at
+        if started_at is not None:
+            started_at -= MANUAL_SPEECH_ONSET_MS / 1000
         self._speaking_since = None
         provisional = self._began_through_clip
         self._pending_continuation = not provisional
@@ -477,10 +484,10 @@ class CallerTurnEngine:
         if provisional:
             self._provisional = (reason, probability, self.rescores, self.vad_closed_at, spoke_at)
             self._provisional_until = now + MANUAL_PROVISIONAL_WAIT_MS / 1000
-            return [CommitCallerTurn(reason, probability, self.vad_closed_at, self.rescores, True), request]
+            return [CommitCallerTurn(reason, probability, self.vad_closed_at, self.rescores, True, started_at), request]
         return [
             MarkSpeechStopped(self.vad_closed_at, MANUAL_ENDPOINT_SILENCE_MS),
-            CommitCallerTurn(reason, probability, self.vad_closed_at, self.rescores, False),
+            CommitCallerTurn(reason, probability, self.vad_closed_at, self.rescores, False, started_at),
             request,
         ]
 

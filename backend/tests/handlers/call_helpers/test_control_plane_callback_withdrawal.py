@@ -1,5 +1,4 @@
 import asyncio
-import contextlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -9,7 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
-from src.ai.control import ControlOutcome
 from src.enums.telephony import (
     CallbackDestinationEnum,
     CallbackRequestEnum,
@@ -23,7 +21,9 @@ from src.handlers.call_helpers import control_plane as cp
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.lines import CALLBACK_CANCEL_FAILED_LINE, SpokenLineEnum
 from src.handlers.call_helpers.messages import MessageInput
-from src.handlers.call_helpers.response_output import TurnVerdictEnum
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
+from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.infrastructure.db import db_context
 from src.infrastructure.transcription import TranscriptUpdate
 from src.models.call import Call
@@ -70,6 +70,22 @@ async def consenting_handler(assistant):
     ]
     h._cp_callback_request_sequence = 0
     h._cp_callback_readback = cp.CallbackReadback(h._cp_callback_terms(CONFIRMED), None, 1, h.state.messages[1].content)
+    playback = SpeechPlayback(h._cp_audio_rate, queued_until=h.clock.now() - 1.1)
+    playback.sent(bytes(h._cp_audio_rate * 2), playback.queued_until)
+    playback.stop(h.clock.now())
+    h._cp_response_origins = {
+        "resp_callback_readback": ResponseOrigin(
+            h._cp_tool_generation(),
+            h._cp_caller_turns,
+            h._cp_tools,
+            ResponsePurposeEnum.CONTROL,
+            history=h.state.messages[1],
+            history_sequence=1,
+            playback=playback,
+            audio_admitted=True,
+        )
+    }
+    h._cp_conversation_context().remember_caller_start(2, h.clock.now(), False)
     h._cp_caller_turns = 2
     return h
 
@@ -105,10 +121,10 @@ async def callback_states(parent: Call) -> list[str]:
 
 async def test_conflicting_confirmation_cannot_persist_an_old_callback_date(committed_billing_assistant, monkeypatch):
     h = await consenting_handler(committed_billing_assistant)
-    extract = extractor(monkeypatch)
-    extract.return_value.output = CONFIRMED.model_copy(update={"datetime_iso": "2099-01-01T15:15:00"})
+    extractor(monkeypatch)
+    changed = CONFIRMED.model_copy(update={"datetime_iso": "2099-01-01T15:15:00"})
 
-    assert (await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY)) is False
+    assert (await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, changed)) is False
 
     async with db_context() as db:
         assert (await db.scalars(select(Call).where(Call.parent_call_id == h.call.id))).one_or_none() is None
@@ -146,7 +162,9 @@ async def test_a_withdrawal_spoken_while_the_booking_commits_is_honoured_at_hang
     h.clock.advance(1)
     extract = extractor(monkeypatch)
     writing, release = gate_the_commit(monkeypatch, h.call, CallStatusEnum.SCHEDULED)
-    booking = asyncio.create_task(h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY))
+    booking = asyncio.create_task(
+        h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
+    )
     h._cp_tail_task = booking
     try:
         await asyncio.wait_for(writing.wait(), 3)
@@ -201,7 +219,9 @@ async def test_a_withdrawal_spoken_while_the_booking_commits_is_honoured_on_the_
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
     writing, release = gate_the_commit(monkeypatch, h.call, CallStatusEnum.SCHEDULED)
-    booking = asyncio.create_task(h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY))
+    booking = asyncio.create_task(
+        h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
+    )
     await asyncio.wait_for(writing.wait(), 3)
 
     await withdraw(h, extract)
@@ -212,6 +232,7 @@ async def test_a_withdrawal_spoken_while_the_booking_commits_is_honoured_on_the_
             SideActionEnum.CANCEL_CALLBACK,
             h._cp_caller_intent is CallerIntentEnum.QUESTION,
             ControlAction.STAY,
+            WITHDRAWN,
         )
     )
     await asyncio.sleep(0)
@@ -232,88 +253,8 @@ async def test_a_withdrawal_spoken_while_the_booking_commits_is_honoured_on_the_
     assert await callback_states(h.call) == [expected.value]
     assert (h._side_action_value(SideActionEnum.SCHEDULE_CALLBACK) is None) is (replacement is None)
     assert cancellations(h) == ([f"turn={h._cp_caller_turns}"] if replacement is None else [])
-    assert extract.await_count == int(replacement is None)
+    extract.assert_not_awaited()
     assert h._cp_play_reengagement.await_count == int(replacement is None)
-
-
-@pytest.mark.parametrize("superseded", [False, True], ids=["ordinary-teardown", "accepted-renewal-then-teardown"])
-async def test_cancelled_cancellation_owner_reconciles_only_unsuperseded_consent_at_hang_up(
-    committed_billing_assistant,
-    monkeypatch,
-    superseded,
-):
-    h = await consenting_handler(committed_billing_assistant)
-    readback = h._cp_current_callback_readback()
-    extract = extractor(monkeypatch)
-    entered, cleaning, release, settling = (asyncio.Event() for _ in range(4))
-
-    async def pending_extract(*args, **kwargs):
-        entered.set()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            cleaning.set()
-            while not release.is_set():
-                with contextlib.suppress(asyncio.CancelledError):
-                    await release.wait()
-
-    settle = h._cp_settle_consented_callback
-
-    async def settle_callback():
-        settling.set()
-        await settle()
-
-    monkeypatch.setattr(h, "_cp_settle_consented_callback", settle_callback)
-    extract.side_effect = pending_extract
-    pending = h._cp_tail_task = asyncio.create_task(
-        h._cp_resolve_callback(
-            SideActionEnum.CANCEL_CALLBACK,
-            h._cp_caller_intent is CallerIntentEnum.QUESTION,
-            ControlAction.STAY,
-        )
-    )
-    drain = None
-    try:
-        await asyncio.wait_for(entered.wait(), 3)
-        if superseded:
-            h.state.messages.append(
-                MessageInput(
-                    speaker=SpeakerEnum.CALLER,
-                    content="Хочу снова попросить перезвон завтра в 15:00, но пока не подтверждаю",
-                )
-            )
-            h._cp_on_accepted_caller_turn()
-        extract.side_effect = None
-        extract.return_value = SimpleNamespace(
-            output=CONFIRMED.model_copy(update={"request_turn": 3 if superseded else 2}), usage=None
-        )
-        extract.reset_mock()
-        h.state.finalized = True
-        drain = asyncio.create_task(h._drain_call_work())
-        await asyncio.wait_for(cleaning.wait(), 3)
-        await asyncio.wait_for(settling.wait(), 3)
-        assert not pending.done()
-        assert not drain.done()
-        if superseded:
-            extract.assert_not_awaited()
-            assert await callback_states(h.call) == []
-        release.set()
-        await asyncio.wait_for(drain, 3)
-        assert pending.cancelled()
-    finally:
-        release.set()
-        if drain is None:
-            pending.cancel()
-        await asyncio.gather(pending, *([drain] if drain is not None else []), return_exceptions=True)
-
-    assert extract.await_count == int(not superseded)
-    async with db_context() as db:
-        rows = list(await db.scalars(select(Call).where(Call.parent_call_id == h.call.id)))
-        assert len(rows) == int(not superseded)
-        if rows:
-            assert rows[0].status is CallStatusEnum.SCHEDULED
-            assert rows[0].scheduled_at == readback.terms.callback_dt
-            assert rows[0].called_number == h.call.called_number
 
 
 @pytest.mark.parametrize("withdrawn", [True, False], ids=["final-withdrawal", "retracted-withdrawal"])
@@ -330,7 +271,7 @@ async def test_hang_up_settles_callback_after_final_handover_transcript(
     for message in messages:
         await h.update_call_messages(message)
     extract = extractor(monkeypatch)
-    assert await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY) is True
+    assert await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED) is True
     assert await callback_states(h.call) == [CallStatusEnum.SCHEDULED.value]
 
     retained = "Нет, не отменяйте. Всё-таки перезвоните завтра в 15:00."
@@ -349,9 +290,19 @@ async def test_hang_up_settles_callback_after_final_handover_transcript(
     snapshots = []
 
     async def extract_current_transcript(prompt, **kwargs):
-        snapshot = orjson.loads(prompt)
+        snapshot = []
+        for block in orjson.loads(prompt):
+            if "turns" in block:
+                assert block["speaker"] == "caller"
+                assert block["content"] == "\n".join(part["content"] for part in block["turns"])
+                snapshot.extend({"speaker": block["speaker"], **part} for part in block["turns"])
+            else:
+                snapshot.append(block)
         snapshots.append(snapshot)
-        text = snapshot[3]["content"]
+        assert [row["turn"] for row in snapshot] == [0, 1, 2, 3]
+        final_row = next(row for row in snapshot if row["turn"] == 3)
+        assert final_row["speaker"] == "caller"
+        text = final_row["content"]
         assert text in (WITHDRAWAL, retained)
         output = WITHDRAWN if text == WITHDRAWAL else CONFIRMED.model_copy(update={"request_turn": 3})
         return SimpleNamespace(output=output, usage=None)
@@ -375,7 +326,7 @@ async def test_hang_up_settles_callback_after_final_handover_transcript(
         assert [row.content for row in rows] == [message.content for message in messages] + [final]
         assert rows[3].id == handover_row.id
     extract.assert_awaited_once()
-    assert len(snapshots) == 1 and [row["content"] for row in snapshots[0]] == [row.content for row in rows]
+    assert snapshots == [[{"speaker": row.speaker, "turn": row.sequence, "content": row.content} for row in rows]]
 
 
 async def test_a_booking_that_completes_before_the_withdrawal_is_cancelled_the_same_way(
@@ -384,7 +335,9 @@ async def test_a_booking_that_completes_before_the_withdrawal_is_cancelled_the_s
 ):
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
-    assert (await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY)) is True
+    assert (
+        await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
+    ) is True
     assert await callback_states(h.call) == [CallStatusEnum.SCHEDULED.value]
 
     await withdraw(h, extract)
@@ -394,6 +347,7 @@ async def test_a_booking_that_completes_before_the_withdrawal_is_cancelled_the_s
             SideActionEnum.CANCEL_CALLBACK,
             h._cp_caller_intent is CallerIntentEnum.QUESTION,
             ControlAction.STAY,
+            WITHDRAWN,
         )
         is True
     )
@@ -409,7 +363,7 @@ async def test_a_late_cancellation_cannot_cancel_a_recreated_booking_with_identi
 ):
     h = await consenting_handler(committed_billing_assistant)
     extractor(monkeypatch)
-    assert await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY)
+    assert await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
     original = h._cp_callback_result_notice
     assert await h._cp_drop_booked_callback(original, h._cp_caller_turns) is cp.CallbackCancelEnum.CANCELLED
     assert h._cp_composed_action_state()["callback_confirmation"] is None
@@ -419,7 +373,7 @@ async def test_a_late_cancellation_cannot_cancel_a_recreated_booking_with_identi
     if queued:
         await asyncio.wait_for(writing.wait(), 3)
     else:
-        assert await booking is cp.CallbackBookingEnum.BOOKED
+        assert await booking.task is cp.CallbackBookingEnum.BOOKED
     stale = asyncio.create_task(h._cp_drop_booked_callback(original, h._cp_caller_turns))
     if queued:
         await asyncio.sleep(0)
@@ -427,7 +381,7 @@ async def test_a_late_cancellation_cannot_cancel_a_recreated_booking_with_identi
         release.set()
     try:
         assert await asyncio.wait_for(stale, 3) is cp.CallbackCancelEnum.SKIPPED
-        assert await booking is cp.CallbackBookingEnum.BOOKED
+        assert await booking.task is cp.CallbackBookingEnum.BOOKED
         replacement = h._cp_callback_result_notice
         assert replacement is not original and replacement.terms == original.terms
         assert await callback_states(h.call) == [CallStatusEnum.CANCELLED.value, CallStatusEnum.SCHEDULED.value]
@@ -436,63 +390,59 @@ async def test_a_late_cancellation_cannot_cancel_a_recreated_booking_with_identi
     finally:
         if queued:
             release.set()
-        await asyncio.gather(booking, stale, return_exceptions=True)
+        await asyncio.gather(booking.task, stale, return_exceptions=True)
 
 
-@pytest.mark.parametrize("drain_first", [False, True], ids=["tail-first", "drain-first"])
-async def test_a_cancellation_dispatched_by_the_tail_and_the_reconnect_drain_is_confirmed_once(
+@pytest.mark.parametrize("duplicate_at", ["write", "settled"])
+async def test_duplicate_native_completion_cancels_and_confirms_once(
     committed_billing_assistant,
     monkeypatch,
-    drain_first,
+    duplicate_at,
 ):
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
-    assert (await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY)) is True
+    assert (
+        await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
+    ) is True
     await withdraw(h, extract)
     del h._cp_callback_notice
     extract.reset_mock()
     response_id = "resp_callback_withdrawal"
     await h._cp_on_response_created(native_response_created(h, response_id))
     origin = h._cp_response_origins[response_id]
-    decision = ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.CANCEL_CALLBACK])
-    origin.control = decision
-    interpreting, interpreted = asyncio.Event(), asyncio.Event()
-
-    async def extract_withdrawal(*args, **kwargs):
-        interpreting.set()
-        await interpreted.wait()
-        return SimpleNamespace(output=WITHDRAWN, usage=None)
-
-    extract.side_effect = extract_withdrawal
+    completion = {
+        "response": {"id": response_id, "status": "completed", "output": []},
+        "control": {
+            "action": "stay",
+            "target": None,
+            "actions": ["cancel_callback"],
+            "intent": "other",
+            "callback": WITHDRAWN.model_dump(mode="json"),
+        },
+    }
     writing, release = gate_the_commit(monkeypatch, h.call, CallStatusEnum.CANCELLED)
-    first = asyncio.create_task(
-        h._cp_drain_side_actions()
-        if drain_first
-        else h._cp_apply_control_tail(True, TurnVerdictEnum.COMPLETE, "", origin)
-    )
-    second = None
+    await h._cp_finish_response(completion)
+    tail = h._cp_tail_task
+    decision = origin.control
+    assert decision is not None and decision.actions == [SideActionEnum.CANCEL_CALLBACK]
+    assert origin.completion_status is CompletionStatusEnum.COMPLETED
     try:
-        await asyncio.wait_for(interpreting.wait(), 3)
-        origin.control = decision
-        second = asyncio.create_task(
-            h._cp_apply_control_tail(True, TurnVerdictEnum.COMPLETE, "", origin)
-            if drain_first
-            else h._cp_drain_side_actions()
-        )
-        await asyncio.sleep(0)
-        assert origin.control is None
-        interpreted.set()
         await asyncio.wait_for(writing.wait(), 3)
+        if duplicate_at == "write":
+            await h._cp_finish_response(completion)
         release.set()
-        await asyncio.wait_for(asyncio.gather(first, second), 3)
+        await asyncio.wait_for(h._cp_await_tail(), 3)
+        if duplicate_at == "settled":
+            await h._cp_finish_response(completion)
+        assert h._cp_tail_task is tail
+        assert origin.control is decision
     finally:
-        interpreted.set()
         release.set()
-        await asyncio.gather(first, *([second] if second is not None else []), return_exceptions=True)
+        await h._cp_await_tail()
 
     assert await callback_states(h.call) == [CallStatusEnum.CANCELLED.value]
     assert cancellations(h) == [f"turn={h._cp_caller_turns}"]
-    extract.assert_awaited_once()
+    extract.assert_not_awaited()
     said = [c.args[0] for c in h._cp_play_reengagement.await_args_list]
     assert said == [h._cp_spoken_line(SpokenLineEnum.CALLBACK_CANCELLED)]
     assert CALLBACK_CANCEL_FAILED_LINE not in said
@@ -509,7 +459,9 @@ async def test_a_withdrawal_older_than_the_booking_does_not_cancel_it_at_hang_up
 ):
     h = await consenting_handler(committed_billing_assistant)
     extract = extractor(monkeypatch)
-    assert (await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY)) is True
+    assert (
+        await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
+    ) is True
     h.state.messages.append(MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Перезвоним завтра в 15:00"))
     if later_caller:
         h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Спасибо"))
@@ -555,9 +507,32 @@ async def test_speech_that_lands_during_the_hang_up_extraction_cannot_move_an_ol
     h._cp_callback_readback = cp.CallbackReadback(
         h._cp_callback_terms(CONFIRMED), None, 17, h.state.messages[17].content
     )
+    playback = SpeechPlayback(h._cp_audio_rate, queued_until=h.clock.now() - 1.1)
+    playback.sent(bytes(h._cp_audio_rate * 2), playback.queued_until)
+    playback.stop(h.clock.now())
+    h._cp_response_origins = {
+        "resp_callback_readback": ResponseOrigin(
+            h._cp_tool_generation(),
+            h._cp_caller_turns,
+            h._cp_tools,
+            ResponsePurposeEnum.CONTROL,
+            history=h.state.messages[17],
+            history_sequence=17,
+            playback=playback,
+            audio_admitted=True,
+        )
+    }
+    h._cp_conversation_context().remember_caller_start(18, h.clock.now(), False)
     extract = extractor(monkeypatch)
     extract.return_value = SimpleNamespace(output=CONFIRMED.model_copy(update={"request_turn": 18}), usage=None)
-    assert (await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY)) is True
+    assert (
+        await h._cp_resolve_callback(
+            SideActionEnum.SCHEDULE_CALLBACK,
+            False,
+            ControlAction.STAY,
+            extract.return_value.output,
+        )
+    ) is True
     h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Хорошо"))
     older_withdrawal = WITHDRAWN.model_copy(update={"request_turn": 16})
     late = ["Спасибо", "Всего доброго", "До свидания"]

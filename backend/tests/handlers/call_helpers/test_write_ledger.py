@@ -1,12 +1,11 @@
 import asyncio
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 import pytest
 
 from src.enums.integration import IntegrationOutcomeStatusEnum, IntegrationProviderEnum
-from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.readback import ReadbackEvidence, ReadbackSpeech
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.write_ledger import (
@@ -33,20 +32,18 @@ BOOK_ARGS = {
 }
 
 
-def _read_back_transcript() -> list[MessageInput]:
-    return [
-        MessageInput(
-            speaker=SpeakerEnum.ASSISTANT,
-            content="Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?",
-        )
-    ]
+def _readback() -> ReadbackEvidence:
+    return ReadbackEvidence(
+        2.0,
+        (ReadbackSpeech("Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?", 1.0),),
+    )
 
 
 async def _dispatcher(assistant_config_factory, monkeypatch) -> ToolDispatcher:
     ctx = ToolContext(
         caller_direction=None, assistant_config=assistant_config_factory(), assistant_id=uuid4(), session_id="test"
     )
-    dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
+    dispatcher = ToolDispatcher(ctx=ctx)
     await offer_integrations(dispatcher, yclients_provider.SPEC.tools, monkeypatch)
     return dispatcher
 
@@ -97,12 +94,15 @@ async def test_an_identical_repeat_does_not_reach_the_vendor_twice(
     booked = IntegrationOutcome.written("Запись подтверждена. Номер брони: 9999.", "9999")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
-        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        first = await dispatcher.execute_integration_tool(
+            BOOK, BOOK_ARGS, dispatcher.generation, lambda: True, readback=_readback
+        )
         second = await dispatcher.execute_integration_tool(
             BOOK,
             dict(reversed(list(BOOK_ARGS.items()))),
             dispatcher.generation,
             lambda: True,
+            readback=_readback,
         )
 
     assert vendor.await_count == 1
@@ -121,18 +121,19 @@ async def test_a_different_request_is_not_treated_as_a_repeat(
     booked = IntegrationOutcome.written("Запись подтверждена.", "1")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
-        await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
-        dispatcher.transcript.append(
-            MessageInput(
-                speaker=SpeakerEnum.ASSISTANT,
-                content="Тогда переношу на 12:00, телефон 999 123 45 67.",
-            )
+        await dispatcher.execute_integration_tool(
+            BOOK, BOOK_ARGS, dispatcher.generation, lambda: True, readback=_readback
+        )
+        corrected = ReadbackEvidence(
+            4.0,
+            (*_readback().speech, ReadbackSpeech("Тогда переношу на 12:00, телефон 999 123 45 67.", 3.0)),
         )
         await dispatcher.execute_integration_tool(
             BOOK,
             {**BOOK_ARGS, "datetime": "2026-05-01T12:00:00"},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: corrected,
         )
 
     assert vendor.await_count == 2
@@ -149,8 +150,20 @@ async def test_a_failed_write_can_be_retried(
     results = [IntegrationOutcome.declined("Сервис временно недоступен."), IntegrationOutcome.written("Готово.", "7")]
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=results)) as vendor:
-        await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
-        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
+        second = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
 
     assert vendor.await_count == 2
     assert second.wrote is True
@@ -177,6 +190,7 @@ async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
                 {**BOOK_ARGS, "service_id": i},
                 dispatcher.generation,
                 lambda: True,
+                readback=_readback,
             )
             for i in range(MAX_WRITES_PER_CALL + 2)
         ]
@@ -208,6 +222,7 @@ async def test_the_cap_does_not_block_reads(
             {"service_id": 42, "date": "2026-05-01"},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     assert vendor.await_count == 1
@@ -239,8 +254,20 @@ async def test_two_concurrent_identical_calls_write_once(
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=slow_book)) as vendor:
         both = asyncio.gather(
-            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
-            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
+            dispatcher.execute_integration_tool(
+                BOOK,
+                BOOK_ARGS,
+                dispatcher.generation,
+                lambda: True,
+                readback=_readback,
+            ),
+            dispatcher.execute_integration_tool(
+                BOOK,
+                BOOK_ARGS,
+                dispatcher.generation,
+                lambda: True,
+                readback=_readback,
+            ),
         )
         await asyncio.sleep(0)
         release.set()
@@ -267,8 +294,20 @@ async def test_a_concurrent_duplicate_of_a_failed_write_is_not_left_hanging(
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=slow_boom)):
         both = asyncio.gather(
-            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
-            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
+            dispatcher.execute_integration_tool(
+                BOOK,
+                BOOK_ARGS,
+                dispatcher.generation,
+                lambda: True,
+                readback=_readback,
+            ),
+            dispatcher.execute_integration_tool(
+                BOOK,
+                BOOK_ARGS,
+                dispatcher.generation,
+                lambda: True,
+                readback=_readback,
+            ),
         )
         await asyncio.sleep(0)
         release.set()
@@ -289,7 +328,7 @@ async def _dispatcher_with_caller(assistant_config_factory, caller_phone: str | 
         session_id="test",
         caller_phone=caller_phone,
     )
-    dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
+    dispatcher = ToolDispatcher(ctx=ctx)
     await offer_integrations(dispatcher, yclients_provider.SPEC.tools, monkeypatch)
     return dispatcher
 
@@ -308,7 +347,13 @@ async def test_the_caller_number_is_filled_in_when_the_model_omits_it(
         return IntegrationOutcome.read("ok")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=capture)):
-        await dispatcher.execute_integration_tool(LOOKUP, {}, dispatcher.generation, lambda: True)
+        await dispatcher.execute_integration_tool(
+            LOOKUP,
+            {},
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
 
     assert seen["arguments"]["phone"] == "+79991234567"
 
@@ -332,6 +377,7 @@ async def test_a_number_the_model_supplied_is_never_overridden(
             {"phone": "+79990000000"},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     assert seen["arguments"]["phone"] == "+79990000000"
@@ -356,6 +402,7 @@ async def test_a_tool_without_a_phone_parameter_is_left_alone(
             {"query": "стрижка"},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     assert "phone" not in seen["arguments"]
@@ -375,7 +422,13 @@ async def test_the_browser_leg_has_no_number_to_inject(
         return IntegrationOutcome.read("ok")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=capture)) as vendor:
-        outcome = await dispatcher.execute_integration_tool(LOOKUP, {}, dispatcher.generation, lambda: True)
+        outcome = await dispatcher.execute_integration_tool(
+            LOOKUP,
+            {},
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
 
     vendor.assert_not_awaited()
     assert outcome.status is IntegrationOutcomeStatusEnum.DECLINED
@@ -391,9 +444,11 @@ async def _playground_dispatcher(assistant_config_factory, monkeypatch) -> ToolD
         caller_phone=None,
         test_mode=True,
     )
-    dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
+    dispatcher = ToolDispatcher(ctx=ctx)
     await offer_integrations(
-        dispatcher, [tool for spec in registry.PROVIDERS.values() for tool in spec.tools], monkeypatch
+        dispatcher,
+        [tool for spec in registry.PROVIDERS.values() for tool in spec.tools],
+        monkeypatch,
     )
     return dispatcher
 
@@ -417,6 +472,7 @@ async def test_a_playground_write_is_real_but_marked(assistant_config_factory, c
             },
             dispatcher.generation,
             lambda: True,
+            readback=_readback,
         )
 
     assert seen["arguments"]["title"].startswith("[ТЕСТ]")
@@ -438,6 +494,7 @@ async def test_a_playground_call_cannot_cancel_a_real_appointment(
             {"record_id": 9999},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     vendor.assert_not_awaited()
@@ -458,6 +515,7 @@ async def test_a_real_call_still_cancels(assistant_config_factory, clean_integra
             {"record_id": 9999},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     vendor.assert_awaited_once()
@@ -479,6 +537,7 @@ async def test_a_playground_read_is_untouched(assistant_config_factory, clean_in
             {"query": "стрижка"},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     assert seen["arguments"]["query"] == "стрижка"
@@ -497,8 +556,20 @@ async def test_a_transient_integration_write_is_not_retried_into_a_double_write(
         f"{DISPATCH_MODULE}.dispatch_integration_tool",
         new=AsyncMock(side_effect=IntegrationTransientError("504 from vendor")),
     ) as vendor:
-        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
-        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        first = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
+        second = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
 
     assert vendor.await_count == 1
     assert first.text == second.text
@@ -524,12 +595,14 @@ async def test_a_transient_integration_read_may_still_be_retried(
             {"phone": BOOK_ARGS["phone"]},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
         await dispatcher.execute_integration_tool(
             LOOKUP,
             {"phone": BOOK_ARGS["phone"]},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     assert vendor.await_count == 2
@@ -546,7 +619,13 @@ async def test_the_ledger_survives_a_handoff(
     booked = IntegrationOutcome.written("Запись подтверждена.", "9999")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
-        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        first = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
         dispatcher.retarget(
             ToolContext(
                 caller_direction=None,
@@ -556,7 +635,13 @@ async def test_the_ledger_survives_a_handoff(
             )
         )
         await offer_integrations(dispatcher, yclients_provider.SPEC.tools, monkeypatch)
-        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        second = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
 
     assert vendor.await_count == 1
     assert first == second == booked
@@ -599,7 +684,13 @@ async def test_a_handoff_revokes_previous_tools_until_the_new_catalogue_is_built
     )
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
-        outcome = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        outcome = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
     vendor.assert_not_awaited()
     assert outcome is None
     assert not dispatcher.offered_tools
@@ -612,7 +703,13 @@ async def test_an_unannotated_mcp_read_does_not_spend_the_write_budget(assistant
     _offer_unannotated_mcp_tool(dispatcher, unknown, "q")
 
     for n in range(MAX_WRITES_PER_CALL + 2):
-        _key, blocked, reserved = await dispatcher._guard_write(unknown, {"q": n}, frozenset(), "account-a")
+        _key, blocked, reserved = await dispatcher._guard_write(
+            unknown,
+            {"q": n},
+            frozenset(),
+            "account-a",
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
         assert blocked is None
         assert reserved is True
         dispatcher.ledger.settle(_key, IntegrationOutcome.written("ok"))
@@ -631,7 +728,13 @@ async def test_an_unannotated_tool_is_still_bounded(assistant_config_factory, mo
 
     refused = 0
     for n in range(MAX_UNKNOWN_CALLS_PER_CALL + 3):
-        key, blocked, reserved = await dispatcher._guard_write(unknown, {"n": n}, frozenset(), "account-a")
+        key, blocked, reserved = await dispatcher._guard_write(
+            unknown,
+            {"n": n},
+            frozenset(),
+            "account-a",
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
         if blocked is not None:
             refused += 1
         elif reserved:
@@ -648,7 +751,13 @@ async def test_a_declared_write_still_caps_at_three(assistant_config_factory, mo
 
     refused = 0
     for n in range(MAX_WRITES_PER_CALL + 2):
-        key, blocked, reserved = await dispatcher._guard_write(BOOK, {"n": n}, frozenset(), "account-a")
+        key, blocked, reserved = await dispatcher._guard_write(
+            BOOK,
+            {"n": n},
+            frozenset(),
+            "account-a",
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
         if blocked is not None:
             refused += 1
         elif reserved:
@@ -665,12 +774,24 @@ async def test_an_unannotated_tool_still_gets_idempotency(assistant_config_facto
     unknown = "mcp_abcd1234_maybe_writes"
     _offer_unannotated_mcp_tool(dispatcher, unknown, "a")
 
-    key, _blocked, reserved = await dispatcher._guard_write(unknown, {"a": 1}, frozenset(), "account-a")
+    key, _blocked, reserved = await dispatcher._guard_write(
+        unknown,
+        {"a": 1},
+        frozenset(),
+        "account-a",
+        readback=lambda: ReadbackEvidence(None, ()),
+    )
     assert reserved is True
     dispatcher.ledger.settle(key, IntegrationOutcome.written("Готово."))
     dispatcher.active_tool_calls -= 1
 
-    _key, replay, _reserved = await dispatcher._guard_write(unknown, {"a": 1}, frozenset(), "account-a")
+    _key, replay, _reserved = await dispatcher._guard_write(
+        unknown,
+        {"a": 1},
+        frozenset(),
+        "account-a",
+        readback=lambda: ReadbackEvidence(None, ()),
+    )
     assert replay.text == "Готово."
     assert _reserved is False
     assert dispatcher.tool_attempts == 1
@@ -683,7 +804,13 @@ async def test_the_cap_message_for_a_read_does_not_promise_an_operator(assistant
     _offer_unannotated_mcp_tool(dispatcher, unknown, "n")
 
     for n in range(MAX_UNKNOWN_CALLS_PER_CALL):
-        key, blocked, reserved = await dispatcher._guard_write(unknown, {"n": n}, frozenset(), "account-a")
+        key, blocked, reserved = await dispatcher._guard_write(
+            unknown,
+            {"n": n},
+            frozenset(),
+            "account-a",
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
         assert blocked is None
         assert reserved is True
         dispatcher.ledger.settle(key, IntegrationOutcome.written("ok"))
@@ -693,6 +820,7 @@ async def test_the_cap_message_for_a_read_does_not_promise_an_operator(assistant
         {"n": MAX_UNKNOWN_CALLS_PER_CALL},
         frozenset(),
         "account-a",
+        readback=lambda: ReadbackEvidence(None, ()),
     )
 
     assert blocked is not None
@@ -709,10 +837,15 @@ async def test_a_write_is_refused_until_the_number_has_been_said_out_loud(
 ):
     integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
-    dispatcher.transcript.clear()
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
-        out = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        out = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
 
     assert vendor.await_count == 0
     assert "повтори" in out.text
@@ -727,16 +860,26 @@ async def test_refusing_for_a_missing_read_back_costs_no_budget(
 ):
     integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
-    dispatcher.transcript.clear()
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
-        refused = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        refused = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
         assert vendor.await_count == 0
         assert dispatcher.ledger.writes == 0
 
-        dispatcher.transcript.extend(_read_back_transcript())
         vendor.return_value = IntegrationOutcome.written("Готово.", "1")
-        out = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        out = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
 
     assert "повтори" in refused.text
     assert vendor.await_count == 1
@@ -751,7 +894,6 @@ async def test_a_read_only_tool_is_never_gated_on_read_back(
 ):
     integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
-    dispatcher.transcript.clear()
     looked_up = IntegrationOutcome.read("Свободно: 11:00")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=looked_up)) as vendor:
@@ -760,13 +902,14 @@ async def test_a_read_only_tool_is_never_gated_on_read_back(
             {"service_id": 42, "date": "2026-05-01"},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     assert vendor.await_count == 1
     assert "11:00" in out.text
 
 
-async def test_the_read_back_gate_nudges_once_and_then_gets_out_of_the_way(
+async def test_repeated_attempts_cannot_replace_a_readback(
     assistant_config_factory,
     monkeypatch,
     yclients_spec_factory,
@@ -774,17 +917,119 @@ async def test_the_read_back_gate_nudges_once_and_then_gets_out_of_the_way(
 ):
     integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
-    dispatcher.transcript.clear()
     booked = IntegrationOutcome.written("Готово.", "1")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
-        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
-        assert vendor.await_count == 0 and "повтори" in first.text
+        for _ in range(3):
+            refused = await dispatcher.execute_integration_tool(
+                BOOK, BOOK_ARGS, dispatcher.generation, lambda: True, readback=lambda: ReadbackEvidence(None, ())
+            )
+            assert refused.status is IntegrationOutcomeStatusEnum.READBACK_REQUIRED
+            assert vendor.await_count == 0
+            assert dispatcher.ledger.writes == 0
 
-        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        completed = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=_readback,
+        )
+        replayed = await dispatcher.execute_integration_tool(
+            BOOK,
+            BOOK_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
 
     assert vendor.await_count == 1
-    assert second.wrote is True
+    assert completed == replayed == booked
+    assert dispatcher.ledger.writes == 1
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        ReadbackEvidence(None, ()),
+        ReadbackEvidence(None, _readback().speech),
+        ReadbackEvidence(0.9, _readback().speech),
+        ReadbackEvidence(2.0, (ReadbackSpeech(_readback().speech[0].content, None),)),
+        ReadbackEvidence(2.0, (*_readback().speech, ReadbackSpeech(_readback().speech[0].content, 3.0))),
+    ],
+    ids=["no-caller", "unknown-caller-onset", "early-echo", "unknown-delivery", "latest-readback-overlaps"],
+)
+async def test_new_write_needs_timely_readback_but_receipt_replay_does_not(
+    assistant_config_factory,
+    monkeypatch,
+    evidence,
+):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
+    booked = IntegrationOutcome.written("Запись подтверждена", "receipt-73")
+    readback = Mock(return_value=evidence)
+    vendor = AsyncMock(return_value=booked)
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
+
+    refused = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True, readback)
+
+    readback.assert_called_once_with()
+    assert refused.status is IntegrationOutcomeStatusEnum.READBACK_REQUIRED
+    vendor.assert_not_awaited()
+    assert dispatcher.ledger.writes == 0 and dispatcher.ledger.pending == {}
+    readback.return_value = ReadbackEvidence(
+        3.1, (*_readback().speech, ReadbackSpeech(_readback().speech[0].content, 3.0))
+    )
+    completed = await dispatcher.execute_integration_tool(
+        BOOK,
+        BOOK_ARGS,
+        dispatcher.generation,
+        lambda: True,
+        readback,
+    )
+    assert readback.call_count == 2
+    assert completed == booked
+    vendor.assert_awaited_once()
+    assert dispatcher.ledger.writes == 1
+    readback.reset_mock(side_effect=True)
+    readback.side_effect = AssertionError("Receipt replay must not project readback evidence")
+    replayed = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True, readback)
+    assert replayed == booked
+    readback.assert_not_called()
+    vendor.assert_awaited_once()
+    assert dispatcher.ledger.writes == 1 and dispatcher.ledger.pending == {}
+
+
+async def test_readback_retraction_during_connection_refresh_prevents_new_write(assistant_config_factory, monkeypatch):
+    dispatcher = await _dispatcher(assistant_config_factory, monkeypatch)
+    entered, release = asyncio.Event(), asyncio.Event()
+    readback = Mock(return_value=_readback())
+    vendor = AsyncMock(return_value=IntegrationOutcome.written("Запись подтверждена", "receipt-73"))
+
+    async def refresh(context, is_current):
+        assert is_current()
+        entered.set()
+        await release.wait()
+        return context
+
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.refresh_integration_context", refresh)
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
+    pending = asyncio.create_task(
+        dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True, readback)
+    )
+    try:
+        async with asyncio.timeout(2):
+            await entered.wait()
+            readback.assert_not_called()
+            readback.return_value = ReadbackEvidence(2.0, (ReadbackSpeech("Записываю:", None),))
+            release.set()
+            outcome = await pending
+        assert outcome.status is IntegrationOutcomeStatusEnum.READBACK_REQUIRED
+        readback.assert_called_once_with()
+        vendor.assert_not_awaited()
+        assert dispatcher.ledger.writes == 0 and dispatcher.ledger.pending == {}
+    finally:
+        release.set()
+        await pending
 
 
 async def test_a_declared_write_survives_build_tools_as_a_declared_write(assistant_config_factory):
@@ -794,7 +1039,7 @@ async def test_a_declared_write_survives_build_tools_as_a_declared_write(assista
         assistant_id=uuid4(),
         session_id="wiring",
     )
-    dispatcher = ToolDispatcher(ctx=ctx, transcript=[])
+    dispatcher = ToolDispatcher(ctx=ctx)
     spec = registry.get(IntegrationProviderEnum.YCLIENTS)
     declared_write = next(t for t in spec.tools if t.writes_external)
     declared_read = next(t for t in spec.tools if not t.writes_external)
@@ -822,7 +1067,9 @@ async def test_a_duplicate_joining_an_unconfirmed_write_is_not_told_it_succeeded
     key = write_key(BOOK, BOOK_ARGS, destination)
     dispatcher.ledger.reserve(key, True)
 
-    joined = asyncio.create_task(dispatcher._guard_write(BOOK, BOOK_ARGS, frozenset(), destination))
+    joined = asyncio.create_task(
+        dispatcher._guard_write(BOOK, BOOK_ARGS, frozenset(), destination, readback=lambda: ReadbackEvidence(None, ()))
+    )
     await asyncio.sleep(0)
     dispatcher.ledger.settle_unknown(key, UNCONFIRMED_WRITE_MESSAGE)
     _key, outcome, _reserved = await joined

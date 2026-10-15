@@ -2,6 +2,7 @@ import asyncio
 import base64
 import struct
 from dataclasses import replace
+from datetime import timedelta
 from unittest.mock import Mock
 
 import orjson
@@ -171,8 +172,12 @@ def test_a_handler_that_raises_its_own_cancellation_is_reported_as_a_crash(monke
 
 
 @pytest.mark.parametrize("leg", LEGS)
-def test_a_seed_replays_the_same_call(leg):
-    first, second = simulate(7, leg), simulate(7, leg)
+def test_a_seed_replays_the_same_call(leg, monkeypatch):
+    external_time = Mock(return_value=simulation_module.SIMULATED_EPOCH)
+    monkeypatch.setattr(simulation_module.cascade, "current_business_time", external_time)
+    first = simulate(7, leg)
+    external_time.return_value += timedelta(days=1)
+    second = simulate(7, leg)
     assert orjson.dumps(first.tape) == orjson.dumps(second.tape)
     assert orjson.dumps(first.native) == orjson.dumps(second.native)
     assert first.violations == second.violations

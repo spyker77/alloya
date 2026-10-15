@@ -12,10 +12,13 @@ import pytest
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 
+from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.control import CONTROL_TIMEOUT, ControlOutcome
 from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE, ROUTING_DISABLED_INSTRUCTION
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import (
+    CallbackDestinationEnum,
+    CallbackRequestEnum,
     CallDirectionEnum,
     ControlAction,
     MessageKindEnum,
@@ -580,7 +583,7 @@ async def test_parity_swap_recovery_answers_the_question_before_the_handoff_line
     del h._cp_spawn_control_tail
     question = "Что делать с ошибкой семнадцать?"
     h._cp_on_accepted_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
 
     async def speak(text, source, purpose):
         leg.h.state.messages.append(MessageBuilder.assistant_message(text))
@@ -734,7 +737,19 @@ async def test_parity_reconnect_records_the_interrupted_history_of_an_unsequence
     assert h.provider_ws is replacement
     before = wire_frames(replacement)
     await _lifecycle_event(leg, _lifecycle_done("resp_cut", "Стрижка стоит две тысячи"))
-    assert wire_frames(replacement) == before
+    assert wire_frames(replacement) == [
+        *before,
+        {
+            "type": "conversation.item.truncate",
+            "item_id": "item_resp_cut",
+            "content_index": 0,
+            "audio_end_ms": 0,
+        },
+    ]
+    assert h._cp_response_origins["resp_cut"] is origin
+    assert origin.retired and origin.control is None
+    assert h._cp_active_response_id is None
+    assert all(call.args[0].content == history.content for call in h._cp_record_response_history.await_args_list)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -794,7 +809,7 @@ async def test_parity_reconnect_does_not_redrive_an_already_heard_answer(make_le
     question = "Какой у вас адрес?"
     answer = "Наш адрес — улица Лесная, дом пять."
     h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_answered"}})
     await _lifecycle_event(leg, _lifecycle_audio("resp_answered"))
     await _lifecycle_event(leg, _lifecycle_done("resp_answered", answer))
@@ -847,7 +862,7 @@ async def test_reconnect_reclassifies_the_owed_question_before_releasing_team_au
     h._run_control = AsyncMock(side_effect=classify)
     question = "При входе ошибка семнадцать. Как её исправить?"
     h._cp_on_accepted_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     h._launch_control_decision(h.state.messages, TurnPlacementEnum.NEW_TURN)
     await asyncio.wait_for(old_entered.wait(), 2)
     old_selection = h._control_task
@@ -946,7 +961,7 @@ async def test_parity_failed_floor_preparation_recovers_without_claiming_a_hando
     h = leg.h
     question = "Помогите с ошибкой семнадцать"
     h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     h._cp_mark_turn_answered(h._cp_caller_turns, None)
     h._cp_synthesize_reengagement.return_value = None
     h._cp_prepare_route = AsyncMock(return_value=False)
@@ -997,7 +1012,7 @@ async def test_parity_route_failure_is_terminal_until_a_new_caller_revision(
         h.transfer_count = LIMITS.MAX_TRANSFERS_PER_CALL
     h._cp_on_caller_turn()
     question = "Сколько стоят тринадцать лицензий?"
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     h.debt.continuation_expected = True
     await h._cp_keep_current_assistant()
 
@@ -1024,7 +1039,7 @@ async def test_parity_route_failure_is_terminal_until_a_new_caller_revision(
     assert not leg.reply_driven()
 
     h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn("Тогда соедините с техподдержкой", TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn("Тогда соедините с техподдержкой", TurnPlacementEnum.NEW_TURN, None, False)
     assert h.debt.answered_turn != h._cp_caller_turns
     await leg.route(B_REF)
     await leg.session_updated()
@@ -1033,7 +1048,9 @@ async def test_parity_route_failure_is_terminal_until_a_new_caller_revision(
     assert leg.reply_driven() is not at_cap
     assert _routing_audio_bytes(leg) == audible + (2400 if leg.name == "web" else 1200) * int(at_cap)
     await _assert_lifecycle_history(
-        leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        leg,
+        db_session,
+        [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
     )
 
 
@@ -1051,7 +1068,7 @@ async def test_parity_route_notice_retires_responses_started_before_playback_fin
     vendor = await _routing_read_catalog(leg, monkeypatch, "Стрижка — 2300 рублей.")
     h._cp_on_caller_turn()
     question = "Соедините со специалистом по стрижкам"
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     h.debt.continuation_expected = True
     response_id = "resp_unsolicited_during_route_notice"
     started = False
@@ -1130,13 +1147,11 @@ async def test_parity_route_terminal_reply_never_authorizes_new_tool_or_kb_work(
     h = leg.h
     price = "Стрижка — 2300 рублей."
     vendor = await _routing_read_catalog(leg, monkeypatch, price)
-    backend = SimpleNamespace(
-        search=AsyncMock(return_value=price),
-    )
+    backend = SimpleNamespace(search=AsyncMock(return_value=price))
     monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: backend)
     h._cp_on_caller_turn()
     question = "Сколько стоит стрижка?"
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     if completion == "narrated-kb":
         leg.dispatcher.vector_store_id = "vs-route-terminal"
         classification = classify_tools([file_search_realtime(leg.dispatcher.vector_store_id)])
@@ -1203,7 +1218,7 @@ async def test_parity_failed_route_notice_has_one_narrow_remedy_before_reconnect
     price = "Стрижка — 2300 рублей."
     vendor = await _routing_read_catalog(leg, monkeypatch, price)
     h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     offset = 2000 - AUDIO.OFFSET_REWIND_MS if leg.name == "telephony" else None
     expected = [(question, offset, None)]
     if completed_read:
@@ -1289,7 +1304,12 @@ async def test_parity_interrupted_route_failure_keeps_the_new_caller_revision_ow
         if frames == 2:
             interrupted = True
             h._cp_on_caller_turn()
-            await h._cp_commit_caller_turn("Нет, я хочу поговорить с техподдержкой", TurnPlacementEnum.NEW_TURN)
+            await h._cp_commit_caller_turn(
+                "Нет, я хочу поговорить с техподдержкой",
+                TurnPlacementEnum.NEW_TURN,
+                None,
+                False,
+            )
         return True
 
     if leg.name == "web":
@@ -1448,7 +1468,12 @@ async def test_parity_write_ledger_survives_a_handoff(make_leg, confirmation, li
     ledger.reserve(write_key("yclients_book_appointment", {"service_id": 42}, "account-a"), True)
     if confirmation != "absent":
         h._cp_on_accepted_caller_turn()
-        await h._cp_commit_caller_turn("Перезвоните завтра в три. А что делать с ошибкой?", TurnPlacementEnum.NEW_TURN)
+        await h._cp_commit_caller_turn(
+            "Перезвоните завтра в три. А что делать с ошибкой?",
+            TurnPlacementEnum.NEW_TURN,
+            None,
+            False,
+        )
         h._cp_callback_request_sequence = 0
         when = datetime(2099, 1, 2, 12, tzinfo=UTC)
         terms = control_plane_module.CallbackTerms(when, False, None, when.isoformat() + "|")
@@ -1463,7 +1488,7 @@ async def test_parity_write_ledger_survives_a_handoff(make_leg, confirmation, li
         h._cp_create_callback = AsyncMock(side_effect=AssertionError("A read-back is not consent"))
         if confirmation == "superseded":
             h._cp_on_accepted_caller_turn()
-            await h._cp_commit_caller_turn("Нет, пока не перезванивайте", TurnPlacementEnum.NEW_TURN)
+            await h._cp_commit_caller_turn("Нет, пока не перезванивайте", TurnPlacementEnum.NEW_TURN, None, False)
 
     await leg.route(B_REF)
 
@@ -1514,7 +1539,9 @@ async def test_parity_write_ledger_survives_a_handoff(make_leg, confirmation, li
             assert h._cp_current_callback_readback().line == line
             assert not await h._cp_ask_owed_callback_confirmation(h._cp_caller_turns)
         await _assert_lifecycle_history(
-            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+            leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
         )
 
 
@@ -1734,7 +1761,7 @@ async def test_handoff_adopts_only_current_target_preparation(
 
     monkeypatch.setattr(type(leg.dispatcher), "check_knowledge", knowledge)
     h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     await leg.route(D_REF)
     await leg.session_updated()
     assert leg.active_name == target.name
@@ -1977,11 +2004,11 @@ async def test_parity_a_spent_leg_ends_rather_than_holding_a_silent_caller(
             await release.wait()
         return SynthesizedSpeech(pcm, ())
 
-    async def send_audio(chunk, rate):
+    async def send_audio(chunk, rate, item_id):
         if competing_at == "playback":
             reached.set()
             await release.wait()
-        return await send(chunk, rate)
+        return await send(chunk, rate, item_id)
 
     h._cp_synthesize_reengagement = AsyncMock(side_effect=synthesize)
     h._cp_send_audio_chunk = send_audio
@@ -2178,7 +2205,7 @@ async def test_handoff_keeps_the_question_pending_and_prepares_the_specialists_k
 
     h._cp_push_active_config = push_with_ack
     h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     await leg.route(D_REF)
     await h._cp_drain_history()
     assert leg.active_name == SALES.name
@@ -2731,8 +2758,8 @@ async def test_parity_interrupted_history_amends_its_sequence_after_a_newer_repl
         await entered.wait()
         assert old.retired
         await leg.h._cp_leg_speech_stopped()
-        await h._cp_commit_caller_turn("А где вы?", TurnPlacementEnum.NEW_TURN)
-        await h._cp_commit_caller_turn("А где вы находитесь?", TurnPlacementEnum.OPEN_TURN)
+        await h._cp_commit_caller_turn("А где вы?", TurnPlacementEnum.NEW_TURN, None, False)
+        await h._cp_commit_caller_turn("А где вы находитесь?", TurnPlacementEnum.OPEN_TURN, None, False)
         h.clock.advance(2)
         await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_new_2"}})
         await _lifecycle_event(leg, _lifecycle_audio("resp_new_2"))
@@ -3122,54 +3149,35 @@ async def test_parity_audio_arriving_during_held_release_keeps_order_and_authori
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("retire_at", ["queued", "classifier"])
 @pytest.mark.parametrize("retired_by", ["response", "socket"])
-async def test_parity_completion_tail_rechecks_retired_origin(make_leg, retire_at, retired_by):
+async def test_parity_completion_tail_rechecks_retired_origin(make_leg, retired_by):
     leg = make_leg()
     h = leg.h
     h._cp_note_response_started("resp_tail_1")
-    origin = h._cp_response_origins["resp_tail_1"] if retired_by == "response" else None
-    decision = ControlOutcome(action=ControlAction.STAY, target=None, usage=None)
+    origin = h._cp_response_origins["resp_tail_1"]
     h._cp_tail_lock = asyncio.Lock()
-    started = asyncio.Event()
-    resume = asyncio.Event()
-
-    async def classify(captured_origin):
-        assert captured_origin is origin
-        started.set()
-        await resume.wait()
-        return decision
-
-    h._resolve_pending_control = AsyncMock(side_effect=classify)
     h._apply_control_decision = AsyncMock()
     h._maybe_recover_dead_turn = AsyncMock()
-    if retire_at == "queued":
-        await h._cp_tail_lock.acquire()
-    task = asyncio.create_task(
-        h._cp_run_control_tail(
-            h._cp_caller_turns,
-            False,
-            TurnVerdictEnum.EMPTY,
-            "",
-            origin,
-            h._cp_tool_generation(),
-            h.provider_ws,
+    await h._cp_tail_lock.acquire()
+    try:
+        await h._cp_finish_response(
+            {
+                "response": {"id": "resp_tail_1", "status": "completed", "output": []},
+                "control": {"action": "stay", "target": None, "actions": [], "intent": "other"},
+            }
         )
-    )
-    if retire_at == "classifier":
-        await asyncio.wait_for(started.wait(), 5)
-    if retired_by == "response":
-        h._cp_retire_response()
-    else:
-        h.provider_ws = AsyncMock()
-    if retire_at == "queued":
+        decision = origin.control
+        assert decision is not None
+        if retired_by == "response":
+            h._cp_retire_response()
+        else:
+            h.provider_ws = AsyncMock()
+    finally:
         h._cp_tail_lock.release()
-    resume.set()
-    await task
+    await h._cp_await_tail()
+    assert origin.control is decision
     h._apply_control_decision.assert_not_awaited()
     h._maybe_recover_dead_turn.assert_not_awaited()
-    if retire_at == "queued":
-        h._resolve_pending_control.assert_not_awaited()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -3217,7 +3225,7 @@ async def test_parity_injected_history_contains_only_completed_text_or_an_interr
         h.clock.on_wait = None
         if outcome == "caller":
             h._cp_on_caller_turn()
-            await h._cp_commit_caller_turn("Нет, отмените", TurnPlacementEnum.NEW_TURN)
+            await h._cp_commit_caller_turn("Нет, отмените", TurnPlacementEnum.NEW_TURN, None, False)
         elif outcome == "generation":
             h._cp_tool_dispatcher.generation += 1
             h._cp_settled_tool_generation = h._cp_tool_generation()
@@ -3271,12 +3279,12 @@ async def test_callback_notice_tracks_the_answer_queued_before_it(make_leg, inte
     answer.playback = SpeechPlayback(h._cp_audio_rate, queued_until=started + 3)
     answer.playback.sent_bytes = h._cp_audio_rate * 2 * 3
     h._cp_response_origins = {"resp_answer": answer}
-    h.clock.hold_audible_until(answer.playback.queued_until)
+    h.clock.hold_audible_until(answer.playback.queued_until, 0.0)
     planned = "Готово, перезвоним завтра в 15:00."
     notice = ResponseOrigin(h._cp_tool_generation(), h._cp_caller_turns, NO_TOOLS, ResponsePurposeEnum.CONTROL)
     speech = SynthesizedSpeech(bytes(h._cp_audio_rate * 2), ())
 
-    async def send(pcm, rate):
+    async def send(pcm, rate, item_id):
         if interrupted:
             h.clock.advance(0.1)
             h._cp_on_accepted_caller_turn()
@@ -3661,7 +3669,7 @@ async def test_interrupted_synthesis_persists_aligned_words_on_its_own_row(make_
     async def interrupt(seconds):
         h.clock.on_wait = None
         h._cp_on_caller_turn()
-        await h._cp_commit_caller_turn("Стоп, другой вопрос", TurnPlacementEnum.NEW_TURN)
+        await h._cp_commit_caller_turn("Стоп, другой вопрос", TurnPlacementEnum.NEW_TURN, None, False)
 
     h.clock.on_wait = interrupt
     assert not await h._cp_play_prepared_reengagement(
@@ -4138,9 +4146,12 @@ def _routing_audio_bytes(leg):
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("arrival", ["duplicate-before-action-settles", "duplicate-after-action-settles"])
-@pytest.mark.usefixtures("withdrawn_callback")
 async def test_parity_route_and_side_action_settle_once_in_each_completion_order(
-    make_leg, arrival, lifecycle_leg, db_session
+    make_leg,
+    arrival,
+    lifecycle_leg,
+    db_session,
+    withdrawn_callback,
 ):
     leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
     h = leg.h
@@ -4159,7 +4170,7 @@ async def test_parity_route_and_side_action_settle_once_in_each_completion_order
     h._cp_drop_callback = AsyncMock(side_effect=cancel_callback)
     question = "Отмените перезвон и соедините с продажами: нужны тринадцать лицензий"
     h._cp_on_accepted_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     response_id = "resp_route_with_cancel"
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
     done = _lifecycle_done(response_id, "")
@@ -4169,6 +4180,11 @@ async def test_parity_route_and_side_action_settle_once_in_each_completion_order
         "target": D_REF.model_dump(mode="json"),
         "actions": [actions.CANCEL_CALLBACK],
         "intent": "other",
+        "callback": ExtractedCallback(
+            request_turn=0,
+            request_state=CallbackRequestEnum.WITHDRAWN,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        ).model_dump(mode="json"),
     }
     try:
         await _lifecycle_event(leg, done)
@@ -4184,6 +4200,7 @@ async def test_parity_route_and_side_action_settle_once_in_each_completion_order
             await h._cp_await_tail()
         assert callbacks == []
         h._cp_drop_callback.assert_awaited_once()
+        withdrawn_callback.assert_not_awaited()
         assert leg.active_name == SALES.name and leg.transfer_count == 1
         spoken = [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
         confirmation = h._cp_spoken_line(control_plane_module.SpokenLineEnum.CALLBACK_CANCELLED)
@@ -4191,7 +4208,9 @@ async def test_parity_route_and_side_action_settle_once_in_each_completion_order
         assert _routing_audio_bytes(leg) == (2400 if leg.name == "web" else 1200)
         assert len(leg.session_updates()) == 1
         await _assert_lifecycle_history(
-            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+            leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
         )
     finally:
         release.set()
@@ -4199,11 +4218,11 @@ async def test_parity_route_and_side_action_settle_once_in_each_completion_order
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.usefixtures("withdrawn_callback")
 async def test_parity_speech_during_dispatched_side_action_finishes_write_without_old_route(
     make_leg,
     lifecycle_leg,
     db_session,
+    withdrawn_callback,
 ):
     leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
     h = leg.h
@@ -4221,7 +4240,7 @@ async def test_parity_speech_during_dispatched_side_action_finishes_write_withou
 
     h._cp_drop_callback = AsyncMock(side_effect=cancel_callback)
     h._cp_on_accepted_caller_turn()
-    await h._cp_commit_caller_turn("Отмените перезвон и соедините с продажами", TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn("Отмените перезвон и соедините с продажами", TurnPlacementEnum.NEW_TURN, None, False)
     response_id = "resp_cancel_then_route"
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
     done = _lifecycle_done(response_id, "")
@@ -4231,6 +4250,11 @@ async def test_parity_speech_during_dispatched_side_action_finishes_write_withou
         "target": D_REF.model_dump(mode="json"),
         "actions": [actions.CANCEL_CALLBACK],
         "intent": "other",
+        "callback": ExtractedCallback(
+            request_turn=0,
+            request_state=CallbackRequestEnum.WITHDRAWN,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        ).model_dump(mode="json"),
     }
     try:
         await _lifecycle_event(leg, done)
@@ -4243,12 +4267,15 @@ async def test_parity_speech_during_dispatched_side_action_finishes_write_withou
         await h._cp_await_tail()
         assert callbacks == []
         h._cp_drop_callback.assert_awaited_once()
+        withdrawn_callback.assert_not_awaited()
         assert [m.content for m in h.state.messages if m.speaker is SpeakerEnum.CALLER] == caller_before
         assert leg.active_name == COORDINATOR.name and leg.transfer_count == 0
         assert leg.session_updates() == [] and not leg.reply_driven()
         assert not any(SALES.name in m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT)
         await _assert_lifecycle_history(
-            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+            leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
         )
     finally:
         finish_write.set()

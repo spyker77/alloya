@@ -2,6 +2,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
+from openai import NotGiven, Omit
+from openai.types.chat import ChatCompletion
 from pydantic import ValidationError
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
@@ -17,6 +19,7 @@ from src.ai.self_improve import (
     run_reflection,
     should_reflect,
 )
+from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum
 
@@ -127,25 +130,74 @@ async def test_filter_semantic_duplicates_empty_guidelines_noop():
     assert usage is None
 
 
+CONFIGURED_DEDUP_MODEL = dedup_agent.model
+
+
 async def test_filter_semantic_duplicates_drops_flagged_keeps_new(monkeypatch):
     dup = _make_guideline("Назови дату и время записи целиком перед прощанием")
     fresh = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
 
-    async def _fake_run(prompt, **_kwargs):
-        result = MagicMock()
-        duplicate_of = 1 if "Назови дату" in prompt else None
-        result.output = DedupVerdict(duplicate_of=duplicate_of, reasoning="Тестовое объяснение решения.")
-        result.usage = RunUsage(input_tokens=100, output_tokens=20)
-        return result
+    requests = []
 
-    monkeypatch.setattr(dedup_agent, "run", _fake_run)
+    async def respond(**request):
+        requests.append(request)
+        duplicate_of = 1 if dup.guideline in request["messages"][-1]["content"] else None
+        return ChatCompletion.model_validate(
+            {
+                "id": "chatcmpl-dedup",
+                "object": "chat.completion",
+                "created": 0,
+                "model": request["model"],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120},
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "call-dedup",
+                                    "type": "function",
+                                    "function": {
+                                        "name": request["tools"][0]["function"]["name"],
+                                        "arguments": orjson.dumps(
+                                            {
+                                                "duplicate_of": duplicate_of,
+                                                "reasoning": "Тестовое объяснение решения.",
+                                            }
+                                        ).decode(),
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
 
-    kept, usage = await filter_semantic_duplicates([dup, fresh], ["Проговаривай слот до прощания"])
+    monkeypatch.setattr(CONFIGURED_DEDUP_MODEL.client.chat.completions, "create", respond)
+
+    with dedup_agent.override(model=CONFIGURED_DEDUP_MODEL):
+        kept, usage = await filter_semantic_duplicates([dup, fresh], ["Проговаривай слот до прощания"])
 
     assert kept == [fresh]
     assert usage is not None
     assert usage.input_tokens == 200
     assert usage.output_tokens == 40
+    assert len(requests) == 2
+    for request in requests:
+        assert request["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+        assert request["reasoning_effort"] == "none"
+        for field in (
+            "temperature",
+            "top_p",
+            "presence_penalty",
+            "frequency_penalty",
+            "max_tokens",
+            "max_completion_tokens",
+        ):
+            assert field not in request or isinstance(request[field], (NotGiven, Omit))
 
 
 @pytest.mark.parametrize("index", [None, -1, 0, 1, 2, 3, 99])

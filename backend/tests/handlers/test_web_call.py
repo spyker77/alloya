@@ -2,7 +2,6 @@ import asyncio
 import base64
 import itertools
 from time import monotonic
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
 from uuid import uuid4
 
@@ -10,7 +9,7 @@ import orjson
 import pytest
 from sqlalchemy import select
 
-from src.ai.control import ControlOutcome
+from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.models import (
     STREAMING_STT_MODEL,
     SYNTHESIS_MODEL,
@@ -20,8 +19,16 @@ from src.ai.models import (
 )
 from src.enums.assistant import FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import ControlAction, SpeakerEnum
+from src.enums.telephony import (
+    CallbackDestinationEnum,
+    CallbackRequestEnum,
+    CallerIntentEnum,
+    SpeakerEnum,
+    TurnPlacementEnum,
+)
+from src.handlers import web_call
 from src.handlers.call_helpers import clock as clock_module
+from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
@@ -46,7 +53,7 @@ from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
-from src.infrastructure.speechkit import StreamingSynthesisUsage, SynthesizedSpeech
+from src.infrastructure.speechkit import SpeechWord, StreamingSynthesisUsage, SynthesizedSpeech
 from src.models.cost_event import CostEvent
 from src.schemas.call import TeammateRef
 from tests._transcript import line_synthesizer
@@ -61,6 +68,386 @@ from tests.handlers._factories import (
 from tests.handlers._wire import conversation_turns, directed_requests, wire_frames
 
 KB_SEEDED_FACT = "Бесплатно 60 минут на пробу."
+
+
+@pytest.mark.parametrize("report_at", ["drain", "completed"])
+@pytest.mark.parametrize("partial", [False, True], ids=["complete", "partial"])
+@pytest.mark.parametrize("word_timings", [False, True])
+async def test_injected_readback_client_stop_reconciles_consent(
+    monkeypatch,
+    quiet_handler,
+    report_at,
+    partial,
+    word_timings,
+):
+    clock = DrivenClock()
+    handler = quiet_handler(make_web_handler(clock=clock))
+    handler._cp_caller_turns = 1
+    handler._cp_caller_intent = CallerIntentEnum.OTHER
+    handler.state.messages = [MessageInput(SpeakerEnum.CALLER, "Перезвоните завтра в три на этот номер")]
+    handler._cp_callback_request_sequence = 0
+    when = web_call.utcnow().replace(year=2099)
+    terms = control_plane.CallbackTerms(when, False, None, when.isoformat() + "|")
+    handler._cp_callback_confirmation_ask = control_plane.CallbackConfirmationAsk(
+        1,
+        0,
+        terms,
+        None,
+        {"datetime": "завтра в 15:00"},
+    )
+    words = (SpeechWord("Перезвон", 0, 400), SpeechWord("завтра", 500, 1000))
+    speech = SynthesizedSpeech(bytes(48000), words if word_timings else ())
+
+    async def recognize(pcm, rate, usage):
+        assert len(pcm) == 24000 and rate == 24000
+        usage.submitted_bytes = usage.sent_bytes = len(pcm)
+        yield words[:1]
+        usage.completed = True
+
+    monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+    handler._cp_synthesize_reengagement = AsyncMock(return_value=speech)
+    handler._cp_redrive_answer = AsyncMock()
+    drained, release = asyncio.Event(), asyncio.Event()
+
+    async def wait(seconds):
+        playback = handler._cp_injected_playback
+        clock.advance(seconds)
+        if (
+            playback is not None
+            and playback.sent_bytes == len(speech.data)
+            and not drained.is_set()
+            and clock.now() >= playback.queued_until
+        ):
+            drained.set()
+            await release.wait()
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(clock, "wait", wait)
+    incoming = asyncio.Queue()
+    handler.websocket.receive_text.side_effect = incoming.get
+    handler.voice_probe.observe = MagicMock(return_value=[])
+    accepted = asyncio.Event()
+
+    async def accept(pcm, rate):
+        assert pcm == bytes(960) and rate == 24000
+        assert handler.state.messages[1].interrupted is partial
+        await handler._cp_commit_caller_turn("Да, время и номер верные", TurnPlacementEnum.NEW_TURN, clock.now(), False)
+        accepted.set()
+
+    handler._cp_caller_turns_frame = AsyncMock(side_effect=accept)
+    receiver = asyncio.create_task(handler.receive_from_browser())
+    task = asyncio.create_task(handler._cp_ask_owed_callback_confirmation(1))
+    try:
+        async with asyncio.timeout(2):
+            await drained.wait()
+            if report_at == "completed":
+                release.set()
+                await task
+                clock.advance(0.1)
+            frames = [c.args[0] for c in handler.send_to_browser.await_args_list if c.args[0].get("type") == "audio"]
+            assert frames and all(frame["injected"] for frame in frames)
+            item = frames[0].get("item_id")
+            if partial:
+                await handler._cp_supersede_playback()
+            await incoming.put(
+                orjson.dumps(
+                    {
+                        "type": "playback_position",
+                        "item_id": item,
+                        "played_ms": 500 if partial else 1000,
+                        "stopped": True,
+                    }
+                ).decode()
+            )
+            await asyncio.sleep(0)
+            release.set()
+            await task
+            await handler._cp_drain_history()
+            await incoming.put(orjson.dumps({"type": "audio", "audio": base64.b64encode(bytes(960)).decode()}).decode())
+            await accepted.wait()
+            extracted = ExtractedCallback(
+                request_turn=2,
+                request_state=CallbackRequestEnum.CONFIRMED,
+                destination=CallbackDestinationEnum.CURRENT_LINE,
+                datetime_iso=when.isoformat(),
+            )
+            assert (
+                handler._cp_confirmed_callback_readback(extracted, handler.state.messages, terms) is not None
+            ) is not partial
+            assert isinstance(item, str) and item and all(frame.get("item_id") == item for frame in frames)
+            if partial:
+                assert handler.state.messages[1].interrupted
+                assert handler.state.messages[1].content == "Перезвон"
+                handler._cp_on_playback_position(item, 1000, True)
+                handler._cp_on_playback_position(item, 1000, False)
+                await handler._cp_drain_history()
+                assert handler._cp_current_callback_readback() is None
+                assert handler.state.messages[1].content == "Перезвон"
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        receiver.cancel()
+        await asyncio.gather(task, receiver, return_exceptions=True)
+        await handler._cp_drain_history()
+        await handler._cp_drain_costs()
+
+
+@pytest.mark.parametrize("report", ["progress", "partial_stop", "sent_prefix_stop"])
+async def test_injected_client_progress_only_stops_pcm_on_an_explicit_stop(quiet_handler, report):
+    clock = DrivenClock()
+    handler = quiet_handler(make_web_handler(clock=clock))
+    speech = SynthesizedSpeech(bytes(96000), (SpeechWord("Перезвон", 0, 100), SpeechWord("завтра", 700, 2000)))
+    reported = False
+    stopped = report != "progress"
+
+    async def progress(seconds):
+        nonlocal reported
+        if reported:
+            return
+        reported = True
+        frame = handler.send_to_browser.await_args_list[0].args[0]
+        assert frame["type"] == "audio" and frame["item_id"]
+        assert handler._cp_injected_playback.sent_bytes < len(speech.data)
+        played_ms = handler._cp_injected_playback.sent_bytes // 48 if report == "sent_prefix_stop" else 100
+        handler._cp_on_playback_position(frame["item_id"], played_ms, stopped)
+
+    clock.on_wait = progress
+    origin, played = await handler._cp_play_injected(
+        "Перезвон завтра",
+        speech,
+        0,
+        HeardSourceEnum.NOTICE,
+        ResponsePurposeEnum.CONTROL,
+    )
+    await handler._cp_drain_history()
+    assert reported and played is not stopped
+    assert handler.state.messages[0].interrupted is stopped
+    assert handler.state.messages[0].content == ("Перезвон" if stopped else "Перезвон завтра")
+    assert (origin.playback.sent_bytes < len(speech.data)) is stopped
+    transmitted = sum(
+        len(base64.b64decode(call.args[0]["audio"]))
+        for call in handler.send_to_browser.await_args_list
+        if call.args[0].get("type") == "audio"
+    )
+    assert (transmitted < len(speech.data)) is stopped
+
+
+@pytest.mark.parametrize("cut_suffix", [False, True])
+@pytest.mark.parametrize("receipt_at", ["before_take", "before_resume", "after_resume"])
+async def test_resumed_injection_binds_client_positions_to_its_suffix(quiet_handler, cut_suffix, receipt_at):
+    clock = DrivenClock()
+    handler = quiet_handler(make_web_handler(clock=clock))
+    speech = SynthesizedSpeech(bytes(96000), (SpeechWord("Перезвон", 0, 200), SpeechWord("завтра", 700, 2000)))
+    started = clock.now()
+
+    async def interrupt(seconds):
+        if clock.now() - started >= 0.6:
+            handler._cp_stop_self_speech()
+
+    clock.on_wait = interrupt
+    origin, played = await handler._cp_play_injected(
+        "Перезвон завтра",
+        speech,
+        0,
+        HeardSourceEnum.NOTICE,
+        ResponsePurposeEnum.CONTROL,
+    )
+    assert not played and handler._cp_cut_clip is not None
+    original_deadline = origin.playback.queued_until
+    when = web_call.utcnow().replace(year=2099)
+    terms = control_plane.CallbackTerms(when, False, None, when.isoformat() + "|")
+    handler._cp_callback_readback = control_plane.CallbackReadback(terms, None, 0, "Перезвон завтра")
+    old_item = origin.item_id
+    if receipt_at == "before_take":
+        handler._cp_on_playback_position(old_item, 200, True)
+        assert handler._cp_cut_clip.played_ms == 200
+    cut = handler._cp_take_cut_clip()
+    assert cut is not None
+    if receipt_at == "before_resume":
+        handler._cp_on_playback_position(old_item, 200, True)
+        assert cut.played_ms > 200
+    offset_ms = 0 if receipt_at == "after_resume" else 200
+    resumed_at = clock.now()
+    stopped = False
+
+    async def resume(seconds):
+        nonlocal stopped
+        assert origin.item_id != old_item
+        handler._cp_on_playback_position(old_item, 0, True)
+        assert origin.playback.confirmed_stop_ms is None
+        if cut_suffix and not stopped and clock.now() - resumed_at >= 0.5:
+            handler._cp_on_playback_position(origin.item_id, 300, True)
+            stopped = True
+
+    clock.on_wait = resume
+    await handler._cp_resume_cut_clip(cut)
+    await handler._cp_drain_history()
+    frames = [c.args[0] for c in handler.send_to_browser.await_args_list if c.args[0].get("type") == "audio"]
+    assert {frame["item_id"] for frame in frames} == {old_item, origin.item_id}
+    assert old_item not in handler._cp_response_origins
+    assert handler._cp_response_origins[origin.item_id] is origin
+    assert origin.playback.position_offset_ms == offset_ms
+    assert len(handler.state.messages) == 1
+    assert handler.state.messages[0].content == ("Перезвон" if cut_suffix else "Перезвон завтра")
+    assert handler.state.messages[0].interrupted is cut_suffix
+    if cut_suffix:
+        assert origin.playback.confirmed_stop_ms == offset_ms + 300
+    else:
+        assert sum(
+            len(base64.b64decode(frame["audio"])) for frame in frames if frame["item_id"] == origin.item_id
+        ) == len(speech.data[offset_ms * 48 :])
+    resumed_deadline = origin.playback.queued_until
+    assert original_deadline < resumed_deadline
+    for started_at, confirmed in (
+        ((max(original_deadline, resumed_at) + resumed_deadline) / 2, False),
+        (resumed_deadline, not cut_suffix),
+    ):
+        await handler._cp_commit_caller_turn("Да, всё верно", TurnPlacementEnum.NEW_TURN, started_at, False)
+        extracted = ExtractedCallback(
+            request_turn=len(handler.state.messages) - 1,
+            request_state=CallbackRequestEnum.CONFIRMED,
+            destination=CallbackDestinationEnum.CURRENT_LINE,
+            datetime_iso=when.isoformat(),
+        )
+        assert (
+            handler._cp_confirmed_callback_readback(extracted, handler.state.messages, terms) is not None
+        ) is confirmed
+
+
+@pytest.mark.parametrize("delivery", ["success", "disconnected", "stalled", "cancelled"])
+async def test_simulated_callback_requires_bounded_browser_delivery(monkeypatch, delivery):
+    handler = make_web_handler()
+    del handler.send_to_browser
+    cancelled = asyncio.Event()
+
+    async def send(frame):
+        assert frame["type"] == "test_mode"
+        if delivery == "disconnected":
+            raise ConnectionError()
+        if delivery == "cancelled":
+            raise asyncio.CancelledError()
+        if delivery == "stalled":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+
+    handler.websocket.send_json.side_effect = send
+    monkeypatch.setattr(web_call, "WEB_SEND_TIMEOUT", 0.01)
+    if delivery == "cancelled":
+        with pytest.raises(asyncio.CancelledError):
+            await handler._cp_create_callback(web_call.utcnow(), None, None, False)
+        assert not handler.state.transport_failed
+        assert not handler.state.finalized
+        return
+    async with asyncio.timeout(1):
+        delivered = await handler._cp_create_callback(web_call.utcnow(), None, None, False)
+    assert delivered is (delivery == "success")
+    assert cancelled.is_set() is (delivery == "stalled")
+
+
+@pytest.mark.parametrize(
+    "frame_type", ["session.started", "initialization", "audio", "test_mode", "call_ended", "user_speaking"]
+)
+@pytest.mark.parametrize("failure", ["disconnected", "stalled"])
+async def test_browser_send_failure_ends_the_session_and_drains_admitted_work(monkeypatch, frame_type, failure):
+    handler = make_web_handler()
+    del handler.send_to_browser
+    provider_closed = asyncio.Event()
+    receiver_started = asyncio.Event()
+    receiver_cancelled = asyncio.Event()
+    receiver_send = asyncio.Event()
+    write_started = asyncio.Event()
+    release_write = asyncio.Event()
+    records = []
+    sent = []
+    failed_frame = "audio" if frame_type == "initialization" else frame_type
+    provider = AsyncMock()
+    provider.state.name = "OPEN"
+    provider.close.side_effect = provider_closed.set
+    monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=provider))
+
+    async def initialize_output(_provider):
+        if frame_type == "initialization":
+            await handler.send_to_browser({"type": "audio", "audio": "AAAAAA=="})
+
+    initialize = AsyncMock(side_effect=initialize_output)
+    monkeypatch.setattr(handler, "initialize_session", initialize)
+    monkeypatch.setattr(handler, "send_to_browser_from_provider", provider_closed.wait)
+
+    async def receive():
+        receiver_started.set()
+        try:
+            await receiver_send.wait()
+            await handler.send_to_browser({"type": "user_speaking", "speaking": True})
+        finally:
+            receiver_cancelled.set()
+
+    async def send(frame):
+        sent.append(frame["type"])
+        if frame["type"] != failed_frame:
+            return
+        if failure == "disconnected":
+            raise ConnectionError()
+        await asyncio.Event().wait()
+
+    async def write(_call, _current):
+        write_started.set()
+        await release_write.wait()
+        records.append("completed")
+
+    async def max_duration(_limit):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(handler, "receive_from_browser", receive)
+    monkeypatch.setattr(handler, "_silence_monitor_loop", asyncio.Event().wait)
+    monkeypatch.setattr(handler, "_max_duration_loop", max_duration)
+    monkeypatch.setattr(handler.tool_runner, "_dispatch", write)
+    handler.websocket.send_json.side_effect = send
+    monkeypatch.setattr(web_call, "WEB_SEND_TIMEOUT", 0.01)
+    session = asyncio.create_task(handler.handle_session())
+    sending = None
+    try:
+        async with asyncio.timeout(1):
+            if frame_type not in ("session.started", "initialization"):
+                await receiver_started.wait()
+                await handler.tool_runner.spawn({"id": "call_already_dispatched", "name": "save"}, 0)
+                await write_started.wait()
+                if frame_type == "test_mode":
+                    sending = asyncio.create_task(handler._cp_create_callback(web_call.utcnow(), None, None, False))
+                elif frame_type == "call_ended":
+                    sending = asyncio.create_task(handler._force_end("assistant_request"))
+                elif frame_type == "user_speaking":
+                    receiver_send.set()
+                else:
+                    sending = asyncio.create_task(handler.send_to_browser({"type": "audio", "audio": "AAAAAA=="}))
+            await provider_closed.wait()
+            assert handler.state.finalized
+            assert handler.state.transport_failed
+            assert not await handler.send_to_browser({"type": "audio", "audio": "AAAAAA=="})
+            assert sent == (
+                ["session.started"] if frame_type == "session.started" else ["session.started", failed_frame]
+            )
+            if frame_type == "session.started":
+                initialize.assert_not_awaited()
+            elif frame_type == "initialization":
+                initialize.assert_awaited_once()
+                assert not receiver_started.is_set()
+                assert handler.receive_task is None
+            else:
+                assert receiver_cancelled.is_set()
+                assert not session.done()
+                assert records == []
+            release_write.set()
+            await session
+            assert records == ([] if frame_type in ("session.started", "initialization") else ["completed"])
+    finally:
+        release_write.set()
+        session.cancel()
+        if sending is not None:
+            sending.cancel()
+        await asyncio.gather(session, *([sending] if sending is not None else []), return_exceptions=True)
 
 
 async def test_hangup_drains_retired_session_audio_after_the_turn_engine_was_replaced():
@@ -381,33 +768,12 @@ async def test_web_keeps_a_genuine_caller_turn_spoken_over_the_nudge():
     assert [m.content for m in handler.state.messages] == ["да, запишите меня на завтра"]
 
 
-async def test_web_drops_own_nudge_echo_during_playback():
-    handler = make_openai_web_handler()
-    handler.clock.idle_for(100.0)
-    handler.state.messages = []
-    handler._idle_reengaged = True
-    handler._cp_self_speech = IDLE_REENGAGE_LINE
-    handler.send_to_browser = AsyncMock(return_value=True)
-
-    await handler._handle_provider_message(
-        {
-            "type": "conversation.item.input_audio_transcription.completed",
-            "transcript": IDLE_REENGAGE_LINE.rstrip(".").lower(),
-        }
-    )
-
-    assert handler.clock.elapsed_silence() >= 100.0
-    assert handler._idle_reengaged is True
-    assert handler.state.messages == []
-    assert handler.turn.caller_speaking is False
-
-
 async def test_two_clips_never_share_the_wire_or_the_echo_guard():
     handler = make_openai_web_handler()
     handler.send_to_browser = AsyncMock(return_value=True)
     guard_during_send: list[str | None] = []
 
-    async def record_guard(piece, rate):
+    async def record_guard(piece, rate, item_id):
         guard_during_send.append(handler._cp_self_speech)
         return True
 
@@ -454,9 +820,8 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
     assert len(sent) > 1
     assert b"".join(sent) == pcm
     assert all(guard for _, guard in flags)
-    assert flags[-1][0] == pytest.approx(TIMEOUTS.IDLE_ECHO_TAIL)
-    assert flags[-2][0] == pytest.approx(TIMEOUTS.INJECTED_PLAYBACK_LEAD)
-    assert sum(s for s, _ in flags[:-2]) == pytest.approx(seconds - TIMEOUTS.INJECTED_PLAYBACK_LEAD, abs=0.01)
+    assert flags[-1][0] == pytest.approx(TIMEOUTS.INJECTED_PLAYBACK_LEAD)
+    assert sum(s for s, _ in flags[:-1]) == pytest.approx(seconds - TIMEOUTS.INJECTED_PLAYBACK_LEAD, abs=0.01)
     assert handler._idle_nudge_in_flight is False
 
 
@@ -547,29 +912,6 @@ async def test_web_a_real_caller_transcript_aborts_the_clip():
     assert [msg.content for msg in handler.state.messages] == ["стоп, а сколько стоит маникюр"]
 
 
-async def test_web_our_own_echo_does_not_abort_the_clip(monkeypatch):
-    handler = make_openai_web_handler()
-    handler.send_to_browser = AsyncMock(return_value=True)
-    handler.state.messages = []
-    rate = 24000
-    pcm = b"\x00\x00" * int(rate * 4.0)
-
-    async def echo_after_two_chunks(seconds_):
-        if handler.send_to_browser.await_count == 2:
-            await handler._handle_provider_message(
-                {
-                    "type": "conversation.item.input_audio_transcription.completed",
-                    "transcript": IDLE_REENGAGE_LINE.split("?")[0],
-                }
-            )
-
-    monkeypatch.setattr("asyncio.sleep", echo_after_two_chunks)
-    await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN)
-
-    assert handler._cp_self_speech_aborted is False
-    assert handler.state.messages == []
-
-
 async def test_a_caller_who_speaks_during_synthesis_is_not_talked_over(monkeypatch, platform_speech_costs):
     handler = make_openai_web_handler()
     handler.send_to_browser = AsyncMock(return_value=True)
@@ -606,7 +948,7 @@ async def test_web_silence_countdown_starts_when_the_assistant_stops_speaking(mo
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
 
-    handler.clock.hold_audible_until(90.0)
+    handler.clock.hold_audible_until(90.0, 0.0)
 
     steps = iter([30.0, 60.0, 90.0, 95.0])
 
@@ -707,16 +1049,24 @@ async def test_failed_native_turn_recovers_without_recording_unheard_speech():
 
 async def test_dead_turn_yields_to_control_route():
     handler = make_openai_web_handler()
-    handler._resolve_pending_control = AsyncMock(
-        return_value=ControlOutcome(
-            action=ControlAction.ROUTE,
-            target=SimpleNamespace(name="Продажи"),
-            usage=None,
-        )
-    )
     handler._apply_control_decision = AsyncMock()
-    await _run_response_done(handler, [])
+    target = TeammateRef(assistant_id=uuid4(), name="Продажи")
+    response_id = "resp_native_route"
+    await handler._cp_on_response_created(native_response_created(handler, response_id))
+    await handler._handle_response_done(
+        {
+            "response": {"id": response_id, "status": "completed", "output": []},
+            "control": {
+                "action": "route",
+                "target": target.model_dump(mode="json"),
+                "actions": [],
+                "intent": "other",
+            },
+        }
+    )
+    await handler._cp_await_tail()
     handler._apply_control_decision.assert_awaited_once()
+    assert handler._apply_control_decision.await_args.args[0].target == target
     handler.provider_ws.send.assert_not_awaited()
     assert handler.debt.remedy_attempted is False
 
@@ -1461,8 +1811,8 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     assert conversation_turns(sent) == []
     context = handler._cp_composed_context(handler._cp_tool_generation(), ())
     assert context[:2] == [
-        {"role": "assistant", "content": "Здравствуйте!"},
-        {"role": "user", "content": "расскажи о сервисе"},
+        {"role": "assistant", "content": "Здравствуйте!", "turn": 0, "speaker": SpeakerEnum.ASSISTANT},
+        {"role": "user", "content": "расскажи о сервисе", "turn": 1, "speaker": SpeakerEnum.CALLER},
     ]
     assert context[-1] == {"role": "developer", "content": NO_REGREET_WHISPER}
     assert [c for c in sent if c["type"] == "response.create"] == [{"type": "response.create"}]
@@ -1486,7 +1836,7 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
     types = [provider_event(c.args[0])["type"] for c in new_ws.send.await_args_list]
     assert "conversation.item.create" not in types
     assert handler._cp_composed_context(handler._cp_tool_generation(), ()) == [
-        {"role": "assistant", "content": "Здравствуйте!"},
+        {"role": "assistant", "content": "Здравствуйте!", "turn": 0, "speaker": SpeakerEnum.ASSISTANT},
     ]
     assert "response.create" not in types
 
@@ -1537,15 +1887,18 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     await handler._cp_drain_history()
     await handler._cp_drain_costs()
     costs.assert_awaited_once()
-    handler._cp_send_audio_chunk.assert_awaited_once_with(b"\x00\x00", handler._cp_audio_rate)
+    handler._cp_send_audio_chunk.assert_awaited_once()
+    piece, rate, item_id = handler._cp_send_audio_chunk.await_args.args
+    assert (piece, rate) == (b"\x00\x00", handler._cp_audio_rate)
+    assert item_id in handler._cp_response_origins
 
     assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)
     driven = [provider_event(c.args[0]) for c in new_ws.send.await_args_list]
     assert not any(m["type"] == "conversation.item.create" for m in driven)
     context = handler._cp_composed_context(handler._cp_tool_generation(), ())
     assert context[:2] == [
-        {"role": "assistant", "content": "Здравствуйте!"},
-        {"role": "user", "content": "расскажи о сервисе"},
+        {"role": "assistant", "content": "Здравствуйте!", "turn": 0, "speaker": SpeakerEnum.ASSISTANT},
+        {"role": "user", "content": "расскажи о сервисе", "turn": 1, "speaker": SpeakerEnum.CALLER},
     ]
     assert any(item == {"role": "developer", "content": NO_REGREET_WHISPER} for item in context)
     assert any(m["type"] == "response.create" for m in driven)
@@ -1655,7 +2008,8 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech(mo
     assert handler._cp_elapsed_silence() == pytest.approx(5, abs=0.01)
 
 
-async def test_web_genuine_barge_in_over_an_injected_line_flushes_the_browser():
+@pytest.mark.parametrize("transcript", ["подождите, у меня другой вопрос", IDLE_REENGAGE_LINE])
+async def test_web_genuine_barge_in_over_an_injected_line_flushes_the_browser(transcript):
     handler = make_openai_web_handler()
     handler.state.messages = []
     handler._cp_self_speech = IDLE_REENGAGE_LINE
@@ -1665,29 +2019,13 @@ async def test_web_genuine_barge_in_over_an_injected_line_flushes_the_browser():
     await handler._handle_provider_message(
         {
             "type": "conversation.item.input_audio_transcription.completed",
-            "transcript": "подождите, у меня другой вопрос",
+            "transcript": transcript,
         }
     )
 
     sent = [c.args[0]["type"] for c in handler.send_to_browser.call_args_list]
     assert "stop_playback" in sent
-
-
-async def test_web_own_echo_over_an_injected_line_does_not_flush_the_browser():
-    handler = make_openai_web_handler()
-    handler.state.messages = []
-    handler._cp_self_speech = IDLE_REENGAGE_LINE
-    handler.send_to_browser = AsyncMock(return_value=True)
-
-    await handler._handle_provider_message(
-        {
-            "type": "conversation.item.input_audio_transcription.completed",
-            "transcript": IDLE_REENGAGE_LINE,
-        }
-    )
-
-    sent = [c.args[0]["type"] for c in handler.send_to_browser.call_args_list]
-    assert "stop_playback" not in sent
+    assert [message.content for message in handler.state.messages] == [transcript]
 
 
 async def test_web_admitted_barge_in_stops_injected_playback_without_booking_a_turn():
@@ -1941,45 +2279,48 @@ async def test_web_assistant_keeps_distinct_turns_and_turns_across_a_caller_row(
     ]
 
 
-@pytest.mark.parametrize("answer", ["ready", "pending", "none"])
-async def test_web_a_filler_skips_its_echo_tail_only_when_the_answer_it_bridges_is_ready(answer):
+async def test_web_injected_speech_drains_its_pcm_without_a_carrier_echo_tail():
     clock = DrivenClock()
     handler = make_openai_web_handler(clock=clock)
     handler.send_to_browser = AsyncMock(return_value=True)
     rate, seconds = 24000, 1.0
     pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
-    handler._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(pcm, ()))
     waits: list[float] = []
 
     async def record(wait_seconds):
         waits.append(wait_seconds)
-        if answer == "ready" and not pending.done():
-            pending.set_result(None)
 
     clock.on_wait = record
-    pending = asyncio.get_running_loop().create_future()
-    if answer == "none":
-        played = await handler._cp_play_pcm(
-            SynthesizedSpeech(pcm, ()), rate, TOOL_FILLER_LINES[0], None, HeardSourceEnum.FILLER
-        )
-    else:
-        played = await handler._cp_bridge_the_wait(pending, TOOL_FILLER_LINES[0])
-    if not pending.done():
-        pending.cancel()
+    played = await handler._cp_play_pcm(
+        SynthesizedSpeech(pcm, ()),
+        rate,
+        TOOL_FILLER_LINES[0],
+        None,
+        HeardSourceEnum.FILLER,
+    )
 
     assert played is True
     sent = [c.args[0] for c in handler.send_to_browser.await_args_list if c.args[0].get("type") == "audio"]
     assert b"".join(base64.b64decode(frame["audio"]) for frame in sent) == pcm
-    tail = 0.0 if answer == "ready" else TIMEOUTS.IDLE_ECHO_TAIL
-    assert sum(waits) == pytest.approx(seconds + tail, abs=0.01)
-    assert handler._cp_playback_followup is None
+    assert sum(waits) == pytest.approx(seconds, abs=0.01)
 
 
 async def test_web_finalize_settles_a_consented_callback_before_draining(monkeypatch):
     handler = make_openai_web_handler()
+    del handler.send_to_browser
     order: list[str] = []
-    settle = AsyncMock(side_effect=lambda: order.append("settle"))
-    drain = AsyncMock(side_effect=lambda: order.append("drain"))
+    drain_history = handler._cp_drain_history
+
+    async def settle():
+        order.append("settle")
+        assert await handler._cp_create_callback(web_call.utcnow(), None, None, False)
+        origin = ResponseOrigin(0, 0, NO_TOOLS, ResponsePurposeEnum.CONTROL)
+        handler._cp_queue_audio_history(MessageBuilder.assistant_message("До свидания!"), origin)
+
+    async def drain():
+        order.append("drain")
+        await drain_history()
+
     monkeypatch.setattr(handler, "_cp_settle_consented_callback", settle)
     monkeypatch.setattr(handler, "_cp_drain_history", drain)
     monkeypatch.setattr(handler, "receive_from_browser", AsyncMock())
@@ -1993,3 +2334,9 @@ async def test_web_finalize_settles_a_consented_callback_before_draining(monkeyp
 
     assert order[:2] == ["settle", "drain"]
     assert handler.state.finalized is True
+    assert not handler.state.transport_failed
+    assert [c.args[0]["type"] for c in handler.websocket.send_json.call_args_list] == [
+        "session.started",
+        "test_mode",
+        "transcript",
+    ]

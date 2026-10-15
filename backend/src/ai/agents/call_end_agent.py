@@ -1,14 +1,23 @@
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
-from src.infrastructure.yandex import build_default_agent_model
+from src.ai.models import ENDING_MODEL
+from src.infrastructure.yandex import build_yandex_agent_model
 
 
 class CallEnding(BaseModel):
-    finished: bool = Field(
+    question_pending: bool = Field(
         strict=True,
-        description="Собеседник явно завершает текущий разговор, и его последний вопрос уже отвечен или явно снят",
+        description="У собеседника остался вопрос или просьба об информации без ответа. Учитывай ответ ассистента после вопроса и явный отказ собеседника от ответа. Прощание само по себе вопрос не снимает.",
     )
+    caller_closes: bool = Field(
+        strict=True,
+        description="Собеседник сам завершает именно текущий разговор, включая условное «после ответа всё, до свидания». Подтверждение действия, отмена будущего звонка, чужая цитата и благодарность сами по себе не являются завершением текущего разговора.",
+    )
+
+    @property
+    def finished(self) -> bool:
+        return self.caller_closes and not self.question_pending
 
 
 INSTRUCTIONS = """Проверь одно решение: разрешает ли последняя настоящая реплика собеседника завершить текущий телефонный разговор.
@@ -19,7 +28,7 @@ finished=true только если собеседник сам явно про�
 
 
 call_end_agent = Agent(
-    build_default_agent_model(),
+    build_yandex_agent_model(ENDING_MODEL),
     output_type=CallEnding,
     instructions=INSTRUCTIONS,
     defer_model_check=True,

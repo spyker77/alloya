@@ -68,6 +68,15 @@ Concurrent calls share that cycle; capture does not reserve a separate bundle fo
 Old-cycle settlement updates its historical odometers without consuming the new month's counters.
 The event retains calculated and applied amounts; the returned charge is the actual wallet debit.
 
+Low-wallet alerts follow positive calculated overage or a paid rental renewal, not a package-only
+call or free rental. An admitted overage still qualifies if settlement cannot collect the full charge.
+`models/billing.py:mark_low_balance_alert` owns the threshold and 24-hour cooldown under the existing
+financial lock. `taskiq/tasks/billing.py:notify_low_balance_task` rereads the current wallet and currency,
+skips a recovered balance and invokes the shared notification dispatcher without a second payload queue.
+The message distinguishes wallet-funded overage/rentals from included minutes; zero wallet balance
+alone does not block package-covered calls. Delivery is not atomic with concurrent top-ups, and channel
+acceptance does not prove receipt by the owner.
+
 `price_running_total` and settlement use the same captured-term calculation. A legacy call without
 captured terms receives a recorded zero-charge waiver (`missing_billing_terms`). At settlement,
 missing history for an already captured call is an error, never an excuse to price it at today's tariff.
@@ -559,9 +568,13 @@ assumptions; transfer-attempt marking and optional carrier charges are not fully
 Tariff estimates, old measurements and cash collected are not an audited margin.
 `backend/tests/manual/sim_unit_economics.py` is a scenario tool, not a profitability certificate.
 It uses current registry/tariff inputs to price streaming STT → `VOICE_ANSWER_MODEL` → LiveTTS,
-not historical STS or rescue.
+not historical STS or rescue. Conditional team, callback, ending, fraud, reflection and deduplication
+estimates use their explicit serving role models, as does post-call analysis. Historical Alice/STS
+registry rates remain available for old usage but do not price current scenarios.
 It separates per-utterance recognition, generation context, submitted synthesis, interruption-history
 recognition, conditional agents and transferred legs. Quantities/payloads are explicit estimates;
+agent output budgets include billable reasoning, but LOW-reasoning fraud/reflection quantities have
+not been recalibrated from measured usage and are not upper bounds.
 `handlers/call_helpers/cascade.py:CascadeSession` and `services/cost_tracking.py:CostService` own actual usage.
 Compare service revenue over its service period, wallet
 usage separately, and include utilization, answer rate, native generation/retrieval/STT/LiveTTS, carrier/number

@@ -12,7 +12,6 @@ import orjson
 import websockets
 from websockets.asyncio.client import ClientConnection
 
-from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL
 from src.ai.prompt_assembler import assemble_system_prompt, with_tool_capabilities
 from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.config import CONFIG
@@ -26,6 +25,7 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 BASELINE_REALTIME_MODEL = "speech-realtime-max-tts-live"
+TRANSCRIPTION_MODEL = "gpt-transcribe"
 BASELINE_REPLY_DELAY_MS = 150
 YANDEX_REALTIME_BASE_URL = os.getenv("YANDEX_REALTIME_BASE_URL", "wss://ai.api.cloud.yandex.net").rstrip("/")
 CONTEXT_PREFIX = "[КОНТЕКСТ — не от собеседника]:"
@@ -131,7 +131,7 @@ def build_openai_session_update(
     arm_turn_detection: bool,
     audio_format: dict,
 ) -> dict:
-    audio_input: dict = {"format": audio_format, "transcription": {"model": DEFAULT_TRANSCRIPTION_MODEL}}
+    audio_input: dict = {"format": audio_format, "transcription": {"model": TRANSCRIPTION_MODEL}}
     if arm_turn_detection:
         audio_input["turn_detection"] = turn_detection
     return {

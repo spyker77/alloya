@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
-from src.infrastructure.yandex import build_default_agent_model
+
+from ._agent_model import build_baseline_agent_model
 
 
 class ToolIntent(BaseModel):
@@ -50,7 +51,7 @@ INSTRUCTIONS = f"{INSTRUCTIONS}\n\n{TRANSCRIPT_INJECTION_GUARD}"
 
 
 tool_intent_agent = Agent(
-    build_default_agent_model(),
+    build_baseline_agent_model(),
     deps_type=ToolIntentDeps,
     output_type=ToolIntent,
     defer_model_check=True,

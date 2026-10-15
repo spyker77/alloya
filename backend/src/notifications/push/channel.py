@@ -67,7 +67,11 @@ PUSH_POLICIES: dict[NotificationEventEnum, PushPolicy] = {
         "Подписка отменена", "Подробности в разделе оплаты", BILLING_PATH, 86400, "normal"
     ),
     NotificationEventEnum.BALANCE_LOW: PushPolicy(
-        "Баланс на исходе", "Пополните баланс, чтобы звонки не остановились", BILLING_PATH, 86400, "high"
+        "Баланс заканчивается",
+        "Пополните баланс для звонков сверх пакета и аренды номеров",
+        BILLING_PATH,
+        86400,
+        "high",
     ),
     NotificationEventEnum.PHONE_SUSPENDED: PushPolicy(
         "Номер приостановлен", "Входящие звонки не принимаются", "/dashboard/numbers", 86400, "high"

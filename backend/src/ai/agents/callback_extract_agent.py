@@ -8,10 +8,11 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
+from src.ai.models import CALLBACK_MODEL
 from src.ai.prompt_assembler import RU_WEEKDAYS
 from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput, speech_text
-from src.infrastructure.yandex import build_default_agent_model
+from src.infrastructure.yandex import build_yandex_agent_model
 
 
 class ExtractedCallback(BaseModel):
@@ -50,7 +51,11 @@ class CallbackDeps:
 def callback_prompt(transcript: Sequence[MessageInput]) -> str:
     return orjson.dumps(
         [
-            {"turn": index, "speaker": message.speaker, "content": speech_text(message.content, message.interrupted)}
+            {
+                "speaker": message.speaker,
+                "turn": index,
+                "content": speech_text(message.content, message.interrupted),
+            }
             for index, message in enumerate(transcript)
         ]
     ).decode()
@@ -157,7 +162,7 @@ INSTRUCTIONS = (
 
 
 callback_extract_agent = Agent(
-    build_default_agent_model(),
+    build_yandex_agent_model(CALLBACK_MODEL),
     deps_type=CallbackDeps,
     output_type=ExtractedCallback,
     defer_model_check=True,

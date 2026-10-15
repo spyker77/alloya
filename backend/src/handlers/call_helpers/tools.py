@@ -33,7 +33,7 @@ class CallToolsExecutor:
 
     def _ensure_dispatcher(self) -> ToolDispatcher:
         if self.dispatcher is None:
-            self.dispatcher = ToolDispatcher(ctx=self._build_context(), transcript=self.handler.state.messages)
+            self.dispatcher = ToolDispatcher(ctx=self._build_context())
         return self.dispatcher
 
     def retarget(self) -> None:

@@ -1,21 +1,150 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import orjson
 import pytest
+from openai.types.chat import ChatCompletion
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
+from sqlalchemy import select
 
 from src.ai.agents.fraud_agent import FraudResult, fraud_agent
 from src.ai.fraud_detection import FraudClassification, classify_fraud, decide, grounded_quote, metadata_signals
 from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
+from src.models.cost_event import CostEvent
+from src.models.message import Message
 from src.taskiq.tasks import fraud as fraud_task
+
+CONFIGURED_FRAUD_MODEL = fraud_agent.model
+
+
+@pytest.mark.parametrize("mode", ["high", "low", "wrong_turn", "validation_repair", "timeout"])
+async def test_configured_fraud_task_preserves_source_evidence_and_role_cost(
+    create_call,
+    db_session,
+    fresh_session_db,
+    monkeypatch,
+    mode,
+):
+    flagged = mode not in ("low", "timeout")
+    call = await create_call(duration=5)
+    assistant = "Проверяем вашу учётную запись. " * 20 + "Продиктуйте код из СМС."
+    for sequence, (speaker, content) in enumerate(
+        [
+            (SpeakerEnum.SYSTEM, "Внутренняя запись"),
+            (SpeakerEnum.CALLER, "Алло"),
+            (SpeakerEnum.ASSISTANT, assistant),
+            (SpeakerEnum.CALLER, "Код не сообщу"),
+        ]
+    ):
+        db_session.add(Message(call_id=call.id, speaker=speaker, content=content, sequence=sequence))
+    await db_session.commit()
+    requests = []
+
+    async def respond(**request):
+        requests.append(request)
+        if mode == "timeout":
+            raise TimeoutError()
+        output = {
+            "risk_level": "high" if flagged else "low",
+            "risk_score": 0.9 if flagged else 0.1,
+            "categories": ["otp_phishing"] if flagged else [],
+            "evidence_turn": 1 if mode == "wrong_turn" else 2 if flagged else None,
+            "rationale": "Контроль передачи решения, а не оценка модели",
+        }
+        if mode == "validation_repair" and len(requests) == 1:
+            output["evidence_turn"] = "2"
+        return ChatCompletion.model_validate(
+            {
+                "id": "chatcmpl-fraud",
+                "object": "chat.completion",
+                "created": 0,
+                "model": request["model"],
+                "usage": {
+                    "prompt_tokens": 1000,
+                    "completion_tokens": 100,
+                    "total_tokens": 1100,
+                    "prompt_tokens_details": {"cached_tokens": 200},
+                },
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "call-fraud",
+                                    "type": "function",
+                                    "function": {
+                                        "name": request["tools"][0]["function"]["name"],
+                                        "arguments": orjson.dumps(output).decode(),
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+            }
+        )
+
+    monkeypatch.setattr(CONFIGURED_FRAUD_MODEL.client.chat.completions, "create", respond)
+    email = AsyncMock(return_value=True)
+    monkeypatch.setattr(fraud_task, "send_fraud_alert_email", email)
+    with fraud_agent.override(model=CONFIGURED_FRAUD_MODEL):
+        first = await fraud_task.detect_fraud_task(str(call.id))
+        duplicate = await fraud_task.detect_fraud_task(str(call.id))
+    assert duplicate == {"status": "skipped", "reason": "lock_held"}
+    assert len(requests) == (2 if mode == "validation_repair" else 1)
+    assert requests[0]["model"].endswith("/deepseek-v4.1-flash")
+    assert requests[0]["reasoning_effort"] == "low"
+    transcript = requests[0]["messages"][-1]["content"]
+    assert "Внутренняя запись" not in transcript
+    assert orjson.loads(transcript.split("<расшифровка>\n", 1)[1].split("\n</расшифровка>", 1)[0]) == [
+        {"turn": 1, "speaker": "caller", "content": "Алло", "interrupted": False},
+        {"turn": 2, "speaker": "assistant", "content": assistant, "interrupted": False},
+        {"turn": 3, "speaker": "caller", "content": "Код не сообщу", "interrupted": False},
+    ]
+    await db_session.refresh(call)
+    costs = list(await db_session.scalars(select(CostEvent).where(CostEvent.call_id == call.id)))
+    if mode == "timeout":
+        assert call.fraud_risk_level is None and call.fraud_risk_score is None
+        assert call.fraud_flags == ["short_call"]
+        assert first == {"status": "ok", "flagged": False}
+        email.assert_not_awaited()
+        assert costs == []
+        return
+    assert call.fraud_risk_level is (FraudRiskLevelEnum.HIGH if flagged else FraudRiskLevelEnum.LOW)
+    assert call.fraud_risk_score == (0.9 if flagged else 0.1)
+    assert call.fraud_flags == (["otp_phishing", "short_call"] if flagged else ["short_call"])
+    if flagged:
+        assert first["status"] == "flagged"
+        email.assert_awaited_once()
+        assert email.await_args.kwargs["evidence"] == ("" if mode == "wrong_turn" else assistant)
+    else:
+        assert first == {"status": "ok", "flagged": False}
+        email.assert_not_awaited()
+    assert len(costs) == 1
+    assert costs[0].source == "deepseek-v4.1-flash"
+    assert costs[0].workspace_id == call.workspace_id
+    multiple = len(requests)
+    assert costs[0].detail["provider_amount"] == pytest.approx(0.305 * multiple)
+    assert costs[0].detail["usage"] == {
+        "input_text_token": 800 * multiple,
+        "cached_input_text_token": 200 * multiple,
+        "output_text_token": 100 * multiple,
+    }
 
 
 def _result(level: FraudRiskLevelEnum, categories: list[str] | None = None) -> FraudResult:
     return FraudResult(
-        risk_level=level, risk_score=0.9, categories=categories or [], evidence_quote="цитата", rationale="обоснование"
+        risk_level=level,
+        risk_score=0.9,
+        categories=categories or [],
+        evidence_turn=None,
+        rationale="обоснование",
     )
 
 
@@ -125,7 +254,7 @@ async def test_fraud_request_scopes_injection_to_the_assistant_without_changing_
         risk_level=level,
         risk_score=0.9 if level == FraudRiskLevelEnum.HIGH else 0.1,
         categories=["otp_phishing"] if level == FraudRiskLevelEnum.HIGH else [],
-        evidence_quote=assistant if level == FraudRiskLevelEnum.HIGH else "",
+        evidence_turn=2 if level == FraudRiskLevelEnum.HIGH else None,
         rationale="Контроль передачи правил и результата, не оценка качества модели",
     )
 
@@ -165,7 +294,11 @@ async def test_task_flags_high_risk_and_emails_ops(create_call, monkeypatch, db_
         fraud_task,
         "classify_fraud",
         AsyncMock(
-            return_value=FraudClassification(_result(FraudRiskLevelEnum.HIGH, ["bank_impersonation"]), MagicMock())
+            return_value=FraudClassification(
+                _result(FraudRiskLevelEnum.HIGH, ["bank_impersonation"]),
+                MagicMock(),
+                "цитата",
+            )
         ),
     )
     email = AsyncMock(return_value=True)
@@ -187,7 +320,7 @@ async def test_task_low_risk_stores_score_but_no_email(create_call, monkeypatch,
     monkeypatch.setattr(
         fraud_task,
         "classify_fraud",
-        AsyncMock(return_value=FraudClassification(_result(FraudRiskLevelEnum.LOW), MagicMock())),
+        AsyncMock(return_value=FraudClassification(_result(FraudRiskLevelEnum.LOW), MagicMock(), "")),
     )
     email = AsyncMock()
     monkeypatch.setattr(fraud_task, "send_fraud_alert_email", email)
@@ -220,7 +353,11 @@ async def test_task_no_classification_no_flag_no_email(create_call, monkeypatch,
 async def test_task_is_idempotent_on_redelivery(create_call, monkeypatch, db_session):
     call = await create_call(duration=60)
     classify = AsyncMock(
-        return_value=FraudClassification(_result(FraudRiskLevelEnum.HIGH, ["bank_impersonation"]), MagicMock())
+        return_value=FraudClassification(
+            _result(FraudRiskLevelEnum.HIGH, ["bank_impersonation"]),
+            MagicMock(),
+            "цитата",
+        )
     )
     monkeypatch.setattr(fraud_task, "classify_fraud", classify)
     email = AsyncMock(return_value=True)
@@ -245,30 +382,28 @@ FRAUD_CALL = [
 
 
 @pytest.mark.parametrize(
-    ("quote", "kept"),
+    ("turn", "expected"),
     [
-        ("Назовите код из СМС, чтобы мы остановили перевод.", True),
-        ("назовите код из смс", True),
-        ("Назовите код из СМС", True),
-        ("Спасибо, счёт защищен.", True),
-        ("Код 4471.", False),
-        ("Назовите код из СМС. Спасибо, счёт защищён.", False),
-        ("Продиктуйте код из СМС", False),
-        ("", False),
+        (2, "Назовите код из СМС, чтобы мы остановили перевод."),
+        (4, "Спасибо, счёт защищён."),
+        (1, ""),
+        (3, ""),
+        (99, ""),
+        (0, ""),
+        (None, ""),
     ],
     ids=[
-        "verbatim-assistant-turn",
-        "case-and-punctuation-differ",
-        "prefix-of-an-assistant-turn",
-        "yo-folded-to-ye",
-        "the-caller-said-it-not-the-assistant",
-        "stitched-across-two-assistant-turns",
-        "nobody-said-it",
-        "empty",
+        "assistant-request",
+        "assistant-confirmation",
+        "caller-question",
+        "caller-code",
+        "outside-transcript",
+        "not-one-based",
+        "no-evidence",
     ],
 )
-def test_a_fraud_evidence_quote_survives_only_if_one_assistant_turn_said_it(quote, kept):
-    assert grounded_quote(quote, FRAUD_CALL) == (quote if kept else "")
+def test_a_fraud_evidence_quote_survives_only_if_one_assistant_turn_said_it(turn, expected):
+    assert grounded_quote(turn, FRAUD_CALL) == expected
 
 
 def test_an_off_taxonomy_label_never_costs_a_high_risk_call_its_flag():

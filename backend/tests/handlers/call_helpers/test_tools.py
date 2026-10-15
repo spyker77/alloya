@@ -6,6 +6,7 @@ from sqlalchemy import select
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.readback import ReadbackEvidence
 from src.integrations.base import IntegrationOutcome
 from src.models.call import Call as CallModel
 from src.utils.time_utils import utcnow
@@ -99,8 +100,10 @@ async def test_integration_tool_logs_result_and_sends_response(call_tools_execut
         {"query": "стрижка"},
         mock_dispatcher.generation,
         ANY,
+        ANY,
     )
     assert mock_dispatcher.execute_integration_tool.call_args.args[3]() is True
+    assert mock_dispatcher.execute_integration_tool.call_args.args[4]() == ReadbackEvidence(None, ())
     msgs = [c[0][0] for c in handler.update_call_messages.call_args_list]
     assert any("Услуги" in m.content for m in msgs)
     handler.provider_ws.send.assert_called()

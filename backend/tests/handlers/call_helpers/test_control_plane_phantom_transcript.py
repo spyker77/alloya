@@ -5,6 +5,7 @@ import pytest
 
 from src.enums.assistant import EndpointReasonEnum
 from src.enums.telephony import SpeakerEnum
+from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.caller_turn_engine import (
     CommitCallerTurn,
     ForwardCallerAudio,
@@ -35,6 +36,11 @@ LEGS = pytest.mark.parametrize("factory", [make_call_handler, make_web_handler],
 def quiet(handler):
     handler.clock.advance(10.0)
     handler.update_call_messages = AsyncMock(return_value=True)
+    if isinstance(handler, CallWebSocketHandler):
+        handler._persist_reserved_call_message = AsyncMock(
+            side_effect=lambda row, message, replaces: (row, None, replaces)
+        )
+        handler._publish_live_transcript = AsyncMock()
     handler._launch_control_decision = Mock()
     handler._cp_launch_kb_prefetch = Mock()
     handler._cp_commit_assistant_turn = AsyncMock()
@@ -44,8 +50,7 @@ def quiet(handler):
 
 
 def caller_rows(h) -> list[str]:
-    persisted = [call.args[0] for call in h.update_call_messages.await_args_list]
-    return [m.content for m in [*h.state.messages, *persisted] if m.speaker is SpeakerEnum.CALLER]
+    return [m.content for m in h.state.messages if m.speaker is SpeakerEnum.CALLER]
 
 
 async def caller_says(h, text: str, item_id: str) -> None:
@@ -67,7 +72,7 @@ async def forward(h, seconds: float) -> None:
 
 
 async def commit(h) -> None:
-    await h._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, 1.0, 0, False))
+    await h._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, 1.0, 0, False, None))
 
 
 async def onset(h) -> None:

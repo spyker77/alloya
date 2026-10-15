@@ -766,18 +766,23 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def _handle_transcription(self, response: dict[str, Any]) -> None:
         await self._cp_ingest_caller_transcript(response)
 
-    async def _cp_commit_caller_turn(self, text: str, placement: TurnPlacementEnum) -> None:
+    async def _cp_commit_caller_turn(
+        self,
+        text: str,
+        placement: TurnPlacementEnum,
+        started_at: float | None,
+        revision: bool,
+    ) -> None:
         logger.info(f"Call {self.call_id} - User transcript ({len(text)} chars)")
         audio_offset = self.state.speech.last_speech_start_offset_ms
         if audio_offset is None and self.recorder:
             audio_offset = self.recorder.get_offset_ms()
-        await self.update_call_messages(
-            MessageBuilder.caller_message(
-                text,
-                audio_offset_ms=audio_offset,
-                turn=placement,
-            )
-        )
+        message = MessageBuilder.caller_message(text, audio_offset_ms=audio_offset, turn=placement)
+        reserved = self._reserve_call_message(message, None)
+        if reserved is not None:
+            row, _ = reserved
+            self._cp_conversation_context().remember_caller_start(row.sequence, started_at, revision)
+            await self._cp_owned_history_write(self._write_reserved_call_message(message, reserved))
 
     async def _clear_carrier_queue(self) -> None:
         if not self.state.finalized:
@@ -1104,7 +1109,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.hangup_state.provider_error = True
         await self.finalize_call_once()
 
-    async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> bool:
+    async def _cp_send_audio_chunk(self, pcm: bytes, rate: int, item_id: str | None) -> bool:
         return await self._emit_audio_frame(base64.b64encode(lin2ulaw(pcm)).decode())
 
     async def _mirror_pcm(self, mulaw_b64: str, source: AudioSourceEnum) -> None:
@@ -1169,6 +1174,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def handle_speech_started_event(self) -> None:
         self.state.speech.started_count += 1
         self.state.speech.last_speech_start_offset_ms = self.recorder.get_offset_ms() if self.recorder else None
+        if self._cp_hold_unheard_generation():
+            return
         origin = self._cp_on_caller_speech()
         cut = next((i for i in self.turn.on_speech_started() if isinstance(i, TruncateResponse)), None)
         if cut is None:

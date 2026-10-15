@@ -95,7 +95,7 @@ async def test_the_plane_tapes_commits_confirmations_speech_and_transcripts():
     handler = _quiet_web_handler()
     handler._cp_on_caller_turn()
 
-    await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, 1.0, 0, True))
+    await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, 1.0, 0, True, 0.0))
     await handler._cp_run_caller_intent(ConfirmCallerTurn(EndpointReasonEnum.MODEL, 0.99, 0, 0.5))
     handler.clock.advance(0.4)
     await handler._cp_ingest_caller_transcript({"item_id": "item_1", "transcript": "Сколько стоит стрижка?"})

@@ -14,8 +14,7 @@ from src.schemas.call import TeammateRef
 
 def _dispatcher(config):
     return ToolDispatcher(
-        ctx=ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="s"),
-        transcript=[],
+        ctx=ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="s")
     )
 
 

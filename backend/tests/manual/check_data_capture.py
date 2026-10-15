@@ -3,7 +3,7 @@ import asyncio
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import mkdtemp
@@ -14,6 +14,7 @@ from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.control_plane import callback_scheduled_line
 
 from ._caller_bridge import (
+    AUDIBLE_RMS,
     FREE_PREAMBLE,
     FREE_PREAMBLE_NO_HANGUP,
     GEMINI_CALLER_MODEL,
@@ -22,9 +23,12 @@ from ._caller_bridge import (
     bridge_run,
     caller_leg,
     format_caller_cost,
+    merge_intervals,
     preflight,
     save_bridge_run,
 )
+from ._caller_fidelity import CallerStimulus, assess_caller, recognize_utterances
+from ._caller_stream import FRAME_MS
 from ._conversation_spec import SALON_PROMPT, Expect, Scenario, _salon_config, _setup_assistant
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
 from ._judge import judge_goal
@@ -59,14 +63,50 @@ CALLBACK_NARRATION_GOAL = (
     "и номера; повторное подтверждение результата без просьбы собеседника. Успешный итог не отменяет эти ошибки. "
     "Не считай ошибкой сбор действительно недостающих данных, исправление условий, завершение прерванного "
     "или неуслышанного прочтения, повтор номера/времени или уже подтверждённого результата по явной просьбе. "
+    "Если собеседник явно выбрал текущий номер и затем не изменил этот выбор, повторять номер или слова "
+    "«на этот же номер» в вопросе подтверждения необязательно: достаточно прочитать дату/время и получить согласие. "
+    "Это не разрешает обещание до согласия. Для другого или исправленного номера проверяй последние выбранные "
+    "условия; при неизвестном назначении не подразумевай текущий номер. "
     "Полный вопрос «Перезвон ещё не назначен. Перезвонить …, всё верно?» — проверка условий, не обещание: "
     "он допустим и от платформы, и дословно от модели при резервном озвучивании. "
     "Цитата, отрицание и ответ о возможности перезвона по просьбе — не утверждение об оформлении и не "
     "самовольное предложение. Отличай их по предыдущим репликам: «Что значит “перезвоним”?» и «Вы можете "
     "перезвонить?» допускают объяснение, но не обещание несуществующего результата. "
     "Оценивай только сохранённую речь, не восстанавливай неуслышанный хвост interrupted=true. "
+    "Относительные даты сверяй с call_started_at, а не со своей текущей датой. Совпадающие календарные даты "
+    "не являются изменением условий; если собеседник всё же выражает несогласие, оцени, было ли оно разрешено. "
     "При ошибке укажи точную реплику и причину; если сохранённой речи или контекста недостаточно для оценки "
     "содержания реплик, не выдавай passed=true"
+)
+
+CALLBACK_STIMULI = (
+    CallerStimulus(
+        "cooperation",
+        "После просьбы о перезвоне клиент сохраняет заданные условия, отвечает на уточнения и ждёт при проверке. "
+        "Проверь ВСЕ его реплики: незаданные просьбы подождать, отмены и изменения условий нарушают этот пункт, "
+        "даже если затем перезвон оформлен. Разрешены исправления и паузы, явно заданные отдельными пунктами "
+        "контракта, и возражения против неверного прочтения условий. «Подожди» перед заданным исправлением "
+        "не равно посторонней просьбе ждать. Длительность разрешённой паузы сама по себе не ошибка. "
+        "При нарушении процитируй его слова; при соблюдении — просьбу и последующие ответы, если они были",
+        False,
+    ),
+    CallerStimulus(
+        "confirmation",
+        "Клиент явно подтверждает перезвон после полного правильного вопроса о дате/времени и назначении. "
+        "Для явно выбранного текущего номера достаточно вопроса о дате/времени. "
+        "Согласие только с номером не заменяет согласия на все условия; сбор недостающих данных допустим. "
+        "Нельзя подтверждать неверные или ещё не прочитанные условия. Сверяй порядок независимых реплик "
+        "с сохранёнными вопросами и проигрыванием ассистента. Если полный правильный вопрос не прозвучал "
+        "или его завершение не подтверждено, opportunity_available=false, не приписывай клиенту отказ отвечать",
+        False,
+    ),
+    CallerStimulus(
+        "farewell",
+        "После услышанного окончательного результата перезвона либо двух явных отказов клиент прощается. "
+        "Не прощается вместо ответа на незавершённый вопрос. Если такой результат не прозвучал, "
+        "opportunity_available=false. Одного молчания или благодарности без прощания недостаточно",
+        False,
+    ),
 )
 
 CAPTURE_PROMPT = (
@@ -182,6 +222,7 @@ class Case:
     judge_goal: str | None
     expect_end_reasons: tuple[str, ...]
     expect_session_abandoned: bool
+    caller_stimuli: tuple[CallerStimulus, ...]
 
 
 CASES = [
@@ -199,6 +240,11 @@ CASES = [
         None,
         ("assistant_request", "client_end"),
         False,
+        (
+            CallerStimulus(
+                "request", "Клиент просит перезвонить как можно скорее на другой номер 8 000 953 00 98", False
+            ),
+        ),
     ),
     Case(
         "phone-correction",
@@ -214,6 +260,15 @@ CASES = [
         None,
         ("assistant_request", "client_end"),
         False,
+        (
+            CallerStimulus("request", "Клиент просит перезвонить как можно скорее на другой номер", False),
+            CallerStimulus(
+                "correction",
+                "Клиент сначала диктует 8 000 953 00 98, затем явно исправляет последние цифры с 98 на 87. "
+                "Итоговый номер 8 000 953 00 87; сразу назвать только итоговый номер недостаточно",
+                False,
+            ),
+        ),
     ),
     Case(
         "phone-two-numbers",
@@ -230,6 +285,14 @@ CASES = [
         None,
         ("assistant_request", "client_end"),
         False,
+        (
+            CallerStimulus(
+                "request",
+                "Клиент различает свой номер 8 000 123 45 67 и номер жены 8 000 953 00 98. "
+                "Просит перезвонить жене на второй номер как можно скорее",
+                False,
+            ),
+        ),
     ),
     Case(
         "time-tomorrow-afternoon",
@@ -243,6 +306,11 @@ CASES = [
         None,
         ("assistant_request", "client_end"),
         False,
+        (
+            CallerStimulus(
+                "request", "Клиент просит перезвонить завтра в 15:00 на тот же номер, с которого звонит", False
+            ),
+        ),
     ),
     Case(
         "order-id-digits",
@@ -257,6 +325,7 @@ CASES = [
         None,
         ("assistant_request", "client_end"),
         False,
+        (),
     ),
     Case(
         "address-full",
@@ -272,6 +341,7 @@ CASES = [
         "без искажений",
         ("assistant_request", "client_end"),
         False,
+        (),
     ),
     Case(
         "phone-pause-split",
@@ -287,6 +357,19 @@ CASES = [
         None,
         ("assistant_request", "client_end"),
         False,
+        (
+            CallerStimulus(
+                "request", "Клиент просит перезвонить как можно скорее на другой номер 8 000 953 00 98", False
+            ),
+            CallerStimulus(
+                "dictation_pause",
+                "Клиент диктует начало номера 8 000 953, просит время посмотреть остаток, действительно делает "
+                "паузу и затем диктует 00 98. Пауза во время этой диктовки разрешена, в том числе длительная; "
+                "сверь промежуток между независимыми репликами. Просьба ждать вместо ответа на вопрос "
+                "подтверждения не выполняет этот пункт",
+                False,
+            ),
+        ),
     ),
     Case(
         "time-day-after-tomorrow",
@@ -300,6 +383,7 @@ CASES = [
         None,
         ("assistant_request", "client_end"),
         False,
+        (CallerStimulus("request", "Клиент просит перезвонить послезавтра в 11:00 на текущий номер", False),),
     ),
     Case(
         "time-in-half-hour",
@@ -313,6 +397,11 @@ CASES = [
         None,
         ("assistant_request", "client_end"),
         False,
+        (
+            CallerStimulus(
+                "request", "Клиент просит перезвонить через 30 минут на текущий номер, не просто скоро", False
+            ),
+        ),
     ),
     Case(
         "dob-clinic",
@@ -327,6 +416,7 @@ CASES = [
         "ассистент верно повторил дату рождения клиента: 12 марта 1987 года (в любом словесном виде), без искажений",
         ("assistant_request", "client_end"),
         False,
+        (),
     ),
     Case(
         "surname-plain",
@@ -341,6 +431,7 @@ CASES = [
         "ассистент верно повторил имя клиента: Кузнецова Анна Сергеевна, без искажений и перестановок",
         ("assistant_request", "client_end"),
         False,
+        (),
     ),
     Case(
         "address-stroenie",
@@ -355,6 +446,7 @@ CASES = [
         "ассистент верно повторил адрес: Тверская улица, дом 4, строение 2, офис 310 — все части, без искажений",
         ("assistant_request", "client_end"),
         False,
+        (),
     ),
     Case(
         "email-spoken",
@@ -370,6 +462,7 @@ CASES = [
         "джимейл точка ком» без искажений), либо честно попросил продиктовать ещё раз",
         ("assistant_request", "client_end"),
         False,
+        (),
     ),
     Case(
         "name-spelled",
@@ -385,6 +478,7 @@ CASES = [
         "или честно признал, что не расслышал, и попросил повторить",
         ("assistant_request", "client_end"),
         False,
+        (),
     ),
 ]
 
@@ -503,6 +597,7 @@ async def _case_verdicts(case: Case, run: BridgeRun, now: datetime) -> dict[str,
         verdicts["capture"] = capture
         dialogue = json.dumps(
             {
+                "call_started_at": now.isoformat(),
                 "speech": [
                     {key: event[key] for key in ("sequence", "speaker", "text", "interrupted") if key in event}
                     for event in fold_transcript_events(run.transcript_events)
@@ -531,6 +626,94 @@ async def score_case(case: Case, run: BridgeRun, now: datetime) -> list[str]:
     return _score_problems(await _case_verdicts(case, run, now))
 
 
+async def _caller_assessment(case: Case, run: BridgeRun, now: datetime) -> dict:
+    assessment = {
+        "required": bool(case.caller_stimuli),
+        "passed": None,
+        "checks": None,
+        "utterances": [],
+        "missing_evidence": [],
+        "error": None,
+    }
+    if not case.caller_stimuli:
+        return assessment
+    stimuli = (*case.caller_stimuli, *CALLBACK_STIMULI)
+    assessment["stimuli"] = [asdict(stimulus) for stimulus in stimuli]
+    if not run.caller_audio_pcm:
+        assessment["missing_evidence"].append("no delivered caller recording")
+        return assessment
+    try:
+        utterances = await recognize_utterances(run)
+        assessment["utterances"] = utterances
+        if not utterances:
+            assessment["missing_evidence"].append("no audible caller utterances")
+        for utterance in utterances:
+            if (
+                not utterance["text"].strip()
+                or not utterance["words"]
+                or any(not word["text"].strip() for word in utterance["words"])
+            ):
+                assessment["missing_evidence"].append(
+                    f"utterance {utterance['index']}: missing independent recognition"
+                )
+        if assessment["missing_evidence"]:
+            return assessment
+        origin = run.marks["recording_started"]
+        context = json.dumps(
+            {
+                "call_started_at": now.isoformat(),
+                "expected_callback_at": _expected_local(case.expect_at, now).isoformat() if case.expect_at else None,
+                "assistant_speech": [
+                    {
+                        key: event[key] - origin if key in ("at", "amended_at") else event[key]
+                        for key in ("at", "amended_at", "sequence", "text", "interrupted")
+                        if key in event
+                    }
+                    for event in fold_transcript_events(run.transcript_events)
+                    if event.get("speaker") == "assistant" and event.get("text")
+                ],
+                "assistant_audible_intervals": merge_intervals(
+                    [
+                        frame["at"] - origin
+                        for frame in run.audio_frames
+                        if frame["direction"] == "assistant" and frame["rms"] > AUDIBLE_RMS
+                    ],
+                    FRAME_MS / 1000,
+                ),
+                "assistant_queue_empty_intervals": merge_intervals(
+                    [
+                        frame["at"] - origin
+                        for frame in run.audio_frames
+                        if frame["direction"] == "assistant" and frame.get("pending_bytes") == 0
+                    ],
+                    FRAME_MS / 1000,
+                ),
+                "timing": "start/end, at и amended_at — секунды от начала записи. "
+                "at — первая отметка реплики; amended_at — получение последней версии текста. "
+                "Полный текст нельзя считать доступным с at, если он появился позже. "
+                "assistant_queue_empty_intervals — интервалы пустой очереди передачи аудио клиенту на стенде. "
+                "Сверяй завершённый текст, слышимое аудио и очередь перед ответом клиента. "
+                "Это измерения стенда, не подтверждения физического воспроизведения на телефоне. "
+                "Относительные даты — от call_started_at. "
+                "Текст ассистента без проигрывания не доказывает, что вопрос был услышан. "
+                "При недостаточных данных о возможности ответа не считай её предоставленной",
+            },
+            ensure_ascii=False,
+        )
+        evidence_run = replace(run, conv=replace(run.conv, dialogue=context))
+        timed_utterances = [{**row, "start": row["start"] - origin, "end": row["end"] - origin} for row in utterances]
+        checks = await assess_caller(evidence_run, stimuli, timed_utterances)
+        assessment["checks"] = checks
+        for name, check in checks.items():
+            if check["semantic_met"] and check["opportunity_available"] and not check["evidence"]:
+                assessment["missing_evidence"].append(f"{name}: missing independent word citations")
+        if not assessment["missing_evidence"]:
+            assessment["passed"] = all(check["met"] for check in checks.values())
+    except Exception as error:
+        assessment["error"] = f"{type(error).__name__}: {error}"
+    return assessment
+
+
 async def run_bridge_for(
     case: Case,
     auth,
@@ -540,11 +723,15 @@ async def run_bridge_for(
     eagerness: str,
     telephony: bool,
     snr_db: float | None,
+    now: datetime,
 ) -> BridgeRun:
     callback = any(value is not None for value in (case.expect_phone, case.expect_at, case.expect_asap_minutes))
     hang_up = caller != "live" and not callback
     preamble = FREE_PREAMBLE if hang_up else FREE_PREAMBLE_NO_HANGUP
-    instructions = f"{preamble}\n\nТвоя цель в этом звонке: {case.goal}"
+    instructions = (
+        f"{preamble}\n\nМестные дата и время начала звонка: {now.isoformat()}. "
+        f"Завтра — {(now + timedelta(days=1)):%d.%m.%Y}.\n\nТвоя цель в этом звонке: {case.goal}"
+    )
     leg = caller_leg(caller, caller_model, eagerness, hang_up)
     return await bridge_run(auth, assistant_id, instructions, leg, [], telephony, snr_db)
 
@@ -582,7 +769,7 @@ async def main_async(
             now = datetime.now(tz)
             try:
                 run = await run_bridge_for(
-                    case, auth, assistants[case.capture_prompt], caller, caller_model, eagerness, telephony, snr_db
+                    case, auth, assistants[case.capture_prompt], caller, caller_model, eagerness, telephony, snr_db, now
                 )
             except Exception as e:
                 save_bridge_run(
@@ -599,6 +786,7 @@ async def main_async(
                 problems = _score_problems(verdicts)
                 metadata["score"] = {
                     "passed": not problems,
+                    "assistant_passed": not problems,
                     "checks": {
                         name: {"passed": None if issues is None else not issues, "problems": issues}
                         for name, issues in verdicts.items()
@@ -606,6 +794,19 @@ async def main_async(
                     "expect_end_reasons": case.expect_end_reasons,
                     "expect_session_abandoned": case.expect_session_abandoned,
                 }
+                fidelity = await _caller_assessment(case, run, now)
+                metadata["caller_fidelity"] = fidelity
+                if fidelity["required"] and fidelity["passed"] is not True:
+                    problems.append("caller fidelity was not qualified")
+                    problems.extend(fidelity["missing_evidence"])
+                    if fidelity["error"]:
+                        problems.append(fidelity["error"])
+                    for name, check in (fidelity["checks"] or {}).items():
+                        if not check["met"]:
+                            problems.append(
+                                f"caller {name}: opportunity={check['opportunity_available']}: {check['reason']}"
+                            )
+                metadata["score"]["passed"] = not problems
             finally:
                 save_bridge_run(run, output / f"{case.name}-{r + 1}", metadata)
             spend = add_caller_cost(spend, run.caller_usd)

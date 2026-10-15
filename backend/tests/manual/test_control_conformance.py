@@ -8,12 +8,14 @@ import pytest
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import RunUsage
 
-from src.ai.models import DEFAULT_AGENT_MODEL, MODEL_REGISTRY, Unit
+from src.ai.models import MODEL_REGISTRY, Unit
 from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from src.infrastructure import yandex
 from src.infrastructure.timeweb import TIMEWEB_BASE_URL
+from tests.manual import _agent_model
 from tests.manual import check_control_conformance as conformance
+from tests.manual._agent_model import BASELINE_AGENT_MODEL
 from tests.manual._control_baseline import BaselineControlOutcome, ControlDecision, IntentOutcome, control_agent
 
 
@@ -27,11 +29,11 @@ def _isolated_conformance(monkeypatch):
         lambda: OpenAIProvider(api_key="test", base_url=CONFIG.YANDEX_BASE_URL),
     )
     monkeypatch.setattr(
-        yandex,
+        _agent_model,
         "get_timeweb_provider",
         lambda: OpenAIProvider(api_key="test", base_url=TIMEWEB_BASE_URL),
     )
-    monkeypatch.setattr(control_agent, "model", yandex.build_default_agent_model())
+    monkeypatch.setattr(control_agent, "model", _agent_model.build_baseline_agent_model())
     monkeypatch.setattr(conformance, "TURN_SAMPLES", [])
     return conformance
 
@@ -199,18 +201,18 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
     isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     variants = [
-        ("yandex", DEFAULT_AGENT_MODEL, "0.009000 RUB"),
+        ("yandex", BASELINE_AGENT_MODEL, "0.009000 RUB"),
         ("yandex", "yandexgpt-5.1", "0.088000 RUB"),
-        ("timeweb", DEFAULT_AGENT_MODEL, "unknown"),
+        ("timeweb", BASELINE_AGENT_MODEL, "unknown"),
         ("timeweb", "yandexgpt-5.1", "unknown"),
-        ("timeweb", f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_AGENT_MODEL}", "unknown"),
-        ("yandex", f"{DEFAULT_AGENT_MODEL}/latest", "unknown"),
+        ("timeweb", f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{BASELINE_AGENT_MODEL}", "unknown"),
+        ("yandex", f"{BASELINE_AGENT_MODEL}/latest", "unknown"),
         ("yandex", "unregistered-model", "unknown"),
     ]
     for provider, model_name, expected_cost in variants:
         monkeypatch.setenv("AGENT_PROVIDER_OVERRIDE", provider)
         monkeypatch.setenv("AGENT_MODEL_OVERRIDE", model_name)
-        model = yandex.build_default_agent_model()
+        model = _agent_model.build_baseline_agent_model()
         monkeypatch.setattr(control_agent, "model", model)
         monkeypatch.setenv("AGENT_MODEL_OVERRIDE", "not-the-already-bound-model")
         outcomes = [correct_outcome(scenario) for scenario in harness.SCENARIOS]
@@ -223,7 +225,7 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
         assert f"n={len(harness.SCENARIOS)}" in output
     foreign_folder = "x" * len(CONFIG.YANDEX_FOLDER_ID)
     model = yandex.YandexChatModel(
-        f"gpt://{foreign_folder}/{DEFAULT_AGENT_MODEL}",
+        f"gpt://{foreign_folder}/{BASELINE_AGENT_MODEL}",
         provider=yandex.get_yandex_provider(),
     )
     assert harness.priced_model(model) is None
@@ -232,7 +234,7 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
 def test_missing_rates_are_unknown_and_explicit_zero_and_currency_are_preserved(monkeypatch, capsys):
     isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
-    spec = MODEL_REGISTRY[DEFAULT_AGENT_MODEL]
+    spec = MODEL_REGISTRY[BASELINE_AGENT_MODEL]
     units = (Unit.INPUT_TEXT_TOKEN, Unit.CACHED_INPUT_TEXT_TOKEN, Unit.OUTPUT_TEXT_TOKEN)
     variants = [
         ({Unit.INPUT_TEXT_TOKEN: 1.0}, CurrencyEnum.RUB, "unknown"),
@@ -244,7 +246,7 @@ def test_missing_rates_are_unknown_and_explicit_zero_and_currency_are_preserved(
     monkeypatch.setattr(harness, "_classify", AsyncMock(return_value=correct_outcome(scenario)))
     asyncio.run(harness.run_scenario(scenario, 1))
     for rates, currency, expected in variants:
-        monkeypatch.setitem(MODEL_REGISTRY, DEFAULT_AGENT_MODEL, replace(spec, rates=rates, currency=currency))
+        monkeypatch.setitem(MODEL_REGISTRY, BASELINE_AGENT_MODEL, replace(spec, rates=rates, currency=currency))
         harness.print_turn_cost()
         assert f"cost/turn: {expected}" in capsys.readouterr().out, (rates, currency)
 

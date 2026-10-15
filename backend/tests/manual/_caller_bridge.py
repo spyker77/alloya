@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import websockets
 
-from src.ai.models import Unit, price_usage
+from src.ai.models import PER_M, Unit
 from src.config import CONFIG
 from src.handlers.call_helpers.pcm_audio import pcm16_rms, resample_pcm16
 
@@ -111,7 +111,14 @@ CLIP_GAP_S = 1.0
 AUDIBLE_RMS = 100
 PHONE_NOISE_SEED = 1234
 END_SETTLEMENT_TIMEOUT_S = 15.0
-
+REALTIME_CALLER_RATES: dict[Unit, float] = {
+    Unit.INPUT_TEXT_TOKEN: 4.0 / PER_M,
+    Unit.CACHED_INPUT_TEXT_TOKEN: 0.40 / PER_M,
+    Unit.OUTPUT_TEXT_TOKEN: 24.0 / PER_M,
+    Unit.INPUT_AUDIO_TOKEN: 32.0 / PER_M,
+    Unit.CACHED_INPUT_AUDIO_TOKEN: 0.40 / PER_M,
+    Unit.OUTPUT_AUDIO_TOKEN: 64.0 / PER_M,
+}
 HANG_UP_TOOL = {
     "type": "function",
     "name": "hang_up",
@@ -327,7 +334,9 @@ def score_emission_overlap(rec_a: list[tuple[float, str]], rec_c: list[tuple[flo
 
 
 def caller_usd(usage: TokenUsage | None) -> float | None:
-    return None if usage is None else price_usage(CallerModel.REALTIME.value, usage.to_units())
+    if usage is None:
+        return None
+    return sum((qty * REALTIME_CALLER_RATES.get(unit, 0.0) for unit, qty in usage.to_units().items()), 0.0)
 
 
 def caller_usage(raw: dict | None) -> TokenUsage | None:

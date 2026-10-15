@@ -3,7 +3,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from src.enums.telephony import SpeakerEnum
+from src.ai.agents.callback_extract_agent import ExtractedCallback
+from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, SpeakerEnum
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.lines import CALLBACK_CANCELLED_LINE
@@ -12,6 +13,11 @@ from tests.handlers._parity import LEG_IDS, LEGS, ParityLeg, _assert_lifecycle_h
 
 QUESTION = "Отмените обратный звонок и скажите, сколько стоит минута разговора?"
 ANSWER = "Минута разговора стоит семь рублей."
+WITHDRAWN_CALLBACK = ExtractedCallback(
+    request_turn=0,
+    request_state=CallbackRequestEnum.WITHDRAWN,
+    destination=CallbackDestinationEnum.UNCHANGED,
+).model_dump(mode="json")
 
 
 async def _settlement_leg(make_leg, lifecycle_leg, native_vendor_seams, monkeypatch):
@@ -32,7 +38,7 @@ async def _settlement_leg(make_leg, lifecycle_leg, native_vendor_seams, monkeypa
     monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
 
     async def cancel():
-        native_vendor_seams.reply.update(speech=ANSWER, actions=[])
+        native_vendor_seams.reply.update(speech=ANSWER, actions=[], callback=None)
         return True
 
     h._cp_drop_callback = AsyncMock(side_effect=cancel)
@@ -44,7 +50,9 @@ async def _assert_settled(lifecycle, leg, db_session, lines):
     assert await leg.assistant_lines() == lines
     assert leg.audio_bytes()
     await _assert_lifecycle_history(
-        lifecycle, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in leg.h.state.messages]
+        lifecycle,
+        db_session,
+        [(m.content, m.audio_offset_ms, m.citations) for m in leg.h.state.messages],
     )
     assert [m.content for m in leg.h.state.messages if m.speaker is SpeakerEnum.CALLER] == [QUESTION]
     assert leg.h.debt.owed_since == 0.0
@@ -58,21 +66,27 @@ async def _assert_settled(lifecycle, leg, db_session, lines):
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.usefixtures("withdrawn_callback")
 async def test_callback_confirmation_does_not_consume_the_native_kb_answer(
     make_leg,
     lifecycle_leg,
     db_session,
     monkeypatch,
     native_vendor_seams,
+    withdrawn_callback,
 ):
     lifecycle, leg = await _settlement_leg(make_leg, lifecycle_leg, native_vendor_seams, monkeypatch)
-    native_vendor_seams.reply.update(speech="", intent="question", actions=["cancel_callback"])
+    native_vendor_seams.reply.update(
+        speech="",
+        intent="question",
+        actions=["cancel_callback"],
+        callback=WITHDRAWN_CALLBACK,
+    )
     _, events = await run_native_turn(leg.h, b"", [])
     assert len(native_vendor_seams.requests) == 2
     assert sum(event["type"] == "response.done" for event in events) == 2
     assert native_vendor_seams.synthesized == [ANSWER]
     leg.h._cp_drop_callback.assert_awaited_once()
+    withdrawn_callback.assert_not_awaited()
     await _assert_settled(lifecycle, leg, db_session, [CALLBACK_CANCELLED_LINE, ANSWER])
 
 
@@ -94,21 +108,27 @@ async def test_a_native_kb_answer_is_not_redriven_by_its_completion(
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.usefixtures("withdrawn_callback")
 async def test_native_answer_and_callback_confirmation_do_not_recover_again(
     make_leg,
     lifecycle_leg,
     db_session,
     monkeypatch,
     native_vendor_seams,
+    withdrawn_callback,
 ):
     lifecycle, leg = await _settlement_leg(make_leg, lifecycle_leg, native_vendor_seams, monkeypatch)
     native_vendor_seams.reply.update(speech=ANSWER, intent="question", actions=[])
     await run_native_turn(leg.h, b"", [])
     leg.h.debt.continuation_expected = True
-    native_vendor_seams.reply.update(speech="", intent="question", actions=["cancel_callback"])
+    native_vendor_seams.reply.update(
+        speech="",
+        intent="question",
+        actions=["cancel_callback"],
+        callback=WITHDRAWN_CALLBACK,
+    )
     await run_native_turn(leg.h, b"", [])
     assert len(native_vendor_seams.requests) == 2
     assert native_vendor_seams.synthesized == [ANSWER]
     leg.h._cp_drop_callback.assert_awaited_once()
+    withdrawn_callback.assert_not_awaited()
     await _assert_settled(lifecycle, leg, db_session, [ANSWER, CALLBACK_CANCELLED_LINE])

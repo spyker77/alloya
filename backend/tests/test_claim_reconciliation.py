@@ -62,7 +62,7 @@ RECONCILED = {
     ("PostCallAnalysis", "conclusions"): Reconciled(
         "src.ai.call_analyst:reconcile_conclusions",
         "src.ai.call_analyst:analyze_post_call",
-        "report prose comes from actual turns and separate platform results, never model completion text",
+        "source references bind narrative goals; action results come from separate platform receipts",
     ),
     ("PostCallAnalysis", "no_connection"): Reconciled(
         "src.ai.call_analyst:reconcile_conclusions",
@@ -119,10 +119,10 @@ RECONCILED = {
         "src.ai.call_analyst:analyze_post_call",
         "kept only when one turn actually contains it, in the caller's own words",
     ),
-    ("FraudResult", "evidence_quote"): Reconciled(
+    ("FraudResult", "evidence_turn"): Reconciled(
         "src.ai.fraud_detection:grounded_quote",
         "src.ai.fraud_detection:classify_fraud",
-        "a quote no assistant turn holds is blanked before ops sees it",
+        "only an existing assistant turn supplies the evidence quoted to ops",
     ),
     ("FraudResult", "categories"): Reconciled(
         "src.enums.fraud:FraudCategoryEnum",
@@ -160,7 +160,8 @@ JUDGEMENTS = {
     ("ConversationTurn", "actions"),
     ("ConversationTurn", "intent"),
     ("ConversationTurn", "speech"),
-    ("CallEnding", "finished"),
+    ("CallEnding", "question_pending"),
+    ("CallEnding", "caller_closes"),
     ("DedupVerdict", "reasoning"),
     ("DerivedSpecialty", "specialty"),
     ("ExtractedCallback", "asap"),
@@ -174,6 +175,8 @@ JUDGEMENTS = {
     ("Guideline", "reason"),
     ("MoodPoint", "score"),
     ("CallConclusion", "kind"),
+    ("CallConclusion", "request_summary"),
+    ("CallConclusion", "answer_summary"),
     ("NoConnectionEvidence", "reason"),
     ("PostCallAnalysis", "sentiment"),
     ("PostCallAnalysis", "sentiment_score"),

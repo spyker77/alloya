@@ -67,7 +67,7 @@ async def commit(handler) -> str:
         if isinstance(handler.provider_ws, CascadeSession)
         else CallerInput(None).identity
     )
-    await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, 1.0, 0, False))
+    await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, 1.0, 0, False, None))
     return input_id
 
 

@@ -26,19 +26,6 @@ export const CLAUDE_CALL_APPROVAL = `{
 
 export const MCP_INTEGRATIONS: McpIntegration[] = [
 	{
-		slug: 'n8n',
-		name: 'n8n',
-		i18nKey: 'n8n',
-		envHint: null,
-		configHint: 'MCP Client',
-		configLanguage: 'yaml',
-		configCode: `Server Transport: HTTP Streamable
-MCP Endpoint URL: https://alloya.ru/mcp
-Authentication: Bearer Auth`,
-		verifyCommand: null,
-		docsUrl: 'https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-langchain.mcpClient'
-	},
-	{
 		slug: 'yandex-ai-studio',
 		name: 'Yandex AI Studio',
 		i18nKey: 'aistudio',
@@ -88,6 +75,19 @@ Authentication: Bearer Auth`,
       Authorization: "Bearer \${ALLOYA_API_KEY}"`,
 		verifyCommand: '/reload-mcp',
 		docsUrl: 'https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp'
+	},
+	{
+		slug: 'n8n',
+		name: 'n8n',
+		i18nKey: 'n8n',
+		envHint: null,
+		configHint: 'MCP Client',
+		configLanguage: 'yaml',
+		configCode: `Server Transport: HTTP Streamable
+MCP Endpoint URL: https://alloya.ru/mcp
+Authentication: Bearer Auth`,
+		verifyCommand: null,
+		docsUrl: 'https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-langchain.mcpClient'
 	}
 ];
 

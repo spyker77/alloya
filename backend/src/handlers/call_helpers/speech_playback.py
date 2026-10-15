@@ -11,6 +11,7 @@ MAX_CONCURRENT_RECOVERIES = 2
 @dataclass
 class SpeechPlayback:
     sample_rate: int
+    position_offset_ms: int = 0
     sent_bytes: int = 0
     queued_until: float = 0.0
     stopped_ms: int | None = None

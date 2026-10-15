@@ -150,18 +150,18 @@ class ParityLeg:
         if self.name == "web":
             return [m.turn for m in self.h.state.messages if m.speaker == SpeakerEnum.CALLER]
         return [
-            c.args[0].turn
-            for c in self.h.update_call_messages.call_args_list
-            if c.args and getattr(c.args[0], "speaker", None) == SpeakerEnum.CALLER
+            c.args[1].turn
+            for c in self.h._persist_reserved_call_message.await_args_list
+            if c.args[1].speaker == SpeakerEnum.CALLER
         ]
 
     def caller_lines(self) -> list[str]:
         if self.name == "web":
             return [m.content for m in self.h.state.messages if m.speaker == SpeakerEnum.CALLER]
         return [
-            c.args[0].content
-            for c in self.h.update_call_messages.call_args_list
-            if c.args and getattr(c.args[0], "speaker", None) == SpeakerEnum.CALLER
+            c.args[1].content
+            for c in self.h._persist_reserved_call_message.await_args_list
+            if c.args[1].speaker == SpeakerEnum.CALLER
         ]
 
     def audio_emitted(self) -> bool:
@@ -416,6 +416,8 @@ def _telephony_leg(**overrides) -> ParityLeg:
         return True
 
     h.update_call_messages = AsyncMock(side_effect=_append)
+    h._persist_reserved_call_message = AsyncMock(side_effect=lambda row, message, replaces: (row, None, replaces))
+    h._publish_live_transcript = AsyncMock()
 
     async def _append_response(message, origin):
         if origin is not None and origin.history_sequence is not None:
@@ -643,7 +645,8 @@ def _team_telephony_leg(**overrides) -> TeamLeg:
         outgoing_number="+74950000000",
     )
     h.update_call_messages = AsyncMock()
-    h._persist_reserved_call_message = AsyncMock()
+    h._persist_reserved_call_message = AsyncMock(side_effect=lambda row, message, replaces: (row, None, replaces))
+    h._publish_live_transcript = AsyncMock()
     h.lifecycle_manager.drain_playback = AsyncMock()
     h._cp_play_reengagement = AsyncMock()
     return TeamLeg("telephony", h)

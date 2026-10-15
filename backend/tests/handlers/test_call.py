@@ -61,11 +61,7 @@ from src.handlers.call_helpers.persistence import persist_call_record, terminal_
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
-from src.handlers.call_helpers.response_output import (
-    ResponseOrigin,
-    ResponsePurposeEnum,
-    TurnVerdictEnum,
-)
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum
 from src.handlers.call_helpers.state import (
     CallState,
     Handover,
@@ -118,6 +114,7 @@ from tests.handlers._factories import (
     run_native_turn,
 )
 from tests.handlers._parity import seed_callback
+from tests.handlers._turn_replay import spoken_turn
 from tests.handlers._wire import conversation_turns, directed_requests, wire_frames
 
 
@@ -809,28 +806,6 @@ async def test_run_control_skips_cost_without_usage(monkeypatch, control_handler
     record.assert_not_called()
 
 
-async def test_resolve_pending_control_consumes_only_the_current_native_receipt(control_handler):
-    handler = control_handler
-    outcome = ControlOutcome(ControlAction.STAY, None, None)
-
-    origin = ResponseOrigin(
-        handler._cp_tool_generation(),
-        handler._cp_caller_turns,
-        handler._cp_tools,
-        ResponsePurposeEnum.ANSWER,
-        control=outcome,
-    )
-    handler._cp_response_origins = {"resp_control_receipt": origin}
-    handler._cp_active_response_id = "resp_control_receipt"
-    assert await handler._resolve_pending_control(None) is None
-    assert await handler._resolve_pending_control(origin) is outcome
-    assert origin.control is None
-    assert await handler._resolve_pending_control(origin) is None
-    stale = replace(origin, caller_turn=origin.caller_turn - 1, control=outcome)
-    assert await handler._resolve_pending_control(stale) is None
-    assert stale.control is outcome
-
-
 async def test_cancel_pending_control_cancels_inflight(control_handler):
     handler = control_handler
     task = asyncio.create_task(asyncio.sleep(60))
@@ -1245,16 +1220,19 @@ async def test_idle_checkin_schedule_across_patience(timeout, expected):
 
 
 async def test_telephony_drops_own_nudge_echo_during_playback():
-    handler = _make_lifecycle_handler()
+    handler = make_call_handler(clock=DrivenClock())
     handler.clock.idle_for(100.0)
     handler._idle_reengaged = True
     handler._cp_self_speech = IDLE_FAREWELL_LINE
     handler.update_call_messages = AsyncMock()
 
-    handler.caller_turn.self_speech_started()
-    await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
-    await handler._cp_run_caller_intents(handler.caller_turn.voice_ended())
-    await handler._handle_transcription({"transcript": IDLE_FAREWELL_LINE})
+    await handler._cp_caller_turns_self_speech(True)
+    await spoken_turn(handler, 2.0, 0.99)
+    handler._cp_replay.bind_input("input_nudge_echo")
+    assert handler.caller_turn.provisional_pending
+    assert handler._cp_replay.is_current_input("input_nudge_echo")
+
+    await handler._handle_transcription({"item_id": "input_nudge_echo", "transcript": IDLE_FAREWELL_LINE})
 
     assert handler.clock.elapsed_silence() >= 100.0
     assert handler._idle_reengaged is True
@@ -1474,8 +1452,8 @@ async def test_post_call_analysis_persists_receipts_and_its_actual_model_tariff(
     summary = ". ".join(
         part
         for present, part in (
-            (has_caller, 'Собеседник: "Запишите меня завтра"'),
-            (has_receipt, "Действие 1: результат действия не подтверждён"),
+            (has_caller, "Клиент попросил записать его завтра"),
+            (has_receipt, "Результат действия не подтверждён"),
             (has_callback, "Назначен перезвон"),
             (has_caller and not has_receipt and not has_callback, "Подтверждений выполнения нет"),
         )
@@ -1491,9 +1469,11 @@ async def test_post_call_analysis_persists_receipts_and_its_actual_model_tariff(
                 conclusions=[
                     CallConclusion(
                         kind=ConclusionKindEnum.ACTION,
+                        request_summary="Клиент попросил записать его завтра",
                         caller_turn=0,
                         caller_excerpt=None,
                         answer_turn=None,
+                        answer_summary=None,
                     )
                 ]
                 if has_caller
@@ -1609,12 +1589,15 @@ async def test_post_call_summary_reaches_persisted_telegram_and_email_projection
         await handler.update_call_messages(message)
     await handler._cp_drain_history()
     expected_summary = (
-        f'Собеседник: "{question}". Ассистент ответил: "{answer}". Собеседник: "{request}". '
-        "Действие 1: результат действия не подтверждён"
+        "Клиент уточнил стоимость консультации в салоне <Лён & шёлк>. Ассистент назвал стоимость консультации — 3200 рублей. "
+        "Попросил записать его завтра после обеда; до полудня он занят на работе и не может прийти утром, "
+        "поэтому утреннее время ему не подходит. Результат действия не подтверждён"
     )
     expected_outcome_summary = (
-        f'Результат действия не подтверждён: 1. Собеседник: "{question}". '
-        f'Ассистент ответил: "{answer}". Подробности — в резюме'
+        "Результат действия не подтверждён: 1. "
+        "Клиент уточнил стоимость консультации в салоне <Лён & шёлк>. "
+        "Попросил записать его завтра после обеда; до полудня он занят на работе и не может прийти утром, "
+        "поэтому утреннее время ему не подходит. Подробности — в резюме"
     )
     analyze = AsyncMock(
         return_value=SimpleNamespace(
@@ -1622,15 +1605,22 @@ async def test_post_call_summary_reaches_persisted_telegram_and_email_projection
                 conclusions=[
                     CallConclusion(
                         kind=ConclusionKindEnum.INFORMATION,
+                        request_summary="Клиент уточнил стоимость консультации в салоне <Лён & шёлк>",
                         caller_turn=0,
                         caller_excerpt=question,
                         answer_turn=0,
+                        answer_summary="Ассистент назвал стоимость консультации — 3200 рублей",
                     ),
                     CallConclusion(
                         kind=ConclusionKindEnum.ACTION,
+                        request_summary=(
+                            "Попросил записать его завтра после обеда; до полудня он занят на работе и не может прийти утром, "
+                            "поэтому утреннее время ему не подходит"
+                        ),
                         caller_turn=1,
                         caller_excerpt=None,
                         answer_turn=None,
+                        answer_summary=None,
                     ),
                 ],
                 outcome=CallOutcomeEnum.RESOLVED,
@@ -2695,8 +2685,8 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     assert conversation_turns(sent) == []
     context = handler._cp_composed_context(handler._cp_tool_generation(), ())
     assert context[:2] == [
-        {"role": "assistant", "content": "Здравствуйте!"},
-        {"role": "user", "content": "расскажи о сервисе"},
+        {"role": "assistant", "content": "Здравствуйте!", "turn": 0, "speaker": SpeakerEnum.ASSISTANT},
+        {"role": "user", "content": "расскажи о сервисе", "turn": 1, "speaker": SpeakerEnum.CALLER},
     ]
     assert context[-1] == {"role": "developer", "content": NO_REGREET_WHISPER}
     assert [c for c in sent if c["type"] == "response.create"] == [{"type": "response.create"}]
@@ -2788,8 +2778,8 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     assert not any(m["type"] == "conversation.item.create" for m in driven)
     context = handler._cp_composed_context(handler._cp_tool_generation(), ())
     assert context[:2] == [
-        {"role": "assistant", "content": "Здравствуйте!"},
-        {"role": "user", "content": "расскажи о сервисе"},
+        {"role": "assistant", "content": "Здравствуйте!", "turn": 0, "speaker": SpeakerEnum.ASSISTANT},
+        {"role": "user", "content": "расскажи о сервисе", "turn": 1, "speaker": SpeakerEnum.CALLER},
     ]
     assert any(item == {"role": "developer", "content": NO_REGREET_WHISPER} for item in context)
     assert any(m["type"] == "response.create" for m in driven)
@@ -2907,17 +2897,19 @@ async def test_control_plane_stays_out_of_a_conversation_a_human_took_over():
     handler.state.monitoring = True
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state.name = "OPEN"
-    handler._resolve_pending_control = AsyncMock()
+    handler._cp_apply_end = AsyncMock()
     handler._maybe_recover_dead_turn = AsyncMock()
-
-    await handler._cp_apply_control_tail(
-        produced=False,
-        verdict=TurnVerdictEnum.EMPTY,
-        response_text="",
-        origin=None,
+    response_id = "resp_human_takeover"
+    await handler._cp_on_response_created(native_response_created(handler, response_id))
+    await handler._cp_finish_response(
+        {
+            "response": {"id": response_id, "status": "completed", "output": []},
+            "control": {"action": "end", "target": None, "actions": [], "intent": "other"},
+        }
     )
+    await handler._cp_await_tail()
 
-    handler._resolve_pending_control.assert_not_awaited()
+    handler._cp_apply_end.assert_not_awaited()
     handler._maybe_recover_dead_turn.assert_not_awaited()
 
 

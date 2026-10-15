@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from src.ai.fraud_detection import classify_fraud, decide, metadata_signals
-from src.ai.models import DEFAULT_AGENT_MODEL
+from src.ai.models import FRAUD_MODEL
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers.messages import MessageInput
@@ -70,7 +70,7 @@ async def detect_fraud_task(call_id: str) -> dict[str, Any]:
             workspace_id,
             call_uuid,
             CostCategoryEnum.FRAUD_DETECTION,
-            DEFAULT_AGENT_MODEL,
+            FRAUD_MODEL,
             usage.input_tokens,
             usage.output_tokens,
             cached_tokens=usage.cache_read_tokens,
@@ -84,7 +84,7 @@ async def detect_fraud_task(call_id: str) -> dict[str, Any]:
             workspace_id=str(workspace_id),
             severity=risk_level,
             categories=decision.reasons,
-            evidence=classification.result.evidence_quote,
+            evidence=classification.evidence_quote,
             dashboard_url=CONFIG.call_url(call_uuid),
         )
         logger.warning(f"Call {call_uuid} flagged for fraud ({risk_level}): {decision.reasons}")

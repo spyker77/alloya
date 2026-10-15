@@ -46,7 +46,8 @@ def anchored_tool_names(items: Sequence[dict]) -> set[str]:
     return {item["name"] for item in items if item.get("type") == "function_call"}
 
 
-def chat_messages(items: Sequence[dict]) -> list[dict]:
+def chat_messages(items: Sequence[dict], instructions: str) -> list[dict]:
+    directives = [instructions]
     messages = []
     for item in items:
         match item:
@@ -67,11 +68,17 @@ def chat_messages(items: Sequence[dict]) -> list[dict]:
                         ).decode(),
                     }
                 )
-            case {"role": role, "content": content} if role in {"user", "assistant", "developer"}:
-                messages.append({"role": "system" if role == "developer" else role, "content": content})
+            case {"role": "developer", "content": content}:
+                directives.append(f"Указание после {len(messages)} сообщений истории:\n{content}")
+            case {"role": role, "content": content} if role in {"user", "assistant"}:
+                if "turn" in item:
+                    content = orjson.dumps(
+                        {"speaker": item["speaker"], "turn": item["turn"], "content": content}
+                    ).decode()
+                messages.append({"role": role, "content": content})
             case _:
                 raise ValueError("Unsupported conversation item")
-    return messages
+    return [{"role": "system", "content": "\n\n".join(directives)}, *messages]
 
 
 @dataclass
@@ -79,6 +86,15 @@ class ConversationContext:
     participants: dict[int, ConversationParticipant] = field(default_factory=dict)
     attributions: dict[int, SpokenAttribution] = field(default_factory=dict)
     tool_results: dict[int, str] = field(default_factory=dict)
+    caller_started_at: dict[int, float | None] = field(default_factory=dict)
+
+    def remember_caller_start(self, sequence: int, started_at: float | None, revision: bool) -> None:
+        if sequence in self.caller_started_at:
+            if revision:
+                return
+            previous = self.caller_started_at[sequence]
+            started_at = min(previous, started_at) if previous is not None and started_at is not None else None
+        self.caller_started_at[sequence] = started_at
 
     def remember_tool_result(self, sequence: int, result: str) -> None:
         if len(orjson.dumps(fence_tool_result(result))) > TOOL_EVIDENCE_BYTES:
@@ -111,12 +127,16 @@ class ConversationContext:
         )
         exchanged = {entry.after_rows: anchored_tool_names(entry.items) for entry in anchored}
         inputs: list[dict] = []
+        speech_turn = 0
         for index, row in enumerate(rows):
             while due and due[0].after_rows <= index:
                 inputs.extend(due.pop(0).items)
             if row.kind is MessageKindEnum.SPEECH and row.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT):
                 if row.content or row.interrupted:
-                    inputs.append(self.spoken_item(index, row, generation))
+                    inputs.append(
+                        {**self.spoken_item(index, row, generation), "turn": speech_turn, "speaker": row.speaker}
+                    )
+                speech_turn += 1
             elif row.kind is MessageKindEnum.WHISPER and row.speaker is SpeakerEnum.SYSTEM:
                 inputs.append({"role": "developer", "content": row.content})
             elif (outcome := recorded_outcome(row)) is not None and outcome.tool_name not in exchanged.get(

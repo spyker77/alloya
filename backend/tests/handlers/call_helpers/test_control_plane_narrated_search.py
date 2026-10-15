@@ -328,25 +328,23 @@ async def test_optional_filler_cannot_adopt_speech_prepared_before_revocation(
     lifecycle = await lifecycle_leg(make_leg)
     h = lifecycle.h
     leg = ParityLeg(lifecycle.name, h)
-    release = asyncio.Event()
-    pending = asyncio.create_task(release.wait())
 
     async def synthesize(text, config):
         if revoked:
             asyncio.get_running_loop().call_soon(h._cp_stop_self_speech)
+            await asyncio.sleep(0)
         return SynthesizedSpeech(RECOVERY_PCM, ())
 
     h._cp_synthesize_line = synthesize
-    try:
-        assert await h._cp_bridge_the_wait(pending, TOOL_FILLER_LINES[0]) is (not revoked)
-        assert leg.audio_emitted() is (not revoked)
-        assert await leg.assistant_lines() == ([] if revoked else [TOOL_FILLER_LINES[0]])
-        await _assert_lifecycle_history(
-            lifecycle, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
-        )
-    finally:
-        release.set()
-        await pending
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    assert await h._cp_play_filler(TOOL_FILLER_LINES[0]) is (not revoked)
+    assert leg.audio_emitted() is (not revoked)
+    assert await leg.assistant_lines() == ([] if revoked else [TOOL_FILLER_LINES[0]])
+    await _assert_lifecycle_history(
+        lifecycle,
+        db_session,
+        [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+    )
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -356,7 +354,7 @@ async def test_optional_filler_never_replaces_existing_speech(make_leg, phase, l
     h = team_leg.h
     leg = ParityLeg(team_leg.name, h)
     h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
-    entered, release, pending_release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    entered, release = asyncio.Event(), asyncio.Event()
     send_audio = h._cp_send_audio_chunk
 
     async def synth(text, voice, role, sample_rate, timeout, usage):
@@ -369,11 +367,11 @@ async def test_optional_filler_never_replaces_existing_speech(make_leg, phase, l
         attempt.completed = True
         return SynthesizedSpeech(RECOVERY_PCM, ())
 
-    async def send(pcm, rate):
+    async def send(pcm, rate, item_id):
         if phase == "playback" and not entered.is_set():
             entered.set()
             await release.wait()
-        return await send_audio(pcm, rate)
+        return await send_audio(pcm, rate, item_id)
 
     monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
     monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
@@ -386,12 +384,11 @@ async def test_optional_filler_never_replaces_existing_speech(make_leg, phase, l
             ResponsePurposeEnum.ANSWER,
         )
     )
-    pending = asyncio.create_task(pending_release.wait())
     bridge = None
     try:
         async with asyncio.timeout(2):
             await entered.wait()
-            bridge = asyncio.create_task(h._cp_bridge_the_wait(pending, TOOL_FILLER_LINES[0]))
+            bridge = asyncio.create_task(h._cp_play_filler(TOOL_FILLER_LINES[0]))
             for _ in range(10):
                 await asyncio.sleep(0)
             release.set()
@@ -406,8 +403,7 @@ async def test_optional_filler_never_replaces_existing_speech(make_leg, phase, l
         )
     finally:
         release.set()
-        pending_release.set()
-        await asyncio.gather(*(task for task in (speech, pending, bridge) if task is not None), return_exceptions=True)
+        await asyncio.gather(*(task for task in (speech, bridge) if task is not None), return_exceptions=True)
         await h._cp_drain_history()
         await h._cp_drain_costs()
 
@@ -427,7 +423,7 @@ async def test_response_retry_has_its_own_quiet_deadline_without_resetting_calle
     h.clock.advance(10)
     h.state.waiting_for_initial_greeting = False
     h._cp_on_caller_turn()
-    await h._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
+    await h._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN, None, False)
     owed_since = h.debt.owed_since
     h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.1)
 

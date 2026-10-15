@@ -15,6 +15,7 @@ from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum, TurnVerdictEnum
+from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
 from tests.handlers._factories import DrivenClock, native_response_created
@@ -84,6 +85,8 @@ async def test_livetts_noise_retraction_finishes_the_same_heard_reply(make_leg, 
     await asyncio.wait_for(started.wait(), 1)
     cut = h._cp_cut_clip
     assert cut is not None
+    if leg.name == "web":
+        h._cp_on_playback_position(cut.origin.item_id, cut.played_ms, True)
     offset = cut.played_ms * h._cp_audio_rate // 1000 * 2
     initial_offset = cut.origin.history.audio_offset_ms
     delivered = len(leg.audio_bytes())
@@ -171,6 +174,7 @@ async def test_parity_a_cut_clip_is_forgotten_by_a_real_turn_a_new_clip_or_the_w
     )
     assert h._cp_cut_clip is None
 
+    origin.playback = SpeechPlayback(h._cp_audio_rate, confirmed_stop_ms=1700)
     h._cp_cut_clip = CutClip(speech, TEXT, 1700, HeardSourceEnum.OFF_BAND_ANSWER, origin, h.clock.now(), 0)
     await h._cp_drop_wordless_caller_turn(WordlessReasonEnum.EMPTY)
     await asyncio.gather(*h._caller_side_tasks)

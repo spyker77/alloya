@@ -8,12 +8,13 @@ import pytest
 from openai import AsyncOpenAI
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
-from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 
 from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback
 from src.ai.control import ControlOutcome
+from src.ai.models import TEAM_MODEL
+from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import (
     CallbackDestinationEnum,
@@ -26,12 +27,11 @@ from src.enums.telephony import (
 from src.handlers.call_helpers import control_plane as cp
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
-from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum, TurnVerdictEnum
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.infrastructure import transcription
 from src.infrastructure.speechkit import SpeechWord
 from src.infrastructure.transcription import TranscriptUpdate
-from src.infrastructure.yandex import YandexChatModel
 from src.models.cost_event import CostEvent
 from src.models.message import Message
 from src.schemas.call import TeammateRef
@@ -121,6 +121,8 @@ async def test_cost_drain_joins_admitted_inference_before_its_persisted_usage(
             )
             assert len(rows) == 2
             assert all(row.category == CostCategoryEnum.CONTROL_PLANE for row in rows)
+            assert all(row.source == TEAM_MODEL for row in rows)
+            assert sorted(row.detail["provider_amount"] for row in rows) == pytest.approx([0.0135, 0.28])
             assert sorted(row.detail["usage"]["input_text_token"] for row in rows) == [40, 900]
             assert all(not task.cancelled() for task in inferences)
         finally:
@@ -194,23 +196,31 @@ async def test_an_aside_disagreement_never_dispatches_the_proposed_action(factor
     handler._apply_route = AsyncMock()
     handler._cp_apply_escalate = AsyncMock()
     handler._cp_on_caller_turn()
-    await handler._cp_on_response_created(native_response_created(handler, "resp_native_aside"))
-    origin = handler._cp_response_origins[handler._cp_active_response_id]
     before = list(handler.state.messages)
     for action in ControlAction:
         for side_action in SideActionEnum:
-            origin.control = ControlOutcome(action, None, None, actions=[side_action], intent=CallerIntentEnum.ASIDE)
-            await handler._cp_apply_control_tail(False, TurnVerdictEnum.EMPTY, "", origin)
+            response_id = f"resp_aside_{uuid4().hex}"
+            await handler._cp_on_response_created(native_response_created(handler, response_id))
+            completion = {
+                "response": {"id": response_id, "status": "completed", "output": []},
+                "control": {"action": action.value, "target": None, "actions": [side_action.value], "intent": "aside"},
+            }
+            await handler._cp_finish_response(completion)
+            await handler._cp_await_tail()
             await asyncio.gather(*(handler._caller_side_tasks or ()))
-            await handler._cp_drain_side_actions()
-            assert origin.control is None
+            origin = handler._cp_response_origins[response_id]
+            decision = origin.control
+            assert decision is not None and decision.intent is CallerIntentEnum.ASIDE
+            await handler._cp_finish_response(completion)
+            await handler._cp_await_tail()
+            assert origin.control is decision
+            assert not origin.audio_admitted
     handler._cp_dispatch_side_action.assert_not_awaited()
     handler._cp_apply_end.assert_not_awaited()
     handler._apply_route.assert_not_awaited()
     handler._cp_apply_escalate.assert_not_awaited()
     assert not handler._completed_side_actions
     assert handler.state.messages == before
-    assert not origin.audio_admitted
     assert handler.debt.answered_turn == handler._cp_caller_turns
     assert handler._cp_compensations[CompensationEnum.ASIDE_HELD.value] == len(ControlAction) * len(SideActionEnum)
 
@@ -283,7 +293,7 @@ async def test_a_cancelled_native_route_still_accounts_admitted_inference(factor
         release.set()
         await handler._cp_drain_costs()
         assert not inference.cancelled()
-        recorded.assert_called_once_with(CostCategoryEnum.CONTROL_PLANE, usage)
+        recorded.assert_called_once_with(CostCategoryEnum.CONTROL_PLANE, TEAM_MODEL, usage)
         health.assert_not_called()
         assert not handler._completed_side_actions
         assert handler.state.messages == before
@@ -405,9 +415,7 @@ async def test_interrupted_recognition_retains_history_and_unknown_cost(
 
 
 @LEGS
-@pytest.mark.parametrize(
-    "outcome", ["success", "failure", "cancel", "timeout", "missing_usage", "tail_dead_air", "tail_synthesis"]
-)
+@pytest.mark.parametrize("outcome", ["success", "failure", "cancel", "timeout", "missing_usage"])
 async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
     factory,
     outcome,
@@ -419,9 +427,6 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
     handler = await _cost_handler(factory, lifecycle_leg, test_user, monkeypatch)
     messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в десять")]
     entered = asyncio.Event()
-    retired = asyncio.Event()
-    release = asyncio.Event()
-    tail_cancel = outcome.startswith("tail_")
     requested = []
     output = ExtractedCallback(
         request_turn=0,
@@ -443,14 +448,8 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
             }
         else:
             entered.set()
-            if outcome in ("cancel", "timeout") or tail_cancel:
-                try:
-                    await asyncio.Event().wait()
-                except asyncio.CancelledError:
-                    if tail_cancel:
-                        retired.set()
-                        await release.wait()
-                    raise
+            if outcome in ("cancel", "timeout"):
+                await asyncio.Event().wait()
             if outcome == "failure":
                 return httpx2.Response(500, json={"error": {"message": "Callback request failed"}})
             arguments = output.model_dump(mode="json")
@@ -465,7 +464,7 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
                 "id": f"chatcmpl_callback_{len(requested)}",
                 "object": "chat.completion",
                 "created": 0,
-                "model": "test-model",
+                "model": payload["model"],
                 "usage": usage,
                 "choices": [
                     {
@@ -496,48 +495,18 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
         max_retries=0,
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(request)),
     )
-    agent = Agent(
-        YandexChatModel("test-model", provider=OpenAIProvider(openai_client=client)),
-        deps_type=CallbackDeps,
-        output_type=ExtractedCallback,
+    monkeypatch.setattr(
+        cp.callback_extract_agent.model.client.chat.completions,
+        "create",
+        client.chat.completions.create,
     )
-    monkeypatch.setattr(cp, "callback_extract_agent", agent)
     if outcome == "timeout":
         monkeypatch.setattr(cp, "CALLBACK_EXTRACT_DEADLINE", 0.1)
-    if tail_cancel:
-        handler.state.messages.extend(messages)
-        monkeypatch.setattr(cp, "can_workspace_make_calls", AsyncMock(return_value=(True, None)))
-
-        async def wait(*args):
-            await asyncio.Event().wait()
-
-        if outcome == "tail_dead_air":
-            handler.clock.mark_activity()
-            monkeypatch.setattr(handler.clock, "wait", wait)
-        else:
-            handler.clock.advance(cp.TIMEOUTS.DEAD_AIR_BUDGET + 1)
-            monkeypatch.setattr(handler, "_cp_synthesize_line", wait)
     before = list(handler.state.messages)
-    task = asyncio.create_task(
-        handler._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY)
-        if tail_cancel
-        else handler._cp_extract_callback_time(messages)
-    )
-    drain = None
+    task = asyncio.create_task(handler._cp_extract_callback_time(messages))
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        if tail_cancel:
-            handler._cp_tail_task = task
-            handler._cancel_control_tail()
-            await asyncio.wait_for(retired.wait(), 1)
-            drain = asyncio.create_task(handler._cp_drain_costs())
-            await _settle()
-            assert not drain.done()
-            release.set()
-            await drain
-            with pytest.raises(asyncio.CancelledError):
-                await task
-        elif outcome == "cancel":
+        if outcome == "cancel":
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -550,7 +519,10 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
             .all()
         )
         assert len(requested) == len(rows) == 2
+        assert all(row["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash" for row in requested)
+        assert all(row["reasoning_effort"] == "none" for row in requested)
         assert all(row.category == CostCategoryEnum.TIME_PARSING for row in rows)
+        assert all(row.source == "deepseek-v4.1-flash" for row in rows)
         assert all(row.call_id == handler._cp_cost_call_id for row in rows)
         known = [row for row in rows if row.detail["cost_known"]]
         assert len(known) == (2 if outcome == "success" else 1)
@@ -567,11 +539,8 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
         assert handler.state.messages == before and not handler._completed_side_actions
         assert not handler._cp_inference_tasks
     finally:
-        release.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        if drain is not None:
-            await asyncio.gather(drain, return_exceptions=True)
         await handler._cp_drain_costs()
         await client.close()
 

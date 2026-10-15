@@ -13,35 +13,35 @@ from src.services.cost_tracking import CostService, VendorSpend, record_rental_c
 from src.utils.time_utils import utcnow
 from tests.conftest import TEST_USD_TO_RUB
 
-_CHAT_MODEL = "gpt-6-sol"
-_REALTIME_MODEL = "gpt-realtime-2.1"
-_YANDEX_REALTIME = "speech-realtime-260528"
+CHAT_MODEL = "gpt-6-sol"
+YANDEX_REALTIME = "speech-realtime-260528"
 
 
-async def test_record_cost_realtime_token_billed(create_call, test_user, db_session):
+async def test_record_cost_usd_chat_tokens(create_call, test_user, db_session):
     call = await create_call()
     await db_session.commit()
 
     units = {
-        Unit.INPUT_TEXT_TOKEN: 100,
-        Unit.OUTPUT_TEXT_TOKEN: 50,
-        Unit.INPUT_AUDIO_TOKEN: 500,
-        Unit.OUTPUT_AUDIO_TOKEN: 200,
+        Unit.INPUT_TEXT_TOKEN: 1_000,
+        Unit.CACHED_INPUT_TEXT_TOKEN: 2_000,
+        Unit.OUTPUT_TEXT_TOKEN: 500,
     }
-    expected_usd = price_usage(_REALTIME_MODEL, units)
-    await CostService.record_cost(
-        test_user.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, _REALTIME_MODEL, units
-    )
+    expected_usd = (1_000 * 2.0 + 2_000 * 0.20 + 500 * 10.0) / 1_000_000
+    await CostService.record_cost(test_user.workspace_id, call.id, CostCategoryEnum.PLAYGROUND, CHAT_MODEL, units)
 
     result = await db_session.execute(
-        select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS)
+        select(CostEvent).where(
+            CostEvent.call_id == call.id,
+            CostEvent.category == CostCategoryEnum.PLAYGROUND,
+        )
     )
     event = result.scalar_one()
     assert event.amount_minor == round(expected_usd * TEST_USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
-    assert event.source == _REALTIME_MODEL
-    assert event.detail["usage"]["input_text_token"] == 100
-    assert event.detail["usage"]["output_audio_token"] == 200
+    assert event.source == CHAT_MODEL
+    assert event.detail["usage"] == {unit.value: quantity for unit, quantity in units.items()}
+    assert event.detail["provider_currency"] == CurrencyEnum.USD.value
+    assert event.detail["provider_amount"] == pytest.approx(expected_usd)
     assert event.detail["provider_cost_usd"] == pytest.approx(expected_usd)
     assert event.detail["usd_to_rub"] == TEST_USD_TO_RUB
 
@@ -51,27 +51,38 @@ async def test_record_cost_yandex_realtime_additive(create_call, test_user, db_s
     await db_session.commit()
 
     units = {Unit.OUTPUT_TEXT_TOKEN: 1_000, Unit.INPUT_AUDIO_SECOND: 10.0, Unit.OUTPUT_AUDIO_SECOND: 4.0}
-    expected_rub = price_usage(_YANDEX_REALTIME, units)
+    expected_rub = 1_000 * 200 / 1_000_000 + 10.0 * 0.0264 + 4.0 * 0.0203
     await CostService.record_cost(
-        test_user.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, _YANDEX_REALTIME, units
+        test_user.workspace_id,
+        call.id,
+        CostCategoryEnum.REALTIME_TOKENS,
+        YANDEX_REALTIME,
+        units,
     )
 
     result = await db_session.execute(
-        select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS)
+        select(CostEvent).where(
+            CostEvent.call_id == call.id,
+            CostEvent.category == CostCategoryEnum.REALTIME_TOKENS,
+        )
     )
     event = result.scalar_one()
     assert event.amount_minor == round(expected_rub * 100)
-    assert event.source == _YANDEX_REALTIME
+    assert event.currency is CurrencyEnum.RUB
+    assert event.source == YANDEX_REALTIME
+    assert event.detail["provider_currency"] == CurrencyEnum.RUB.value
+    assert event.detail["provider_amount"] == pytest.approx(expected_rub)
     assert event.detail["usage"]["input_audio_second"] == 10.0
+    assert event.detail["usage"]["output_audio_second"] == 4.0
     assert event.detail["usage"]["output_text_token"] == 1_000
-    assert expected_rub > price_usage(_YANDEX_REALTIME, {Unit.INPUT_AUDIO_SECOND: 10.0})
+    assert expected_rub > price_usage(YANDEX_REALTIME, {Unit.INPUT_AUDIO_SECOND: 10.0})
 
 
 @pytest.mark.parametrize(
     "model,units,expected_log",
     [
-        (_REALTIME_MODEL, {Unit.INPUT_TEXT_TOKEN: 0, Unit.OUTPUT_TEXT_TOKEN: 0}, None),
-        (_REALTIME_MODEL, {Unit.INPUT_AUDIO_SECOND: 30.0}, "Zero cost"),
+        (CHAT_MODEL, {Unit.INPUT_TEXT_TOKEN: 0, Unit.OUTPUT_TEXT_TOKEN: 0}, None),
+        (CHAT_MODEL, {Unit.INPUT_AUDIO_SECOND: 30.0}, "Zero cost"),
         ("model-does-not-exist", {Unit.OUTPUT_TEXT_TOKEN: 100}, "Failed to record"),
     ],
 )
@@ -80,7 +91,7 @@ async def test_record_cost_writes_no_event(model, units, expected_log, create_ca
     await db_session.commit()
 
     with caplog.at_level("WARNING"):
-        await CostService.record_cost(test_user.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, model, units)
+        await CostService.record_cost(test_user.workspace_id, call.id, CostCategoryEnum.PLAYGROUND, model, units)
 
     result = await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))
     assert result.scalar_one_or_none() is None
@@ -109,7 +120,7 @@ async def test_record_chat_completion_writes_per_category(category, create_call,
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=category,
-        model=_CHAT_MODEL,
+        model=CHAT_MODEL,
         input_tokens=1_000,
         output_tokens=500,
     )
@@ -120,7 +131,7 @@ async def test_record_chat_completion_writes_per_category(category, create_call,
     )
     event = result.scalar_one()
     assert event.amount_minor == round(expected_usd * TEST_USD_TO_RUB * 100)
-    assert event.source == _CHAT_MODEL
+    assert event.source == CHAT_MODEL
     assert event.detail["usage"]["input_text_token"] == 1_000
     assert event.detail["usage"]["output_text_token"] == 500
 
@@ -133,7 +144,7 @@ async def test_record_chat_completion_merges_extra_detail(create_call, test_user
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=CostCategoryEnum.SELF_LEARNING,
-        model=_CHAT_MODEL,
+        model=CHAT_MODEL,
         input_tokens=100,
         output_tokens=50,
         extra_detail={"reflection_kind": "guideline", "iteration": 2},
@@ -385,13 +396,13 @@ async def test_a_dead_fx_rate_still_records_rub_priced_usage(create_call, test_u
 
     monkeypatch.setattr("src.services.cost_tracking.get_usd_to_rub", dead_rate)
     units = {Unit.INPUT_AUDIO_SECOND: 60.0}
-    expected_rub = price_usage(_YANDEX_REALTIME, units)
+    expected_rub = price_usage(YANDEX_REALTIME, units)
 
     await CostService.record_cost(
         test_user.workspace_id,
         call.id,
         CostCategoryEnum.REALTIME_TOKENS,
-        _YANDEX_REALTIME,
+        YANDEX_REALTIME,
         units,
     )
 
@@ -420,16 +431,17 @@ async def test_a_dead_fx_rate_preserves_native_usd_usage(create_call, test_user,
     await CostService.record_cost(
         test_user.workspace_id,
         call.id,
-        CostCategoryEnum.REALTIME_TOKENS,
-        _REALTIME_MODEL,
-        {Unit.INPUT_TEXT_TOKEN: 100},
+        CostCategoryEnum.PLAYGROUND,
+        CHAT_MODEL,
+        {Unit.INPUT_TEXT_TOKEN: 10_000, Unit.OUTPUT_TEXT_TOKEN: 5_000},
     )
 
     rows = (
         (
             await db_session.execute(
                 select(CostEvent).where(
-                    CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS
+                    CostEvent.call_id == call.id,
+                    CostEvent.category == CostCategoryEnum.PLAYGROUND,
                 )
             )
         )
@@ -438,8 +450,11 @@ async def test_a_dead_fx_rate_preserves_native_usd_usage(create_call, test_user,
     )
     assert len(rows) == 1
     assert rows[0].currency is CurrencyEnum.USD
-    assert rows[0].amount_minor == round(price_usage(_REALTIME_MODEL, {Unit.INPUT_TEXT_TOKEN: 100}) * 100)
+    assert rows[0].amount_minor == 7
+    assert rows[0].source == CHAT_MODEL
     assert rows[0].detail["provider_currency"] == CurrencyEnum.USD.value
+    assert rows[0].detail["provider_amount"] == pytest.approx(0.07)
+    assert "usd_to_rub" not in rows[0].detail
 
 
 async def test_synthesis_is_priced_per_started_250_character_request(create_call, test_user, db_session):
@@ -532,10 +547,10 @@ async def test_shared_rub_provider_cost_never_becomes_local_currency(currency, c
     monkeypatch.setattr(CONFIG, "DEFAULT_CURRENCY", currency)
     call = await create_call()
     units = {Unit.INPUT_AUDIO_SECOND: 60}
-    await CostService.record_cost(call.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, _YANDEX_REALTIME, units)
+    await CostService.record_cost(call.workspace_id, call.id, CostCategoryEnum.REALTIME_TOKENS, YANDEX_REALTIME, units)
     event = (await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))).scalar_one()
     assert event.currency is CurrencyEnum.RUB
-    assert event.amount_minor == round(price_usage(_YANDEX_REALTIME, units) * 100)
+    assert event.amount_minor == round(price_usage(YANDEX_REALTIME, units) * 100)
     assert event.detail["provider_currency"] == CurrencyEnum.RUB.value
     assert event.detail["estimated"] is True
 

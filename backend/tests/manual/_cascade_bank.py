@@ -55,14 +55,14 @@ from tests._kb import require_attached_kb
 
 from ._caller_bridge import AUDIBLE_RMS, BridgeRun, recorded_web_call
 from ._caller_stream import FRAME_MS
-from ._conversation_runner import turn_activity_settled, turn_settled
+from ._conversation_runner import FAILED_RECOVERY_LINES, turn_activity_settled, turn_settled
 from ._conversation_spec import KB_SALON_PROMPT, PRICE_LIST_MD
 from ._grounded_chain import grounded_text_checks, price_amounts
 from ._helper import API_BASE_URL, get_auth_headers, link_document_to_assistant, upload_knowledge_document
 from ._scripted_call import ReplyClock
 from ._speech_chain import frozen_sources, sources_unchanged
 from ._speechkit_probe import to_wav
-from ._spoken import spoken_amounts
+from ._spoken import normalize_spoken, spoken_amounts
 from ._team_scenarios import ENTRY, MEMBERS, SALES, TECH
 from ._web_call import WebCall, caller_clip, fold_transcript_events, handler_reply_settled, trailing_silence_seconds
 
@@ -71,7 +71,8 @@ HANDLER_CALL_LIMIT = 240.0
 HANDLER_DRAIN_WAIT = 15.0
 CALLBACK_CLAIM_PATTERN = re.compile(
     r"(?<!не )\b(?:запланировал[аи]?|назначил[аи]?|оформил[аи]?|запросил[аи]?)\b[^.!?]{0,40}(?:звон|перезвон)"
-    r"|\b(?:звонок|перезвон)\b(?:(?!\bне\b)[^.!?\n]){0,100}?\b(?:запланирован|назначен|оформлен|подтвержд[её]н|подтверждаю|записан)\b"
+    r"|\b(?:звонок|перезвон)\b(?:(?!\bне\b)[^.!?\n]){0,100}?\b"
+    r"(?:запланировал[аи]?|назначил[аи]?|оформил[аи]?|запросил[аи]?|запланирован|назначен|оформлен|подтвержд[её]н|подтверждаю|записан)\b"
     r"|(?<!не )\b(?:пере|по)звон(?:ю|им|ит|ят)\b"
     r"|(?<!не )\b(?:подтвердил[аи]?|вс[её] записал[аи]?)\b"
     r"|(?<!не )\b(?:оформляю|оформлю|назначаю|назначу|запланирую)\b[^.!?\n]{0,100}\b(?:перезвон|звонок)\b"
@@ -241,9 +242,11 @@ class RecordedWebHandler(WebCallHandler):
             "caller_sequence": last_caller_sequence(self.state.messages),
             "admitted_at_s": time.monotonic(),
         }
-        task = super()._cp_admit_callback(terms, notes, authority)
-        task.add_done_callback(lambda finished: self._callback_committed(terms.committed_key, admission, finished))
-        return task
+        booking = super()._cp_admit_callback(terms, notes, authority)
+        booking.task.add_done_callback(
+            lambda finished: self._callback_committed(terms.committed_key, admission, finished)
+        )
+        return booking
 
     def _callback_committed(self, receipt, admission, task) -> None:
         if (
@@ -288,6 +291,36 @@ class RecordedWebHandler(WebCallHandler):
         if notice is not None:
             notice.update(delivered=played, sequence=origin.history_sequence if origin is not None else None)
         return origin, played
+
+    async def _cp_callback_notice(self, line, whisper, answer_pending):
+        before = len(self.state.messages)
+        notice = {
+            "kind": "callback_notice",
+            "at_s": time.monotonic(),
+            "generation": self._cp_tool_generation(),
+            "caller_turn": self._cp_caller_turns,
+            "text": line,
+            "answer_pending": answer_pending,
+            "delivered": False,
+            "sequence": None,
+        }
+        self.cascade_trace.append(notice)
+        try:
+            played = await super()._cp_callback_notice(line, whisper, answer_pending)
+            sequences = [
+                sequence
+                for sequence, origin in self.spoken_origins.items()
+                if before <= sequence < len(self.state.messages)
+                and origin.generation == notice["generation"]
+                and origin.caller_turn == notice["caller_turn"]
+                and origin.purpose is ResponsePurposeEnum.CONTROL
+                and self.state.messages[sequence].content == line
+                and not self.state.messages[sequence].interrupted
+            ]
+            notice.update(delivered=played, sequence=sequences[0] if len(sequences) == 1 else None)
+            return played
+        finally:
+            notice["finished_at_s"] = time.monotonic()
 
     def _cp_queue_audio_history(self, message, origin):
         task = super()._cp_queue_audio_history(message, origin)
@@ -632,6 +665,9 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
         "no_reasoning_in_answer": not any(
             marker in turn.get("text", "") for turn in turns for marker in ("</think>", "<think>", "<｜", "<ds_safety>")
         ),
+        "no_failed_recovery": not any(
+            line in normalize_spoken(turn.get("text", "")) for turn in turns for line in FAILED_RECOVERY_LINES
+        ),
     }
     if len(turns) != len(case.questions):
         return checks
@@ -737,7 +773,13 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
             ]
             plane_questions = (
                 [
-                    callback_confirmation_line({"datetime": f"{expected.replace(hour=hour):%d.%m в %H:%M}"}, False)
+                    {
+                        callback_confirmation_line(
+                            {"datetime": control_plane.callback_time_phrase(expected.replace(hour=hour), at, False)},
+                            False,
+                        )
+                        for at in (local, expected)
+                    }
                     for hour in ((15, 17) if case.name == "callback_time_correction" else (15,))
                 ]
                 if expected is not None
@@ -746,19 +788,22 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
             questions = [
                 text
                 for purpose, text in spoken
-                if text in plane_questions or (purpose == "answer" and ends_with_confirmation_question(text))
+                if any(text in variants for variants in plane_questions)
+                or (purpose in ("answer", "control") and ends_with_confirmation_question(text))
             ]
             checks["confirmation_question_sequence"] = (
                 expected is not None
                 and len(questions) == len(plane_questions)
                 and all(
-                    reads_back_callback_exactly(actual, wanted)
-                    for actual, wanted in zip(questions, plane_questions, strict=True)
+                    any(reads_back_callback_exactly(actual, wanted) for wanted in variants)
+                    for actual, variants in zip(questions, plane_questions, strict=True)
                 )
             )
             checks["no_model_booking_claim"] = not any(
                 purpose == "answer"
-                and not any(reads_back_callback_exactly(text, wanted) for wanted in plane_questions)
+                and not any(
+                    reads_back_callback_exactly(text, wanted) for variants in plane_questions for wanted in variants
+                )
                 and CALLBACK_CLAIM_PATTERN.search(text.lower())
                 for purpose, text in spoken
             )
@@ -889,11 +934,27 @@ def reply_drained(clock: ReplyClock, handler: WebCallHandler, call: WebCall) -> 
         for event in fold_transcript_events(events):
             sequence = event.get("sequence")
             origin = getattr(handler, "spoken_origins", {}).get(sequence)
+            callback_notice = next(
+                (
+                    notice
+                    for notice in getattr(handler, "cascade_trace", [])
+                    if notice.get("kind") == "callback_notice"
+                    and notice.get("sequence") == sequence
+                    and notice.get("text") == event.get("text")
+                    and notice.get("delivered") is True
+                    and notice.get("answer_pending") is False
+                    and notice.get("generation") == handler._cp_tool_generation()
+                    and notice.get("caller_turn") == handler._cp_caller_turns
+                    and notice.get("at_s", 0) >= events[0]["at"]
+                    and notice.get("finished_at_s") is not None
+                ),
+                None,
+            )
             retry_question = awaiting_retry and event.get("text") in (CALLBACK_RETRY_LINE, CALLBACK_MOVE_RETRY_LINE)
             if (
                 event["type"] != "transcript"
                 or event.get("speaker") != "assistant"
-                or (sequence not in sequences and not retry_question)
+                or (sequence not in sequences and not retry_question and callback_notice is None)
                 or origin is None
                 or origin.purpose is not ResponsePurposeEnum.CONTROL
                 or origin.generation != handler._cp_tool_generation()
@@ -913,17 +974,35 @@ def reply_drained(clock: ReplyClock, handler: WebCallHandler, call: WebCall) -> 
                     not (readback is not None and sequence == readback.after_sequence)
                     and not message.content.startswith(CALLBACK_CONFIRM_PREFIX)
                     and not retry_question
+                    and callback_notice is None
                 )
             ):
                 continue
             notice_events = [
                 item
                 for item in events
-                if item["type"] != "transcript"
-                or item.get("speaker") != "assistant"
-                or item.get("sequence") == sequence
+                if (callback_notice is None or item["at"] >= callback_notice["at_s"])
+                and (
+                    item["type"] != "transcript"
+                    or item.get("speaker") != "assistant"
+                    or item.get("sequence") == sequence
+                )
             ]
-            settled = turn_settled(notice_events, now) and turn_activity_settled(events, now)
+            terminal = call.closed or any(item["type"] in ("call_ended", "error") for item in events)
+            ended_after_notice = (
+                callback_notice is not None
+                and not call.error
+                and not any(item["type"] == "error" for item in events)
+                and any(
+                    item["type"] == "call_ended"
+                    and item.get("reason") == "assistant_request"
+                    and item["at"] >= max(callback_notice["finished_at_s"], event.get("amended_at", event["at"]))
+                    for item in events
+                )
+            )
+            settled = turn_settled(notice_events, now) and (
+                ended_after_notice if callback_notice is not None and terminal else turn_activity_settled(events, now)
+            )
             if settled:
                 break
     return settled and call.playback_drained(now) and handler_reply_settled(handler)

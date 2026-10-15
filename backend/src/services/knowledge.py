@@ -75,6 +75,8 @@ class KnowledgeAttachmentTarget:
 
 async def indexable_payload(filename: str, content_type: str, doc_id: UUID, file_data: bytes) -> IndexablePayload:
     original = IndexablePayload(file_data, filename, content_type)
+    if content_type == SUPPORTED_MIMES[".pdf"]:
+        return original
     try:
         text = file_data.decode("utf-8")
         payload = original

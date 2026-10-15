@@ -13,7 +13,7 @@ from pathlib import Path
 from yandex.cloud.ai.tts.v3 import tts_pb2
 from yandex.cloud.ai.tts.v3.tts_service_pb2_grpc import SynthesizerStub
 
-from src.ai.models import DEFAULT_AGENT_MODEL, VOICE_ANSWER_MODEL
+from src.ai.models import VOICE_ANSWER_MODEL
 from src.ai.prompt_assembler import with_tool_capabilities
 from src.config import CONFIG
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
@@ -23,6 +23,7 @@ from src.infrastructure.speechkit import speechkit_channel
 from src.infrastructure.transcription import RecognitionModeEnum, get_speech_transcriber
 from src.infrastructure.yandex import get_yandex_provider
 
+from ._agent_model import BASELINE_AGENT_MODEL
 from ._provider_socket import (
     BASELINE_REALTIME_MODEL,
     RATE,
@@ -273,7 +274,7 @@ async def native_answer(
 async def run_chain_lane(repeats: int, voice: str, role: str, output: Path) -> list[dict]:
     output.mkdir(parents=True, exist_ok=False)
     scenarios = [scenario for scenario in SCENARIOS if scenario.key in CHAIN_CASES]
-    arms = (str(BASELINE_REALTIME_MODEL), DEFAULT_AGENT_MODEL, VOICE_ANSWER_MODEL)
+    arms = (str(BASELINE_REALTIME_MODEL), BASELINE_AGENT_MODEL, VOICE_ANSWER_MODEL)
     manifest = {
         "started_at": datetime.now(UTC).isoformat(),
         "cases": CHAIN_CASES,

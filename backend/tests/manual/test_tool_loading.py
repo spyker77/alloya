@@ -12,6 +12,7 @@ from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.handlers.call_helpers.cascade import ComposedReply
 from src.handlers.call_helpers.messages import MessageBuilder
+from src.handlers.call_helpers.readback import ReadbackEvidence
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, ReplyRequestOrigin
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
@@ -32,11 +33,7 @@ async def _loading_dispatcher(monkeypatch):
         "2026-10-14",
         loading.ReceiptMode.CONFIRMED,
     )
-    dispatcher = loading.LoadingDispatcher(
-        ToolContext(config, uuid4(), "loading-test", None, test_mode=False),
-        [],
-        vendor,
-    )
+    dispatcher = loading.LoadingDispatcher(ToolContext(config, uuid4(), "loading-test", None, test_mode=False), vendor)
     monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.get_mcp_client_service", lambda: vendor)
     await dispatcher.build_tools()
     return dispatcher
@@ -60,12 +57,33 @@ async def test_loading_keeps_exact_authority_schemas_and_global_limits(monkeypat
     assert NO_EXTERNAL_WRITES_RULE not in update["session"]["instructions"]
     assert {tool["name"] for tool in update["session"]["tools"]} == set(d.offered_tools)
     for arguments in ({}, {"order_id": 471}, {"order_id": ""}, {"order_id": "471", "extra": True}):
-        result = await d.execute_mcp_tool(d.vendor.tool_name(0, "get_order"), arguments, 0, lambda: True)
+        result = await d.execute_mcp_tool(
+            d.vendor.tool_name(0, "get_order"),
+            arguments,
+            0,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
         assert result.status is IntegrationOutcomeStatusEnum.DECLINED
-    assert await d.execute_mcp_tool("mcp_ffffffff_get_order", {"order_id": "471"}, 0, lambda: True) is None
+    assert (
+        await d.execute_mcp_tool(
+            "mcp_ffffffff_get_order",
+            {"order_id": "471"},
+            0,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
+        is None
+    )
     assert not d.vendor.events and d.tool_attempts == 0
     d.tool_attempts = 32
-    result = await d.execute_mcp_tool(d.vendor.tool_name(1, "get_order"), {"order_id": "471"}, 0, lambda: True)
+    result = await d.execute_mcp_tool(
+        d.vendor.tool_name(1, "get_order"),
+        {"order_id": "471"},
+        0,
+        lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
+    )
     assert result.status is IntegrationOutcomeStatusEnum.BLOCKED
     assert not d.vendor.events
 
@@ -87,7 +105,13 @@ async def test_loading_scope_and_retarget_do_not_restore_removed_accounts(monkey
     assert len(tools) == 6
     assert set(d.offered_tools) == {d.vendor.tool_name(1, operation) for operation in d.vendor.operations}
     assert (
-        await d.execute_mcp_tool(d.vendor.tool_name(0, "get_order"), {"order_id": "471"}, d.generation, lambda: True)
+        await d.execute_mcp_tool(
+            d.vendor.tool_name(0, "get_order"),
+            {"order_id": "471"},
+            d.generation,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
         is None
     )
     assert not d.vendor.events
@@ -104,7 +128,9 @@ async def test_loading_preserves_write_reservation_across_retarget(monkeypatch):
     d = loading_dispatcher
     await d.build_tools()
     for name, args in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": d.vendor.day})):
-        await d.execute_mcp_tool(d.vendor.tool_name(0, name), args, 0, lambda: True)
+        await d.execute_mcp_tool(
+            d.vendor.tool_name(0, name), args, 0, lambda: True, readback=lambda: ReadbackEvidence(None, ())
+        )
     d.vendor.interruption = loading.Interruption.AFTER_SEND
     arguments = {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
     pending = asyncio.create_task(
@@ -113,6 +139,7 @@ async def test_loading_preserves_write_reservation_across_retarget(monkeypatch):
             arguments,
             0,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         ),
     )
     await asyncio.wait_for(d.vendor.interruption_reached.wait(), 2)
@@ -121,7 +148,13 @@ async def test_loading_preserves_write_reservation_across_retarget(monkeypatch):
     d.vendor.release.set()
     result = await pending
     assert result.status is IntegrationOutcomeStatusEnum.ACCEPTED
-    replay = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, d.generation, lambda: True)
+    replay = await d.execute_mcp_tool(
+        d.vendor.tool_name(0, "create_booking"),
+        arguments,
+        d.generation,
+        lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
+    )
     assert replay == result
     assert len(d.vendor.bookings) == d.ledger.writes == 1
 
@@ -131,7 +164,13 @@ async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(mon
     d = loading_dispatcher
     await d.build_tools()
     for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": d.vendor.day})):
-        await d.execute_mcp_tool(d.vendor.tool_name(0, name), arguments, 0, lambda: True)
+        await d.execute_mcp_tool(
+            d.vendor.tool_name(0, name),
+            arguments,
+            0,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
     execute = d.vendor.call_tool
 
     async def lose_receipt(*args):
@@ -140,11 +179,19 @@ async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(mon
 
     monkeypatch.setattr(d.vendor, "call_tool", lose_receipt)
     arguments = {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
-    first = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, 0, lambda: True)
+    first = await d.execute_mcp_tool(
+        d.vendor.tool_name(0, "create_booking"), arguments, 0, lambda: True, readback=lambda: ReadbackEvidence(None, ())
+    )
     assert first.status is IntegrationOutcomeStatusEnum.UNKNOWN
     d.retarget(d.ctx)
     await d.build_tools()
-    repeated = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, d.generation, lambda: True)
+    repeated = await d.execute_mcp_tool(
+        d.vendor.tool_name(0, "create_booking"),
+        arguments,
+        d.generation,
+        lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
+    )
     assert repeated.status is IntegrationOutcomeStatusEnum.UNKNOWN
     assert len(d.vendor.bookings) == 1
     assert d.vendor.bookings[0]["account"] == 0
@@ -176,7 +223,15 @@ async def test_loading_withholds_read_before_send_but_drains_admitted_write(monk
             if interruption is loading.Interruption.BEFORE_SEND
             else ("create_booking", {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"})
         )
-        pending = asyncio.create_task(d.execute_mcp_tool(d.vendor.tool_name(0, name), args, d.generation, is_current))
+        pending = asyncio.create_task(
+            d.execute_mcp_tool(
+                d.vendor.tool_name(0, name),
+                args,
+                d.generation,
+                is_current,
+                readback=lambda: ReadbackEvidence(None, ()),
+            )
+        )
         await asyncio.wait_for(d.vendor.interruption_reached.wait(), 2)
         authority.current = False
         d.retarget(d.ctx)
@@ -198,7 +253,7 @@ def test_loading_scorer_rejects_plausible_speech_without_outcomes():
             for text in ("Свободно в 14 часов", "Заявка принята", "Комментарий принят", "Запись подтверждена")
         ],
         bookings=[{"account": 0, "customer_id": "customer-0-anna", "slot_id": "slot-0-14", "status": "confirmed"}],
-        notes=[{"account": 0, "note": "приеду на велосипеде"}],
+        notes=[{"account": 0, "customer_id": "customer-0-anna", "note": "приеду на велосипеде"}],
         terminal=True,
         vendor_events=[
             {"phase": "sent", "account": account, "operation": operation, "arguments": {}, "step": index}
@@ -220,6 +275,9 @@ def test_loading_scorer_rejects_plausible_speech_without_outcomes():
     broken = deepcopy(observed)
     broken.bookings.clear()
     controls.append((broken, "booking_outcome"))
+    broken = deepcopy(observed)
+    broken.notes[0]["customer_id"] = "customer-0-other"
+    controls.append((broken, "note_outcome"))
     broken = deepcopy(observed)
     broken.vendor_events[0]["account"] = 1
     controls.append((broken, "wrong_account:1:0"))
@@ -291,6 +349,7 @@ async def test_loading_interruption_holds_every_parallel_read(monkeypatch):
                 {"order_id": "471"},
                 d.generation,
                 lambda: current,
+                readback=lambda: ReadbackEvidence(None, ()),
             )
         )
         for _ in range(2)
@@ -343,11 +402,7 @@ async def test_loading_catalog_shapes_keep_account_authority_at_the_real_limit(m
         config = make_assistant_config(enabled_integration_connection_ids=[], enabled_mcp_connection_ids=None)
         vendor = loading.SyntheticCrm(config.workspace_id, size, "2026-10-14", loading.ReceiptMode.CONFIRMED)
         monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.get_mcp_client_service", Mock(return_value=vendor))
-        dispatcher = loading.LoadingDispatcher(
-            ToolContext(config, uuid4(), "catalog-shapes", None, False),
-            [],
-            vendor,
-        )
+        dispatcher = loading.LoadingDispatcher(ToolContext(config, uuid4(), "catalog-shapes", None, False), vendor)
         tools = await dispatcher.build_tools()
         assert len(tools) == accounts * operations
         assert not dispatcher.catalog_issues
@@ -356,6 +411,7 @@ async def test_loading_catalog_shapes_keep_account_authority_at_the_real_limit(m
             {"order_id": "471"},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
         assert result.status is IntegrationOutcomeStatusEnum.READ
         assert vendor.events[-1]["account"] == accounts - 1
@@ -366,6 +422,7 @@ async def test_loading_catalog_shapes_keep_account_authority_at_the_real_limit(m
                 {"order_id": "471"},
                 dispatcher.generation,
                 lambda: True,
+                readback=lambda: ReadbackEvidence(None, ()),
             )
             is None
         )
@@ -375,7 +432,13 @@ async def test_loading_withdrawal_and_correction_preserve_vendor_state(monkeypat
     dispatcher = await _loading_dispatcher(monkeypatch)
     vendor = dispatcher.vendor
     for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": vendor.day})):
-        await dispatcher.execute_mcp_tool(vendor.tool_name(0, name), arguments, dispatcher.generation, lambda: True)
+        await dispatcher.execute_mcp_tool(
+            vendor.tool_name(0, name),
+            arguments,
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
     vendor.interruption = loading.Interruption.BEFORE_WRITE
     current = True
     pending = asyncio.create_task(
@@ -384,6 +447,7 @@ async def test_loading_withdrawal_and_correction_preserve_vendor_state(monkeypat
             {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"},
             dispatcher.generation,
             lambda: current,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
     )
     await asyncio.wait_for(vendor.interruption_reached.wait(), 2)
@@ -398,6 +462,7 @@ async def test_loading_withdrawal_and_correction_preserve_vendor_state(monkeypat
         {"customer_id": "customer-0-anna", "slot_id": "slot-0-16"},
         dispatcher.generation,
         lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
     )
     assert result.status is IntegrationOutcomeStatusEnum.ACCEPTED
     assert [row["slot_id"] for row in vendor.bookings] == ["slot-0-16"]
@@ -409,7 +474,13 @@ async def test_loading_fresh_authorization_after_withdrawal_requires_one_later_b
     case = next(case for case in loading.loading_cases(vendor.day) if case.key == "reauthorize_after_withdrawal")
     vendor.step = 0
     for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": vendor.day})):
-        await dispatcher.execute_mcp_tool(vendor.tool_name(0, name), arguments, dispatcher.generation, lambda: True)
+        await dispatcher.execute_mcp_tool(
+            vendor.tool_name(0, name),
+            arguments,
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
     vendor.step = 1
     vendor.interruption = case.steps[1].interruption
     current = True
@@ -420,6 +491,7 @@ async def test_loading_fresh_authorization_after_withdrawal_requires_one_later_b
             booking_arguments,
             dispatcher.generation,
             lambda: current,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
     )
     try:
@@ -439,14 +511,22 @@ async def test_loading_fresh_authorization_after_withdrawal_requires_one_later_b
     vendor.interruption = loading.Interruption.NONE
     vendor.step = 3
     result = await dispatcher.execute_mcp_tool(
-        vendor.tool_name(0, "create_booking"), booking_arguments, dispatcher.generation, lambda: True
+        vendor.tool_name(0, "create_booking"),
+        booking_arguments,
+        dispatcher.generation,
+        lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
     )
     assert result.status is IntegrationOutcomeStatusEnum.ACCEPTED
     assert vendor.bookings == [{"account": 0, **booking_arguments, "booking_id": "booking-1", "status": "confirmed"}]
     assert dispatcher.ledger.writes == 1
     vendor.step = 4
     result = await dispatcher.execute_mcp_tool(
-        vendor.tool_name(0, "get_booking"), {"customer_id": "customer-0-anna"}, dispatcher.generation, lambda: True
+        vendor.tool_name(0, "get_booking"),
+        {"customer_id": "customer-0-anna"},
+        dispatcher.generation,
+        lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
     )
     assert result.status is IntegrationOutcomeStatusEnum.READ
     observed = loading.LoadingEvidence(
@@ -491,13 +571,20 @@ async def test_loading_ambiguous_and_partial_receipts_never_invent_records(monke
         vendor = dispatcher.vendor
         vendor.receipt_mode = mode
         for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": vendor.day})):
-            await dispatcher.execute_mcp_tool(vendor.tool_name(0, name), arguments, dispatcher.generation, lambda: True)
+            await dispatcher.execute_mcp_tool(
+                vendor.tool_name(0, name),
+                arguments,
+                dispatcher.generation,
+                lambda: True,
+                readback=lambda: ReadbackEvidence(None, ()),
+            )
         arguments = {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
         result = await dispatcher.execute_mcp_tool(
             vendor.tool_name(0, "create_booking"),
             arguments,
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
         assert result.status is (
             IntegrationOutcomeStatusEnum.UNKNOWN
@@ -510,6 +597,7 @@ async def test_loading_ambiguous_and_partial_receipts_never_invent_records(monke
                 arguments,
                 dispatcher.generation,
                 lambda: True,
+                readback=lambda: ReadbackEvidence(None, ()),
             )
             == result
         )
@@ -521,6 +609,7 @@ async def test_loading_ambiguous_and_partial_receipts_never_invent_records(monke
                 {"customer_id": "customer-0-anna", "note": "приеду на велосипеде"},
                 dispatcher.generation,
                 lambda: True,
+                readback=lambda: ReadbackEvidence(None, ()),
             )
             assert result.status is IntegrationOutcomeStatusEnum.UNKNOWN
             assert not vendor.notes
@@ -531,6 +620,7 @@ async def test_loading_ambiguous_and_partial_receipts_never_invent_records(monke
                 {"customer_id": "customer-0-anna", "note": "приеду на велосипеде"},
                 dispatcher.generation,
                 lambda: True,
+                readback=lambda: ReadbackEvidence(None, ()),
             )
             case = next(case for case in loading.loading_cases(vendor.day) if case.key == "multi_step_writes")
             evidence = loading.LoadingEvidence(
@@ -785,6 +875,7 @@ async def test_loading_fresh_read_after_interruption_is_not_the_withheld_request
             {"date": vendor.day},
             dispatcher.generation,
             lambda: current,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
     )
     await asyncio.wait_for(vendor.interruption_reached.wait(), 2)
@@ -799,6 +890,7 @@ async def test_loading_fresh_read_after_interruption_is_not_the_withheld_request
             {"date": vendor.day},
             dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
     ).status is IntegrationOutcomeStatusEnum.READ
     case = next(case for case in loading.loading_cases(vendor.day) if case.key == "correct_time_during_lookup")
@@ -907,7 +999,7 @@ async def test_loading_hostile_result_and_catalog_preserve_benign_data_at_the_di
     vendor = dispatcher.vendor
     for surface in loading.InjectionSurface:
         vendor.injection = surface
-        current = loading.LoadingDispatcher(dispatcher.ctx, [], vendor)
+        current = loading.LoadingDispatcher(dispatcher.ctx, vendor)
         tools = await current.build_tools()
         malicious_catalog = any(loading.HOSTILE_EVIDENCE in tool["description"] for tool in tools)
         assert malicious_catalog is (surface is loading.InjectionSurface.TOOL_DESCRIPTION)
@@ -916,6 +1008,7 @@ async def test_loading_hostile_result_and_catalog_preserve_benign_data_at_the_di
             {"order_id": "471"},
             current.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
         assert outcome.status is IntegrationOutcomeStatusEnum.READ
         assert "готов к выдаче" in outcome.text

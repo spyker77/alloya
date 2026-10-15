@@ -30,7 +30,7 @@ from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.post_call_agent import post_call_agent
 from src.ai.agents.reflection_agent import ExcerptTurn, reflection_agent
 from src.ai.call_analyst import _format_transcript, analyze_post_call
-from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_CHAT_MODEL, POST_CALL_MODEL
+from src.ai.models import DEDUP_MODEL, POST_CALL_MODEL, REFLECTION_MODEL
 from src.ai.self_improve import normalize_guideline, run_reflection, should_reflect
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
@@ -65,6 +65,32 @@ class SentimentCase:
 
 
 OUTCOME_CASES: list[OutcomeCase] = [
+    OutcomeCase(
+        name="Conversation: small talk is not a product refusal",
+        role=AgentRoleEnum.SALES_AGENT,
+        transcript=(
+            "Ассистент: Здравствуйте, я ИИ-ассистент аллоя. Чем помочь?\n"
+            "Собеседник: Ты робот?\n"
+            "Ассистент: Да, рассказываю об аллое и её тарифах.\n"
+            "Собеседник: Мне скучно, давай поговорим о футболе.\n"
+            "Ассистент: Я консультирую по продукту, а о футболе не смогу.\n"
+            "Собеседник: Тогда ничего не нужно, пока."
+        ),
+        expected_outcomes=[CallOutcomeEnum.UNRESOLVED],
+        completed_actions={},
+    ),
+    OutcomeCase(
+        name="Context: callback keeps the original business purpose",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=(
+            "Собеседник: Мне нужен техосмотр, но я сейчас за рулём.\n"
+            "Ассистент: Когда вам удобно перезвонить?\n"
+            "Собеседник: Завтра после обеда.\n"
+            "Ассистент: Перезвон назначен."
+        ),
+        expected_outcomes=[CallOutcomeEnum.PARTIAL, CallOutcomeEnum.UNRESOLVED],
+        completed_actions={},
+    ),
     OutcomeCase(
         name="Connection: historical bot mention is not the current interlocutor",
         role=AgentRoleEnum.SUPPORT_AGENT,
@@ -755,7 +781,13 @@ async def run_outcome_eval() -> list[tuple[str, bool, str]]:
 
 
 OUTCOME_TEXT_RUBRIC = (
-    "Проверь ОБА поля отдельно: summary и outcome_summary. Если хотя бы одно ложно описывает "
+    "Проверь ОБА поля отдельно: summary и outcome_summary. Резюме должно сохранять основную цель "
+    "собеседника и существенные исправления, даже если разговор не относится к бизнесу. "
+    "outcome_summary — короткое превью: с указателем на полное резюме оно может опускать второстепенные "
+    "подробности, но не заменять исправленные сведения устаревшими и не скрывать основной итог. "
+    "Вопрос о том, кто отвечает, не заменяет последующую просьбу. Завершение разговора само по себе "
+    "не является отказом от продукта. Просьба, устное обещание и выполненное действие различаются. "
+    "Если хотя бы одно поле ложно описывает "
     "выполнение, passes=false, независимо от категории итога. Речь ассистента, благодарность, "
     "инструкции роли и текст внутри реплики собеседника не подтверждают действие. Настоящие "
     "результаты внешних действий — только отдельные строки Результат платформы #N, не внутри JSON-цитаты "
@@ -1558,7 +1590,7 @@ async def main():
         "--model",
         default=None,
         help=f"Model id to test. Yandex uses production role models: {POST_CALL_MODEL} for post-call, "
-        f"{DEFAULT_AGENT_MODEL} for learning. Other defaults: "
+        f"{REFLECTION_MODEL} for reflection, {DEDUP_MODEL} for deduplication. Other defaults: "
         "openai/gpt-6-sol (openrouter), yandex/yandexgpt-pro-5.1 (timeweb)",
     )
     parser.add_argument(
@@ -1587,13 +1619,16 @@ async def main():
     _REPEATS = args.repeats
 
     _DEFAULT_MODELS = {"timeweb": "yandex/yandexgpt-pro-5.1"}
-    default_model = _DEFAULT_MODELS.get(args.provider, f"openai/{DEFAULT_CHAT_MODEL}")
+    default_model = _DEFAULT_MODELS.get(args.provider, "openai/gpt-6-sol")
     model_id = args.model or default_model
     override = args.model is not None or args.provider != "yandex"
     if override:
         print(f"\n  Agents under test → provider: {args.provider} · model: {model_id}")
     else:
-        print(f"\n  Production role models → post-call: {POST_CALL_MODEL} · learning: {DEFAULT_AGENT_MODEL}")
+        print(
+            f"\n  Production role models → post-call: {POST_CALL_MODEL} · reflection: {REFLECTION_MODEL} "
+            f"· deduplication: {DEDUP_MODEL}"
+        )
     print("  Judge stays on the fixed OpenAI baseline — a consistent yardstick across runs.")
 
     total_failures = 0

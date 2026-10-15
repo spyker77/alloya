@@ -663,7 +663,7 @@ async def test_reschedule_requires_branch_timezone_and_valid_future_time_before_
                     {"record_id": 9999, "datetime": requested},
                 )
             assert seen == []
-    for requested in ("not-a-date", "2025-12-31T11:00:00"):
+    for requested in ("not-a-date", "2025-12-31T11:00:00", "2026-05-02", "20260502", "2026-W18-6"):
         with pytest.raises(IntegrationConfigError):
             await yclients_provider.execute_tool(
                 _make_context(),

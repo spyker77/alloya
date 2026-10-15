@@ -16,6 +16,7 @@ from src.ai.tool_definitions import (
 from src.enums.assistant import BuiltinToolEnum, CapabilityIssueEnum
 from src.enums.integration import IntegrationOutcomeStatusEnum, IntegrationProviderEnum
 from src.enums.mcp import McpTransportEnum
+from src.handlers.call_helpers.readback import ReadbackEvidence
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.integrations import registry as integration_registry
 from src.integrations.base import IntegrationContext, IntegrationOutcome
@@ -103,7 +104,13 @@ async def test_catalog_dispatch_rechecks_connection_prefix_uniqueness(tool_dispa
     monkeypatch.setattr(f"{DISPATCH_MODULE}.get_mcp_client_service", lambda: service)
     monkeypatch.setattr(f"{DISPATCH_MODULE}.get_default_crypto", lambda: None)
     monkeypatch.setattr(f"{DISPATCH_MODULE}.connection_auth_headers", lambda *_args: {})
-    outcome = await tool_dispatcher.execute_mcp_tool(name, {}, tool_dispatcher.generation, lambda: True)
+    outcome = await tool_dispatcher.execute_mcp_tool(
+        name,
+        {},
+        tool_dispatcher.generation,
+        lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
+    )
     service.call_tool.assert_not_awaited()
     assert outcome is not None and outcome.action_blocked
     assert tool_dispatcher.catalog_issues[-1].reason is CapabilityIssueEnum.AMBIGUOUS_NAME
@@ -122,7 +129,7 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
     all_builtins = list(BuiltinToolEnum)
     config = assistant_config_factory(enabled_builtin_tools=all_builtins)
     ctx = ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="test")
-    offered = {t.get("name") for t in await ToolDispatcher(ctx=ctx, transcript=[]).build_tools()}
+    offered = {t.get("name") for t in await ToolDispatcher(ctx=ctx).build_tools()}
 
     prompt = assemble_system_prompt(
         "Ты — помощник.",
@@ -335,7 +342,7 @@ async def test_build_tools_empty_allowlist_skips_integrations(
     config = assistant_config_factory(enabled_integration_connection_ids=[])
     ctx = ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="test")
 
-    d = ToolDispatcher(ctx=ctx, transcript=[])
+    d = ToolDispatcher(ctx=ctx)
     tools = await d.build_tools()
     tool_names = [t.get("name") for t in tools]
     assert "yclients_book_appointment" not in tool_names
@@ -359,7 +366,13 @@ async def test_build_tools_swallows_db_exception(
 async def test_execute_integration_tool_returns_none_for_unknown_tool(
     tool_dispatcher,
 ):
-    result = await tool_dispatcher.execute_integration_tool("end_call", {}, tool_dispatcher.generation, lambda: True)
+    result = await tool_dispatcher.execute_integration_tool(
+        "end_call",
+        {},
+        tool_dispatcher.generation,
+        lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
+    )
     assert result is None
 
 
@@ -386,6 +399,7 @@ async def test_execute_integration_tool_dispatches_to_provider(
                 {"service_id": 1},
                 tool_dispatcher.generation,
                 lambda: True,
+                readback=lambda: ReadbackEvidence(None, ()),
             )
 
     assert output.text == "hello"
@@ -415,6 +429,7 @@ async def test_execute_integration_tool_returns_friendly_message_on_crash(
             {"service_id": 1},
             tool_dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
 
     vendor.assert_awaited_once()
@@ -456,6 +471,7 @@ async def test_integration_executor_timeout_retains_unknown_and_replays_without_
             arguments,
             tool_dispatcher.generation,
             lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
         )
     assert outcome.status is IntegrationOutcomeStatusEnum.UNKNOWN
     assert outcome.external_ref is None
@@ -466,7 +482,13 @@ async def test_integration_executor_timeout_retains_unknown_and_replays_without_
     assert tool_dispatcher.ledger.pending == {}
     assert list(tool_dispatcher.ledger.replays.values()) == [outcome]
     assert tool_dispatcher.active_tool_calls == 0
-    replay = await tool_dispatcher.execute_integration_tool(name, arguments, tool_dispatcher.generation, lambda: True)
+    replay = await tool_dispatcher.execute_integration_tool(
+        name,
+        arguments,
+        tool_dispatcher.generation,
+        lambda: True,
+        readback=lambda: ReadbackEvidence(None, ()),
+    )
     assert replay == outcome
     assert replay.status is IntegrationOutcomeStatusEnum.UNKNOWN
     assert len(attempts) == 1
@@ -491,9 +513,12 @@ async def test_knowledge_check_does_not_cache_a_store_that_is_still_provisioning
 
 def test_tool_metrics_classify_write_blocked_failed_and_ok(assistant_config_factory):
     ctx = ToolContext(
-        caller_direction=None, assistant_config=assistant_config_factory(), assistant_id=uuid4(), session_id="test"
+        caller_direction=None,
+        assistant_config=assistant_config_factory(),
+        assistant_id=uuid4(),
+        session_id="test",
     )
-    dispatcher = ToolDispatcher(ctx=ctx, transcript=[])
+    dispatcher = ToolDispatcher(ctx=ctx)
     dispatcher._meter_tool("yclients_book_appointment", IntegrationOutcome.written("готово", "r-1"))
     dispatcher._meter_tool("yclients_book_appointment", IntegrationOutcome.blocked("нельзя"))
     dispatcher._meter_tool("yclients_search_services", IntegrationOutcome.declined("сервис недоступен"))

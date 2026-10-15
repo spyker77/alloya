@@ -6,6 +6,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from src.ai.agents.post_call_agent import post_call_agent
 from src.ai.call_analyst import analyze_post_call
+from src.ai.models import ENDING_MODEL, POST_CALL_MODEL
 from src.config import CONFIG
 from src.enums.telephony import (
     CallOutcomeEnum,
@@ -26,6 +27,8 @@ ANALYSIS = {
             "caller_turn": 0,
             "caller_excerpt": "Сколько стоит педикюр?",
             "answer_turn": 1,
+            "request_summary": "Клиент уточнил стоимость педикюра",
+            "answer_summary": "Ассистент назвал цену — 2500 рублей",
         }
     ],
     "extracted_data": None,
@@ -77,15 +80,13 @@ async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_val
         arguments = {"action": "stay", "confidence": 1.0, "actions": [], "pending_actions": [pending]}
         return httpx2.Response(200, json=tool_call_completion(orjson.dumps(arguments).decode(), None))
 
-    monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
-    monkeypatch.setenv("AGENT_MODEL_OVERRIDE", model)
     async with AsyncOpenAI(
         api_key="test-key",
         base_url="https://stub.invalid/v1",
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
     ) as client:
         monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=client))
-        with control_agent.override(model=yandex.build_default_agent_model()):
+        with control_agent.override(model=yandex.build_yandex_agent_model(model)):
             outcome = await decide_action(
                 [MessageInput(speaker=SpeakerEnum.CALLER, content="Можно перезвонить завтра в три?")],
                 [],
@@ -136,14 +137,13 @@ async def test_a_completion_whose_usage_omits_output_tokens_still_returns_its_de
         arguments = {"action": "end", "confidence": 0.95, "actions": [], "pending_actions": []}
         return httpx2.Response(200, json=tool_call_completion(orjson.dumps(arguments).decode(), usage))
 
-    monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
     async with AsyncOpenAI(
         api_key="test-key",
         base_url="https://stub.invalid/v1",
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
     ) as client:
         monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=client))
-        with control_agent.override(model=yandex.build_default_agent_model()):
+        with control_agent.override(model=yandex.build_yandex_agent_model(ENDING_MODEL)):
             outcome = await decide_action(
                 [MessageInput(speaker=SpeakerEnum.CALLER, content="Спасибо, до свидания!")],
                 [],
@@ -170,14 +170,13 @@ async def test_a_post_call_analysis_the_provider_wraps_in_a_schema_envelope_stil
         requests.append(request)
         return httpx2.Response(200, json=tool_call_completion(orjson.dumps({envelope: ANALYSIS}).decode(), None))
 
-    monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
     async with AsyncOpenAI(
         api_key="test-key",
         base_url="https://stub.invalid/v1",
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
     ) as client:
         monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=client))
-        with post_call_agent.override(model=yandex.build_default_agent_model()):
+        with post_call_agent.override(model=yandex.build_yandex_agent_model(POST_CALL_MODEL)):
             result = await analyze_post_call(
                 [
                     MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -190,10 +189,10 @@ async def test_a_post_call_analysis_the_provider_wraps_in_a_schema_envelope_stil
             )
 
     assert (result.summary, result.sentiment, result.outcome, result.outcome_summary) == (
-        'Собеседник: "Сколько стоит педикюр?". Ассистент ответил: "Педикюр стоит 2500 рублей."',
+        "Клиент уточнил стоимость педикюра. Ассистент назвал цену — 2500 рублей",
         SentimentEnum.NEUTRAL,
         CallOutcomeEnum.RESOLVED,
-        'Собеседник: "Сколько стоит педикюр?". Ассистент ответил: "Педикюр стоит 2500 рублей."',
+        "Клиент уточнил стоимость педикюра. Ассистент назвал цену — 2500 рублей",
     )
     assert len(requests) == 1
 

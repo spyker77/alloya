@@ -2,13 +2,13 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
+import orjson
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.fraud_agent import FraudResult, fraud_agent
-from src.ai.grounding import said_in_one_turn
 from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.messages import MessageInput, speech_text
+from src.handlers.call_helpers.messages import MessageInput
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,7 @@ HIGH_VELOCITY_PER_HOUR = 60
 class FraudClassification:
     result: FraudResult
     usage: RunUsage
+    evidence_quote: str
 
 
 @dataclass(frozen=True)
@@ -33,20 +34,22 @@ def _conversation(messages: list[MessageInput]) -> list[MessageInput]:
     return [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
 
 
-def grounded_quote(quote: str, conversation: list[MessageInput]) -> str:
-    spoken = [m.content for m in conversation if m.speaker is SpeakerEnum.ASSISTANT]
-    if said_in_one_turn(quote, spoken):
-        return quote
-    logger.warning(f"Fraud evidence quote is in no assistant turn, dropping it: {quote!r}")
+def grounded_quote(turn: int | None, conversation: list[MessageInput]) -> str:
+    if turn is None:
+        return ""
+    if 1 <= turn <= len(conversation) and conversation[turn - 1].speaker is SpeakerEnum.ASSISTANT:
+        return conversation[turn - 1].content
+    logger.warning(f"Fraud evidence references no assistant turn, dropping it: {turn}")
     return ""
 
 
 def _format_transcript(conversation: list[MessageInput]) -> str:
-    lines = [
-        f"{'Собеседник' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {speech_text(m.content, m.interrupted)}"
-        for m in conversation
-    ]
-    return "\n".join(lines)
+    return orjson.dumps(
+        [
+            {"turn": index, "speaker": m.speaker.value, "content": m.content, "interrupted": m.interrupted}
+            for index, m in enumerate(conversation, 1)
+        ]
+    ).decode()
 
 
 async def classify_fraud(messages: list[MessageInput]) -> FraudClassification | None:
@@ -61,15 +64,11 @@ async def classify_fraud(messages: list[MessageInput]) -> FraudClassification | 
                 f"<расшифровка>\n{transcript}\n</расшифровка>"
             )
         logger.info(f"Fraud classification: {result.output.risk_level.value} (score={result.output.risk_score:.2f})")
-        verdict = result.output.model_copy(
-            update={
-                "evidence_quote": grounded_quote(
-                    result.output.evidence_quote,
-                    conversation,
-                )
-            }
+        return FraudClassification(
+            result=result.output,
+            usage=result.usage,
+            evidence_quote=grounded_quote(result.output.evidence_turn, conversation),
         )
-        return FraudClassification(result=verdict, usage=result.usage)
     except TimeoutError:
         logger.warning(f"Fraud classification timed out after {FRAUD_TIMEOUT}s")
         return None

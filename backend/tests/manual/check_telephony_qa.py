@@ -9,9 +9,9 @@ import httpx2
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
-from src.infrastructure.yandex import build_default_agent_model
 from src.security.phone import E164_PATTERN
 
+from ._agent_model import build_baseline_agent_model
 from ._helper import (
     check_server,
     get_auth_headers,
@@ -98,7 +98,7 @@ class Verdict(BaseModel):
 
 
 _judge_agent = Agent(
-    build_default_agent_model(),
+    build_baseline_agent_model(),
     output_type=Verdict,
     system_prompt=(
         "Ты — строгий QA-судья голосового ассистента клиники. Тебе дают цель сценария и стенограмму реального "

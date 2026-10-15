@@ -94,8 +94,8 @@
 		</SectionHeading>
 
 		<div class="mt-12 grid gap-6 md:grid-cols-3">
-			{#each steps as step, index (step.title)}
-				<FeatureCard icon={step.icon} step="0{index + 1}" title={step.title()} description={step.description()} />
+			{#each steps as step (step.title)}
+				<FeatureCard icon={step.icon} title={step.title()} description={step.description()} />
 			{/each}
 		</div>
 

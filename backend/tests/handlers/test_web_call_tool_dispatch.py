@@ -4,6 +4,7 @@ import orjson
 
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.readback import ReadbackEvidence
 from src.integrations.base import IntegrationOutcome
 from tests.handlers._factories import make_web_handler
 
@@ -44,8 +45,10 @@ async def test_an_integration_tool_answers_the_model_and_shows_in_the_browser():
         {"service_id": 42},
         h.dispatcher.generation,
         ANY,
+        ANY,
     )
     assert h.dispatcher.execute_integration_tool.await_args.args[3]() is True
+    assert h.dispatcher.execute_integration_tool.await_args.args[4]() == ReadbackEvidence(None, ())
     h.dispatcher.execute_mcp_tool.assert_not_awaited()
     assert orjson.loads(_fenced(_tool_response(h)["output"])) == {
         "status": IntegrationOutcomeStatusEnum.CONFIRMED,
@@ -63,8 +66,9 @@ async def test_an_mcp_tool_is_dispatched_when_no_integration_claims_the_name():
 
     await h._handle_tool_call({"name": MCP_TOOL, "call_id": "c2", "arguments": '{"q": "x"}'}, lambda: True)
 
-    h.dispatcher.execute_mcp_tool.assert_awaited_once_with(MCP_TOOL, {"q": "x"}, h.dispatcher.generation, ANY)
+    h.dispatcher.execute_mcp_tool.assert_awaited_once_with(MCP_TOOL, {"q": "x"}, h.dispatcher.generation, ANY, ANY)
     assert h.dispatcher.execute_mcp_tool.await_args.args[3]() is True
+    assert h.dispatcher.execute_mcp_tool.await_args.args[4]() == ReadbackEvidence(None, ())
     assert orjson.loads(_fenced(_tool_response(h)["output"])) == {
         "status": IntegrationOutcomeStatusEnum.READ,
         "result": "нашёл три записи",
@@ -88,4 +92,5 @@ async def test_malformed_arguments_do_not_break_dispatch():
 
     await h._handle_tool_call({"name": MCP_TOOL, "call_id": "c4", "arguments": "{not json"}, lambda: True)
 
-    h.dispatcher.execute_mcp_tool.assert_awaited_once_with(MCP_TOOL, None, h.dispatcher.generation, ANY)
+    h.dispatcher.execute_mcp_tool.assert_awaited_once_with(MCP_TOOL, None, h.dispatcher.generation, ANY, ANY)
+    assert h.dispatcher.execute_mcp_tool.await_args.args[4]() == ReadbackEvidence(None, ())

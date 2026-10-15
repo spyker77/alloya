@@ -12,8 +12,9 @@ from pydantic_ai.usage import RunUsage
 from src.ai.control import CONTROL_TIMEOUT, ControlOutcome, _format_transcript, roster_target
 from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
-from src.infrastructure.yandex import build_default_agent_model
 from src.schemas.call import TeammateRef
+
+from ._agent_model import build_baseline_agent_model
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,7 @@ PREVERDICT_INSTRUCTIONS = (
 
 
 control_agent = Agent(
-    build_default_agent_model(),
+    build_baseline_agent_model(),
     output_type=ControlDecision,
     instructions=INSTRUCTIONS,
     defer_model_check=True,
@@ -166,7 +167,7 @@ class IntentDecision(BaseModel):
 
 
 intent_agent = Agent(
-    build_default_agent_model(),
+    build_baseline_agent_model(),
     output_type=IntentDecision,
     instructions=PREVERDICT_INSTRUCTIONS,
     defer_model_check=True,

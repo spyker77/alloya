@@ -9,6 +9,7 @@ from src.enums.knowledge import KnowledgeBackendEnum
 from src.infrastructure.db import db_context
 from src.models.knowledge_document import KnowledgeDocument
 from src.services.knowledge import KnowledgeService
+from src.services.knowledge_backends import VectorStoreBackend
 
 
 async def require_attached_kb(assistant_id: UUID | str, doc_id: UUID | str, timeout: float = 90.0) -> None:
@@ -29,12 +30,19 @@ async def require_attached_kb(assistant_id: UUID | str, doc_id: UUID | str, time
                 await db.execute(select(KnowledgeDocument.vector_store_file_id).where(KnowledgeDocument.id == doc_uuid))
             ).scalar_one_or_none()
             store_id = await ks.get_assistant_vector_store_id(assistant_uuid)
-            if file_id and store_id and file_id in await ks.backend.attached_file_ids(store_id):
+            backend = ks.backend
+        if file_id and store_id and file_id in await backend.attached_file_ids(store_id):
+            if not isinstance(backend, VectorStoreBackend):
                 return
+            indexed = await backend.client.vector_stores.files.retrieve(file_id, vector_store_id=store_id)
+            if indexed.status == "completed":
+                return
+            if indexed.status in ("failed", "cancelled"):
+                raise RuntimeError(f"knowledge document {doc_uuid} index {indexed.status}; refusing to run")
         await asyncio.sleep(2.0)
 
     raise RuntimeError(
-        f"knowledge document {doc_uuid} is NOT attached to assistant {assistant_uuid} after {timeout:.0f}s "
+        f"knowledge document {doc_uuid} is NOT indexed for assistant {assistant_uuid} after {timeout:.0f}s "
         f"(file={file_id} store={store_id}). Refusing to run: the assistant would answer from invention, and a "
         "green result would be indistinguishable from a real one."
     )

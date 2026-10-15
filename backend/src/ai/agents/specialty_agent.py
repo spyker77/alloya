@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
-from src.infrastructure.yandex import build_default_agent_model
+from src.ai.models import SPECIALTY_MODEL
+from src.infrastructure.yandex import build_yandex_agent_model
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ INSTRUCTIONS = """\
 INSTRUCTIONS = f"{INSTRUCTIONS}\n\n{TRANSCRIPT_INJECTION_GUARD}"
 
 specialty_agent = Agent(
-    build_default_agent_model(),
+    build_yandex_agent_model(SPECIALTY_MODEL),
     output_type=DerivedSpecialty,
     instructions=INSTRUCTIONS,
     defer_model_check=True,

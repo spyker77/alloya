@@ -58,30 +58,36 @@ async def test_record_cost_realtime(test_user):
     units = {
         Unit.INPUT_TEXT_TOKEN: 100,
         Unit.OUTPUT_TEXT_TOKEN: 50,
-        Unit.INPUT_AUDIO_TOKEN: 200,
-        Unit.OUTPUT_AUDIO_TOKEN: 100,
+        Unit.INPUT_AUDIO_SECOND: 20,
+        Unit.OUTPUT_AUDIO_SECOND: 10,
     }
-    expected_usd = price_usage("gpt-realtime-2.1", units)
+    expected_rub = price_usage("speech-realtime-max-tts-live", units)
 
     await CostService.record_cost(
-        test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-2.1", units
+        test_user.workspace_id,
+        None,
+        CostCategoryEnum.REALTIME_TOKENS,
+        "speech-realtime-max-tts-live",
+        units,
     )
 
     event = await _get_single_cost_event(test_user.workspace_id)
     assert event.category == CostCategoryEnum.REALTIME_TOKENS
-    assert event.amount_minor == round(expected_usd * TEST_USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_rub * 100)
     assert event.currency == CurrencyEnum.RUB
-    assert event.source == "gpt-realtime-2.1"
+    assert event.source == "speech-realtime-max-tts-live"
     assert event.workspace_id == test_user.workspace_id
     assert event.detail["usage"]["input_text_token"] == 100
-    assert event.detail["provider_cost_usd"] == pytest.approx(expected_usd)
+    assert event.detail["usage"]["input_audio_second"] == 20
+    assert event.detail["usage"]["output_audio_second"] == 10
+    assert event.detail["provider_currency"] == CurrencyEnum.RUB.value
+    assert event.detail["provider_amount"] == pytest.approx(expected_rub)
+    assert event.detail["provider_cost_usd"] == pytest.approx(round(expected_rub / TEST_USD_TO_RUB, 6))
     assert event.detail["usd_to_rub"] == TEST_USD_TO_RUB
 
 
 async def test_record_cost_zero_units_skipped(test_user):
-    await CostService.record_cost(
-        test_user.workspace_id, None, CostCategoryEnum.REALTIME_TOKENS, "gpt-realtime-2.1", {}
-    )
+    await CostService.record_cost(test_user.workspace_id, None, CostCategoryEnum.PLAYGROUND, "gpt-6-sol", {})
     assert await _count_cost_events(test_user.workspace_id) == 0
 
 
@@ -163,8 +169,8 @@ async def test_record_cost_none_call_id(test_user):
     await CostService.record_cost(
         test_user.workspace_id,
         None,
-        CostCategoryEnum.REALTIME_TOKENS,
-        "gpt-realtime-2.1",
+        CostCategoryEnum.PLAYGROUND,
+        "gpt-6-sol",
         {Unit.OUTPUT_TEXT_TOKEN: 100},
     )
 
@@ -178,8 +184,8 @@ async def test_record_cost_with_call_id(create_call):
     await CostService.record_cost(
         call.workspace_id,
         call.id,
-        CostCategoryEnum.REALTIME_TOKENS,
-        "gpt-realtime-2.1",
+        CostCategoryEnum.PLAYGROUND,
+        "gpt-6-sol",
         {Unit.OUTPUT_TEXT_TOKEN: 200},
     )
 
@@ -188,18 +194,20 @@ async def test_record_cost_with_call_id(create_call):
     assert event.workspace_id == call.workspace_id
 
 
-async def test_record_cost_error_logged_not_raised(monkeypatch, test_user):
+async def test_record_cost_error_logged_not_raised(monkeypatch, test_user, caplog):
     monkeypatch.setattr(
         "src.services.cost_tracking.db_context",
         MagicMock(side_effect=RuntimeError("db connection failed")),
     )
-    await CostService.record_cost(
-        test_user.workspace_id,
-        None,
-        CostCategoryEnum.REALTIME_TOKENS,
-        "gpt-realtime-2.1",
-        {Unit.OUTPUT_TEXT_TOKEN: 100},
-    )
+    with caplog.at_level("WARNING"):
+        await CostService.record_cost(
+            test_user.workspace_id,
+            None,
+            CostCategoryEnum.PLAYGROUND,
+            "gpt-6-sol",
+            {Unit.OUTPUT_TEXT_TOKEN: 100},
+        )
+    assert any("db connection failed" in r.message for r in caplog.records)
 
 
 async def test_record_chat_completion_error_logged_not_raised(monkeypatch, test_user, caplog):
@@ -771,6 +779,37 @@ async def _drain_to(world, credit_balance: int) -> None:
         await db.commit()
 
 
+@pytest.mark.parametrize("credit_balance", [0, 49_999])
+@pytest.mark.parametrize("direction", [CallDirectionEnum.INCOMING, CallDirectionEnum.OUTGOING])
+async def test_package_calls_do_not_warn_about_an_unused_wallet(committed_billing_world, credit_balance, direction):
+    world = committed_billing_world
+    async with db_context() as db:
+        sub = await lock_workspace_subscription(db, world.workspace_id)
+        await apply_balance_delta(db, sub, credit_balance - sub.credit_balance, BalanceReasonEnum.CALL_CHARGE, {})
+        await db.commit()
+    call_id = await world.add_completed_call(duration=23)
+    async with db_context() as db:
+        await db.execute(update(Call).where(Call.id == call_id).values(direction=direction))
+        await db.commit()
+
+    with patch("src.taskiq.tasks.billing.notify_low_balance_task.kiq", new_callable=AsyncMock) as notify:
+        assert await settle_call_usage(CallUsage(world.workspace_id, call_id, 23)) == 0
+
+    notify.assert_not_awaited()
+    sub = await world.subscription()
+    assert sub.credit_balance == credit_balance
+    assert sub.cycle_bundle_seconds_used == 23
+    assert sub.low_balance_notified_at is None
+    async with db_context() as db:
+        sub = await lock_workspace_subscription(db, world.workspace_id)
+        entitlement = await resolve_entitlement(sub)
+    assert entitlement.admits
+    assert entitlement.included_seconds_remaining == 60_000 - 23
+    charge = next(e for e in await world.cost_events() if e.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value)
+    assert charge.amount_minor == charge.detail["billed_minor"] == 0
+    assert charge.detail["bundle_seconds"] == 23
+
+
 async def test_an_overage_that_crosses_the_threshold_alerts_once_not_per_call(committed_billing_world):
     await _drain_to(committed_billing_world, 52_000)
 
@@ -808,7 +847,8 @@ async def test_an_overage_that_stays_above_the_threshold_does_not_alert(committe
     assert (await committed_billing_world.subscription()).low_balance_notified_at is None
 
 
-async def test_a_short_wallet_reports_what_was_taken_not_what_was_asked(committed_billing_world):
+@pytest.mark.parametrize("remaining_balance", [0, 1_000])
+async def test_a_short_wallet_reports_what_was_taken_not_what_was_asked(committed_billing_world, remaining_balance):
     sub = await committed_billing_world.subscription()
     async with db_context() as db:
         await db.execute(
@@ -818,16 +858,22 @@ async def test_a_short_wallet_reports_what_was_taken_not_what_was_asked(committe
         )
         await db.commit()
     call_id = await committed_billing_world.add_completed_call(duration=600)
+    async with db_context() as db:
+        sub = await lock_workspace_subscription(db, committed_billing_world.workspace_id)
+        await apply_balance_delta(db, sub, remaining_balance - sub.credit_balance, BalanceReasonEnum.CALL_CHARGE, {})
+        await db.commit()
 
-    billed = await settle_call_usage(
-        CallUsage(
-            workspace_id=committed_billing_world.workspace_id,
-            call_id=call_id,
-            seconds=600,
+    with patch("src.taskiq.tasks.billing.notify_low_balance_task.kiq", new_callable=AsyncMock) as notify:
+        billed = await settle_call_usage(
+            CallUsage(
+                workspace_id=committed_billing_world.workspace_id,
+                call_id=call_id,
+                seconds=600,
+            )
         )
-    )
 
-    assert billed == 1_000
+    notify.assert_awaited_once_with(str(committed_billing_world.workspace_id))
+    assert billed == remaining_balance
     assert (await committed_billing_world.subscription()).credit_balance == 0
 
     async with db_context() as db:

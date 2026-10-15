@@ -130,7 +130,6 @@ async def get_assistant_capabilities(
             caller_phone=None,
             test_mode=False,
         ),
-        transcript=[],
     )
     await dispatcher.build_tools()
     return dispatcher.capabilities()

@@ -367,7 +367,12 @@ def _control_plane_provider_seams(monkeypatch):
     monkeypatch.setattr(
         call_end_agent,
         "run",
-        AsyncMock(return_value=SimpleNamespace(output=CallEnding(finished=True), usage=RunUsage())),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                output=CallEnding(question_pending=False, caller_closes=True),
+                usage=RunUsage(),
+            )
+        ),
     )
     monkeypatch.setattr(control_plane_module, "transcribe_clip", clip_recognizer(()))
 
@@ -2524,7 +2529,14 @@ def clear_eou_detector_cache():
 @pytest.fixture
 def native_vendor_seams(monkeypatch):
     requests, streams, synthesized = [], [], []
-    reply = {"speech": "Цена 1500 рублей.", "tool": None, "usage": True, "intent": "question", "actions": []}
+    reply = {
+        "speech": "Цена 1500 рублей.",
+        "tool": None,
+        "usage": True,
+        "intent": "question",
+        "actions": [],
+        "callback": None,
+    }
 
     class Recognizer:
         def __init__(self):
@@ -2556,6 +2568,7 @@ def native_vendor_seams(monkeypatch):
                         "actions": reply["actions"],
                         "intent": reply["intent"],
                         "speech": reply["speech"],
+                        "callback": reply["callback"],
                     }
                 ).decode(),
             },
@@ -2674,7 +2687,7 @@ def tool_context(assistant_config_factory):
 
 @pytest.fixture
 def tool_dispatcher(tool_context):
-    return ToolDispatcher(ctx=tool_context, transcript=[])
+    return ToolDispatcher(ctx=tool_context)
 
 
 @pytest.fixture
@@ -2704,7 +2717,12 @@ def call_tools_executor(assistant_config_factory):
 
 @pytest.fixture
 def caller_finished(monkeypatch):
-    verdict = AsyncMock(return_value=SimpleNamespace(output=CallEnding(finished=True), usage=RunUsage()))
+    verdict = AsyncMock(
+        return_value=SimpleNamespace(
+            output=CallEnding(question_pending=False, caller_closes=True),
+            usage=RunUsage(),
+        )
+    )
     monkeypatch.setattr(call_end_agent, "run", verdict)
     return verdict
 
@@ -2771,6 +2789,11 @@ async def quiet_handler():
 
     def configure(handler):
         handler.update_call_messages = AsyncMock(return_value=True)
+        if isinstance(handler, CallWebSocketHandler):
+            handler._persist_reserved_call_message = AsyncMock(
+                side_effect=lambda row, message, replaces: (row, None, replaces)
+            )
+            handler._publish_live_transcript = AsyncMock()
         handler._launch_control_decision = Mock()
         handler._cp_commit_assistant_turn = AsyncMock()
         handler._cp_persist_audio_history = AsyncMock()
@@ -2859,6 +2882,7 @@ async def lifecycle_leg(create_call, db_session, monkeypatch):
             db_session.expunge(h.call)
             h.update_call_messages = CallWebSocketHandler.update_call_messages.__get__(h)
             h._persist_reserved_call_message = CallWebSocketHandler._persist_reserved_call_message.__get__(h)
+            h._publish_live_transcript = CallWebSocketHandler._publish_live_transcript.__get__(h)
             h.recorder = CallRecorder()
             h.recorder.get_offset_ms = Mock(side_effect=lambda: int(h.clock.now() * 1000))
             h._mirror_pcm = AsyncMock()

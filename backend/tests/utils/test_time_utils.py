@@ -19,11 +19,16 @@ def test_parse_local_future_iso_rejects_invalid_and_empty():
     assert parse_local_future_iso("next Tuesday at 3pm", "Europe/Moscow") is None
     assert parse_local_future_iso("", "Europe/Moscow") is None
     assert parse_local_future_iso(None, "Europe/Moscow") is None
+    for value in ("2099-06-15", "20990615", "2099-W24-1"):
+        assert parse_local_future_iso(value, "Europe/Moscow") is None
 
 
 def test_parse_local_future_iso_naive_is_local_not_utc():
     assert parse_local_future_iso("2099-06-15T15:00:00", "Europe/Moscow") == datetime(2099, 6, 15, 12, 0, tzinfo=UTC)
     assert parse_local_future_iso("2099-06-15T15:00:00", "UTC") == datetime(2099, 6, 15, 15, 0, tzinfo=UTC)
+    for value in ("2099-06-15T00:00:00", "2099-06-15 00:00+03:00", "20990615T000000+0300"):
+        assert parse_local_future_iso(value, "Europe/Moscow") == datetime(2099, 6, 14, 21, 0, tzinfo=UTC)
+    assert parse_local_future_iso("2099-W24-1T00:00:00Z", "Europe/Moscow") == datetime(2099, 6, 8, tzinfo=UTC)
 
 
 def test_utcnow_returns_aware_datetime():

@@ -7,17 +7,19 @@ from sqlalchemy import select, update
 
 from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
-from src.enums.notification import NotificationEventEnum
+from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum, NotificationEventEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
+from src.models.user_notification_channel import UserNotificationChannel
 from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService
 from src.taskiq.tasks.billing import (
     PHONE_SUSPEND_GRACE_DAYS,
     charge_phone_renewals_task,
+    notify_low_balance_task,
     process_phone_renewal_task,
     reconcile_byoc_dispatch_rules_task,
     reconcile_platform_dispatch_rule_task,
@@ -155,6 +157,81 @@ async def test_process_phone_renewal_does_not_warn_while_balance_is_healthy(
     await db_session.refresh(sub)
     assert enqueued == []
     assert sub.low_balance_notified_at is None
+
+
+async def test_a_free_rental_does_not_warn_about_an_unused_wallet(
+    db_session,
+    create_subscription,
+    create_phone_number,
+):
+    sub = await create_subscription(credit_balance=0)
+    phone = await create_phone_number(
+        phone_number="+70000000031",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        monthly_fee_minor=0,
+        next_charged_at=utcnow() - timedelta(hours=1),
+    )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.billing.notify_low_balance_task.kiq", new_callable=AsyncMock) as notify:
+        result = await process_phone_renewal_task(str(phone.id))
+
+    assert result["status"] == "renewed"
+    notify.assert_not_awaited()
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 0
+    assert sub.low_balance_notified_at is None
+
+
+@pytest.mark.parametrize("balance", [0, 49_999, 50_000, 80_000])
+@pytest.mark.parametrize("currency", [CurrencyEnum.RUB, CurrencyEnum.BYN])
+async def test_low_balance_delivery_rechecks_wallet_and_preserves_package_wording(
+    db_session,
+    test_user,
+    create_subscription,
+    create_billing_plan,
+    balance,
+    currency,
+):
+    plan = await create_billing_plan(currency=currency)
+    sub = await create_subscription(plan=plan, credit_balance=0, low_balance_notified_at=utcnow())
+    await apply_balance_delta(db_session, sub, balance, BalanceReasonEnum.TOPUP, {})
+    db_session.add(
+        UserNotificationChannel(
+            user_id=test_user.user.id,
+            kind=NotificationChannelKindEnum.TELEGRAM,
+            status=NotificationChannelStatusEnum.ACTIVE,
+            destination="100000001",
+        )
+    )
+    await db_session.commit()
+    delivered = {
+        test_user.user.id: {NotificationChannelKindEnum.EMAIL: True, NotificationChannelKindEnum.TELEGRAM: True}
+    }
+
+    with patch(
+        "src.taskiq.tasks.notification.deliver_to_channels", new_callable=AsyncMock, return_value=delivered
+    ) as send:
+        result = await notify_low_balance_task(str(test_user.workspace_id))
+
+    if balance >= 50_000:
+        assert result == {"status": "skipped", "reason": "balance_recovered"}
+        send.assert_not_awaited()
+        return
+    assert result["status"] == "sent"
+    send.assert_awaited_once()
+    channels, payload = send.call_args.args
+    assert {channel.kind for channel in channels} == {
+        NotificationChannelKindEnum.EMAIL,
+        NotificationChannelKindEnum.TELEGRAM,
+    }
+    assert {channel.user_id for channel in channels} == {test_user.user.id}
+    assert payload.event is NotificationEventEnum.BALANCE_LOW
+    assert format_amount(balance, currency) in payload.body_text
+    assert "звонков сверх пакета и аренды номеров" in payload.body_text
+    assert "Минуты из действующего пакета доступны и при нулевом балансе" in payload.body_text
+    assert "исходящие" not in payload.body_text
+    assert payload.link.endswith("/dashboard/settings?tab=billing")
 
 
 async def test_process_phone_renewal_anchors_from_previous_due_date(

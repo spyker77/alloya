@@ -41,6 +41,12 @@ def parse_local_future_iso(value: str | None, tz: str) -> datetime | None:
     if not value:
         return None
     try:
+        date.fromisoformat(value)
+    except ValueError:
+        pass
+    else:
+        return None
+    try:
         parsed = datetime.fromisoformat(value)
     except ValueError:
         return None

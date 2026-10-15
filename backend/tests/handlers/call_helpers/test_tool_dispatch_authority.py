@@ -9,16 +9,19 @@ import pytest
 from sqlalchemy import select
 
 from src.ai.prompt_assembler import fence_tool_result
-from src.enums.integration import IntegrationProviderEnum, IntegrationStatusEnum
+from src.enums.integration import IntegrationOutcomeStatusEnum, IntegrationProviderEnum, IntegrationStatusEnum
 from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
-from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SpeakerEnum
-from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
+from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SpeakerEnum, TurnPlacementEnum
+from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.readback import ReadbackEvidence, ReadbackSpeech
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum
+from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.write_ledger import write_key
 from src.infrastructure.db import db_context
-from src.infrastructure.speechkit import SynthesizedSpeech
+from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
 from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
 from src.integrations.crypto import get_default_crypto
@@ -27,7 +30,7 @@ from src.models.mcp import McpConnection
 from src.models.message import Message
 from src.schemas.call import AssistantConfig
 from src.services.integration_state import set_connection_status
-from tests.handlers._factories import make_call_handler, make_web_handler, native_response_created
+from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler, native_response_created
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 from tests.handlers._tool_catalog import offer_integrations
@@ -37,6 +40,10 @@ READ = "yclients_search_services"
 WRITE = "yclients_book_appointment"
 WRITE_ARGS = {"service_id": 42, "datetime": "2026-05-01T11:00:00", "phone": "+79991234567", "fullname": "Иван Иванов"}
 WRITE_REQUEST = "Запишите Ивана Иванова на первое мая в 11:00, телефон +79991234567"
+WRITE_READBACK = ReadbackEvidence(
+    2.0,
+    (ReadbackSpeech("Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?", 1.0),),
+)
 
 
 async def _offer(dispatcher, monkeypatch):
@@ -77,16 +84,7 @@ async def test_catalog_binds_real_accounts_and_same_account_retries_share_one_re
         enabled_integration_connection_ids=[connections[0].id],
         enabled_mcp_connection_ids=[],
     )
-    dispatcher = ToolDispatcher(
-        ToolContext(config, config.assistant_id, "account-binding", None),
-        [
-            MessageInput(SpeakerEnum.CALLER, WRITE_REQUEST),
-            MessageInput(
-                speaker=SpeakerEnum.ASSISTANT,
-                content="Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?",
-            ),
-        ],
-    )
+    dispatcher = ToolDispatcher(ToolContext(config, config.assistant_id, "account-binding", None))
     effects = []
 
     async def execute(context, name, arguments):
@@ -102,7 +100,13 @@ async def test_catalog_binds_real_accounts_and_same_account_retries_share_one_re
         dispatcher.retarget(replace(dispatcher.ctx, assistant_config=config))
         assert WRITE in {tool["name"] for tool in await dispatcher.build_tools()}
         results.append(
-            await dispatcher.execute_integration_tool(WRITE, WRITE_ARGS, dispatcher.generation, lambda: True)
+            await dispatcher.execute_integration_tool(
+                WRITE,
+                WRITE_ARGS,
+                dispatcher.generation,
+                lambda: True,
+                readback=lambda: WRITE_READBACK,
+            )
         )
     assert [result.external_ref for result in results] == [
         "appointment-account-a",
@@ -118,7 +122,16 @@ async def test_catalog_binds_real_accounts_and_same_account_retries_share_one_re
     await db_session.flush()
     dispatcher.retarget(dispatcher.ctx)
     assert WRITE not in {tool["name"] for tool in await dispatcher.build_tools()}
-    assert await dispatcher.execute_integration_tool(WRITE, WRITE_ARGS, dispatcher.generation, lambda: True) is None
+    assert (
+        await dispatcher.execute_integration_tool(
+            WRITE,
+            WRITE_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: WRITE_READBACK,
+        )
+        is None
+    )
     assert len(effects) == 2
 
 
@@ -173,13 +186,7 @@ async def test_catalog_revocation_rejects_new_work_but_drains_admitted_writes(
         enabled_mcp_connection_ids=[],
     )
     dispatcher = ToolDispatcher(
-        ToolContext(config, config.assistant_id, "committed-revocation", CallDirectionEnum.INCOMING),
-        [
-            MessageInput(
-                speaker=SpeakerEnum.ASSISTANT,
-                content="Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?",
-            )
-        ],
+        ToolContext(config, config.assistant_id, "committed-revocation", CallDirectionEnum.INCOMING)
     )
     entered, release = asyncio.Event(), asyncio.Event()
     requests, effects = [], []
@@ -221,7 +228,13 @@ async def test_catalog_revocation_rejects_new_work_but_drains_admitted_writes(
         async with asyncio.timeout(3):
             if after_admission:
                 pending = asyncio.create_task(
-                    dispatcher.execute_integration_tool(tool_name, arguments, dispatcher.generation, lambda: True)
+                    dispatcher.execute_integration_tool(
+                        tool_name,
+                        arguments,
+                        dispatcher.generation,
+                        lambda: True,
+                        readback=lambda: WRITE_READBACK,
+                    )
                 )
                 await entered.wait()
                 assert requests == [(connection_id, tool_name, arguments)]
@@ -265,7 +278,11 @@ async def test_catalog_revocation_rejects_new_work_but_drains_admitted_writes(
             if pending is not None:
                 assert await pending == outcome
             refused = await dispatcher.execute_integration_tool(
-                tool_name, new_arguments if after_admission else arguments, dispatcher.generation, lambda: True
+                tool_name,
+                new_arguments if after_admission else arguments,
+                dispatcher.generation,
+                lambda: True,
+                readback=lambda: WRITE_READBACK,
             )
             assert refused.action_blocked
             assert requests == ([(connection_id, tool_name, arguments)] if after_admission else [])
@@ -325,7 +342,7 @@ async def test_mcp_catalog_configuration_changes_cannot_retarget_a_discovered_op
         enabled_integration_connection_ids=[],
         enabled_mcp_connection_ids=[connection.id],
     )
-    dispatcher = ToolDispatcher(ToolContext(config, config.assistant_id, "mcp-binding", None), [])
+    dispatcher = ToolDispatcher(ToolContext(config, config.assistant_id, "mcp-binding", None))
     entered, release = asyncio.Event(), asyncio.Event()
     calls = []
 
@@ -352,7 +369,13 @@ async def test_mcp_catalog_configuration_changes_cannot_retarget_a_discovered_op
         async with asyncio.timeout(3):
             if after_admission:
                 pending = asyncio.create_task(
-                    dispatcher.execute_mcp_tool(name, {}, dispatcher.generation, lambda: True)
+                    dispatcher.execute_mcp_tool(
+                        name,
+                        {},
+                        dispatcher.generation,
+                        lambda: True,
+                        readback=lambda: ReadbackEvidence(None, ()),
+                    )
                 )
                 await entered.wait()
             connection.server_url = "https://account-b.invalid/mcp"
@@ -363,7 +386,13 @@ async def test_mcp_catalog_configuration_changes_cannot_retarget_a_discovered_op
             release.set()
             if pending:
                 assert (await pending).text == "Account A result"
-            blocked = await dispatcher.execute_mcp_tool(name, {}, dispatcher.generation, lambda: True)
+            blocked = await dispatcher.execute_mcp_tool(
+                name,
+                {},
+                dispatcher.generation,
+                lambda: True,
+                readback=lambda: ReadbackEvidence(None, ()),
+            )
             assert blocked.action_blocked
             dispatcher.retarget(dispatcher.ctx)
             assert name not in {tool["name"] for tool in await dispatcher.build_tools()}
@@ -427,15 +456,7 @@ async def _authority(monkeypatch):
         }
     )
     second = replace(first, assistant_config=second_config, assistant_id=second_config.assistant_id)
-    dispatcher = ToolDispatcher(
-        ctx=first,
-        transcript=[
-            MessageInput(
-                speaker=SpeakerEnum.ASSISTANT,
-                content="Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?",
-            )
-        ],
-    )
+    dispatcher = ToolDispatcher(ctx=first)
     await _offer(dispatcher, monkeypatch)
     return dispatcher, first, second
 
@@ -505,6 +526,7 @@ async def test_authority_lost_during_integration_refresh_never_admits_the_old_re
                 WRITE_ARGS if tool_name == WRITE else {},
                 dispatcher.generation,
                 lambda: current,
+                readback=lambda: WRITE_READBACK,
             )
         )
         try:
@@ -551,7 +573,15 @@ async def test_retarget_during_mcp_lookup_never_admits_the_old_request(monkeypat
     monkeypatch.setattr(f"{DISPATCH_MODULE}.get_default_crypto", lambda: None)
     monkeypatch.setattr(f"{DISPATCH_MODULE}.get_mcp_client_service", lambda: SimpleNamespace(call_tool=vendor))
     async with asyncio.timeout(2):
-        task = asyncio.create_task(dispatcher.execute_mcp_tool(name, {}, dispatcher.generation, lambda: True))
+        task = asyncio.create_task(
+            dispatcher.execute_mcp_tool(
+                name,
+                {},
+                dispatcher.generation,
+                lambda: True,
+                readback=lambda: ReadbackEvidence(None, ()),
+            )
+        )
         await entered.wait()
         dispatcher.retarget(second)
         release.set()
@@ -579,10 +609,32 @@ async def test_already_dispatched_work_finishes_under_original_authority_without
                 }
             ),
         )
-    handler = make_call_handler(assistant_config=first.assistant_config)
+    handler = make_call_handler(assistant_config=first.assistant_config, clock=DrivenClock())
     handler.tools_executor.dispatcher = dispatcher
     recorded = []
     handler.update_call_messages = AsyncMock(side_effect=recorded.append)
+    if tool_name == WRITE:
+        handler._persist_reserved_call_message = AsyncMock(
+            side_effect=lambda row, message, replaces: (row, None, replaces)
+        )
+        handler._publish_live_transcript = AsyncMock()
+        text = "Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?"
+        handler._cp_spawn_control_tail = Mock()
+        await handler._cp_dispatch_provider_event(native_response_created(handler, "readback"))
+        await handler._cp_dispatch_provider_event(_lifecycle_audio("readback"))
+        done = _lifecycle_done("readback", text)
+        done["response"].pop("usage")
+        await handler._cp_dispatch_provider_event(done)
+        handler.clock.advance(2)
+        await handler._cp_drain_history()
+        origin = handler._cp_response_origins["readback"]
+        assert origin.audio_admitted and origin.playback.queued_until <= handler.clock.now()
+        await handler._cp_commit_caller_turn("Да, подтверждаю", TurnPlacementEnum.NEW_TURN, handler.clock.now(), False)
+        handler._cp_on_accepted_caller_turn()
+        await handler._cp_dispatch_provider_event(native_response_created(handler, "confirmed-readback"))
+        assert await handler._cp_admit_composed_reply("confirmed-readback", True) is not None
+        source = handler._cp_response_origins["confirmed-readback"].caller_source
+        handler.provider_ws.send.reset_mock()
     entered, release = asyncio.Event(), asyncio.Event()
     contacted = []
 
@@ -627,7 +679,13 @@ async def test_already_dispatched_work_finishes_under_original_authority_without
             == expected
         )
         await _offer(dispatcher, monkeypatch)
-        replay = await dispatcher.execute_integration_tool(WRITE, WRITE_ARGS, dispatcher.generation, lambda: True)
+        replay = await dispatcher.execute_integration_tool(
+            WRITE,
+            WRITE_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: handler._cp_tool_readback_evidence(source),
+        )
         assert replay == expected
         assert len(contacted) == (1 if same_account else 2)
         assert contacted[-1] == second.assistant_config.enabled_integration_connection_ids
@@ -665,7 +723,16 @@ async def test_explicit_stale_generation_is_refused_before_lookup(monkeypatch, s
         await _offer_mcp(dispatcher, name, False)
     assert name in dispatcher.offered_tools
     execute = dispatcher.execute_integration_tool if source == "integration" else dispatcher.execute_mcp_tool
-    assert await execute(name, {}, generation=generation, is_current=lambda: True) is None
+    assert (
+        await execute(
+            name,
+            {},
+            generation=generation,
+            is_current=lambda: True,
+            readback=lambda: ReadbackEvidence(None, ()),
+        )
+        is None
+    )
     vendor.assert_not_awaited()
     lookup.assert_not_awaited()
 
@@ -684,12 +751,24 @@ async def test_a_duplicate_waiting_for_an_admitted_write_does_not_become_new_wor
 
     async def duplicate():
         joined.set()
-        return await dispatcher.execute_integration_tool(WRITE, WRITE_ARGS, dispatcher.generation, lambda: True)
+        return await dispatcher.execute_integration_tool(
+            WRITE,
+            WRITE_ARGS,
+            dispatcher.generation,
+            lambda: True,
+            readback=lambda: WRITE_READBACK,
+        )
 
     monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
     async with asyncio.timeout(2):
         original = asyncio.create_task(
-            dispatcher.execute_integration_tool(WRITE, WRITE_ARGS, dispatcher.generation, lambda: True)
+            dispatcher.execute_integration_tool(
+                WRITE,
+                WRITE_ARGS,
+                dispatcher.generation,
+                lambda: True,
+                readback=lambda: WRITE_READBACK,
+            )
         )
         await entered.wait()
         duplicate_task = asyncio.create_task(duplicate())
@@ -941,9 +1020,11 @@ async def _native_created(leg, response_id):
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
 
 
-async def _native_caller(leg, transcript):
+async def _native_caller(leg, transcript, started_at):
     h = leg.h
     await h._cp_leg_speech_started()
+    h._cp_replay.forwarded((bytes(h._cp_audio_rate * 2 * 2),), h._cp_audio_rate, 1)
+    h._cp_replay.committed(False, started_at)
     await h._cp_leg_speech_stopped()
     await _lifecycle_event(
         leg,
@@ -952,6 +1033,7 @@ async def _native_caller(leg, transcript):
 
 
 async def _native_write_done(leg, response_id, call_id):
+    assert await leg.h._cp_admit_composed_reply(response_id, False) is not None
     await _lifecycle_event(
         leg,
         {
@@ -1013,6 +1095,148 @@ async def _native_stored_messages(leg):
 
 @pytest.mark.usefixtures("fresh_session_db")
 @pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_native_readback_echo_cannot_write_but_fresh_caller_can_and_receipt_replays(
+    make_leg,
+    lifecycle_leg,
+    monkeypatch,
+):
+    leg = await _native_authority_leg(make_leg, lifecycle_leg, monkeypatch)
+    h, dispatcher = leg.h, leg.dispatcher
+    readback_origin = h._cp_response_origins[h._cp_active_response_id]
+    assert readback_origin.playback is not None
+    raw_drain = readback_origin.playback.queued_until
+    booked = IntegrationOutcome.written("Запись сохранена", "appointment-73")
+    vendor = AsyncMock(return_value=booked)
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
+
+    no_caller = await h._cp_dispatch_off_band_tool(
+        WRITE,
+        WRITE_ARGS,
+        dispatcher.generation,
+        h._cp_capture_tool_authority(),
+    )
+    assert no_caller.status is IntegrationOutcomeStatusEnum.READBACK_REQUIRED
+    vendor.assert_not_awaited()
+    assert dispatcher.ledger.writes == 0
+    for transcript, started_at, expected_writes in (
+        ("Всё верно", raw_drain - 0.1, 0),
+        ("Да, подтверждаю запись на это время", h.clock.now(), 1),
+    ):
+        await _native_caller(leg, transcript, started_at)
+        response_id = f"resp_{uuid4().hex}"
+        await _native_created(leg, response_id)
+        assert await h._cp_admit_composed_reply(response_id, False) is not None
+        source = h._cp_response_origins[response_id].caller_source
+        assert source is not None and source[1] == transcript
+        assert h._cp_conversation_context().caller_started_at[source[0]] == started_at
+        if expected_writes:
+            vendor.assert_not_awaited()
+            assert dispatcher.ledger.writes == 0
+            for filler in ("Одну секунду.", "Сейчас проверю.", "Спасибо, оформляю."):
+                filler_origin, played = await h._cp_play_injected(
+                    filler,
+                    SynthesizedSpeech(bytes(h._cp_audio_rate // 5), (SpeechWord(filler, 0, 100),)),
+                    h._cp_caller_turns,
+                    HeardSourceEnum.FILLER,
+                    ResponsePurposeEnum.CONTROL,
+                )
+                await h._cp_drain_history()
+                assert played and filler_origin.history_sequence > source[0]
+        result = await h._cp_dispatch_off_band_tool(
+            WRITE,
+            WRITE_ARGS,
+            dispatcher.generation,
+            h._cp_capture_tool_authority(),
+        )
+        assert result.status is (
+            IntegrationOutcomeStatusEnum.CONFIRMED
+            if expected_writes
+            else IntegrationOutcomeStatusEnum.READBACK_REQUIRED
+        )
+        assert vendor.await_count == dispatcher.ledger.writes == expected_writes
+
+    h._cp_on_playback_position(readback_origin.item_id, 0, True)
+    await h._cp_drain_history()
+    assert h.state.messages[readback_origin.history_sequence].interrupted
+    replayed = await h._cp_dispatch_off_band_tool(
+        WRITE,
+        WRITE_ARGS,
+        dispatcher.generation,
+        h._cp_capture_tool_authority(),
+    )
+    assert replayed == booked
+    vendor.assert_awaited_once()
+    assert dispatcher.ledger.writes == 1 and dispatcher.ledger.pending == {}
+    rows = await _native_stored_messages(leg)
+    assert [action["outcome"] for kind, _, action in rows if kind is MessageKindEnum.ACTION] == [
+        IntegrationOutcomeStatusEnum.READBACK_REQUIRED,
+        IntegrationOutcomeStatusEnum.READBACK_REQUIRED,
+        IntegrationOutcomeStatusEnum.CONFIRMED,
+        IntegrationOutcomeStatusEnum.CONFIRMED,
+    ]
+
+
+@pytest.mark.usefixtures("fresh_session_db")
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_native_late_playback_stop_during_refresh_revokes_new_write(make_leg, lifecycle_leg, monkeypatch):
+    leg = await _native_authority_leg(make_leg, lifecycle_leg, monkeypatch)
+    h, dispatcher = leg.h, leg.dispatcher
+    older_origin = h._cp_response_origins[h._cp_active_response_id]
+    await _native_caller(leg, "Повторите, пожалуйста, дату и номер", h.clock.now())
+    readback_id = f"resp_{uuid4().hex}"
+    await _native_created(leg, readback_id)
+    await _lifecycle_event(leg, _lifecycle_audio(readback_id))
+    await _lifecycle_event(leg, _lifecycle_done(readback_id, older_origin.history.content))
+    h.clock.advance(2)
+    readback_origin = h._cp_response_origins[h._cp_active_response_id]
+    assert older_origin.history_sequence < readback_origin.history_sequence
+    assert all(
+        origin.audio_admitted and origin.playback.queued_until <= h.clock.now()
+        for origin in (older_origin, readback_origin)
+    )
+    await _native_caller(leg, "Да, подтверждаю запись на это время", h.clock.now())
+    response_id = f"resp_{uuid4().hex}"
+    await _native_created(leg, response_id)
+    assert await h._cp_admit_composed_reply(response_id, False) is not None
+    entered, release = asyncio.Event(), asyncio.Event()
+    vendor = AsyncMock(return_value=IntegrationOutcome.written("Запись сохранена", "appointment-73"))
+
+    async def refresh(context, is_current):
+        assert is_current()
+        entered.set()
+        await release.wait()
+        return context
+
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.refresh_integration_context", refresh)
+    monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
+    pending = asyncio.create_task(
+        h._cp_dispatch_off_band_tool(WRITE, WRITE_ARGS, dispatcher.generation, h._cp_capture_tool_authority())
+    )
+    try:
+        async with asyncio.timeout(3):
+            await entered.wait()
+            h._cp_on_playback_position(readback_origin.item_id, 0, True)
+            await h._cp_drain_history()
+            row = h.state.messages[readback_origin.history_sequence]
+            assert row.interrupted and not row.content
+            older_row = h.state.messages[older_origin.history_sequence]
+            assert not older_row.interrupted and older_row.content == older_origin.history.content
+            release.set()
+            result = await pending
+        assert result.status is IntegrationOutcomeStatusEnum.READBACK_REQUIRED
+        vendor.assert_not_awaited()
+        assert dispatcher.ledger.writes == 0 and dispatcher.ledger.pending == {}
+        rows = await _native_stored_messages(leg)
+        assert [action["outcome"] for kind, _, action in rows if kind is MessageKindEnum.ACTION] == [
+            IntegrationOutcomeStatusEnum.READBACK_REQUIRED
+        ]
+    finally:
+        release.set()
+        await pending
+
+
+@pytest.mark.usefixtures("fresh_session_db")
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
 @pytest.mark.parametrize("pause_at", ["request", "vendor"])
 @pytest.mark.parametrize("onset_first", [False, True], ids=["completion-first", "onset-first"])
 async def test_native_write_caller_onset_respects_admission_boundary(
@@ -1049,7 +1273,7 @@ async def test_native_write_caller_onset_respects_admission_boundary(
     old_call, new_call = f"call_{uuid4().hex}", f"call_{uuid4().hex}"
     try:
         async with asyncio.timeout(3):
-            await _native_caller(leg, "Да, подтверждаю запись на это время.")
+            await _native_caller(leg, "Да, подтверждаю запись на это время.", h.clock.now())
             await _native_created(leg, old_response)
             await _native_write_done(leg, old_response, old_call)
             await entered.wait()
@@ -1058,7 +1282,10 @@ async def test_native_write_caller_onset_respects_admission_boundary(
                 release.set()
                 await h.tool_runner.drain()
                 _assert_native_result(leg, old_call, outcome)
+            started_at = h.clock.now()
             await h._cp_leg_speech_started()
+            h._cp_replay.forwarded((bytes(h._cp_audio_rate * 2 * 2),), h._cp_audio_rate, 1)
+            h._cp_replay.committed(False, started_at)
             before_release = _native_wire(leg)
             release.set()
             await h.tool_runner.drain()
@@ -1129,7 +1356,10 @@ async def test_native_tool_response_keeps_same_utterance_authority_when_asr_is_d
     vendor = AsyncMock(return_value=outcome)
     monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)
     response_id, call_id = f"resp_{uuid4().hex}", f"call_{uuid4().hex}"
+    started_at = h.clock.now()
     await h._cp_leg_speech_started()
+    h._cp_replay.forwarded((bytes(h._cp_audio_rate * 2 * 2),), h._cp_audio_rate, 1)
+    h._cp_replay.committed(False, started_at)
     await h._cp_leg_speech_stopped()
     if not asr_first:
         await _native_created(leg, response_id)

@@ -2,8 +2,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
-from src.handlers.call_helpers.readback import missing_readbacks, retained_assistant_speech
+from src.handlers.call_helpers.readback import missing_readbacks
 from src.infrastructure.speechkit import SpeechWord
 from tests._transcript import clip_recognizer
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _assert_lifecycle_history
@@ -37,11 +38,14 @@ async def test_readback_uses_only_the_speech_retained_by_playback(
     await h._cp_drain_history()
     await h._cp_drain_costs()
 
-    stored = retained_assistant_speech(h.state.messages)
+    stored = " ".join(message.content for message in h.state.messages if message.speaker is SpeakerEnum.ASSISTANT)
     expected = {"complete": READ_BACK, "interrupted": "Записываю: телефон", "unheard": ""}[delivery]
     assert stored == expected
-    assert missing_readbacks(BOOK_ARGS, stored) == ([] if delivery == "complete" else ["phone", "datetime"])
     assert [m.interrupted for m in h.state.messages] == ([] if delivery == "unheard" else [delivery == "interrupted"])
+    consent = "Да, всё верно"
+    await h._cp_commit_caller_turn(consent, TurnPlacementEnum.NEW_TURN, h.clock.now(), False)
+    evidence = h._cp_tool_readback_evidence((len(h.state.messages) - 1, consent))
+    assert missing_readbacks(BOOK_ARGS, evidence) == ([] if delivery == "complete" else ["phone", "datetime"])
     if delivery == "interrupted":
         pcm, rate, usage = recognition.call_args.args
         assert len(pcm) == rate

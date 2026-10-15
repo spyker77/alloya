@@ -2,7 +2,7 @@ import math
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from src.enums.assistant import ModelProviderEnum, OpenAIVoiceEnum, YandexVoiceEnum
+from src.enums.assistant import ModelProviderEnum, YandexVoiceEnum
 from src.enums.common import CurrencyEnum
 
 PER_M = 1_000_000
@@ -42,22 +42,6 @@ class ModelSpec:
 
 
 MODEL_REGISTRY: dict[str, ModelSpec] = {
-    "gpt-realtime-2.1": ModelSpec(
-        id="gpt-realtime-2.1",
-        display_name="GPT Realtime 2.1",
-        provider=ModelProviderEnum.OPENAI,
-        kind=ModelKind.REALTIME,
-        rpm=200,
-        rates={
-            Unit.INPUT_TEXT_TOKEN: 4.0 / PER_M,
-            Unit.CACHED_INPUT_TEXT_TOKEN: 0.40 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 24.0 / PER_M,
-            Unit.INPUT_AUDIO_TOKEN: 32.0 / PER_M,
-            Unit.CACHED_INPUT_AUDIO_TOKEN: 0.40 / PER_M,
-            Unit.OUTPUT_AUDIO_TOKEN: 64.0 / PER_M,
-        },
-        voices=tuple(OpenAIVoiceEnum),
-    ),
     "speech-realtime-260528": ModelSpec(
         id="speech-realtime-260528",
         display_name="Yandex Realtime",
@@ -194,11 +178,16 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
     ),
 }
 
-DEFAULT_CHAT_MODEL = "gpt-6-sol"
-DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
+CALLBACK_MODEL = "deepseek-v4.1-flash"
+ENDING_MODEL = "deepseek-v4.1-flash"
 VOICE_ANSWER_MODEL = "deepseek-v4.1-flash"
 POST_CALL_MODEL = "deepseek-v4.1-flash"
-DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
+SPECIALTY_MODEL = "deepseek-v4.1-flash"
+TEAM_MODEL = "deepseek-v4.1-flash"
+DEDUP_MODEL = "deepseek-v4.1-flash"
+KB_QUALIFIER_MODEL = "deepseek-v4.1-flash"
+FRAUD_MODEL = "deepseek-v4.1-flash"
+REFLECTION_MODEL = "deepseek-v4.1-flash"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
 SYNTHESIS_MODEL = "speechkit-livetts-v3"
 SYNTHESIS_CHARS_PER_REQUEST = 250
