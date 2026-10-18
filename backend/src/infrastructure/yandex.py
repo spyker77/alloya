@@ -3,7 +3,7 @@ from typing import Any
 
 import httpx2
 import orjson
-from openai import AsyncOpenAI
+from openai import DEFAULT_CONNECTION_LIMITS, AsyncOpenAI, DefaultAsyncHttpxClient
 from openai.types.chat import ChatCompletion
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models import ModelRequestParameters
@@ -16,6 +16,7 @@ from src.config import CONFIG
 
 YANDEX_TIMEOUT = httpx2.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0)
 YANDEX_MAX_RETRIES = 0
+YANDEX_RETRIEVAL_KEEPALIVE_SECONDS = 30.0
 YANDEX_DATA_LOGGING_HEADER = "x-data-logging-enabled"
 YANDEX_DATA_LOGGING_OFF = {YANDEX_DATA_LOGGING_HEADER: "false"}
 
@@ -85,6 +86,13 @@ def get_yandex_vector_store_client() -> AsyncOpenAI:
         timeout=YANDEX_TIMEOUT,
         max_retries=YANDEX_MAX_RETRIES,
         default_headers=YANDEX_DATA_LOGGING_OFF,
+        http_client=DefaultAsyncHttpxClient(
+            limits=httpx2.Limits(
+                max_connections=DEFAULT_CONNECTION_LIMITS.max_connections,
+                max_keepalive_connections=DEFAULT_CONNECTION_LIMITS.max_keepalive_connections,
+                keepalive_expiry=YANDEX_RETRIEVAL_KEEPALIVE_SECONDS,
+            ),
+        ),
     )
 
 

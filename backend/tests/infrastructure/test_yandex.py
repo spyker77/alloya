@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx2
 import orjson
 import pytest
@@ -118,6 +120,65 @@ def test_every_yandex_model_client_asks_yandex_not_to_log_requests():
     clients = [yandex.get_yandex_provider().client, yandex.get_yandex_vector_store_client()]
 
     assert [client.default_headers.get("x-data-logging-enabled") for client in clients] == ["false", "false"]
+
+
+@pytest.mark.parametrize("peer_closed", [False, True], ids=["reuse", "peer-closed"])
+async def test_retrieval_reuses_idle_connections_and_reopens_closed_peers(monkeypatch, peer_closed):
+    connections = []
+    requests = []
+    handlers = []
+
+    async def respond(reader, writer):
+        handlers.append(asyncio.current_task())
+        connections.append(writer)
+        try:
+            while True:
+                headers = await reader.readuntil(b"\r\n\r\n")
+                length = next(
+                    int(line.split(b":", 1)[1])
+                    for line in headers.split(b"\r\n")
+                    if line.lower().startswith(b"content-length:")
+                )
+                query = orjson.loads(await reader.readexactly(length))["query"]
+                requests.append(query)
+                payload = orjson.dumps(
+                    {
+                        "object": "vector_store.search_results.page",
+                        "data": [],
+                        "has_more": False,
+                        "search_query": [query],
+                    }
+                )
+                writer.write(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(payload)}\r\nConnection: keep-alive\r\n\r\n".encode()
+                    + payload
+                )
+                await writer.drain()
+                if peer_closed:
+                    return
+        except asyncio.IncompleteReadError:
+            pass
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async with await asyncio.start_server(respond, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        monkeypatch.setattr(CONFIG, "YANDEX_BASE_URL", f"http://127.0.0.1:{port}/v1")
+        try:
+            async with yandex.get_yandex_vector_store_client.__wrapped__() as client:
+                assert client.max_retries == 0
+                assert client.timeout == httpx2.Timeout(connect=5, read=30, write=30, pool=5)
+                assert client.default_headers["x-data-logging-enabled"] == "false"
+                for query in ("Сколько стоит?", "Сколько длится?"):
+                    if requests:
+                        await asyncio.sleep(6)
+                    result = await client.vector_stores.search(vector_store_id="vs-test", query=query)
+                    assert result.search_query == [query]
+            assert requests == ["Сколько стоит?", "Сколько длится?"]
+            assert len(connections) == (2 if peer_closed else 1)
+        finally:
+            await asyncio.gather(*handlers)
 
 
 @pytest.mark.parametrize(
