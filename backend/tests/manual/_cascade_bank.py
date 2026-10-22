@@ -57,6 +57,7 @@ from ._caller_bridge import AUDIBLE_RMS, BridgeRun, recorded_web_call
 from ._caller_stream import FRAME_MS
 from ._conversation_runner import FAILED_RECOVERY_LINES, turn_activity_settled, turn_settled
 from ._conversation_spec import KB_SALON_PROMPT, PRICE_LIST_MD
+from ._generation_observer import RecordedCompletionStream
 from ._grounded_chain import grounded_text_checks, price_amounts
 from ._helper import API_BASE_URL, get_auth_headers, link_document_to_assistant, upload_knowledge_document
 from ._scripted_call import ReplyClock
@@ -443,17 +444,26 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
         client = cascade.get_yandex_vector_store_client()
 
         async def create(**request):
-            row["cascade_trace"].append(
-                {
-                    "kind": "request",
-                    "at_s": time.monotonic(),
-                    "generation": handler._cp_tool_generation(),
-                    "caller_turn": handler._cp_caller_turns,
-                    "assistant": handler.assistant_config.name,
-                    "request": request,
-                }
-            )
+            sent = {
+                "kind": "request",
+                "at_s": time.monotonic(),
+                "generation": handler._cp_tool_generation(),
+                "caller_turn": handler._cp_caller_turns,
+                "assistant": handler.assistant_config.name,
+                "request": request,
+            }
+            row["cascade_trace"].append(sent)
             response = await client.chat.completions.create(**request)
+            if request.get("stream"):
+                received = {
+                    "kind": "completion_stream",
+                    "at_s": time.monotonic(),
+                    "request_at_s": sent["at_s"],
+                    "generation": sent["generation"],
+                    "caller_turn": sent["caller_turn"],
+                }
+                row["cascade_trace"].append(received)
+                return RecordedCompletionStream(response, received)
             row["cascade_trace"].append(
                 {"kind": "completion", "at_s": time.monotonic(), "response": response.model_dump(mode="json")}
             )

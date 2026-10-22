@@ -5,7 +5,7 @@ from typing import Annotated
 
 import orjson
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, ModelRetry, RunContext
 
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.ai.models import CALLBACK_MODEL
@@ -46,6 +46,7 @@ class ExtractedCallback(BaseModel):
 @dataclass(frozen=True)
 class CallbackDeps:
     current_time: datetime
+    transcript: tuple[MessageInput, ...]
 
 
 def callback_prompt(transcript: Sequence[MessageInput]) -> str:
@@ -167,6 +168,15 @@ callback_extract_agent = Agent(
     output_type=ExtractedCallback,
     defer_model_check=True,
 )
+
+
+@callback_extract_agent.output_validator
+def validate_callback_source(ctx: RunContext[CallbackDeps], output: ExtractedCallback) -> ExtractedCallback:
+    if not callback_output_valid(output, ctx.deps.transcript):
+        raise ModelRetry(
+            "Недопустимая ссылка на реплику или конфликт номера и адресата. Исправь результат по расшифровке."
+        )
+    return output
 
 
 @callback_extract_agent.instructions

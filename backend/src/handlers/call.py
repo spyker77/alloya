@@ -34,6 +34,7 @@ from src.enums.live import WhisperDeliveryStatusEnum
 from src.enums.telephony import (
     AudioSourceEnum,
     CallDirectionEnum,
+    CallOutcomeEnum,
     CallStatusEnum,
     EndCallReasonEnum,
     MessageKindEnum,
@@ -95,6 +96,7 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.message import Message
 from src.models.pending_external_deletion import PendingExternalDeletion
+from src.models.workspace import Workspace
 from src.schemas.assistant import can_transfer_to_human
 from src.schemas.call import ACTION_RESULT_UNAVAILABLE, AssistantConfig, public_action_outcome
 from src.schemas.live_events import (
@@ -118,6 +120,7 @@ from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_RETR
 from src.services.compliance import defer_external_deletion, recording_deletion_is_blocked
 from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
+from src.services.demo import DEMO_WORKSPACE_SLUG
 from src.services.live import LiveConnectionManager, publish_whisper_availability, publish_workspace_event
 from src.services.telephony_cost import TransferLeg
 from src.services.webhook import kick_webhook_dispatch
@@ -698,6 +701,9 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.tape.note_provider(self.clock.now(), self._cp_caller_turns, response)
         kind = response.get("type", "")
         if not self._cp_response_event_is_current(response):
+            return
+        if kind == "response.audio.unit_done":
+            self._cp_on_audio_unit_done(response)
             return
         if kind == "response.created":
             self._assistant_downsampler().reset()
@@ -1360,13 +1366,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self._persist_call_safe()
         await self._persist_turn_tape_safe()
 
-        try:
-            async with db_context() as db:
-                if await emit_attributed_conversion(db, self.call.workspace_id, ConversionGoalEnum.ACTIVATION):
-                    await db.commit()
-        except Exception:
-            logger.exception(f"Failed to emit activation conversion for workspace {self.call.workspace_id}")
-
         latency_summary = self.state.turn_latency.to_summary()
         if latency_summary.get("turn_count"):
             i = latency_summary["inference"]
@@ -1564,6 +1563,9 @@ class CallWebSocketHandler(ControlPlaneMixin):
             await persist_call_record(self.call)
         except Exception:
             logger.warning(f"Failed to persist analysis results for call {self.call_id}", exc_info=True)
+        else:
+            if analysis is not None and analysis.outcome is CallOutcomeEnum.RESOLVED:
+                await self._emit_first_resolved_call()
 
         try:
             recipients = self.owning_config.transcript_email_recipients
@@ -1584,6 +1586,55 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 await detect_fraud_task.kiq(str(self.call.id))
             except Exception:
                 logger.warning(f"Failed to enqueue fraud detection for call {self.call_id}", exc_info=True)
+
+    async def _emit_first_resolved_call(self) -> None:
+        try:
+            async with db_context() as db:
+                resolved_call = (
+                    await db.execute(
+                        select(Call.workspace_id, Call.ended_at)
+                        .join(Workspace, Workspace.id == Call.workspace_id)
+                        .where(
+                            Call.id == self.call.id,
+                            Call.workspace_id == self.call.workspace_id,
+                            Call.status == CallStatusEnum.COMPLETED,
+                            Call.outcome == CallOutcomeEnum.RESOLVED,
+                            Call.end_call_reason.in_(
+                                (
+                                    EndCallReasonEnum.USER_HANGUP,
+                                    EndCallReasonEnum.ASSISTANT_HANGUP,
+                                    EndCallReasonEnum.ASSISTANT_REQUEST,
+                                )
+                            ),
+                            Call.ended_at.is_not(None),
+                            Call.call_sid.is_not(None),
+                            Call.error.is_(None),
+                            Workspace.slug != DEMO_WORKSPACE_SLUG,
+                        )
+                    )
+                ).one_or_none()
+                if resolved_call is None:
+                    return
+                workspace_id, ended_at = resolved_call
+                speech = await db.execute(
+                    select(Message.speaker, Message.content, Message.interrupted)
+                    .where(Message.call_id == self.call.id, Message.kind == MessageKindEnum.SPEECH)
+                    .order_by(Message.sequence)
+                )
+                caller_spoke = False
+                for speaker, content, interrupted in speech:
+                    if not is_meaningful_transcript(content):
+                        continue
+                    if speaker is SpeakerEnum.CALLER:
+                        caller_spoke = True
+                    elif caller_spoke and speaker in (SpeakerEnum.ASSISTANT, SpeakerEnum.OPERATOR) and not interrupted:
+                        if await emit_attributed_conversion(
+                            db, workspace_id, ConversionGoalEnum.FIRST_RESOLVED_CALL, ended_at
+                        ):
+                            await db.commit()
+                        return
+        except Exception:
+            logger.exception(f"Failed to emit first resolved call conversion for call {self.call_id}")
 
     async def _end_call_session(self, end_call_reason: EndCallReasonEnum) -> None:
         try:

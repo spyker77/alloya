@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx2
@@ -113,17 +114,6 @@ def _fake_source() -> MagicMock:
     s.wait_for_playout = AsyncMock()
     s.aclose = AsyncMock()
     s.queued_duration = 0.0
-    return s
-
-
-def _gated_source() -> MagicMock:
-    s = _fake_source()
-    s.gate = asyncio.Event()
-
-    async def capture(*args, **kwargs) -> None:
-        await s.gate.wait()
-
-    s.capture_frame = AsyncMock(side_effect=capture)
     return s
 
 
@@ -449,7 +439,7 @@ async def test_own_playout_cannot_latch_voice_activity_or_discard_the_caller_tai
     rows = wire()
     assert (rows.index(lb.playout_event(False)) < rows.index(lb.voice_event(False))) is playout_ends_first
     clock = [0.0]
-    engine = CallerTurnEngine(clock=lambda: clock[0], echo_free_input=False, reasks_unanswered_requests=True)
+    engine = CallerTurnEngine(clock=lambda: clock[0], echo_free_input=False)
     forwarded = []
     for row in wire():
         intents = []
@@ -495,35 +485,83 @@ async def test_ws_clear_flushes_playout_on_bargein(monkeypatch):
 
 async def test_ws_clear_overtakes_audio_already_queued_for_playout(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
-    source = _gated_source()
-    payload = lb.encode_media_for_ws(b"\x10\x00" * 160, lb.TRACK_CALLER)["media"]["payload"]
-    media = orjson.dumps({"event": "media", "media": {"payload": payload}}).decode()
-    ws = _FakeWS(incoming=[media] * 8 + [orjson.dumps({"event": "clear"}).decode()])
+    source = _fake_source()
+    controls = asyncio.Queue()
+    ws = _QueuedWS(controls)
     _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+    monkeypatch.setattr(lb.rtc, "AudioFrame", lambda data, *args: SimpleNamespace(data=data))
+    capturing = asyncio.Event()
+    resume = asyncio.Event()
+    played = bytearray()
+    chunks = []
+    frame_bytes = lb.SAMPLE_RATE * lb.FRAME_MS // 1000 * 2
+
+    async def capture(frame):
+        data = frame.data
+        chunks.append(data)
+        if not capturing.is_set():
+            played.extend(data[:frame_bytes])
+            capturing.set()
+            await resume.wait()
+            played.extend(data[frame_bytes:])
+        else:
+            played.extend(data)
+
+    source.capture_frame.side_effect = capture
+    source.clear_queue.side_effect = played.clear
+
+    async def media(pcm):
+        wire = lb.encode_media_for_ws(pcm, lb.TRACK_CALLER)
+        await controls.put(orjson.dumps({"event": "media", **wire}).decode())
+        return lb.decode_media_from_ws(wire)
 
     task = await _start(room)
-    await asyncio.sleep(0.05)
-
-    source.clear_queue.assert_called()
-
-    source.gate.set()
-    await _hangup(room, task)
-
-    assert source.capture_frame.await_count == 1
+    try:
+        await media(b"\x10\x00" * 8000)
+        await capturing.wait()
+        await media(b"\x20\x00" * 320)
+        await controls.put(orjson.dumps({"event": "clear"}).decode())
+        await _until(lambda: source.clear_queue.called)
+        current = await media(b"\x30\x00" * 487)
+        await controls.put(orjson.dumps({"event": "mark", "mark": {"name": "current"}}).decode())
+        resume.set()
+        await _until(lambda: lb.mark_echo_event("current") in [orjson.loads(row) for row in ws.sent])
+        assert bytes(played) == current
+        assert all(len(chunk) <= frame_bytes for chunk in chunks)
+    finally:
+        resume.set()
+        await _hangup(room, task)
 
 
 async def test_ws_mark_is_echoed_after_playout(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
     source = _fake_source()
-    ws = _FakeWS(incoming=[orjson.dumps({"event": "mark", "mark": {"name": "responsePart"}}).decode()])
+    controls = asyncio.Queue()
+    ws = _QueuedWS(controls)
     _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+    draining = asyncio.Event()
+    drained = asyncio.Event()
+
+    async def wait_for_playout():
+        draining.set()
+        await drained.wait()
+
+    source.wait_for_playout.side_effect = wait_for_playout
 
     task = await _start(room)
-    await asyncio.sleep(0.05)
-    await _hangup(room, task)
-
-    source.wait_for_playout.assert_awaited()
-    assert any(orjson.loads(s) == {"event": "mark", "name": "responsePart"} for s in ws.sent)
+    try:
+        await controls.put(orjson.dumps({"event": "mark", "mark": {"name": "old"}}).decode())
+        await draining.wait()
+        assert lb.mark_echo_event("old") not in [orjson.loads(row) for row in ws.sent]
+        await controls.put(orjson.dumps({"event": "clear"}).decode())
+        await _until(lambda: source.clear_queue.called)
+        await controls.put(orjson.dumps({"event": "mark", "mark": {"name": "current"}}).decode())
+        drained.set()
+        await _until(lambda: lb.mark_echo_event("current") in [orjson.loads(row) for row in ws.sent])
+        assert lb.mark_echo_event("old") not in [orjson.loads(row) for row in ws.sent]
+    finally:
+        drained.set()
+        await _hangup(room, task)
 
 
 async def test_sip_dtmf_is_forwarded_to_ws(monkeypatch):

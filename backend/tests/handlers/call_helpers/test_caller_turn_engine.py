@@ -18,7 +18,6 @@ from src.handlers.call_helpers.caller_turn_engine import (
     MarkSpeechStopped,
     NotifyCallerSpeaking,
     ProvisionalTurnLapsed,
-    ReplyKindEnum,
     RequestReply,
     ResetCallerVoiceSource,
     ScoreEndpoint,
@@ -34,7 +33,6 @@ from src.handlers.call_helpers.constants import (
     MANUAL_MIC_BUFFER_FRAMES,
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
     MANUAL_PROVISIONAL_WAIT_MS,
-    MANUAL_REASK_AFTER_MS,
     MANUAL_RESUME_AFTER_COMMIT_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
     MANUAL_SPEECH_LOOKBACK_MS,
@@ -61,7 +59,6 @@ def engine(clock=None, echo_free_input=True):
     return CallerTurnEngine(
         clock=clock or FakeClock(),
         echo_free_input=echo_free_input,
-        reasks_unanswered_requests=True,
     )
 
 
@@ -90,7 +87,7 @@ def test_a_finished_utterance_commits_once_and_asks_for_the_reply():
     assert kinds(scored) == [MarkSpeechStopped, CommitCallerTurn, RequestReply]
     assert scored[1].reason is EndpointReasonEnum.MODEL
     assert scored[1].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
-    assert scored[2].kind is ReplyKindEnum.TURN
+    assert scored[2] == RequestReply(False)
     assert e.state is CallerTurnState.AWAITING_REPLY
 
 
@@ -510,7 +507,7 @@ def test_a_barged_in_turn_commits_like_any_other():
 
     assert take(committed, CommitCallerTurn)[0].reason is EndpointReasonEnum.MODEL
     assert take(committed, CommitCallerTurn)[0].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
-    assert take(committed, RequestReply)[0].kind is ReplyKindEnum.TURN
+    assert take(committed, RequestReply) == [RequestReply(False)]
 
 
 def test_a_barge_right_after_we_cut_the_caller_off_is_blamed_on_that_commit():
@@ -635,7 +632,7 @@ def test_a_turn_through_our_clip_commits_provisionally_and_asks_for_its_reply_at
 
     assert kinds(committed) == [CommitCallerTurn, RequestReply]
     assert committed[0].provisional is True
-    assert committed[1] == RequestReply(ReplyKindEnum.TURN, False)
+    assert committed[1] == RequestReply(False)
     assert e.provisional_pending is True
     assert e.state is CallerTurnState.SELF_SPEAKING
 
@@ -703,7 +700,7 @@ def test_a_turn_that_began_through_our_clip_stays_provisional_after_the_clip_end
 
     assert take(committed, CommitCallerTurn)[0].provisional is True
     assert take(committed, CommitCallerTurn)[0].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
-    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+    assert take(committed, RequestReply) == [RequestReply(False)]
     assert e.provisional_pending is True
     e.void_provisional_turn()
     assert e.state is CallerTurnState.LISTENING
@@ -765,7 +762,7 @@ def test_a_suspect_onset_that_ended_inside_our_playout_stays_provisional_when_th
     committed = e.endpoint_scored(score.score_id, True, 0.99)
 
     assert take(committed, CommitCallerTurn)[0].provisional is True
-    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+    assert take(committed, RequestReply) == [RequestReply(False)]
 
 
 def test_a_provisional_turn_whose_transcript_never_comes_is_dropped_not_stranded():
@@ -954,48 +951,14 @@ def test_a_stuck_gate_cannot_grow_without_bound():
     assert len(take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames) == MANUAL_SPEECH_LOOKBACK_MS // 20 + 1
 
 
-def test_a_stalled_reply_is_reasked_exactly_once():
+def test_an_awaited_reply_is_not_requested_again():
     clock = FakeClock()
     e = engine(clock)
     reach_endpointing(e)
     e.endpoint_scored(e.score_in_flight, True, 0.9)
-
-    clock.advance_ms(MANUAL_REASK_AFTER_MS - 10)
-    early = e.tick()
-    clock.advance_ms(20)
-    due = e.tick()
-    clock.advance_ms(MANUAL_REASK_AFTER_MS * 3)
-    again = e.tick()
-
-    assert early == []
-    assert take(due, RequestReply)[0].kind is ReplyKindEnum.REASK
-    assert again == []
-
-
-def test_a_provider_that_coalesces_requests_is_never_reasked():
-    clock = FakeClock()
-    e = CallerTurnEngine(clock=clock, echo_free_input=True, reasks_unanswered_requests=False)
-    reach_endpointing(e)
-    e.endpoint_scored(e.score_in_flight, True, 0.9)
-    clock.advance_ms(MANUAL_REASK_AFTER_MS * 3)
+    clock.advance_ms(1200)
     assert e.tick() == []
-
-
-def test_a_reply_request_sent_later_restarts_the_reask_window():
-    clock = FakeClock()
-    e = engine(clock)
-    reach_endpointing(e)
-    e.endpoint_scored(e.score_in_flight, True, 0.9)
-
-    clock.advance_ms(150)
-    e.reply_requested()
-    clock.advance_ms(MANUAL_REASK_AFTER_MS - 10)
-    early = e.tick()
-    clock.advance_ms(20)
-    due = e.tick()
-
-    assert early == []
-    assert take(due, RequestReply)[0].kind is ReplyKindEnum.REASK
+    assert e.state is CallerTurnState.AWAITING_REPLY
 
 
 def test_a_reply_that_arrived_is_never_reasked():
@@ -1005,7 +968,7 @@ def test_a_reply_that_arrived_is_never_reasked():
     e.endpoint_scored(e.score_in_flight, True, 0.9)
     e.reply_started()
 
-    clock.advance_ms(MANUAL_REASK_AFTER_MS * 3)
+    clock.advance_ms(1200)
 
     assert take(e.tick(), RequestReply) == []
 
@@ -1289,7 +1252,7 @@ def test_no_event_sequence_commits_the_same_turn_twice(echo_free):
 
 def assert_one_reply_per_commit_and_none_at_confirmation(emitted):
     commits = take(emitted, CommitCallerTurn)
-    replies = [r for r in take(emitted, RequestReply) if r.kind is ReplyKindEnum.TURN]
+    replies = take(emitted, RequestReply)
     if commits:
         assert len(replies) == 1
         if commits[0].provisional:
@@ -1424,7 +1387,7 @@ def test_an_onset_inside_our_playout_on_a_carrier_leg_is_provisional_and_cuts_no
     committed = e.endpoint_scored(e.score_in_flight, True, 0.99)
 
     assert take(committed, CommitCallerTurn)[0].provisional is True
-    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+    assert take(committed, RequestReply) == [RequestReply(False)]
     assert take(committed, MarkSpeechStopped) == []
     assert take(committed, NotifyCallerSpeaking) == []
     assert take(committed, StopSelfSpeech) == []
@@ -1461,7 +1424,7 @@ def test_a_confirmed_turn_yields_our_speech_and_marks_the_stop_without_touching_
     e.voice_started()
     committed = _speak_a_turn(e, clock)
     assert e.provisional_pending
-    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+    assert take(committed, RequestReply) == [RequestReply(False)]
     e.reply_started()
 
     confirmed = e.confirm_provisional_turn()
@@ -1469,7 +1432,7 @@ def test_a_confirmed_turn_yields_our_speech_and_marks_the_stop_without_touching_
     assert kinds(confirmed) == [YieldOwnSpeech, MarkSpeechStopped, ConfirmCallerTurn]
     assert take(confirmed, MarkSpeechStopped)[0].at == e.vad_closed_at
     assert e.state is CallerTurnState.SELF_SPEAKING
-    clock.advance_ms(MANUAL_REASK_AFTER_MS * 3)
+    clock.advance_ms(1200)
     assert take(e.caller_audio(FRAME, RATE), RequestReply) == []
     assert e.playout_finished() == [ResetCallerVoiceSource()]
     assert e.state is CallerTurnState.LISTENING
@@ -1485,15 +1448,13 @@ def test_a_turn_confirmed_after_our_speech_ended_awaits_the_reply_it_already_ask
     score = take(e.silence_began(), ScoreEndpoint)[0]
     e.voice_ended()
     committed = e.endpoint_scored(score.score_id, True, 0.99)
-    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+    assert take(committed, RequestReply) == [RequestReply(False)]
 
     confirmed = e.confirm_provisional_turn()
 
     assert kinds(confirmed) == [MarkSpeechStopped, ConfirmCallerTurn]
     assert e.state is CallerTurnState.AWAITING_REPLY
-    clock.advance_ms(MANUAL_REASK_AFTER_MS)
-    assert take(e.caller_audio(FRAME, RATE), RequestReply) == [RequestReply(ReplyKindEnum.REASK, False)]
-    clock.advance_ms(MANUAL_REASK_AFTER_MS)
+    clock.advance_ms(1200)
     assert take(e.caller_audio(FRAME, RATE), RequestReply) == []
 
 
@@ -1511,7 +1472,7 @@ def test_a_reply_that_started_before_the_confirmation_is_never_asked_for_again()
 
     e.confirm_provisional_turn()
 
-    clock.advance_ms(MANUAL_REASK_AFTER_MS * 3)
+    clock.advance_ms(1200)
     assert take(e.caller_audio(FRAME, RATE), RequestReply) == []
 
 
@@ -1698,25 +1659,6 @@ def test_on_a_carrier_leg_endpointing_is_only_ever_left_by_an_onset_or_a_commit(
     assert violations(check) == []
 
 
-@pytest.mark.parametrize("echo_free", [True, False])
-def test_a_reask_never_follows_a_reply_request_within_the_reask_window(echo_free):
-    def check(sequence, echo_free):
-        clock = FakeClock()
-        e = engine(clock, echo_free_input=echo_free)
-        last_turn_request: float | None = None
-
-        for name in sequence:
-            emitted = EVENTS[name](e) or []
-            for request in take(emitted, RequestReply):
-                if request.kind is ReplyKindEnum.TURN:
-                    last_turn_request = clock()
-                elif last_turn_request is not None:
-                    assert (clock() - last_turn_request) * 1000 >= MANUAL_REASK_AFTER_MS
-            clock.advance_ms(200)
-
-    assert violations(check, echo_free) == []
-
-
 def test_the_end_of_our_playout_frees_the_engine_even_while_an_echo_turn_awaits_its_transcript():
     clock = FakeClock()
     e = engine(clock, echo_free_input=False)
@@ -1897,7 +1839,7 @@ def test_a_replaced_session_frees_a_turn_that_awaited_the_old_session_s_reply():
     e.session_replaced()
 
     assert e.state is CallerTurnState.LISTENING
-    clock.advance_ms(MANUAL_REASK_AFTER_MS * 2)
+    clock.advance_ms(800)
     emitted = e.caller_audio(FRAME, RATE)
     assert take(emitted, RequestReply) == []
     assert take(emitted, ForwardCallerAudio) == []
@@ -1921,7 +1863,7 @@ def test_a_turn_still_being_spoken_survives_a_replaced_session_and_commits_after
     committed = e.endpoint_scored(score.score_id, True, 0.99)
     assert take(committed, CommitCallerTurn)[0].provisional is False
     assert take(committed, CommitCallerTurn)[0].started_at == started_at - MANUAL_SPEECH_ONSET_MS / 1000
-    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+    assert take(committed, RequestReply) == [RequestReply(False)]
 
 
 def test_a_score_lost_with_the_old_session_is_asked_for_again_and_the_stale_one_ignored():

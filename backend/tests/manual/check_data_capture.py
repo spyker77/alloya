@@ -3,18 +3,18 @@ import asyncio
 import json
 import re
 import sys
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import mkdtemp
 from zoneinfo import ZoneInfo
 
 from src.config import CONFIG
+from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.control_plane import callback_scheduled_line
 
 from ._caller_bridge import (
-    AUDIBLE_RMS,
     FREE_PREAMBLE,
     FREE_PREAMBLE_NO_HANGUP,
     GEMINI_CALLER_MODEL,
@@ -23,12 +23,11 @@ from ._caller_bridge import (
     bridge_run,
     caller_leg,
     format_caller_cost,
-    merge_intervals,
     preflight,
     save_bridge_run,
 )
-from ._caller_fidelity import CallerStimulus, assess_caller, recognize_utterances
-from ._caller_stream import FRAME_MS
+from ._caller_fidelity import CallerStimulus, assess_caller, playback_context, recognize_utterances
+from ._caller_stream import CallerModel
 from ._conversation_spec import SALON_PROMPT, Expect, Scenario, _salon_config, _setup_assistant
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
 from ._judge import judge_goal
@@ -632,6 +631,7 @@ async def _caller_assessment(case: Case, run: BridgeRun, now: datetime) -> dict:
         "passed": None,
         "checks": None,
         "utterances": [],
+        "assistant_utterances": [],
         "missing_evidence": [],
         "error": None,
     }
@@ -643,7 +643,7 @@ async def _caller_assessment(case: Case, run: BridgeRun, now: datetime) -> dict:
         assessment["missing_evidence"].append("no delivered caller recording")
         return assessment
     try:
-        utterances = await recognize_utterances(run)
+        utterances = await recognize_utterances(run, SpeakerEnum.CALLER)
         assessment["utterances"] = utterances
         if not utterances:
             assessment["missing_evidence"].append("no audible caller utterances")
@@ -658,51 +658,19 @@ async def _caller_assessment(case: Case, run: BridgeRun, now: datetime) -> dict:
                 )
         if assessment["missing_evidence"]:
             return assessment
+        heard = await recognize_utterances(run, SpeakerEnum.ASSISTANT)
+        assessment["assistant_utterances"] = heard
         origin = run.marks["recording_started"]
         context = json.dumps(
             {
                 "call_started_at": now.isoformat(),
                 "expected_callback_at": _expected_local(case.expect_at, now).isoformat() if case.expect_at else None,
-                "assistant_speech": [
-                    {
-                        key: event[key] - origin if key in ("at", "amended_at") else event[key]
-                        for key in ("at", "amended_at", "sequence", "text", "interrupted")
-                        if key in event
-                    }
-                    for event in fold_transcript_events(run.transcript_events)
-                    if event.get("speaker") == "assistant" and event.get("text")
-                ],
-                "assistant_audible_intervals": merge_intervals(
-                    [
-                        frame["at"] - origin
-                        for frame in run.audio_frames
-                        if frame["direction"] == "assistant" and frame["rms"] > AUDIBLE_RMS
-                    ],
-                    FRAME_MS / 1000,
-                ),
-                "assistant_queue_empty_intervals": merge_intervals(
-                    [
-                        frame["at"] - origin
-                        for frame in run.audio_frames
-                        if frame["direction"] == "assistant" and frame.get("pending_bytes") == 0
-                    ],
-                    FRAME_MS / 1000,
-                ),
-                "timing": "start/end, at и amended_at — секунды от начала записи. "
-                "at — первая отметка реплики; amended_at — получение последней версии текста. "
-                "Полный текст нельзя считать доступным с at, если он появился позже. "
-                "assistant_queue_empty_intervals — интервалы пустой очереди передачи аудио клиенту на стенде. "
-                "Сверяй завершённый текст, слышимое аудио и очередь перед ответом клиента. "
-                "Это измерения стенда, не подтверждения физического воспроизведения на телефоне. "
-                "Относительные даты — от call_started_at. "
-                "Текст ассистента без проигрывания не доказывает, что вопрос был услышан. "
-                "При недостаточных данных о возможности ответа не считай её предоставленной",
+                **playback_context(run, heard),
             },
             ensure_ascii=False,
         )
-        evidence_run = replace(run, conv=replace(run.conv, dialogue=context))
         timed_utterances = [{**row, "start": row["start"] - origin, "end": row["end"] - origin} for row in utterances]
-        checks = await assess_caller(evidence_run, stimuli, timed_utterances)
+        checks = await assess_caller(context, stimuli, timed_utterances)
         assessment["checks"] = checks
         for name, check in checks.items():
             if check["semantic_met"] and check["opportunity_available"] and not check["evidence"]:
@@ -748,7 +716,7 @@ async def main_async(
     output: Path,
 ) -> int:
     if caller in {"openai", "live"}:
-        preflight()
+        preflight(CallerModel.LIVE if caller == "live" else CallerModel.REALTIME)
     elif not CONFIG.GOOGLE_API_KEY:
         sys.exit("GOOGLE_API_KEY is empty — the gemini caller needs it.")
     check_server(API_BASE_URL)

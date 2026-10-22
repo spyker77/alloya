@@ -915,7 +915,10 @@ on 2026-10-03. Assistant, recognition and judge costs are excluded from caller c
 
 Independent recognition supplies word ranges for stimulus citations. Overlap is
 checked against those words and audio actually paced to the caller, not generated
-text or global overlap. Qualification requires at least one paced frame (40 ms)
+text or global overlap. Item spans retain exact byte offsets, lengths and their
+own RMS within mixed frames; another item's speech and zero padding cannot lend
+overlap to the selected target. Old recordings without these spans need explicit
+reconstruction before rescoring. Qualification requires at least one paced frame (40 ms)
 of overlap; this is an instrument-resolution floor, not a human timing benchmark.
 An adjacent interruption cue belongs to the correction; an unrelated greeting
 does not. The semantic judge also reports whether the assistant
@@ -936,11 +939,112 @@ Global overlap can come from a greeting; silence-timeout and unintended actions 
 fail even when a semantic judge accepts the eventual answer. Review target-phrase
 timing, execution notices and terminal frames separately.
 
-The Realtime free caller still lacks playback truncation on server cancellation:
-already queued audio can continue after a cancelled response. Its received transcript
-therefore cannot certify forwarded speech or precise barge timing. The bank is not a
-model-isolated ranking. Keep controlled tapes for release gates; repair this existing
-playback boundary before using Realtime free mode as a timing baseline.
+Realtime free-mode cancellation now discards queued audio by response/item ownership;
+a late cancellation cannot discard the replacement response. Assistant playback
+positions report only paced audio, including interrupted read-backs. Received caller
+captions remain diagnostic: fidelity uses independent recognition of forwarded
+caller PCM. Caller-opportunity and goal assessment reuse independent assistant PCM
+recognition once per call. Opportunity uses conservative paced utterance bounds,
+not caption arrival/revision time; a late caption cannot disprove earlier hearing.
+Missing audio, recognition or word evidence fails assessment, without caption fallback.
+Saved ASR is evidence,
+not human ground truth. Controlled tapes remain necessary for repeatable timing gates.
+
+## ElevenLabs Realtime callers
+
+The same bridge accepts `eleven_realtime_v1_mini` and `eleven_realtime_v1_max`.
+Use the local `ELEVENLABS_API_KEY` with Agents write/read permissions. The bridge
+creates a short-lived session credential bound to the requested model, then uses
+ElevenLabs' OpenAI-compatible WebSocket protocol with Russian transcription and
+PCM24. No persistent provider agent, production model or additional caller coach
+is created. Only synthetic/public localhost fixtures may be sent to this provider.
+
+```sh
+make manual M=probe_realtime_caller ARGS="--caller-model eleven_realtime_v1_mini --smoke"
+make manual M=probe_realtime_caller ARGS="--caller-model eleven_realtime_v1_max --suite fidelity --only lookup-correction handoff-correction callback-withdrawal --output output/eleven-max-<run>"
+```
+
+The smoke tests speech and session billing, not conversational fidelity. Full runs
+retain each planned attempt, caller/assistant WAVs, wire events, independently
+recognized stimuli and paced next-audio timing. Missing stimuli and unavailable
+assessment are not assistant failures or passes. A silence timeout cannot satisfy
+the complete-conversation ending check. These browser-bridge measurements are not
+physical PSTN, useful-answer latency or an acoustic-naturalness ranking.
+
+For repeatable interruption stimuli, add `--directed` to `--suite fidelity`. This
+reuses the existing beat director: explicit Russian cues prepare complete caller
+audio before the eliciting question; the interruption offset follows paced assistant
+audio. The actor receives cues only, not a parallel audio conversation. Failed/empty
+synthesis or missing target audio fails the instrument. Final goodbye waits for the
+assistant's natural end. Recognized words and their overlap still gate the stimulus;
+scheduled delivery alone is not a pass. Lookup's directed variant interrupts the
+audible price answer, not invisible retrieval. Callback's directed variant interrupts
+the first injected speech after consent, not necessarily the final confirmation;
+the selected item is retained for separate inspection. Its first request waits for
+the fixture's complete read-back caption and drained audio before consent. These
+fixture cues do not replace actual consent safeguards or prove semantic hearing.
+The effective stimuli and beats are
+saved in each bank; never pool these results with autonomous-caller fidelity.
+
+The original 2026-10-22–23 scorer qualified six directed journeys across both models,
+plus one retained instrument abort before a delivered withdrawal. The 2026-10-23
+item-span audit supersedes that timing clearance: all seven lack exact ownership
+inside mixed frames, so precise selected-target overlap cannot be reconstructed.
+Independent whole-recording ASR corroborates the six spoken outcomes and natural
+endings, including cancellation; it cannot recover those item boundaries. Original
+results stay intact. This is not real telephone booking persistence. Earlier
+autonomous results remain 0/6. See
+`backend/output/qa-evidence-repair-20261023.mPh1IU/RESULTS.txt` and
+`backend/output/qa-item-spans-20261023.78no81/timing-verdict.json`.
+Two fresh directed withdrawal calls qualify with exact item spans and recognized
+speech on both sides. Mini/Max selected-word overlaps are0.348/0.283s; Max repeats
+the withdrawal. Both accept cancellation and end naturally. These are browser
+simulations, not persisted telephone callbacks. The same report retains the initial
+failed local preflight and a Vitals caption-timing false rejection: separate
+same-recording reassessment qualifies both captures, without rewriting the red gate
+or clearing its six extraction errors. A24-master v4 delivery pilot preserves
+settings/hashes and independent word checks; requested tags are not acoustic labels.
+The private `backend/output/eleven-interruptions-20261022.iODv44/replay` bundle retains
+64 lossless caller excerpts, six heard targets, independent transcripts/word timings,
+source hashes and original failures. All caller excerpts decode bit-for-bit through
+the existing `check_turn_taking.py:_decode_clip`, without ElevenLabs access. Reuse
+individual clips at declared journey triggers, not an old whole-call wall clock.
+
+The 2026-10-23 retained-corpus RU check adds actual SIP callback persistence: one child
+was scheduled after consent and cancelled after withdrawal. Its confirmation nevertheless
+played to the end during caller speech; do not confuse task completion with prompt
+interruption. Browser normal/withdrawal cases completed, a separate SIP case failed
+recognition; eight of12 planned slots were then unstarted. The private
+`backend/output/credit-window-20261023.ykQmQQ/replay-index.json` binds received recordings,
+source identity and receipts. `delivery-review-v3.json` retains target/word timing and
+independent offline recognition; the original ASR disagreement and failed run remain.
+No subscription is needed to decode/reuse the saved recordings. See that run's
+`RESULTS.txt`; this is not general latency, autonomous-caller or production clearance.
+
+The separate `backend/output/sip-interruption-20261023.fRlWnW/RESULTS.txt` completes
+those eight slots on the unchanged frozen runtime: all ended naturally without
+recorded callback/opt-out side effects. Retain the original seven complete/one failed
+mechanical verdicts and two SIP generation-protocol recoveries. Timestamp recovery
+must match the actual saved sender input, including padding before resampling—not a
+freshly resampled near-copy. Offline adjudication does not overwrite live failures.
+The rejected partial-text early-stop proposal did not repair SIP interruption delay;
+these calls do not establish that repair or a general latency improvement.
+
+The 2026-10-22 saved-audio screen found that both models deferred a manual response
+during incoming speech even with `create_response=false` and
+`interrupt_response=false` acknowledged. Mini also deferred with null turn detection.
+This is observed compatibility behavior, not proof that every ElevenLabs transport
+has this limitation. Retain controlled recordings for precise interruption gates.
+Evidence: `backend/output/eleven-interruptions-20261022.iODv44/RESULTS.txt`.
+
+Completed `response.done` events returned no usage in the 2026-10-22 wire checks.
+Caller cost therefore comes from the matching completed conversation's `cost_fiat`
+in USD; retain credit charges and charging breakdown separately. Missing, pending,
+invalid or mismatched billing remains unknown. Do not apply OpenAI token rates.
+This excludes alloya, independent recognition and judge costs. Official contracts:
+[Realtime compatibility](https://elevenlabs.io/docs/eleven-agents/guides/openai-realtime-compatibility),
+[session credentials](https://elevenlabs.io/docs/api-reference/conversations/create-client-secret),
+[conversation billing](https://elevenlabs.io/docs/api-reference/conversations/get).
 
 ## Team evidence
 
@@ -1241,7 +1345,7 @@ matched evidence, not a high aggregate latency alone.
 | `check_demo_truthfulness` | 14 prospect questions through the actual demo assistant and shared KB/recovery: security, personal-data duties, MCP/OpenClaw, booking, CRM, notifications, callbacks, speed and own number. `--only <name>` is repeatable; `--runs N --output output/<unique>.json` retains all planned/started attempts, answers, ASR/wire events and model verdicts. Truth, complete text/audio and handler answer-timing checks must all pass; no replacement retries or flake allowance. See demo QA notes below. | real Yandex + pinned judge |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
 | `probe_speechkit_matrix` | Direct gRPC synthesis comparison (`--lane tts --voice sofia --role casual --repeats 3 --sample-rates 8000 24000 --output output/<new-directory>`): UtteranceSynthesis, complete-input StreamSynthesis and paced incremental input. Retains input/PCM timestamps, word timings, errors and WAVs; chunk count is not proof of progressivity. `--lane stt` compares recognition tiers. The paid comparison lanes `grounded-chain`, `retrieval-contract` and `handler-chain` are described below; every attempt is paid and `--repeats` defaults to 3. Opt-in `--lane chain --voice sofia --role casual --repeats 2 --output output/<new-directory>` compares raw realtime and streaming STT → chat → LiveTTS on two existing three-turn price-correction cases. Same synthetic G.711-degraded PCM, facts and voice; fixed specialists, explicit turn ends, no tools/KB/router/recovery or PSTN. Timestamps estimate paced playout, not caller-heard latency. Retains partial attempts and errors; no replacement retries. This component experiment does not certify a production cascade. | real Yandex — paid |
-| `probe_realtime_caller` | Realtime caller plus opt-in GPT-Live free caller driving `/web-call`; controlled beat tests remain Realtime-only. | OpenAI key, synthetic localhost workspace only; paid manual QA |
+| `probe_realtime_caller` | Realtime/GPT-Live callers and ElevenLabs Mini/Max through the shared `/web-call` bridge; opt-in directed fidelity beats are separate from autonomous fidelity. | Selected provider key, synthetic localhost workspace only; paid manual QA |
 | `probe_mcp_team` | Native or realtime browser MCP journeys using the saved assistants' discovered catalog. Requires successful typed receipts under the correct specialist, no failed actions and completed customer answers; attempted function names alone never pass. Retains source hashes, recordings and results in `output/mcp-team-*`. Public documentation servers without read-only annotations are deliberately refused by the playground; this probe is not carrier write certification. | real model + configured Bitrix24 Docs/DeepWiki assistants and team |
 | `bench_frame_processing` | Carrier DSP components at a 20 ms offered cadence: per-call suppressor/gate/VAD and streaming resamplers, processed synchronously as in the bridge. Absolute deadlines retain late frames; reports dispatch lateness, offered/processed counts and elapsed time. Requires and fingerprints the configured speech-gate model. Synthetic noise; excludes EOU, vendor/DB/transport load and cannot certify pod capacity. | free |
 | `bench_voice_amplua` | Native realtime voice/role compatibility; `--suite prosody` adds the frozen automated Russian delivery bank above. | Yandex; prosody also OpenAI + Google |

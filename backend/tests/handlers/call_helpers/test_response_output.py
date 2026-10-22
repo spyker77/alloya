@@ -52,28 +52,31 @@ def test_provider_cancelled_speech_does_not_undo_a_dispatched_tool():
     assert out.answered_the_caller(True) is False
 
 
-@pytest.mark.parametrize("heard", [False, True])
-async def test_native_deadline_exhaustion_survives_output_without_becoming_a_complete_answer(heard):
-    dispatch = AsyncMock()
-    completion = parse_completion(
-        {
-            "response": {
-                "id": "resp_native_deadline_1",
-                "status": "failed",
-                "status_details": {"reason": "native_reply_deadline_exhausted"},
-                "output": [{"content": [{"type": "output_audio", "transcript": "Первый тариф стоит"}]}],
-            }
-        }
-    )
-
-    out = await process_response_output(completion, dispatch)
-
-    assert out.failure is CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
-    assert out.verdict(heard) is TurnVerdictEnum.DEADLINE_EXHAUSTED
-    assert out.text == "Первый тариф стоит"
-    assert out.speech_cut and not out.answered_the_caller(heard)
-    assert not out.produced_real_turn(heard)
-    dispatch.assert_not_awaited()
+async def test_terminal_failures_survive_output_without_becoming_a_complete_answer(subtests):
+    for status in CompletionStatusEnum:
+        for reason in CompletionFailureReasonEnum:
+            for heard in (False, True):
+                with subtests.test(status=status, reason=reason, heard=heard):
+                    dispatch = AsyncMock()
+                    completion = parse_completion(
+                        {
+                            "response": {
+                                "id": "resp_terminal_failure_1",
+                                "status": status,
+                                "status_details": {"reason": reason.value},
+                                "output": [{"content": [{"type": "output_audio", "transcript": "Первый тариф стоит"}]}],
+                            }
+                        }
+                    )
+                    out = await process_response_output(completion, dispatch)
+                    assert out.failure is (reason if status is CompletionStatusEnum.FAILED else None)
+                    assert completion.usage == {}
+                    assert out.text == "Первый тариф стоит"
+                    if status is CompletionStatusEnum.FAILED:
+                        assert out.verdict(heard) is TurnVerdictEnum.TERMINAL_FAILURE
+                        assert out.speech_cut and not out.answered_the_caller(heard)
+                        assert not out.produced_real_turn(heard)
+                    dispatch.assert_not_awaited()
 
 
 @pytest.mark.parametrize("status", list(CompletionStatusEnum))

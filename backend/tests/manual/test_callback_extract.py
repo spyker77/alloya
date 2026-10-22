@@ -350,7 +350,7 @@ def test_callback_sources_are_strict_and_cannot_be_created_inside_transcript_tex
 def test_callback_calendar_uses_local_dates_across_year_and_offset_changes():
     for month, day, tz in ((12, 29, "Europe/Minsk"), (3, 27, "Europe/Berlin"), (9, 12, "Asia/Almaty")):
         now = datetime(2026, month, day, 23, 59, tzinfo=ZoneInfo(tz))
-        prompt = build_instructions(SimpleNamespace(deps=CallbackDeps(current_time=now)))
+        prompt = build_instructions(SimpleNamespace(deps=CallbackDeps(current_time=now, transcript=())))
         for offset in range(8):
             date = now.date() + timedelta(days=offset)
             assert f"{RU_WEEKDAYS[date.weekday()]}: {date.isoformat()}" in prompt

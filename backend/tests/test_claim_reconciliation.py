@@ -31,7 +31,7 @@ RECONCILED = {
     ),
     ("ExtractedCallback", "request_turn"): Reconciled(
         "src.ai.agents.callback_extract_agent:callback_output_valid",
-        "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_extract_callback_time",
+        "src.ai.agents.callback_extract_agent:validate_callback_source",
         "a missing, out-of-range or non-caller source cannot authorize a callback or its cancellation",
     ),
     ("TeamSelection", "target_index"): Reconciled(

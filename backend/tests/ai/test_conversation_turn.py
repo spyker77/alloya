@@ -10,6 +10,7 @@ from src.ai.conversation_turn import (
     ConversationDecision,
     ConversationTurn,
     conversation_decision_schema,
+    conversation_sentence_schema,
     conversation_turn_schema,
 )
 from src.enums.telephony import (
@@ -143,6 +144,10 @@ def test_wire_and_runtime_agree_on_bounded_conversation_states():
         assert decision_schema["required"][0] == "basis"
         assert "basis" not in schema["properties"]
         decision_validator = Draft202012Validator(decision_schema)
+        sentence_schema = conversation_sentence_schema(permission)
+        Draft202012Validator.check_schema(sentence_schema)
+        sentence_validator = Draft202012Validator(sentence_schema)
+        assert list(sentence_schema["properties"]) == ["intent", "actions", "action", "sentences", "callback", "basis"]
         for action, actions, intent, speech in product(
             (ControlAction.STAY, ControlAction.END, ControlAction.ESCALATE),
             ([], *([action] for action in SideActionEnum), list(SideActionEnum), [SideActionEnum.OPT_OUT] * 2),
@@ -169,6 +174,14 @@ def test_wire_and_runtime_agree_on_bounded_conversation_states():
                 intent is CallerIntentEnum.OTHER
                 and action in (ControlAction.STAY, ControlAction.END)
                 and actions in ([SideActionEnum.SCHEDULE_CALLBACK], [SideActionEnum.CANCEL_CALLBACK])
+            )
+            sentence_decision = {
+                **{key: value for key, value in decision.items() if key != "speech"},
+                "sentences": [speech] if speech else [],
+            }
+            assert sentence_validator.is_valid(sentence_decision) is decision_validator.is_valid(decision), (
+                permission,
+                sentence_decision,
             )
             try:
                 proposed = ConversationDecision.model_validate(decision, context={"speech_permission": permission})

@@ -415,9 +415,11 @@ async def test_interrupted_recognition_retains_history_and_unknown_cost(
 
 
 @LEGS
+@pytest.mark.parametrize("invalid_response", ["schema", "source"])
 @pytest.mark.parametrize("outcome", ["success", "failure", "cancel", "timeout", "missing_usage"])
 async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
     factory,
+    invalid_response,
     outcome,
     lifecycle_leg,
     test_user,
@@ -439,7 +441,11 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
         requested.append(payload)
         assert wire.url.path == "/v1/chat/completions"
         if len(requested) == 1:
-            arguments = {"request_turn": "not an index"}
+            arguments = (
+                {"request_turn": "not an index"}
+                if invalid_response == "schema"
+                else output.model_dump(mode="json") | {"request_state": "confirmed"}
+            )
             usage = {
                 "prompt_tokens": 40,
                 "completion_tokens": 3,
@@ -500,12 +506,25 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
         "create",
         client.chat.completions.create,
     )
+    deadline = None
     if outcome == "timeout":
-        monkeypatch.setattr(cp, "CALLBACK_EXTRACT_DEADLINE", 0.1)
+        timeout = asyncio.timeout
+
+        def controlled_timeout(delay):
+            nonlocal deadline
+            if delay == cp.CALLBACK_EXTRACT_DEADLINE:
+                deadline = timeout(None)
+                return deadline
+            return timeout(delay)
+
+        monkeypatch.setattr(cp.asyncio, "timeout", controlled_timeout)
     before = list(handler.state.messages)
     task = asyncio.create_task(handler._cp_extract_callback_time(messages))
     try:
         await asyncio.wait_for(entered.wait(), 1)
+        if outcome == "timeout":
+            assert deadline is not None
+            deadline.reschedule(asyncio.get_running_loop().time())
         if outcome == "cancel":
             task.cancel()
             with pytest.raises(asyncio.CancelledError):

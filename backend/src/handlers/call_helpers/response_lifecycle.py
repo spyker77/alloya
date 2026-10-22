@@ -20,6 +20,7 @@ class CancellationReasonEnum(StrEnum):
 
 class CompletionFailureReasonEnum(StrEnum):
     NATIVE_REPLY_DEADLINE_EXHAUSTED = "native_reply_deadline_exhausted"
+    SPEECH_SYNTHESIS_FAILED = "speech_synthesis_failed"
 
 
 KNOWN_STATUSES = frozenset(status.value for status in CompletionStatusEnum)
@@ -78,10 +79,12 @@ def parse_completion(event: dict) -> ResponseCompletion:
         error = str(error)
     output = tuple(item for item in body.get("output") or () if isinstance(item, dict))
     usage = body.get("usage") or {}
-    failure = (
-        CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
-        if status is CompletionStatusEnum.FAILED
-        and details.get("reason") == CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
-        else None
+    failure = next(
+        (
+            reason
+            for reason in CompletionFailureReasonEnum
+            if status is CompletionStatusEnum.FAILED and details.get("reason") == reason
+        ),
+        None,
     )
     return ResponseCompletion(body.get("id"), status, cancellation, output, dict(usage), error, failure=failure)

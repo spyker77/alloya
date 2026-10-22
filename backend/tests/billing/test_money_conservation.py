@@ -402,6 +402,7 @@ def test_the_money_specification_debt_list_only_names_files_that_still_exist():
 
 
 MONEY_GATE_EXEMPT = {
+    "tests/handlers/call_helpers/test_cascade.py": "callback entitlement fixture; schedules child Call only, no financial mutation",
     "tests/handlers/test_call.py": "reads a Subscription for entitlement; writes no money",
     "tests/services/test_webhook.py": "outbound webhook delivery; the Subscription is only a fixture",
 }

@@ -364,7 +364,7 @@ def _web_leg(**overrides) -> ParityLeg:
         voice=YandexVoiceEnum.SOFIA,
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
-    h.provider_ws = AsyncMock()
+    h.provider_ws = AsyncMock(reply=None)
     h.provider_ws.recognized = None
     h.provider_ws.state.name = "OPEN"
     h._handle_tool_call = AsyncMock()
@@ -406,7 +406,7 @@ def _telephony_leg(**overrides) -> ParityLeg:
     h._routed_this_utterance = False
     h.debt.remedy_attempted = False
     h.websocket = AsyncMock()
-    h.provider_ws = AsyncMock()
+    h.provider_ws = AsyncMock(reply=None)
     h.provider_ws.recognized = None
     h.provider_ws.state.name = "OPEN"
     h.telephony = make_telephony_provider()

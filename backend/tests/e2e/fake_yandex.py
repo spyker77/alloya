@@ -10,13 +10,15 @@ from uuid import uuid4
 import httpx2
 import numpy as np
 import orjson
+from openai.types.chat import ChatCompletion
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ, VOICE_BASE_HZ
+from tests.handlers._generation import CompletionStream, completion_response, sentence_request
 
 CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
 ECHO_WINDOW_S = 2.0
@@ -308,7 +310,7 @@ class FakeYandex:
                 "completed": False,
             }
         )
-        if CONVERSATION_TURN_TOOL_NAME not in offered:
+        if CONVERSATION_TURN_TOOL_NAME not in offered and not sentence_request(body):
             return {
                 "id": f"msg_{uuid4().hex}",
                 "type": "message",
@@ -375,15 +377,30 @@ async def chat_completion(fake: FakeYandex, body: dict) -> dict:
 
 
 def build_app(fake: FakeYandex) -> Starlette:
-    async def completions(request: Request) -> JSONResponse:
+    async def completions(request: Request) -> Response:
         body = await request.json()
-        if any(tool.get("function", {}).get("name") == CONVERSATION_TURN_TOOL_NAME for tool in body.get("tools", [])):
-            if body.get("stream"):
+        if sentence_request(body) or any(
+            tool.get("function", {}).get("name") == CONVERSATION_TURN_TOOL_NAME for tool in body.get("tools", [])
+        ):
+            if body.get("stream") and not sentence_request(body):
                 return JSONResponse({"error": "native generation uses non-streaming Chat Completions"}, status_code=400)
             try:
-                return JSONResponse(await chat_completion(fake, body))
+                completion = await chat_completion(fake, body)
             except RuntimeError as exc:
                 return JSONResponse({"error": {"message": str(exc), "type": "server_error"}}, status_code=500)
+            if not sentence_request(body):
+                return JSONResponse(completion)
+            response = completion_response(ChatCompletion.model_validate(completion), body)
+            if isinstance(response, CompletionStream):
+
+                async def events():
+                    async with response:
+                        async for chunk in response:
+                            yield b"data: " + orjson.dumps(chunk.model_dump(exclude_none=True)) + b"\n\n"
+                        yield b"data: [DONE]\n\n"
+
+                return StreamingResponse(events(), media_type="text/event-stream")
+            return JSONResponse(response.model_dump(exclude_none=True))
         async with httpx2.AsyncClient(timeout=10) as client:
             result = await client.post(f"{CLASSIFIER_URL}/v1/chat/completions", json=body)
             result.raise_for_status()

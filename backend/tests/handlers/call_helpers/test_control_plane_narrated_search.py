@@ -94,7 +94,7 @@ async def test_answer_progress_uses_owned_history_not_the_last_assistant_row(
     assert h._cp_spoken_this_turn() == FACTS
     assert leg.audio_bytes()
     h.clock.advance(1)
-    next_session = AsyncMock()
+    next_session = AsyncMock(reply=None)
     next_session.state.name = "OPEN"
     monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=next_session))
     monkeypatch.setattr(h, "_cp_push_session", AsyncMock())
@@ -484,7 +484,7 @@ async def test_reply_ownership_and_attempt_clock_are_registered_before_send_yiel
         elif boundary == "assistant":
             leg.dispatcher.retarget(leg.dispatcher.ctx)
         elif boundary == "socket":
-            h.provider_ws = AsyncMock()
+            h.provider_ws = AsyncMock(reply=None)
         h.clock.advance(1)
         release.set()
         await asyncio.wait_for(task, 2)

@@ -215,7 +215,11 @@ def test_native_cascade_preserves_the_seven_retained_caller_trajectories(leg, se
     assert outcome.violations == []
     generations = [entry for entry in outcome.native if entry["kind"] == "generation"]
     assert generations
-    assert all(entry["request"]["tool_choice"] == "required" for entry in generations)
+    for entry in generations:
+        request = entry["request"]
+        assert request["stream"] is True
+        assert request["response_format"]["json_schema"]["name"] == "conversation_turn"
+        assert "tools" not in request and "tool_choice" not in request
     result = next(entry for entry in outcome.native if entry["kind"] == "result")
     assert sum(item["complete"] and item["origin"]["caller_turn"] > 0 for item in result["playback"]) >= len(
         outcome.scenario.turns
@@ -266,7 +270,7 @@ def test_native_simulation_rejects_generated_text_without_complete_synthesis(leg
 
 
 @pytest.mark.parametrize("leg", LEGS)
-def test_native_simulation_replays_identical_origin_and_canonical_context(leg):
+def test_native_simulation_replays_identical_origin_and_canonical_context(leg, monkeypatch):
     first = simulate(8447, leg)
     second = simulate(8447, leg)
 
@@ -274,6 +278,34 @@ def test_native_simulation_replays_identical_origin_and_canonical_context(leg):
     assert first.scenario == make_scenario(8447, leg)
     assert orjson.dumps(first.tape) == orjson.dumps(second.tape)
     assert orjson.dumps(first.native) == orjson.dumps(second.native)
+    assert first.scenario.greeting
+    result = next(entry for entry in first.native if entry["kind"] == "result")
+    assert result["history"][0]["text"] == simulation_module.GREETING
+
+    generate = NativeWorld.generate
+    damaged = set()
+
+    async def missing_turn(self, **request):
+        for message in reversed(request["messages"]):
+            if message["role"] != "user":
+                continue
+            try:
+                annotated = orjson.loads(message["content"])
+            except orjson.JSONDecodeError:
+                continue
+            if isinstance(annotated, dict) and annotated.get("speaker") == "caller":
+                del annotated["turn"]
+                message["content"] = orjson.dumps(annotated).decode()
+                damaged.add(self.handler.provider_ws.reply.identity)
+                break
+        return await generate(self, **request)
+
+    monkeypatch.setattr(NativeWorld, "generate", missing_turn)
+    broken = simulate(8447, leg)
+    assert damaged
+    assert "native_answer_unheard" in {violation.kind for violation in broken.violations}
+    result = next(entry for entry in broken.native if entry["kind"] == "result")
+    assert not any(item["complete"] and item["response_id"] in damaged for item in result["playback"])
 
 
 @pytest.mark.parametrize(("leg", "seed"), [("telephony", 31), ("web", 37), ("web", 6446)])

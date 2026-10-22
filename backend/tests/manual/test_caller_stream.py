@@ -27,7 +27,7 @@ from tests.manual._caller_stream import (
 )
 from tests.manual._turn_scores import grade
 
-LIVE = bridge.OpenAICaller(CallerModel.LIVE, "medium", (), CallerCoach.OFF)
+LIVE = bridge.RealtimeCaller(CallerModel.LIVE, "medium", (), CallerCoach.OFF)
 
 
 @pytest.mark.parametrize(
@@ -89,7 +89,7 @@ def test_pause_text_scoring_requires_a_reply_and_rejects_an_unheard_interim_answ
 
 
 def test_each_actor_beat_has_a_shared_tape_verdict():
-    marks = {"a0.speech_end": 3.0, "a0.gap_start": 1.0, "a0.gap_end": 2.0, "a0.barge_start": 3.5}
+    marks = {"a0.speech_end": 3.0, "a0.gap_start": 1.0, "a0.gap_end": 2.0, "a0.barge_start": 4.0}
     events = [(4.0, "audio"), (4.2, "audio"), (4.1, "user_on")]
     for scenario in probe.BEAT_SCENARIOS:
         value = probe._score_beat(scenario.stresses, events, marks)
@@ -146,6 +146,33 @@ def test_playback_backlog_uses_the_run_budget_without_losing_a_long_answer():
     for seconds in (0, -1, float("nan"), float("inf")):
         with pytest.raises(ValueError):
             AudioBuffer(seconds)
+
+
+def test_playback_frame_spans_follow_item_pcm_without_padding_or_discarded_bytes():
+    buffer = AudioBuffer(2)
+    half = FRAME_BYTES // 2
+    target = bytes(half)
+    later = b"\xe8\x03" * (half // 2)
+    buffer.append(target, "target")
+    buffer.append(later + b"\x01\x00", "later")
+    assert buffer.frame(20) == target + later
+    spans = buffer.frame_spans
+    assert spans == [("target", 0, half), ("later", half, half)]
+    assert buffer.played == {"target": half, "later": half}
+    assert buffer.frame(20.04) == b"\x01\x00" + bytes(FRAME_BYTES - 2)
+    assert buffer.frame_spans == [("later", 0, 2)]
+    assert spans == [("target", 0, half), ("later", half, half)]
+    assert buffer.frame(20.08) == bytes(FRAME_BYTES)
+    assert buffer.frame_spans == []
+    buffer.append(later, "discarded")
+    buffer.append(target, None)
+    assert buffer.discard_items({"discarded"}) == half
+    assert buffer.frame(20.12) == bytes(FRAME_BYTES)
+    assert buffer.frame_spans == [(None, 0, half)]
+    buffer.append(later, "cleared")
+    assert buffer.clear() == half
+    assert buffer.frame(20.16) == bytes(FRAME_BYTES)
+    assert buffer.frame_spans == []
 
 
 def test_playback_drain_follows_actual_frames_streamed_arrivals_and_discard():
@@ -303,7 +330,7 @@ async def test_coaching_events_never_execute_tools_or_block_continuous_audio(mon
             {"Authorization": "Bearer fixture"},
             "qa",
             "Синтетический клиент",
-            bridge.OpenAICaller(CallerModel.LIVE, "medium", (), coach),
+            bridge.RealtimeCaller(CallerModel.LIVE, "medium", (), coach),
             [],
             False,
             None,
@@ -327,7 +354,19 @@ async def test_fidelity_setup_failure_keeps_the_planned_denominator_without_star
     call = AsyncMock()
     monkeypatch.setattr(probe, "bridge_run", call)
     output = tmp_path / "bank"
-    config = probe.RunConfig([], "medium", 2, False, False, None, CallerModel.LIVE, CallerCoach.OFF, output, True)
+    config = probe.RunConfig(
+        [],
+        "medium",
+        2,
+        False,
+        False,
+        None,
+        CallerModel.LIVE,
+        CallerCoach.OFF,
+        output,
+        True,
+        False,
+    )
     assert await probe._run_fidelity("http://localhost:8000", {}, config) == 1
     bank = json.loads((output / "bank.json").read_text())
     assert len(bank["planned"]) == 16
@@ -383,6 +422,114 @@ async def test_live_smoke_uses_selected_protocol_and_requires_terminal_usage(mon
         live_session_start("Ты синтетический клиент для проверки связи", probe.CALLER_VOICE, CallerCoach.OFF),
         {"type": "session.close"},
     ]
+
+
+@pytest.mark.parametrize("cancel", ["speech", "late_terminal"])
+async def test_realtime_cancellation_discards_only_unheard_owned_audio(monkeypatch, cancel):
+    first = b"\xe8\x03" * (FRAME_BYTES // 2)
+    replacement = b"\xb8\x0b" * (FRAME_BYTES // 2)
+
+    def delta(response, item, pcm):
+        return {
+            "type": "response.output_audio.delta",
+            "response_id": response,
+            "item_id": item,
+            "delta": base64.b64encode(pcm).decode(),
+        }
+
+    assistant = Socket([{"type": "session.started"}])
+    caller = Socket(
+        [
+            {"type": "response.created", "response": {"id": "resp_a"}},
+            delta("resp_a", "item_a", first * 20),
+        ]
+    )
+    sent = []
+
+    def on_send(message):
+        if message["type"] != "audio":
+            return
+        pcm = base64.b64decode(message["audio"])
+        if not any(pcm):
+            return
+        sent.append(pcm)
+        if len(sent) == 1:
+            if cancel == "speech":
+                caller.messages.put_nowait({"type": "input_audio_buffer.speech_started"})
+            caller.messages.put_nowait({"type": "response.created", "response": {"id": "resp_b"}})
+            caller.messages.put_nowait(delta("resp_b", "item_b", replacement * 4))
+            caller.messages.put_nowait(
+                {"type": "response.done", "response": {"id": "resp_a", "status": "cancelled", "usage": None}}
+            )
+            caller.messages.put_nowait(delta("resp_a", "item_a", first * 3))
+            caller.messages.put_nowait(
+                {"type": "response.done", "response": {"id": "resp_b", "status": "completed", "usage": None}}
+            )
+        if len(sent) == 5:
+            assistant.messages.put_nowait({"type": "call_ended", "reason": "assistant_request"})
+
+    assistant.on_send = on_send
+    connect_pair(monkeypatch, assistant, caller)
+    run = await asyncio.wait_for(
+        bridge.bridge_run(
+            {"Authorization": "Bearer fixture"},
+            "qa",
+            "Синтетический клиент",
+            bridge.RealtimeCaller(CallerModel.REALTIME, "medium", (), CallerCoach.OFF),
+            [],
+            False,
+            None,
+        ),
+        3,
+    )
+    assert run.error is None
+    assert sent == [first, *([replacement] * 4)]
+    assert run.caller_usage == [None, None]
+    assert any(event["type"] == "caller_response_cancelled" for event in run.events)
+    truncations = [message for message in caller.sent if message["type"] == "conversation.item.truncate"]
+    assert len(truncations) == 1
+    assert truncations[0]["item_id"] == "item_a" and truncations[0]["audio_end_ms"] == 40
+
+
+async def test_bridge_sends_browser_playback_positions_for_only_heard_assistant_audio(monkeypatch):
+    pcm = b"\x20\x03" * (FRAME_BYTES // 2)
+    assistant = Socket(
+        [
+            {"type": "session.started"},
+            {"type": "audio", "item_id": "item_readback", "audio": base64.b64encode(pcm * 25).decode()},
+        ]
+    )
+    caller = Socket([])
+    heard = []
+
+    def receive(message):
+        if message["type"] == "input_audio_buffer.append" and any(base64.b64decode(message["audio"])):
+            heard.append(message)
+            if len(heard) == 2:
+                assistant.messages.put_nowait({"type": "stop_playback"})
+
+    def stop(message):
+        if message["type"] == "playback_position":
+            assistant.messages.put_nowait({"type": "call_ended", "reason": "assistant_request"})
+
+    caller.on_send, assistant.on_send = receive, stop
+    connect_pair(monkeypatch, assistant, caller)
+    run = await asyncio.wait_for(
+        bridge.bridge_run(
+            {"Authorization": "Bearer fixture"},
+            "qa",
+            "Синтетический клиент",
+            bridge.RealtimeCaller(CallerModel.REALTIME, "medium", (), CallerCoach.OFF),
+            [],
+            False,
+            None,
+        ),
+        3,
+    )
+    assert run.error is None
+    assert len(heard) == 2
+    positions = [message for message in assistant.sent if message["type"] == "playback_position"]
+    assert positions == [{"type": "playback_position", "item_id": "item_readback", "played_ms": 80, "stopped": True}]
 
 
 async def test_live_bridge_streams_before_any_done_event_listens_while_speaking_and_finalizes(monkeypatch):
@@ -500,11 +647,11 @@ async def test_live_rejects_beat_or_tool_contracts_before_connecting(monkeypatch
     connect = AsyncMock()
     monkeypatch.setattr(bridge.websockets, "connect", connect)
     monkeypatch.setattr(web_call.websockets, "connect", connect)
-    armed = bridge.OpenAICaller(CallerModel.LIVE, "medium", (bridge.HANG_UP_TOOL,), CallerCoach.OFF)
+    armed = bridge.RealtimeCaller(CallerModel.LIVE, "medium", (bridge.HANG_UP_TOOL,), CallerCoach.OFF)
     for leg, beats in [
-        (LIVE, [bridge.Ask("скажи привет")]),
+        (LIVE, [bridge.Ask("скажи привет", "")]),
         (armed, []),
-        (bridge.GeminiCaller(bridge.GEMINI_CALLER_MODEL, True), [bridge.Ask("x")]),
+        (bridge.GeminiCaller(bridge.GEMINI_CALLER_MODEL, True), [bridge.Ask("x", "")]),
     ]:
         with pytest.raises(ValueError):
             await bridge.bridge_run({}, "qa", "Клиент", leg, beats, False, None)

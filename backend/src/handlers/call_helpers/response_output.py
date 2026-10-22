@@ -57,7 +57,7 @@ class TurnVerdictEnum(StrEnum):
     COMPLETE = "complete"
     EMPTY = "empty"
     CANCELLED = "cancelled"
-    DEADLINE_EXHAUSTED = "deadline_exhausted"
+    TERMINAL_FAILURE = "terminal_failure"
 
 
 @dataclass(frozen=True)
@@ -78,11 +78,8 @@ class ResponseOutput:
         )
 
     def verdict(self, heard: bool) -> TurnVerdictEnum:
-        if (
-            self.status is CompletionStatusEnum.FAILED
-            and self.failure is CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
-        ):
-            return TurnVerdictEnum.DEADLINE_EXHAUSTED
+        if self.status is CompletionStatusEnum.FAILED and self.failure is not None:
+            return TurnVerdictEnum.TERMINAL_FAILURE
         if self.status is CompletionStatusEnum.INCOMPLETE:
             return TurnVerdictEnum.EMPTY
         if self.speech_cut:

@@ -300,6 +300,7 @@ async def run_bridge(
         caller_vad = CallerVad()
         speech_gate = SpeechGate(SAMPLE_RATE, speech_gate_model())
         playout_active = False
+        playout_generation = 0
         caller_frames = 0
         started_at = time.monotonic()
 
@@ -329,6 +330,7 @@ async def run_bridge(
                     await ws.send(orjson.dumps(encode_media_for_ws(bytes(ev.frame.data), TRACK_OPERATOR)).decode())
 
         async def ws_to_room() -> None:
+            nonlocal playout_generation
             async for raw in ws:
                 msg = orjson.loads(raw)
                 match msg.get("event"):
@@ -337,6 +339,7 @@ async def run_bridge(
                         if pcm is not None:
                             playout.put_nowait(pcm)
                     case "clear":
+                        playout_generation += 1
                         while not playout.empty():
                             playout.get_nowait()
                         source.clear_queue()
@@ -356,8 +359,15 @@ async def run_bridge(
                 if isinstance(item, str):
                     await marks.put(item)
                     continue
-                await source.capture_frame(rtc.AudioFrame(item, SAMPLE_RATE, 1, len(item) // 2))
-                captured_at = time.monotonic()
+                generation = playout_generation
+                frame_bytes = SAMPLE_RATE * FRAME_MS // 1000 * 2
+                for offset in range(0, len(item), frame_bytes):
+                    if generation != playout_generation:
+                        break
+                    frame = item[offset : offset + frame_bytes]
+                    await source.capture_frame(rtc.AudioFrame(frame, SAMPLE_RATE, 1, len(frame) // 2))
+                    if generation == playout_generation:
+                        captured_at = time.monotonic()
 
         async def playout_watch() -> None:
             nonlocal playout_active
@@ -379,8 +389,10 @@ async def run_bridge(
         async def echo_marks() -> None:
             while True:
                 name = await marks.get()
+                generation = playout_generation
                 await source.wait_for_playout()
-                await ws.send(orjson.dumps(mark_echo_event(name)).decode())
+                if generation == playout_generation:
+                    await ws.send(orjson.dumps(mark_echo_event(name)).decode())
 
         async def forward_dtmf() -> None:
             while True:

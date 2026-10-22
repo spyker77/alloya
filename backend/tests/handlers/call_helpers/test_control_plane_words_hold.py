@@ -12,7 +12,6 @@ from src.handlers.call_helpers.caller_turn_engine import (
     CommitCallerTurn,
     ForwardCallerAudio,
     NotifyCallerSpeaking,
-    ReplyKindEnum,
     RequestReply,
 )
 from src.handlers.call_helpers.cascade import CallerInput, CascadeSession
@@ -72,7 +71,7 @@ async def commit(handler) -> str:
 
 
 async def request(handler) -> None:
-    await handler._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+    await handler._cp_run_caller_intent(RequestReply(False))
     await asyncio.gather(*handler._caller_side_tasks)
 
 

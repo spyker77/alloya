@@ -199,6 +199,7 @@ from tests.billing._money_world import money_inputs
 from tests.e2e.fake_speechkit import FakeSynthesizer
 from tests.handlers import _parity, _replay
 from tests.handlers._factories import DrivenClock, drain_handlers, make_assistant_config, make_call_handler
+from tests.handlers._generation import completion_response
 
 MONEY_TEST_AREAS = re.compile(
     r"^tests/(billing/"
@@ -2573,7 +2574,7 @@ def native_vendor_seams(monkeypatch):
                 ).decode(),
             },
         }
-        return ChatCompletion.model_validate(
+        completion = ChatCompletion.model_validate(
             {
                 "id": f"chatcmpl_native_{len(requests)}",
                 "object": "chat.completion",
@@ -2600,6 +2601,7 @@ def native_vendor_seams(monkeypatch):
                 else None,
             }
         )
+        return completion_response(completion, kwargs)
 
     async def synthesize(fragments, voice, role, rate, timeout, usage):
         async for fragment in fragments:

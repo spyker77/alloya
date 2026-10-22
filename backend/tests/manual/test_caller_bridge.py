@@ -8,9 +8,10 @@ from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
 
+import httpx2
 import pytest
 
 from tests.manual import _caller_bridge as bridge
@@ -20,7 +21,7 @@ from tests.manual import check_data_capture as capture
 from tests.manual._caller_stream import AudioBuffer, CallerCoach, CallerModel
 
 GEMINI = bridge.GeminiCaller("test", True)
-REALTIME = bridge.OpenAICaller(CallerModel.REALTIME, "medium", (bridge.HANG_UP_TOOL,), CallerCoach.OFF)
+REALTIME = bridge.RealtimeCaller(CallerModel.REALTIME, "medium", (bridge.HANG_UP_TOOL,), CallerCoach.OFF)
 
 
 def connect_pair(monkeypatch, assistant, caller_socket):
@@ -105,11 +106,281 @@ def audio_message(pcm, complete):
     }
 
 
+@pytest.mark.parametrize("preparation_steps", [1, 50])
+@pytest.mark.parametrize(
+    "failure", [None, "cancelled", "empty", "timeout", "missing_target", "target_pause", "target_ended", "mixed_onset"]
+)
+async def test_directed_interruptions_prepare_before_playback_and_fail_closed(monkeypatch, preparation_steps, failure):
+    real_sleep = asyncio.sleep
+    clock = [1000.0]
+    monotonic = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(bridge, "time", monotonic)
+    monkeypatch.setattr(web_call, "time", monotonic)
+    monkeypatch.setattr(bridge, "QUIET_S", 0.12)
+    monkeypatch.setattr(bridge, "VAD_SETTLE_S", 0.0)
+    monkeypatch.setattr(bridge, "TRAILING_SILENCE_S", 0.08)
+    monkeypatch.setattr(bridge, "RESPONSE_TIMEOUT", 2.0)
+
+    async def tick(seconds):
+        await real_sleep(0)
+        if asyncio.current_task().get_name() == "caller_keepalive":
+            clock[0] += min(seconds, 0.04)
+
+    patch_sleep(monkeypatch, tick)
+    pcm = lambda sample: sample.to_bytes(2, "little") * (bridge.FRAME_BYTES // 2)
+    assistant = Socket([{"type": "session.started"}, {**web_call.audio_frame(pcm(300) * 3), "item_id": "greeting"}])
+    actor = Socket([])
+    connect_pair(monkeypatch, assistant, actor)
+    sent, requests, order = [], [], []
+    correction_frames = []
+
+    async def respond(message):
+        sent.append(message)
+        if message["type"] != "response.create":
+            return
+        index = len(requests) + 1
+        requests.append(index)
+        response_id = f"resp_{index}"
+        actor.incoming.put_nowait({"type": "response.created", "response": {"id": response_id}})
+        if index == 2:
+            actor.incoming.put_nowait({"type": "response.done", "response": {"id": "resp_1", "status": "completed"}})
+            for _ in range(preparation_steps):
+                await tick(0.04)
+        if index == 2 and failure == "timeout":
+            return
+        if index != 2 or failure != "empty":
+            actor.incoming.put_nowait(
+                {
+                    "type": "response.output_audio.delta",
+                    "response_id": response_id,
+                    "item_id": f"item_{index}",
+                    "delta": base64.b64encode(pcm(1000 + index) * (8 if index == 2 else 1)).decode(),
+                }
+            )
+        actor.incoming.put_nowait({"type": "response.output_audio.done", "response_id": response_id})
+        actor.incoming.put_nowait(
+            {
+                "type": "response.done",
+                "response": {
+                    "id": response_id,
+                    "status": "cancelled" if index == 2 and failure == "cancelled" else "completed",
+                },
+            }
+        )
+        order.append(f"prepared-{index}")
+
+    def received(message):
+        if message["type"] != "audio":
+            return
+        audio = base64.b64decode(message["audio"])
+        if audio == pcm(1001) and "elicitor" not in order:
+            order.append("elicitor")
+            assistant.incoming.put_nowait({**web_call.audio_frame(pcm(350) * 2), "item_id": "filler", "injected": True})
+            if failure != "missing_target":
+                target = pcm(400) * 100
+                if failure == "target_pause":
+                    target = pcm(400) * 2 + pcm(0) * 3 + target
+                elif failure == "target_ended":
+                    target = pcm(400) * 2
+                elif failure == "mixed_onset":
+                    target = pcm(0)[: bridge.FRAME_BYTES // 2]
+                assistant.incoming.put_nowait({**web_call.audio_frame(target), "item_id": "target"})
+                if failure in {"target_ended", "mixed_onset"}:
+                    assistant.incoming.put_nowait({**web_call.audio_frame(pcm(600) * 100), "item_id": "unrelated"})
+        elif audio == pcm(1002):
+            correction_frames.append(audio)
+            if len(correction_frames) == 1:
+                order.append("correction")
+            if len(correction_frames) == 8:
+                assistant.incoming.put_nowait({"type": "stop_playback"})
+                assistant.incoming.put_nowait({**web_call.audio_frame(pcm(500) * 8), "item_id": "corrected-answer"})
+        elif message["type"] == "end":
+            assistant.incoming.put_nowait({"type": "call_ended", "reason": "client_end"})
+
+    actor.on_send = respond
+    assistant.on_send = received
+    run = await bridge.bridge_run(
+        {"Authorization": "Bearer fixture-token"},
+        "assistant",
+        "Read only the cue",
+        REALTIME,
+        [bridge.BargeIn("question", "correction", False, 0.08)],
+        False,
+        None,
+    )
+    assert not any(message["type"] == "input_audio_buffer.append" for message in sent)
+    assert any(frame["direction"] == "assistant" and frame["rms"] == 300 for frame in run.audio_frames), run.error
+    if failure and failure not in {"target_pause", "mixed_onset"}:
+        assert run.error
+        if failure != "target_ended":
+            assert "correction" not in order
+        if failure not in {"missing_target", "target_ended"}:
+            assert "elicitor" not in order
+    else:
+        assert run.error is None
+        assert order == ["prepared-1", "prepared-2", "elicitor", "correction"]
+        target_id = "unrelated" if failure == "mixed_onset" else "target"
+        onset = next(
+            frame["at"] + span["offset_bytes"] / (bridge.PCM_RATE * 2)
+            for frame in run.audio_frames
+            if frame["direction"] == "assistant"
+            for span in frame["item_spans"]
+            if span["item_id"] == target_id and span["rms"] > bridge.AUDIBLE_RMS
+        )
+        assert 0.08 <= run.marks["a0.barge_start"] - onset <= 0.4
+        assert any(event["type"] == "stop_playback" and event["discarded_audio_bytes"] for event in run.events)
+        assert pcm(1001) in run.caller_audio_pcm and pcm(1002) in run.caller_audio_pcm
+        interruption = next(event for event in run.events if event["type"] == "directed_interruption")
+        assert interruption["item_id"] == target_id
+        assert interruption["target_overlap_seconds"] > 0
+
+
+@pytest.mark.parametrize("cut_farewell", [False, True])
+async def test_directed_readback_waits_past_a_filler_and_accepts_only_a_drained_natural_end(monkeypatch, cut_farewell):
+    monkeypatch.setattr(bridge, "QUIET_S", 0.2)
+    monkeypatch.setattr(bridge, "VAD_SETTLE_S", 0.0)
+    monkeypatch.setattr(bridge, "TRAILING_SILENCE_S", 0.04)
+    monkeypatch.setattr(bridge, "RESPONSE_TIMEOUT", 2.0)
+    pcm = lambda sample: sample.to_bytes(2, "little") * (bridge.FRAME_BYTES // 2)
+    assistant = Socket([{"type": "session.started"}, {**web_call.audio_frame(pcm(300)), "item_id": "greeting"}])
+    actor = Socket([])
+    connect_pair(monkeypatch, assistant, actor)
+    prepared = []
+    positions = []
+    jobs = []
+
+    def respond(message):
+        if message["type"] != "response.create":
+            return
+        prepared.append(len(prepared) + 1)
+        response_id = f"resp_{len(prepared)}"
+        actor.incoming.put_nowait({"type": "response.created", "response": {"id": response_id}})
+        actor.incoming.put_nowait(
+            {
+                "type": "response.output_audio.delta",
+                "response_id": response_id,
+                "item_id": f"item_{len(prepared)}",
+                "delta": base64.b64encode(pcm(1000 + len(prepared))).decode(),
+            }
+        )
+        actor.incoming.put_nowait({"type": "response.done", "response": {"id": response_id, "status": "completed"}})
+
+    async def answer():
+        assistant.incoming.put_nowait({**web_call.audio_frame(pcm(400)), "item_id": "filler", "injected": True})
+        await asyncio.sleep(0.35)
+        assistant.incoming.put_nowait({**web_call.audio_frame(pcm(500) * 2), "item_id": "readback", "injected": True})
+        assistant.incoming.put_nowait(
+            {
+                "type": "transcript",
+                "speaker": "assistant",
+                "text": "Перезвонить завтра в три, всё верно?",
+                "sequence": 2,
+            }
+        )
+
+    async def end():
+        assistant.incoming.put_nowait({**web_call.audio_frame(pcm(600) * 2), "item_id": "farewell"})
+        await asyncio.sleep(0.05 if cut_farewell else 0.12)
+        if cut_farewell:
+            assistant.incoming.put_nowait({"type": "stop_playback"})
+        assistant.incoming.put_nowait({"type": "call_ended", "reason": "assistant_request"})
+        assistant.incoming.put_nowait(None)
+
+    def received(message):
+        if message["type"] == "playback_position":
+            positions.append(message)
+        if message["type"] != "audio":
+            return
+        audio = base64.b64decode(message["audio"])
+        if audio == pcm(1001):
+            jobs.append(asyncio.create_task(answer()))
+        elif audio == pcm(1002):
+            assert any(position["item_id"] == "readback" and not position["stopped"] for position in positions)
+            jobs.append(asyncio.create_task(end()))
+
+    actor.on_send = respond
+    assistant.on_send = received
+    try:
+        run = await bridge.bridge_run(
+            {"Authorization": "Bearer fixture-token"},
+            "assistant",
+            "Read only the cue",
+            REALTIME,
+            [bridge.Ask("request", r"Перезвонить .+верно\?"), bridge.Ask("goodbye", ""), bridge.WaitForEnd()],
+            False,
+            None,
+        )
+    finally:
+        for job in jobs:
+            job.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
+    assert prepared == [1, 2]
+    assert bool(run.error) is cut_farewell, run.error
+    assert run.conv.end_reason == "assistant_request"
+
+
 def frames(pcm):
     return [
         pcm[offset : offset + bridge.FRAME_BYTES].ljust(bridge.FRAME_BYTES, b"\x00")
         for offset in range(0, len(pcm), bridge.FRAME_BYTES)
     ]
+
+
+@pytest.mark.parametrize("producer", ["bridge", "recorder"])
+async def test_assistant_frame_evidence_retains_mixed_item_pcm_and_excludes_padding(monkeypatch, producer):
+    half = bridge.FRAME_BYTES // 2
+    later = b"\xe8\x03" * (bridge.FRAME_BYTES // 2)
+    assistant = Socket(
+        [
+            {"type": "session.started"},
+            {**web_call.audio_frame(bytes(half)), "item_id": "target", "injected": True},
+            {**web_call.audio_frame(later), "item_id": "later"},
+        ]
+    )
+    if producer == "bridge":
+        actor = Socket([])
+        heard = []
+
+        def receive(message):
+            if message["type"] == "input_audio_buffer.append":
+                heard.append(base64.b64decode(message["audio"]))
+                if len(heard) == 3:
+                    assistant.incoming.put_nowait({"type": "call_ended", "reason": "assistant_request"})
+
+        actor.on_send = receive
+        connect_pair(monkeypatch, assistant, actor)
+        run = await asyncio.wait_for(
+            bridge.bridge_run(
+                {"Authorization": "Bearer fixture-token"}, "assistant", "fixture", REALTIME, [], False, None
+            ),
+            2,
+        )
+    else:
+        monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: assistant)
+        run = bridge.BridgeRun()
+        async with bridge.recorded_web_call("token", "assistant", run, 1, "http://localhost") as call:
+            assert await call.wait_until(lambda _: len(run.audio_frames) >= 3, 1)
+    assert run.error is None
+    played = [frame for frame in run.audio_frames if frame["direction"] == "assistant" and frame["item_spans"]]
+    assert len(played) == 2
+    mixed, tail = played
+    assert mixed["item_id"] is None and mixed["injected"] is None
+    assert mixed["rms"] > bridge.AUDIBLE_RMS
+    assert mixed["item_spans"] == [
+        {"item_id": "target", "offset_bytes": 0, "bytes": half, "rms": 0.0, "injected": True},
+        {"item_id": "later", "offset_bytes": half, "bytes": half, "rms": 1000.0, "injected": False},
+    ]
+    assert tail["item_id"] == "later" and tail["injected"] is False
+    assert tail["item_spans"] == [
+        {"item_id": "later", "offset_bytes": 0, "bytes": half, "rms": 1000.0, "injected": False}
+    ]
+    for frame in played:
+        for span in frame["item_spans"]:
+            offset = frame["recording_offset_bytes"] + span["offset_bytes"]
+            pcm = run.assistant_audio_pcm[offset : offset + span["bytes"]]
+            assert pcm == (bytes(half) if span["item_id"] == "target" else later[:half])
+            assert bridge.pcm16_rms(pcm) == span["rms"]
+    assert any(not frame["item_spans"] for frame in run.audio_frames if frame["direction"] == "assistant")
 
 
 async def test_recorded_web_call_drains_streamed_tail_even_after_terminal_frame(monkeypatch):
@@ -1153,27 +1424,34 @@ def test_capture_still_requires_callback_destination_time_and_readback(monkeypat
     judge.assert_awaited_once_with(judged.judge_goal, run.conv.dialogue)
 
 
-def _capture_audio(run, lines, scripts):
+def _capture_audio(run, lines, scripts, speaker):
     run.marks["recording_started"] = 0.0
     recording = bytearray()
-    run.audio_frames = [frame for frame in run.audio_frames if frame["direction"] != "caller"]
+    run.audio_frames = [frame for frame in run.audio_frames if frame["direction"] != speaker]
     for at, text in lines:
         sample = (1000 + len(scripts)).to_bytes(2, "little")
         scripts[sample * 8] = text
         pcm = sample * (bridge.FRAME_BYTES // 2) * max(1, len(text.split()))
-        offset = bridge.record_pcm(recording, pcm, at)
+        padding = 5 if speaker == capture.SpeakerEnum.ASSISTANT else 0
+        padded_at = at - padding * bridge.FRAME_MS / 1000
+        pcm = bytes(padding * bridge.FRAME_BYTES) + pcm + bytes(padding * bridge.FRAME_BYTES)
+        offset = bridge.record_pcm(recording, pcm, padded_at)
         run.audio_frames.extend(
             {
-                "direction": "caller",
-                "at": at + index * bridge.FRAME_MS / 1000,
-                "rms": 1000,
+                "direction": speaker,
+                "at": padded_at + index * bridge.FRAME_MS / 1000,
+                "rms": 1000 if padding <= index < len(pcm) // bridge.FRAME_BYTES - padding else 0,
                 "bytes": len(frame),
                 "recording_offset_bytes": offset + index * bridge.FRAME_BYTES,
+                "pending_bytes": 0,
             }
             for index, frame in enumerate(frames(pcm))
         )
     run.audio_frames.sort(key=lambda frame: frame["at"])
-    run.caller_audio_pcm = bytes(recording)
+    if speaker == capture.SpeakerEnum.CALLER:
+        run.caller_audio_pcm = bytes(recording)
+    else:
+        run.assistant_audio_pcm = bytes(recording)
 
 
 def _capture_findings():
@@ -1233,12 +1511,15 @@ def _capture_fidelity(monkeypatch, run):
             (20, "Спасибо, до свидания"),
         ],
         scripts,
+        capture.SpeakerEnum.CALLER,
     )
     for index, event in enumerate(run.transcript_events):
         event["at"] = [5, 10.2, 15, 20.2, 23][index]
-    run.audio_frames.extend(
-        {"direction": "assistant", "at": at, "rms": 1000, "bytes": bridge.FRAME_BYTES, "pending_bytes": 0}
-        for at in (4.96, 14.96, 22.96)
+    _capture_audio(
+        run,
+        [(at, run.transcript_events[index]["text"]) for at, index in ((4.96, 0), (14.96, 2), (22.96, 4))],
+        scripts,
+        capture.SpeakerEnum.ASSISTANT,
     )
     return scripts, judge
 
@@ -1278,6 +1559,7 @@ async def test_capture_fidelity_uses_independent_contracts_and_preserves_correct
                 (60, "До свидания"),
             ],
             scripts,
+            capture.SpeakerEnum.CALLER,
         )
         run.conv.dialogue = "PROVIDER_CAPTIONS_ARE_NOT_EVIDENCE"
         run.transcript_events.append({"type": "transcript", "speaker": "caller", "text": run.conv.dialogue})
@@ -1309,16 +1591,59 @@ async def test_capture_fidelity_uses_independent_contracts_and_preserves_correct
         assert (await capture._caller_assessment(case, run, now))["passed"] is False
 
 
-@pytest.mark.parametrize("consent_at", [8, 10])
+@pytest.mark.parametrize("heard", ["complete", "truncated", "caption-only", "missing-pcm", "missing-words"])
+@pytest.mark.parametrize("after_readback", [False, True])
 @pytest.mark.parametrize("clock_origin", [0.0, 1800000.0])
-async def test_capture_fidelity_keeps_first_and_completed_caption_times(monkeypatch, consent_at, clock_origin):
+async def test_capture_fidelity_uses_heard_readback_completion_not_caption_time(
+    monkeypatch,
+    heard,
+    after_readback,
+    clock_origin,
+):
     case, successful, now = _callback_capture(monkeypatch)
     scripts, judge = _capture_fidelity(monkeypatch, successful)
-    completed = {**successful.transcript_events[0], "at": 9}
+    completed = {**successful.transcript_events[0], "at": 13}
     successful.transcript_events[0]["text"] = ""
     successful.transcript_events.insert(1, completed)
     run = deepcopy(successful)
-    _capture_audio(run, [(1, "Перезвоните скорее"), (consent_at, "Да, всё верно"), (20, "До свидания")], scripts)
+    readback_end = max(
+        frame["at"] + bridge.FRAME_MS / 1000
+        for frame in run.audio_frames
+        if frame["direction"] == "assistant" and frame["at"] < 10
+    )
+    audible_end = max(
+        frame["at"] + bridge.FRAME_MS / 1000
+        for frame in run.audio_frames
+        if frame["direction"] == "assistant" and frame["at"] < 10 and frame["rms"] > bridge.AUDIBLE_RMS
+    )
+    consent_at = readback_end + (0.1 if after_readback else -0.1)
+    if not after_readback:
+        assert audible_end < consent_at < readback_end
+    _capture_audio(
+        run,
+        [(1, "Перезвоните скорее"), (consent_at, "Да, всё верно"), (20, "До свидания")],
+        scripts,
+        capture.SpeakerEnum.CALLER,
+    )
+    if heard in ("truncated", "caption-only"):
+        _capture_audio(
+            run,
+            [(4.96, "Перезвоним" if heard == "truncated" else ""), (14.96, "Готово"), (22.96, "До свидания")],
+            scripts,
+            capture.SpeakerEnum.ASSISTANT,
+        )
+    if heard == "missing-pcm":
+        run.assistant_audio_pcm = b""
+    original = capture.recognize_utterances
+
+    async def recognize(recorded, speaker):
+        rows = await original(recorded, speaker)
+        if heard == "missing-words" and speaker == capture.SpeakerEnum.ASSISTANT:
+            rows[0]["words"] = []
+        return rows
+
+    recognition = AsyncMock(side_effect=recognize)
+    monkeypatch.setattr(capture, "recognize_utterances", recognition)
     run.marks["recording_started"] = clock_origin
     for event in run.transcript_events:
         event["at"] += clock_origin
@@ -1328,25 +1653,35 @@ async def test_capture_fidelity_keeps_first_and_completed_caption_times(monkeypa
     async def evaluate(prompt, _schema):
         context = json.loads(prompt[prompt.index('{"call_started_at"') :])
         question = context["assistant_speech"][0]
-        assert question["at"] == 5
-        assert question["amended_at"] == 9
-        assert question["text"] == completed["text"]
-        for actual, expected in zip(
-            context["assistant_queue_empty_intervals"],
-            [[4.96, 5.0], [14.96, 15.0], [22.96, 23.0]],
-            strict=True,
-        ):
-            assert actual == pytest.approx(expected)
-        assert f"'start': {float(consent_at)}" in prompt
         findings = _capture_findings()
-        findings.checks[2].met = consent_at > question["amended_at"]
-        findings.checks[2].opportunity_available = consent_at > question["amended_at"]
+        opportunity = question["text"] == completed["text"] and consent_at >= question["end"]
+        findings.checks[2].met = opportunity
+        findings.checks[2].opportunity_available = opportunity
         return findings
 
     judge.side_effect = evaluate
     assessment = await capture._caller_assessment(case, run, now)
-    assert assessment["passed"] is (consent_at == 10), assessment
-    assert assessment["checks"]["confirmation"]["opportunity_available"] is (consent_at == 10)
+    assert (assessment["passed"] is True) is (heard == "complete" and after_readback), assessment
+    if heard == "complete":
+        assert assessment["assistant_utterances"][0]["end"] == pytest.approx(audible_end + clock_origin)
+        assert assessment["utterances"][1]["start"] == pytest.approx(consent_at + clock_origin)
+    assert [call.args[1] for call in recognition.await_args_list] == [
+        capture.SpeakerEnum.CALLER,
+        capture.SpeakerEnum.ASSISTANT,
+    ]
+    if heard in ("caption-only", "missing-pcm", "missing-words"):
+        judge.assert_not_awaited()
+    else:
+        assert assessment["checks"]["confirmation"]["opportunity_available"] is (heard == "complete" and after_readback)
+        prompt = judge.await_args.args[0]
+        context = json.loads(prompt[prompt.index('{"call_started_at"') :])
+        question = context["assistant_speech"][0]
+        assert "amended_at" not in context["timing"]
+        assert question["start"] == pytest.approx(4.76)
+        if heard == "complete":
+            assert question["end"] == pytest.approx(readback_end)
+        else:
+            assert completed["text"] not in prompt
 
 
 async def test_capture_fidelity_does_not_judge_noncallbacks_or_missing_recordings(monkeypatch):
@@ -1386,6 +1721,7 @@ def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeyp
                 transcript_events=deepcopy(captured.transcript_events),
                 audio_frames=deepcopy(captured.audio_frames),
                 caller_audio_pcm=captured.caller_audio_pcm,
+                assistant_audio_pcm=captured.assistant_audio_pcm,
                 marks=deepcopy(captured.marks),
             )
             for cost in costs
@@ -1438,6 +1774,7 @@ def test_capture_retains_separate_journey_verdicts_and_requires_every_attempt(mo
             (20, "Спасибо, до свидания"),
         ],
         scripts,
+        capture.SpeakerEnum.CALLER,
     )
     held_finding = _capture_findings()
     held_finding.checks[1].met = False
@@ -1451,7 +1788,7 @@ def test_capture_retains_separate_journey_verdicts_and_requires_every_attempt(mo
     unavailable_finding.checks[2].opportunity_available = False
     unavailable_finding.checks[2].evidence = []
     unrecognized = deepcopy(successful)
-    _capture_audio(unrecognized, [(1, "")], scripts)
+    _capture_audio(unrecognized, [(1, "")], scripts, capture.SpeakerEnum.CALLER)
     unsupported_finding = _capture_findings()
     unsupported_finding.checks[0].evidence = []
     failed = deepcopy(successful)
@@ -1670,9 +2007,7 @@ def test_openai_bridge_errors_reach_the_capture_scorer_even_after_hangup(monkeyp
                     )
                 )
             assert run.error
-            assert run.termination["type"] == (
-                "server_error" if first == "error" and source == "assistant" else "caller_hang_up"
-            )
+            assert run.termination["type"] == ("server_error" if first == "error" else "caller_hang_up")
             errors = [event for event in run.events if event["type"] == "server_error"]
             assert len(errors) == 1
             assert errors[0]["frame"] == error
@@ -1864,6 +2199,274 @@ def test_openai_bridge_prices_only_complete_consistent_observed_usage(monkeypatc
     )
 
 
+def _eleven_billing_response(model):
+    billed_credits, price, input_tokens, input_price, output_tokens, output_price, platform_price = {
+        CallerModel.ELEVEN_MINI: (46, 0.00810378187587758, 607, 0.0001214, 19, 0.000114, 0.00786838187587758),
+        CallerModel.ELEVEN_MAX: (63, 0.011417877441247304, 1730, 0.003114, 69, 0.000621, 0.007682877441247305),
+    }[model]
+    usage = {
+        "input": {"tokens": input_tokens, "price": input_price},
+        "input_cache_read": {"tokens": 0, "price": 0.0},
+        "input_cache_write": {"tokens": 0, "price": 0.0},
+        "output_total": {"tokens": output_tokens, "price": output_price},
+    }
+    generation = {
+        "model_usage": {model.value: usage},
+        "detailed_model_usage": [{"config": {"model": model.value, "service_tier": "standard"}, "usage": usage}],
+    }
+    return {
+        "conversation_id": "conv_2101m5jdz1abeqjr2hx2qq7y8jcy",
+        "status": "done",
+        "metadata": {
+            "cost": billed_credits,
+            "cost_fiat": price,
+            "call_duration_secs": 6,
+            "charging": {
+                "dev_discount": False,
+                "is_burst": False,
+                "llm_price": input_price + output_price,
+                "platform_price": platform_price,
+                "llm_usage": {
+                    "irreversible_generation": deepcopy(generation),
+                    "initiated_generation": deepcopy(generation),
+                },
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("model", [CallerModel.ELEVEN_MINI, CallerModel.ELEVEN_MAX])
+@pytest.mark.parametrize("metering", ["null_usage", "openai_usage", "processing", "missing_price"])
+async def test_eleven_caller_binds_its_session_and_retains_only_its_reported_fiat_cost(
+    monkeypatch,
+    tmp_path,
+    model,
+    metering,
+):
+    api_key, client_secret = "fixture-eleven-api-key", "fixture-eleven-client-secret"
+    bill = _eleven_billing_response(model)
+    if metering == "processing":
+        bill["status"] = "processing"
+    elif metering == "missing_price":
+        bill["metadata"].pop("cost_fiat")
+    conversation_id = bill["conversation_id"]
+    instructions = "Спроси цену девяти лицензий, затем исправь количество на двенадцать"
+    requests, connections, caller_sent = [], [], []
+
+    def respond(request):
+        requests.append((request.method, request.url.path))
+        assert request.headers["xi-api-key"] == api_key
+        assert "authorization" not in request.headers
+        if request.method == "POST":
+            assert request.url.path == "/v1/convai/realtime/client_secrets"
+            body = json.loads(request.content)
+            session = body["session"]
+            assert session["type"] == "realtime"
+            assert session["model"] == model.value
+            assert session["instructions"] == instructions
+            assert session["output_modalities"] == ["audio"]
+            assert session["tools"] == []
+            assert session["audio"]["input"]["format"] == {"type": "audio/pcm", "rate": 24000}
+            assert session["audio"]["input"]["transcription"] == {"language": "ru"}
+            assert session["audio"]["input"]["turn_detection"] == {
+                "type": "semantic_vad",
+                "eagerness": "medium",
+                "create_response": True,
+                "interrupt_response": True,
+            }
+            assert session["audio"]["output"] == {"format": {"type": "audio/pcm"}, "voice": "brian"}
+            assert 0 < body["expires_after"]["seconds"] <= 600
+            assert 60 <= session["max_duration_seconds"] <= 240
+            return httpx2.Response(
+                200,
+                json={
+                    "value": client_secret,
+                    "expires_at": 1792677660,
+                    "session": {"type": "realtime", "model": model.value},
+                },
+            )
+        assert request.method == "GET"
+        assert request.url.path == f"/v1/convai/conversations/{conversation_id}"
+        return httpx2.Response(200, json=bill)
+
+    client_type = httpx2.AsyncClient
+    monkeypatch.setattr(bridge.httpx2, "AsyncClient", partial(client_type, transport=httpx2.MockTransport(respond)))
+    monkeypatch.setattr(bridge, "elevenlabs_key", lambda: api_key)
+    monkeypatch.setattr(bridge.CONFIG, "OPENAI_API_KEY", "")
+    real_sleep = asyncio.sleep
+
+    async def yield_sleep(_seconds):
+        await real_sleep(0)
+
+    monkeypatch.setattr(bridge.asyncio, "sleep", yield_sleep)
+    assistant = Socket([{"type": "session.started"}])
+    usage = (
+        None
+        if metering == "null_usage"
+        else {
+            "input_tokens": 1100,
+            "output_tokens": 2000,
+            "input_token_details": {"audio_tokens": 1000, "text_tokens": 100, "cached_tokens": 0},
+            "output_token_details": {"audio_tokens": 2000, "text_tokens": 0},
+        }
+    )
+    actor = Socket(
+        [
+            {
+                "type": "session.created",
+                "session": {
+                    "id": conversation_id,
+                    "model": model.value,
+                    "client_secret": {"value": client_secret, "expires_at": 1792677660},
+                },
+            },
+            {"type": "response.done", "response": {"id": "resp_qa_1", "status": "completed", "usage": usage}},
+        ]
+    )
+
+    def caller_receive(message):
+        caller_sent.append(message)
+        if message["type"] == "input_audio_buffer.append":
+            assistant.incoming.put_nowait({"type": "call_ended", "reason": "assistant_request", "compensations": {}})
+
+    def connect(url, **kwargs):
+        connections.append(url)
+        if "/api/playground/" in url:
+            return assistant
+        assert url == "wss://api.elevenlabs.io/v1/convai/realtime"
+        assert kwargs["additional_headers"] == {"Authorization": f"Bearer {client_secret}"}
+        return actor
+
+    actor.on_send = caller_receive
+    monkeypatch.setattr(bridge.websockets, "connect", connect)
+    existing = asyncio.all_tasks()
+    run = await asyncio.wait_for(
+        bridge.bridge_run(
+            {"Authorization": "Bearer fixture-web-token"},
+            "qa",
+            instructions,
+            bridge.RealtimeCaller(model, "medium", (), CallerCoach.OFF),
+            [],
+            False,
+            None,
+        ),
+        2,
+    )
+    assert run.error is None
+    assert run.caller_model == model.value
+    assert run.caller_usage == [usage]
+    assert run.caller_usd == (bill["metadata"]["cost_fiat"] if metering in {"null_usage", "openai_usage"} else None)
+    assert run.caller_billing == {
+        "conversation_id": conversation_id,
+        "status": bill["status"],
+        "currency": "USD",
+        **{key: bill["metadata"].get(key) for key in ("cost", "cost_fiat", "charging", "call_duration_secs")},
+    }
+    reads = 3 if metering == "processing" else 1
+    assert (
+        requests
+        == [("POST", "/v1/convai/realtime/client_secrets")]
+        + [("GET", f"/v1/convai/conversations/{conversation_id}")] * reads
+    )
+    assert len(connections) == 2
+    assert caller_sent and all(message["type"] == "input_audio_buffer.append" for message in caller_sent)
+    assert not asyncio.all_tasks() - existing
+    bridge.save_bridge_run(run, tmp_path / "caller", {"caller_model": model.value})
+    retained = (tmp_path / "caller" / "run.json").read_text()
+    assert all(secret not in retained for secret in (api_key, client_secret, "fixture-web-token"))
+    assert json.loads(retained)["result"]["caller_billing"] == run.caller_billing
+
+
+@pytest.mark.parametrize("rejection", ["wrong_model", "missing_secret", "invalid_key", "missing_permission"])
+async def test_eleven_caller_does_not_open_a_socket_with_rejected_or_wrong_model_credentials(monkeypatch, rejection):
+    api_key, client_secret = "fixture-eleven-api-key", "fixture-eleven-client-secret"
+    requested = []
+
+    def respond(request):
+        requested.append(request)
+        assert request.method == "POST" and request.url.path == "/v1/convai/realtime/client_secrets"
+        assert request.headers["xi-api-key"] == api_key
+        assert json.loads(request.content)["session"]["model"] == "eleven_realtime_v1_max"
+        if rejection in {"invalid_key", "missing_permission"}:
+            return httpx2.Response(
+                401 if rejection == "invalid_key" else 403,
+                json={"detail": {"status": rejection, "message": "Caller credentials rejected"}},
+            )
+        return httpx2.Response(
+            200,
+            json={
+                "value": client_secret if rejection == "wrong_model" else None,
+                "expires_at": 1792677660,
+                "session": {
+                    "model": "eleven_realtime_v1_mini" if rejection == "wrong_model" else "eleven_realtime_v1_max"
+                },
+            },
+        )
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+    monkeypatch.setattr(bridge.httpx2, "AsyncClient", lambda **_kwargs: client)
+    monkeypatch.setattr(bridge, "elevenlabs_key", lambda: api_key)
+    connect = Mock(side_effect=AssertionError("Socket opened with unbound caller credentials"))
+    monkeypatch.setattr(bridge.websockets, "connect", connect)
+    error_type = httpx2.HTTPStatusError if rejection in {"invalid_key", "missing_permission"} else ValueError
+    caller = bridge.RealtimeCaller(CallerModel.ELEVEN_MAX, "medium", (), CallerCoach.OFF)
+    with pytest.raises(error_type) as raised:
+        async with bridge.caller_socket(caller, "Синтетический клиент", True):
+            pass
+    assert len(requested) == 1
+    assert api_key not in str(raised.value) and client_secret not in str(raised.value)
+    connect.assert_not_called()
+
+
+@pytest.mark.parametrize("terminal", ["done", "failed", "processing", "wrong_id"])
+async def test_eleven_billing_waits_boundedly_for_the_exact_conversation(monkeypatch, terminal):
+    bill = _eleven_billing_response(CallerModel.ELEVEN_MAX)
+    conversation_id = bill["conversation_id"]
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        assert request.method == "GET" and request.url.path == f"/v1/convai/conversations/{conversation_id}"
+        assert request.headers["xi-api-key"] == "fixture-eleven-api-key"
+        data = deepcopy(bill)
+        data["status"] = "processing" if len(requests) == 1 else terminal
+        if terminal == "wrong_id":
+            data["conversation_id"] = "conv_9801m5jdz7kkff2t1wxd3vhxmwdz"
+            data["status"] = "done"
+        return httpx2.Response(200, json=data)
+
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(respond))
+    monkeypatch.setattr(bridge.httpx2, "AsyncClient", lambda **_kwargs: client)
+    monkeypatch.setattr(bridge, "elevenlabs_key", lambda: "fixture-eleven-api-key")
+    sleep = AsyncMock()
+    monkeypatch.setattr(bridge.asyncio, "sleep", sleep)
+    if terminal == "wrong_id":
+        with pytest.raises(ValueError, match="conversation mismatch"):
+            await bridge.elevenlabs_billing(conversation_id)
+        assert len(requests) == 1
+        sleep.assert_not_awaited()
+        return
+    billing = await bridge.elevenlabs_billing(conversation_id)
+    assert len(requests) == (3 if terminal == "processing" else 2)
+    assert sleep.await_count == len(requests) - 1
+    assert billing["conversation_id"] == conversation_id and billing["status"] == terminal
+    assert billing["charging"] == bill["metadata"]["charging"]
+    assert bridge.elevenlabs_cost(billing) == (None if terminal == "processing" else bill["metadata"]["cost_fiat"])
+
+
+def test_eleven_cost_requires_final_finite_fiat_without_reconstructing_tokens_or_credits():
+    metadata = _eleven_billing_response(CallerModel.ELEVEN_MAX)["metadata"]
+    billing = {"status": "done", "currency": "USD", **metadata}
+    assert bridge.elevenlabs_cost(billing) == metadata["cost_fiat"]
+    for status in ("done", "failed"):
+        assert bridge.elevenlabs_cost({**billing, "status": status, "cost_fiat": 0.0}) == 0.0
+        for price in (None, -0.01, True, "0.01", float("nan"), float("inf"), -float("inf")):
+            assert bridge.elevenlabs_cost({**billing, "status": status, "cost_fiat": price}) is None
+    for unknown in (None, {}, {key: value for key, value in billing.items() if key != "cost_fiat"}):
+        assert bridge.elevenlabs_cost(unknown) is None
+    assert bridge.elevenlabs_cost({**billing, "status": "processing"}) is None
+
+
 def test_deadlines_are_reported_and_external_cancellation_still_propagates(monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(bridge, "FREE_WALL_CLOCK_S", 0.01)
@@ -1944,7 +2547,7 @@ def test_greeting_termination_cleans_up_waits_without_starting_caller_audio(monk
                 if phase != "before_audio":
                     assistant.incoming.put_nowait({"type": "audio", "audio": base64.b64encode(b"greeting").decode()})
                     await asyncio.wait_for(quiet_started.wait(), 1)
-                    assert sent == []
+                    assert all(message["type"] in {"playback", "playback_position"} for message in sent)
                 if phase in {"settling", "normal"}:
                     quiet_release.set()
                     await asyncio.wait_for(settling.wait(), 1)
@@ -1962,14 +2565,16 @@ def test_greeting_termination_cleans_up_waits_without_starting_caller_audio(monk
         if phase == "normal":
             assert run.error is None
             assert run.termination["reason"] == "after_caller_audio"
-            assert base64.b64decode(sent[0]["audio"]) == pcm
+            assert base64.b64decode(next(message["audio"] for message in sent if message["type"] == "audio")) == pcm
         else:
             assert run.termination["type"] == kind
             assert (run.error is None) == (error is None)
             if error:
                 assert error in run.error
             assert run.termination["queued_audio_chunks"] == 1
-            assert sent == [{"type": "end"}]
+            assert [message for message in sent if message["type"] not in {"playback", "playback_position"}] == [
+                {"type": "end"}
+            ]
 
     terminals = [
         ("assistant", {"type": "error", "message": "early reject"}, "server_error", "early reject"),

@@ -143,7 +143,7 @@ def engine_trace(
     score_audio: Callable[[bytes], float],
 ) -> dict:
     now = [0.0]
-    engine = turns.CallerTurnEngine(lambda: now[0], echo_free_input, False)
+    engine = turns.CallerTurnEngine(lambda: now[0], echo_free_input)
     vad = CallerVad()
     pending = []
     events, forwarded, expected = [], [], []

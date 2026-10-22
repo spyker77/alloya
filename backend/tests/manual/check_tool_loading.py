@@ -36,6 +36,7 @@ from src.services.cost_tracking import CostService
 from src.utils.time_utils import current_business_time, utcnow
 from tests.handlers._factories import make_assistant_config, make_web_handler
 from tests.manual._caller_stream import FRAME_BYTES, FRAME_MS, PCM_RATE
+from tests.manual._generation_observer import RecordedCompletionStream
 from tests.manual._judge import JUDGE_MODEL, JUDGE_VERSION, verdict
 from tests.manual._tool_loading import (
     ACCOUNT_NAMES,
@@ -374,6 +375,9 @@ async def run_attempt(
     async def observe_generation(instance, *args, **kwargs):
         if not any(
             tool.get("function", {}).get("name") == CONVERSATION_TURN_TOOL_NAME for tool in kwargs.get("tools", [])
+        ) and not (
+            kwargs.get("response_format", {}).get("type") == "json_schema"
+            and kwargs["response_format"].get("json_schema", {}).get("name") == CONVERSATION_TURN_TOOL_NAME
         ):
             return await create_completion(instance, *args, **kwargs)
         reply = handler.provider_ws.reply
@@ -383,12 +387,19 @@ async def run_attempt(
             "generation": reply.origin.generation,
             "response_id": reply.identity,
             "messages": orjson.loads(orjson.dumps(kwargs["messages"])),
-            "tools": orjson.loads(orjson.dumps(kwargs["tools"])),
+            "tools": orjson.loads(orjson.dumps(kwargs.get("tools", []))),
             "received": False,
-            "tool_bytes": len(orjson.dumps(kwargs["tools"])),
+            "tool_bytes": len(orjson.dumps(kwargs.get("tools", []))),
+            **{
+                name: orjson.loads(orjson.dumps(kwargs[name]))
+                for name in ("response_format", "stream", "stream_options")
+                if name in kwargs
+            },
         }
         evidence.generation_requests.append(request)
         response = await create_completion(instance, *args, **kwargs)
+        if kwargs.get("stream"):
+            return RecordedCompletionStream(response, request)
         request["received"] = True
         request["usage"] = response.usage.model_dump(mode="json") if response.usage is not None else None
         return response

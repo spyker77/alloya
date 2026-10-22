@@ -10,7 +10,6 @@ from src.handlers.call_helpers.caller_turn_engine import (
     CommitCallerTurn,
     ForwardCallerAudio,
     NotifyCallerSpeaking,
-    ReplyKindEnum,
     RequestReply,
 )
 from src.handlers.call_helpers.compensation import CompensationEnum
@@ -318,7 +317,7 @@ async def test_a_closed_input_duplicate_after_a_written_off_commit_is_not_booked
     await onset(h)
     await forward(h, 0.2)
     await commit(h)
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+    await h._cp_run_caller_intent(RequestReply(False))
     await asyncio.gather(*h._caller_side_tasks)
     await reply_created(h, "resp-2")
     h.turn.gate_audio("reply-2", "AAAA")
@@ -344,7 +343,7 @@ async def test_a_late_question_after_two_written_off_commits_is_still_answered(f
         await onset(h)
         await forward(h, 3.5 if reply == "resp-2" else 0.2)
         await commit(h)
-        await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+        await h._cp_run_caller_intent(RequestReply(False))
         await asyncio.gather(*h._caller_side_tasks)
         await reply_created(h, reply)
         h.turn.gate_audio(f"reply-{reply}", "AAAA")
@@ -429,7 +428,7 @@ ANY_TIME = "мне будет удобно принять звонок в люб
 
 
 async def request(h) -> None:
-    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+    await h._cp_run_caller_intent(RequestReply(False))
     await asyncio.gather(*h._caller_side_tasks)
 
 

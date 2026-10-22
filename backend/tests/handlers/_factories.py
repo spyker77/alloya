@@ -136,7 +136,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.event_dispatcher = EventDispatcher("Conversation")
     handler._setup_event_handlers()
     handler.recorder = None
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
     handler.provider_ws.recognized = None
     handler.provider_ws.state.name = "OPEN"
     handler.owning_config = handler.assistant_config
@@ -178,7 +178,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
             test_mode=True,
         )
     )
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
     handler.provider_ws.recognized = None
     handler.provider_ws.state.name = "OPEN"
     handler.send_to_browser = AsyncMock(return_value=True)

@@ -9,12 +9,14 @@ from sqlalchemy.orm import selectinload
 from src.config import CONFIG
 from src.enums.billing import (
     BalanceReasonEnum,
+    InvoiceStatusEnum,
     LegalEntityProfileStatusEnum,
     PaymentProviderEnum,
     PaymentReviewVerdictEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
+from src.enums.conversion import ConversionGoalEnum
 from src.enums.notification import NotificationEventEnum
 from src.infrastructure.db import lock_and_refresh, lock_rows
 from src.infrastructure.payments.base import (
@@ -28,7 +30,15 @@ from src.infrastructure.payments.base import (
 )
 from src.infrastructure.payments.factory import create_wire_provider
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentReceipt, PaymentRefund, Subscription
+from src.models.billing import (
+    BillingPlan,
+    Invoice,
+    LegalEntityProfile,
+    Payment,
+    PaymentReceipt,
+    PaymentRefund,
+    Subscription,
+)
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.services.billing import (
@@ -36,13 +46,13 @@ from src.services.billing import (
     has_paid_coverage,
     is_paid_through,
     is_renewal_due,
-    on_payment_credited,
 )
 from src.services.billing_notifications import notify_billing_event, notify_dunning_started
 from src.services.call_billing import rebase_bundle_usage
+from src.services.conversion import emit_attributed_conversion
 from src.services.financial_lock import lock_payment
 from src.services.financial_retention import refresh_archive_obligations
-from src.services.invoice import InvoiceService
+from src.services.invoice import PERIOD_LINE_ITEM, InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY, pending_payment_expires_at
 from src.services.payment_metadata import (
@@ -780,6 +790,31 @@ class SettlementMixin:
                     payment_id=payment.id,
                     credit_balance=0,
                 )
+                has_prior_purchase = await self.db.scalar(
+                    select(
+                        select(Payment.id)
+                        .join(Invoice, Invoice.payment_id == Payment.id)
+                        .where(
+                            Payment.workspace_id == payment.workspace_id,
+                            Payment.id != payment.id,
+                            Payment.status == PaymentStatusEnum.SUCCEEDED,
+                            Payment.plan_id.is_not(None),
+                            Invoice.workspace_id == payment.workspace_id,
+                            Invoice.status == InvoiceStatusEnum.FINALIZED,
+                            Invoice.line_items.contains([{"type": PERIOD_LINE_ITEM}]),
+                        )
+                        .exists()
+                    )
+                )
+                if not has_prior_purchase:
+                    await emit_attributed_conversion(
+                        self.db,
+                        payment.workspace_id,
+                        ConversionGoalEnum.FIRST_SUBSCRIPTION_PURCHASE,
+                        payment.paid_at,
+                        price_minor=plan_price(plan),
+                        currency=payment.currency.value,
+                    )
                 granted_service = True
             if not granted_service:
                 await refund_reserved_credit(self.db, payment)
@@ -860,8 +895,6 @@ class SettlementMixin:
                 "Платёж получен, подписка продлена. Новый период и документы доступны в личном кабинете.",
                 CONFIG.BILLING_URL,
             )
-        if credited_amount > 0:
-            await on_payment_credited(payment.workspace_id, credited_amount)
         logger.info(f"Payment {payment.id} succeeded for workspace {payment.workspace_id}")
 
     async def _handle_payment_failed(self, event: WebhookEvent, payment_provider: PaymentProviderEnum) -> None:

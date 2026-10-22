@@ -645,7 +645,12 @@ interrupts. **Open question, not measured:** a wedged response never emits `resp
 with many barge-ins leaves orphaned in-progress responses server-side; nothing yet says whether that
 accumulates into a problem.
 
-## The shipping recipe, and why the obvious fix is wrong (measured 2026-08-28)
+## Historical STS shipping recipe (measured 2026-08-28)
+
+These measurements describe the retired Yandex Realtime STS protocol, not native cascade.
+The caller-engine re-ask timer is retired; current request and recovery ownership is documented
+in [voice contracts](../../../../docs/voice.md#runtime-authority-and-delivery). The measurements
+below remain historical evidence, not instructions to restore the timer.
 
 `input_audio_buffer.committed` is acked **lazily**, at ~2.2s. What forces the server to flush the buffer
 is the `response.create` that follows the commit — send it immediately and `committed` acks in ~95ms
@@ -656,7 +661,7 @@ So the tempting fix — wait for `committed`, then ask for the response (`--awai
 It does eliminate the stalls, 0/15, but every turn then pays the lazy path: 2273–2471ms, median 2390ms
 against a 921ms control, i.e. **+1469ms**, strictly worse than the VAD window we were trying to remove.
 
-**Ship fire-and-forget commit + create, with a re-ask when nothing has come back.** At a 700ms re-ask
+**The STS recommendation was fire-and-forget commit + create, with a re-ask when nothing came back.** At a 700ms re-ask
 threshold, over 5 sessions x 3 turns:
 
 | | server_vad @900ms | manual + 700ms re-ask |
@@ -669,11 +674,11 @@ threshold, over 5 sessions x 3 turns:
 
 Quote the **mean**, not the median: the median hides the re-asked turns completely.
 
-★**The shipped re-ask threshold is 400ms, not 700** — re-measured over a 24-turn soak WITH barge-ins,
+★**The historical STS re-ask threshold was 400ms, not 700** — re-measured over a 24-turn soak WITH barge-ins,
 where the stall rate is 42%, three times the 13% the 3-turn arms saw. At that rate the threshold sets the
-MEAN, not a tail: 1500ms => 961ms mean (the whole win eaten), 400ms => 524ms mean, max 907ms. Untested tuning
-lever — re-ask on `input_audio_buffer.committed` (~95ms) rather than on a 700ms timer would make the
-mitigation nearly free. Stall position is run-specific (turn 2 in one run, turn 3 in the next); do not
+MEAN, not a tail: 1500ms => 961ms mean (the whole win eaten), 400ms => 524ms mean, max 907ms. An untested STS
+idea was to re-ask on `input_audio_buffer.committed` (~95ms) rather than on a 700ms timer;
+its proposed latency benefit was not established. Stall position is run-specific (turn 2 in one run, turn 3 in the next); do not
 build anything on the clustering.
 
 ## Current cap simulation — 2026-09-15

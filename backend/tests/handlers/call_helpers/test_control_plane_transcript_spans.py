@@ -250,11 +250,17 @@ async def test_segmented_question_reaches_retrieval_and_playback_as_one_request(
             assert backend.search.await_args.args == ("vs-segmented", query)
             await run_native_turn(h, b"", [])
             request = native_vendor_seams.requests[-1]
-            assert [message["content"] for message in request["messages"] if message["role"] == "user"] == [
-                orjson.dumps({"speaker": "caller", "turn": turn, "content": segment}).decode()
-                for turn, segment in enumerate(segments)
+            assert [
+                orjson.loads(message["content"]) for message in request["messages"] if message["role"] == "user"
+            ] == [
+                *({"speaker": "caller", "turn": turn, "content": segment} for turn, segment in enumerate(segments)),
+                {
+                    "source": "Результат поиска платформы",
+                    "query": query,
+                    "result": f"<tool_result>\n{reply}\n</tool_result>",
+                },
             ]
-            assert any(message.get("role") == "tool" and reply in message["content"] for message in request["messages"])
+            assert not any(message.get("role") == "tool" for message in request["messages"])
             payloads = (
                 [
                     call.args[0]["audio"]

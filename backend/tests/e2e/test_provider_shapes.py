@@ -1,8 +1,11 @@
 import asyncio
+import base64
 import contextlib
+import itertools
 import logging
 import time
 from dataclasses import dataclass
+from unittest.mock import AsyncMock
 
 import orjson
 import pytest
@@ -10,14 +13,15 @@ import pytest
 from src.config import CONFIG
 from src.enums.telephony import EndCallReasonEnum
 from src.handlers.call_helpers.cascade import CASCADE_REPLY_TIMEOUT
+from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
-from tests.e2e.audio import INJECTED_VOICE_HZ
+from tests.e2e.audio import INJECTED_VOICE_HZ, rms, speech_like_pcm
 from tests.e2e.caller import CALLER_SPEECH_MS, WEB_SAMPLE_RATE, caller_speech_pcm, send_web_audio, send_web_silence
 from tests.e2e.fake_speechkit import CHUNK_BYTES, DEFAULT_SAMPLE_RATE
 from tests.e2e.fake_yandex import ANSWER
 from tests.e2e.seed import OPENING_LINE
 from tests.e2e.speaking_participant import speaking_participant
-from tests.e2e.turn_tape import MARKER_RMS_FLOOR, audio_runs, tone_levels
+from tests.e2e.turn_tape import AUDIBLE_RMS, MARKER_RMS_FLOOR, audio_runs, tone_levels
 
 pytestmark = [pytest.mark.e2e]
 logger = logging.getLogger(__name__)
@@ -27,6 +31,7 @@ GREETING_SECONDS = 10.0
 GREETING_TAIL_SECONDS = 1.5
 END_SECONDS = 5.0
 RECOVERY_CLIP_SECONDS = 12.0
+WEB_DELIVERY_JITTER_SECONDS = 1.0
 NATIVE_STALL_TIMEOUT_S = CASCADE_REPLY_TIMEOUT + RECOVERY_CLIP_SECONDS + END_SECONDS
 
 
@@ -77,9 +82,10 @@ CASES = [
 ]
 
 
-async def _drive(ws, case: ShapeCase) -> tuple[list[str], dict]:
+async def _drive(ws, case: ShapeCase) -> tuple[list[str], dict, dict[str, list[tuple[float, bytes]]]]:
     heard: list[str] = []
     ended: dict = {}
+    injected: dict[str, list[tuple[float, bytes]]] = {}
     terminal = asyncio.Event()
     greeted = asyncio.Event()
 
@@ -92,6 +98,10 @@ async def _drive(ws, case: ShapeCase) -> tuple[list[str], dict]:
                 greeted.set()
                 if any(line in text for line in case.terminal_lines):
                     terminal.set()
+            elif message.get("type") == "audio" and message.get("injected"):
+                injected.setdefault(message["item_id"], []).append(
+                    (time.monotonic(), base64.b64decode(message["audio"], validate=True))
+                )
             elif message.get("type") == "call_ended":
                 ended.update(message)
                 terminal.set()
@@ -102,6 +112,7 @@ async def _drive(ws, case: ShapeCase) -> tuple[list[str], dict]:
             await send_web_silence(ws, GREETING_SECONDS, greeted)
             assert heard
             await send_web_silence(ws, GREETING_TAIL_SECONDS, asyncio.Event())
+            injected.clear()
             await send_web_audio(ws, caller_speech_pcm(CALLER_SPEECH_MS, WEB_SAMPLE_RATE))
         await send_web_silence(ws, case.listen_seconds, terminal)
         if not ended and any(PROVIDER_STALLED_LINE in text for text in heard):
@@ -115,7 +126,7 @@ async def _drive(ws, case: ShapeCase) -> tuple[list[str], dict]:
         reader.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await reader
-    return heard, ended
+    return heard, ended, injected
 
 
 async def _until(ended: dict) -> None:
@@ -123,11 +134,83 @@ async def _until(ended: dict) -> None:
         await asyncio.sleep(0.05)
 
 
+def _assert_web_recovery_audio(frames: list[tuple[float, bytes]]) -> None:
+    assert frames
+    bytes_per_second = WEB_SAMPLE_RATE * 2
+    assert sum(len(pcm) for _, pcm in frames) == int(RECOVERY_CLIP_SECONDS * bytes_per_second)
+    assert all(0 < len(pcm) <= int(TIMEOUTS.INJECTED_CHUNK_SECONDS * bytes_per_second) for _, pcm in frames)
+    assert all(rms(pcm) >= AUDIBLE_RMS for _, pcm in frames)
+    assert all(before[0] <= after[0] for before, after in itertools.pairwise(frames))
+    received_bytes = 0
+    for at, pcm in frames:
+        covered_until = (
+            frames[0][0]
+            + received_bytes / bytes_per_second
+            + TIMEOUTS.INJECTED_PLAYBACK_LEAD
+            + WEB_DELIVERY_JITTER_SECONDS
+        )
+        assert at <= covered_until, (at, covered_until, received_bytes)
+        received_bytes += len(pcm)
+    delivery_span = (
+        frames[-1][0] - frames[0][0] + len(frames[-1][1]) / bytes_per_second + TIMEOUTS.INJECTED_PLAYBACK_LEAD
+    )
+    assert delivery_span >= RECOVERY_CLIP_SECONDS - WEB_DELIVERY_JITTER_SECONDS, delivery_span
+
+
+@pytest.mark.webstall
+async def test_web_recovery_audio_measurement_rejects_short_burst_and_silent_delivery(monkeypatch):
+    pcm = speech_like_pcm(int(RECOVERY_CLIP_SECONDS * 1000), WEB_SAMPLE_RATE, INJECTED_VOICE_HZ)
+    chunk = int(TIMEOUTS.INJECTED_CHUNK_SECONDS * WEB_SAMPLE_RATE * 2)
+    frames = [
+        (
+            100.0 + max(0.0, offset / (WEB_SAMPLE_RATE * 2) - TIMEOUTS.INJECTED_PLAYBACK_LEAD),
+            pcm[offset : offset + chunk],
+        )
+        for offset in range(0, len(pcm), chunk)
+    ]
+
+    @contextlib.asynccontextmanager
+    async def web_call():
+        yield None, None
+
+    async def drive(ws, case):
+        return (
+            [PROVIDER_STALLED_LINE],
+            {"reason": "assistant_request", "compensations": {"session_abandoned": 1}},
+            {"injected_terminal": _captured},
+        )
+
+    monkeypatch.setitem(globals(), "_drive", drive)
+    valid = (frames, [frames[0], *[(at + 0.8, data) for at, data in frames[1:]]])
+    invalid = (
+        [],
+        frames[:-1],
+        [(100.0, pcm)],
+        [(100.0, data) for _, data in frames],
+        [frames[0], *[(111.0, data) for _, data in frames[1:]]],
+        [(at, bytes(len(data))) for at, data in frames],
+        [*frames[:-1], (frames[-1][0], bytes(len(frames[-1][1])))],
+    )
+    for accepted, captures in ((True, valid), (False, invalid)):
+        for _captured in captures:
+            with contextlib.nullcontext() if accepted else pytest.raises(AssertionError):
+                await test_the_measured_provider_shapes_never_leave_the_caller_in_silence(
+                    CASES[0].values[0], web_call, AsyncMock(), AsyncMock()
+                )
+
+
 @pytest.mark.parametrize("case", CASES)
-async def test_the_measured_provider_shapes_never_leave_the_caller_in_silence(case, web_call, provider_shape):
+async def test_the_measured_provider_shapes_never_leave_the_caller_in_silence(
+    case,
+    web_call,
+    provider_shape,
+    speechkit_shape,
+):
+    if case.fault == "silent":
+        await speechkit_shape(chunks=int(RECOVERY_CLIP_SECONDS * WEB_SAMPLE_RATE * 2 / CHUNK_BYTES), audio="speech")
     await provider_shape(fault=case.fault, fault_count=case.fault_count, script=CALLER_SCRIPT)
     async with web_call() as (_workspace_id, ws):
-        heard, ended = await _drive(ws, case)
+        heard, ended, injected = await _drive(ws, case)
 
     for line in case.expect_heard:
         assert any(line in text for text in heard), (line, heard)
@@ -139,6 +222,8 @@ async def test_the_measured_provider_shapes_never_leave_the_caller_in_silence(ca
         assert key not in compensations
     if case.fault == "silent":
         assert ended.get("reason") == "assistant_request", ended
+        assert len(injected) == 1, tuple(injected)
+        _assert_web_recovery_audio(next(iter(injected.values())))
 
 
 STALLED_LINE_TIMEOUT_S = int(NATIVE_STALL_TIMEOUT_S)

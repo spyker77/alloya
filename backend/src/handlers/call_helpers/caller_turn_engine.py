@@ -12,7 +12,6 @@ from src.handlers.call_helpers.constants import (
     MANUAL_MIC_BUFFER_FRAMES,
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
     MANUAL_PROVISIONAL_WAIT_MS,
-    MANUAL_REASK_AFTER_MS,
     MANUAL_RESUME_AFTER_COMMIT_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
     MANUAL_SPEECH_LOOKBACK_MS,
@@ -31,11 +30,6 @@ class CallerTurnState(StrEnum):
     ENDPOINTING = "endpointing"
     AWAITING_REPLY = "awaiting_reply"
     SELF_SPEAKING = "self_speaking"
-
-
-class ReplyKindEnum(StrEnum):
-    TURN = "turn"
-    REASK = "reask"
 
 
 @dataclass(frozen=True)
@@ -74,7 +68,6 @@ class ConfirmCallerTurn:
 
 @dataclass(frozen=True)
 class RequestReply:
-    kind: ReplyKindEnum
     endpoint_uncertain: bool
 
 
@@ -138,7 +131,6 @@ HOLDING_STATES = frozenset({CallerTurnState.AWAITING_REPLY, CallerTurnState.SELF
 class CallerTurnEngine:
     clock: Callable[[], float]
     echo_free_input: bool
-    reasks_unanswered_requests: bool
     state: CallerTurnState = CallerTurnState.LISTENING
     rate: int = 0
     rescores: int = 0
@@ -152,8 +144,6 @@ class CallerTurnEngine:
     _silence_started_at: float | None = None
     _cap_at: float = 0.0
     _last_probability: float | None = None
-    _reask_at: float = 0.0
-    _reasked: bool = False
     _window: deque[bytes] = field(default_factory=deque, repr=False)
     _held: deque[tuple[float, bytes, bool]] = field(
         default_factory=lambda: deque(maxlen=MANUAL_MIC_BUFFER_FRAMES), repr=False
@@ -255,8 +245,6 @@ class CallerTurnEngine:
             return [*self.void_provisional_turn(), ProvisionalTurnLapsed()]
         if self.state is CallerTurnState.ENDPOINTING:
             return self._advance_endpointing(now)
-        if self.state is CallerTurnState.AWAITING_REPLY:
-            return self._advance_awaiting_reply(now)
         return []
 
     @property
@@ -294,12 +282,6 @@ class CallerTurnEngine:
             self.rate,
             schedule[self.rescores],
         )
-
-    def _advance_awaiting_reply(self, now: float) -> list[CallerIntent]:
-        if not self.reasks_unanswered_requests or self._reasked or now < self._reask_at:
-            return []
-        self._reasked = True
-        return [RequestReply(ReplyKindEnum.REASK, False)]
 
     def _reset_endpointing(self) -> None:
         self.score_in_flight = None
@@ -477,10 +459,8 @@ class CallerTurnEngine:
         self._silence_started_at = None
         self.committed_at = now
         self.committed_reason = reason
-        self._reask_at = now + MANUAL_REASK_AFTER_MS / 1000
-        self._reasked = False
         self._window.clear()
-        request = RequestReply(ReplyKindEnum.TURN, reason is EndpointReasonEnum.CAP)
+        request = RequestReply(reason is EndpointReasonEnum.CAP)
         if provisional:
             self._provisional = (reason, probability, self.rescores, self.vad_closed_at, spoke_at)
             self._provisional_until = now + MANUAL_PROVISIONAL_WAIT_MS / 1000
@@ -524,7 +504,6 @@ class CallerTurnEngine:
         self._pending_continuation = False
         self._held.clear()
         now = self.clock()
-        self._reasked = True
         if self.score_in_flight is not None:
             self.score_in_flight = None
             self._next_score_at = now
@@ -533,22 +512,16 @@ class CallerTurnEngine:
         if self.state is CallerTurnState.AWAITING_REPLY:
             self.state = CallerTurnState.LISTENING
 
-    def reply_requested(self) -> None:
-        if not self._reasked:
-            self._reask_at = self.clock() + MANUAL_REASK_AFTER_MS / 1000
-
     def reply_started(self) -> None:
         if self.state is CallerTurnState.LISTENING:
             self._pending_continuation = False
             self.state = CallerTurnState.AWAITING_REPLY
-        self._reasked = True
 
     def reply_finished(self) -> list[CallerIntent]:
         self._pending_continuation = False
         if self.state is not CallerTurnState.AWAITING_REPLY:
             return []
         self.state = CallerTurnState.LISTENING
-        self._reasked = True
         return []
 
     def self_speech_started(self) -> None:

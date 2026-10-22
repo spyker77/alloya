@@ -77,20 +77,6 @@ def test_the_remedy_is_taken_once_per_arming():
     assert debt.take_remedy()
 
 
-def test_cancelled_redrives_are_budgeted_per_arming():
-    debt = ResponseDebt()
-    debt.owe_caller(1.0)
-
-    taken = [debt.take_cancelled_redrive() for _ in range(MAX_CANCELLED_REDRIVES)]
-
-    assert taken == list(range(1, MAX_CANCELLED_REDRIVES + 1))
-    assert not debt.can_redrive_cancelled
-
-    debt.owe_caller(2.0)
-
-    assert debt.can_redrive_cancelled
-
-
 def test_a_reconnect_counts_against_its_budget():
     debt = ResponseDebt()
 
@@ -242,9 +228,15 @@ def test_a_cancelled_completion_is_re_driven_within_budget_then_falls_through_to
     taken = [debt.decide_on_completion(cancelled) for _ in range(MAX_CANCELLED_REDRIVES)]
 
     assert taken == [CompletionActionEnum.REDRIVE_CANCELLED] * MAX_CANCELLED_REDRIVES
+    assert debt.cancelled_redrives == MAX_CANCELLED_REDRIVES
+    assert not debt.can_redrive_cancelled
     assert not debt.remedy_attempted
     assert debt.decide_on_completion(cancelled) is CompletionActionEnum.REPROMPT
     assert debt.remedy_attempted
+    debt.owe_caller(2.0)
+    assert debt.cancelled_redrives == 0 and not debt.remedy_attempted
+    assert debt.decide_on_completion(cancelled) is CompletionActionEnum.REDRIVE_CANCELLED
+    assert debt.cancelled_redrives == 1
 
 
 def test_a_cancelled_completion_yields_to_an_engaged_caller():
@@ -256,11 +248,11 @@ def test_a_cancelled_completion_yields_to_an_engaged_caller():
     assert debt.cancelled_redrives == 0
 
 
-def test_native_deadline_exhaustion_terminates_without_spending_a_new_recovery_attempt():
+def test_terminal_failure_terminates_without_spending_a_new_recovery_attempt():
     debt = _owed()
     debt.mark_answered(2, None)
 
-    action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.DEADLINE_EXHAUSTED))
+    action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.TERMINAL_FAILURE))
 
     assert action is CompletionActionEnum.TERMINATE
     assert not debt.owed and not debt.remedy_attempted
@@ -269,17 +261,17 @@ def test_native_deadline_exhaustion_terminates_without_spending_a_new_recovery_a
     assert debt.decide_on_tick(_tick()) is TickActionEnum.WAIT
 
 
-def test_native_deadline_exhaustion_does_not_replace_an_answer_or_an_engaged_caller():
+def test_terminal_failure_does_not_replace_an_answer_or_an_engaged_caller():
     for fields in ({"suppressed": True}, {"caller_engaged": True}):
         debt = _owed()
         assert (
-            debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.DEADLINE_EXHAUSTED, **fields))
+            debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.TERMINAL_FAILURE, **fields))
             is CompletionActionEnum.NONE
         )
         assert debt == _owed()
     debt = ResponseDebt()
     debt.mark_answered(3, None)
-    exhausted = _completion(verdict=TurnVerdictEnum.DEADLINE_EXHAUSTED)
+    exhausted = _completion(verdict=TurnVerdictEnum.TERMINAL_FAILURE)
     assert debt.decide_on_completion(exhausted) is CompletionActionEnum.NONE
     debt.continuation_expected = True
     assert debt.decide_on_completion(exhausted) is CompletionActionEnum.TERMINATE

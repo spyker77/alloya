@@ -15,8 +15,10 @@ import numpy as np
 import websockets
 
 from src.config import CONFIG
+from src.enums.telephony import SpeakerEnum
 
 from ._caller_bridge import (
+    AUDIBLE_RMS,
     CALLER_VOICE,
     DIRECTOR_PREAMBLE,
     FREE_PREAMBLE,
@@ -24,27 +26,38 @@ from ._caller_bridge import (
     HANG_UP_TOOL,
     LIVE_CLOSE_TIMEOUT,
     LIVE_START_TIMEOUT,
+    RESPONSE_TIMEOUT,
     Ask,
     BargeIn,
     BridgeRun,
-    OpenAICaller,
+    RealtimeCaller,
     ThinkPause,
     TokenUsage,
     add_caller_cost,
     bridge_run,
+    caller_socket,
     caller_usage,
     caller_usd,
     clip_end_after,
+    elevenlabs_billing,
+    elevenlabs_cost,
     format_caller_cost,
     preflight,
     save_bridge_run,
     score_emission_overlap,
     telephony_degrade,
 )
-from ._caller_fidelity import assess_caller, recognize_utterances
-from ._caller_scenarios import CALLER_CASES, CallerFixture
+from ._caller_fidelity import (
+    assess_caller,
+    delivered_dialogue,
+    delivered_latencies,
+    playback_context,
+    recognize_utterances,
+)
+from ._caller_scenarios import CALLER_CASES, CallerFixture, directed_case
 from ._caller_stream import (
     CALLER_COACH_MODEL,
+    FRAME_MS,
     LIVE_WS_URL,
     PCM_RATE,
     CallerCoach,
@@ -90,7 +103,11 @@ class BeatScenario:
 
 BEAT_SCENARIOS = [
     BeatScenario(
-        "response_latency", "response_latency_ms", [Ask("сразу попроси записать на женскую стрижку на завтра")]
+        "response_latency",
+        "response_latency_ms",
+        [
+            Ask("сразу попроси записать на женскую стрижку на завтра", ""),
+        ],
     ),
     BeatScenario(
         "think_pause",
@@ -110,10 +127,17 @@ BEAT_SCENARIOS = [
             BargeIn(
                 "попроси подробно рассказать про все услуги окрашивания",
                 "перебей его вопросом: «Стоп, а сколько стоит маникюр?»",
+                False,
             )
         ],
     ),
-    BeatScenario("kb_reply_latency", "kb_reply_latency_ms", [Ask("спроси, сколько стоит сложное окрашивание балаяж")]),
+    BeatScenario(
+        "kb_reply_latency",
+        "kb_reply_latency_ms",
+        [
+            Ask("спроси, сколько стоит сложное окрашивание балаяж", ""),
+        ],
+    ),
 ]
 
 
@@ -130,7 +154,11 @@ def _score_beat(stresses: str, rec: list, marks: dict):
         return None if gs is None or end is None else score_pause_audible(rec, gs, end)
     if stresses == "barge_in_overlap_ms":
         bs = next((v for k, v in marks.items() if k.endswith(".barge_start")), None)
-        return None if bs is None else score_barge_overlap(rec, bs, clip_end_after(rec, bs))
+        if bs is None:
+            return None
+        if not any(kind == "audio" and at <= bs < at + FRAME_MS / 1000 for at, kind in rec):
+            return -1
+        return score_barge_overlap(rec, bs, clip_end_after(rec, bs) + FRAME_MS / 1000)
     if stresses == "kb_reply_latency_ms":
         return score_kb_reply_latency(rec, marks.get("a0.speech_end", 0.0))
     return None
@@ -156,6 +184,7 @@ class RunConfig:
     coach: CallerCoach
     output: Path | None
     compare_coach: bool
+    directed: bool
 
 
 def _trace_dump(name: str, run: BridgeRun) -> None:
@@ -211,7 +240,7 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
                     auth,
                     assistant_id,
                     instructions,
-                    OpenAICaller(cfg.caller_model, cfg.eagerness, (HANG_UP_TOOL,), cfg.coach),
+                    RealtimeCaller(cfg.caller_model, cfg.eagerness, (), cfg.coach),
                     scn.beats,
                     cfg.telephony,
                     cfg.snr_db,
@@ -222,8 +251,14 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
                 continue
             if cfg.trace:
                 _trace_dump(scn.name, run)
-            value = _score_beat(scn.stresses, run.rec_a, run.marks)
-            verdict = "ERROR" if run.error else grade(scn.stresses, value)
+            paced = [(at, kind) for at, kind in run.rec_a if kind != "audio"]
+            paced.extend(
+                (frame["at"], "audio")
+                for frame in run.audio_frames
+                if frame["direction"] == "assistant" and frame["rms"] > AUDIBLE_RMS
+            )
+            value = _score_beat(scn.stresses, paced, run.marks)
+            verdict = "ERROR" if run.error else "NO-REPLY" if value is None else grade(scn.stresses, value)
             worst = max(worst, VERDICT_SEVERITY[verdict])
             rows.append(
                 (
@@ -271,7 +306,7 @@ async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
                     auth,
                     assistant_id,
                     instructions,
-                    OpenAICaller(cfg.caller_model, cfg.eagerness, caller_tools, cfg.coach),
+                    RealtimeCaller(cfg.caller_model, cfg.eagerness, caller_tools, cfg.coach),
                     [],
                     cfg.telephony,
                     cfg.snr_db,
@@ -316,9 +351,10 @@ async def _run_fidelity(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
     bank = {
         "created_at": datetime.now(UTC).isoformat(),
         "sources": frozen,
-        "caller_model": CallerModel.LIVE,
-        "coach_model": CALLER_COACH_MODEL,
-        "coach_reasoning": "low",
+        "caller_model": cfg.caller_model,
+        "caller_mode": "directed" if cfg.directed else "autonomous",
+        "coach_model": CALLER_COACH_MODEL if CallerCoach.MANAGED in arms else None,
+        "coach_reasoning": "low" if CallerCoach.MANAGED in arms else None,
         "telephony_degradation": cfg.telephony,
         "snr_db": cfg.snr_db,
         "cases": [asdict(case) for case in cases],
@@ -361,6 +397,11 @@ async def _run_fidelity(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
             bank["stopped"] = "source changed"
             break
         case = next(case for case in cases if case.name == attempt["case"])
+        beats = []
+        if cfg.directed:
+            case, beats = directed_case(case)
+        attempt["stimuli"] = [asdict(stimulus) for stimulus in case.stimuli]
+        attempt["beats"] = [{"type": type(beat).__name__, **asdict(beat)} for beat in beats]
         name = f"{case.name}-{attempt['repeat']}-{attempt['coach']}"
         attempt["status"] = "started"
         report.write_text(json.dumps(bank, ensure_ascii=False, indent=2))
@@ -370,9 +411,9 @@ async def _run_fidelity(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
             run = await bridge_run(
                 auth,
                 fixtures[case.fixture],
-                f"{FREE_PREAMBLE_NO_HANGUP}\nЧастное задание: {case.agenda}",
-                OpenAICaller(CallerModel.LIVE, cfg.eagerness, (), attempt["coach"]),
-                [],
+                DIRECTOR_PREAMBLE if cfg.directed else f"{FREE_PREAMBLE_NO_HANGUP}\nЧастное задание: {case.agenda}",
+                RealtimeCaller(cfg.caller_model, cfg.eagerness, (), attempt["coach"]),
+                beats,
                 cfg.telephony,
                 cfg.snr_db,
             )
@@ -384,27 +425,49 @@ async def _run_fidelity(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
                     "scenario_ids": case.scenario_ids,
                     "coach": attempt["coach"],
                     "agenda": case.agenda,
+                    "caller_mode": bank["caller_mode"],
+                    "stimuli": attempt["stimuli"],
+                    "beats": attempt["beats"],
                 },
             )
             attempt["caller_voice_usd"] = run.caller_voice_usd
             attempt["caller_coach_usd"] = run.caller_coach_usd
             attempt["caller_total_usd"] = run.caller_usd
+            attempt["caller_billing"] = run.caller_billing
             attempt["delegations"] = sum(event["type"] == "session.delegation.created" for event in run.caller_events)
             attempt["status"] = "instrument_error" if run.error else "completed"
             attempt["error"] = run.error
+            attempt["end_reason"] = run.conv.end_reason
             if not sources_unchanged(frozen):
                 bank["stopped"] = "source changed during call"
                 attempt["status"] = "source_changed"
             if attempt["status"] == "completed":
                 attempt["assessment_status"] = "started"
-                utterances = await recognize_utterances(run)
+                utterances = await recognize_utterances(run, SpeakerEnum.CALLER)
                 attempt["utterances"] = utterances
-                attempt["fidelity"] = await assess_caller(run, case.stimuli, utterances)
+                heard = await recognize_utterances(run, SpeakerEnum.ASSISTANT)
+                attempt["assistant_utterances"] = heard
+                attempt["paced_audio_latencies"] = delivered_latencies(run, utterances)
+                origin = run.marks.get("recording_started", 0.0)
+                timed_utterances = [
+                    {**row, "start": row["start"] - origin, "end": row["end"] - origin} for row in utterances
+                ]
+                attempt["fidelity"] = await assess_caller(
+                    json.dumps(playback_context(run, heard), ensure_ascii=False), case.stimuli, timed_utterances
+                )
                 qualified = all(check["met"] for check in attempt["fidelity"].values())
                 attempt["stimuli_qualified"] = qualified
                 attempt["assessment_status"] = "completed"
                 if qualified:
-                    attempt["assistant_verdict"] = (await judge_goal(case.outcome, run.conv.dialogue)).model_dump()
+                    if run.conv.end_reason != "assistant_request":
+                        attempt["assistant_verdict"] = {
+                            "passed": False,
+                            "reason": f"Unexpected ending: {run.conv.end_reason}",
+                        }
+                    else:
+                        attempt["assistant_verdict"] = (
+                            await judge_goal(case.outcome, delivered_dialogue(utterances, heard))
+                        ).model_dump()
             print(
                 f"  {attempt['status']} fidelity={attempt.get('stimuli_qualified')} delegations={attempt['delegations']}",
                 flush=True,
@@ -463,7 +526,7 @@ def _selftest() -> int:
             [(t / 10, "audio") for t in range(0, 11)] + [(3.0, "audio")],
             {"a0.barge_start": 0.4},
         )
-        == 600
+        == 640
     )
 
     usage = TokenUsage()
@@ -494,6 +557,52 @@ def _selftest() -> int:
 
 
 async def _smoke(eagerness: str, caller_model: CallerModel) -> int:
+    if caller_model in (CallerModel.ELEVEN_MINI, CallerModel.ELEVEN_MAX):
+        caller = RealtimeCaller(caller_model, eagerness, (), CallerCoach.OFF)
+        events, audio_bytes = [], 0
+        async with (
+            asyncio.timeout(RESPONSE_TIMEOUT),
+            caller_socket(caller, "Ты синтетический клиент. Говори по-русски.", False) as socket,
+        ):
+            await socket.send(
+                json.dumps(
+                    {
+                        "type": "conversation.item.create",
+                        "item": {
+                            "type": "message",
+                            "role": "user",
+                            "content": [{"type": "input_text", "text": "Скажи: Нет, не девять, двенадцать лицензий."}],
+                        },
+                    }
+                )
+            )
+            await socket.send(json.dumps({"type": "response.create"}))
+            async for raw in socket:
+                event = json.loads(raw)
+                if event.get("type") == "session.created":
+                    event["session"].pop("client_secret", None)
+                if event.get("type") == "response.output_audio.delta":
+                    audio_bytes += len(base64.b64decode(event.pop("delta")))
+                events.append(event)
+                if event.get("type") in {"response.done", "error"}:
+                    break
+        ids = {event["session"]["id"] for event in events if event.get("type") == "session.created"}
+        billing = await elevenlabs_billing(ids.pop()) if len(ids) == 1 else None
+        print(
+            json.dumps(
+                {"model": caller_model, "audio_bytes": audio_bytes, "billing": billing, "events": events},
+                ensure_ascii=False,
+            )
+        )
+        return int(
+            not audio_bytes
+            or elevenlabs_cost(billing) is None
+            or not any(
+                event.get("type") == "response.done" and event.get("response", {}).get("status") == "completed"
+                for event in events
+            )
+            or any(event.get("type") == "error" for event in events)
+        )
     if not CONFIG.OPENAI_API_KEY:
         sys.exit("OPENAI_API_KEY is empty — set it and retry.")
     url, headers = openai_connection_params(CallerModel.REALTIME.value)
@@ -604,7 +713,7 @@ async def _smoke(eagerness: str, caller_model: CallerModel) -> int:
 
 
 async def _main_async(suite: str, cfg: RunConfig) -> int:
-    preflight()
+    preflight(cfg.caller_model)
     check_server(API_BASE_URL)
     auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
     runners = {
@@ -621,12 +730,17 @@ async def _main_async(suite: str, cfg: RunConfig) -> int:
 
 def main() -> None:
     p = argparse.ArgumentParser(
-        description="Bridge an OpenAI QA caller to the real local /web-call assistant (manual)."
+        description="Bridge a synthetic QA caller to the real local /web-call assistant (manual)."
     )
     p.add_argument("--suite", choices=["turn-taking", "behavior", "fidelity", "all"], default="turn-taking")
     p.add_argument("--caller-model", type=CallerModel, choices=list(CallerModel), default=CallerModel.REALTIME)
     p.add_argument("--coach", type=CallerCoach, choices=list(CallerCoach), default=CallerCoach.OFF)
     p.add_argument("--output", type=Path, help="Retain each completed attempt's audio and events in a new directory")
+    p.add_argument(
+        "--directed",
+        action="store_true",
+        help="Use prepared, playback-timed beats in fidelity cases; not autonomous caller qualification",
+    )
     p.add_argument(
         "--compare-coach",
         action="store_true",
@@ -645,9 +759,7 @@ def main() -> None:
         action="store_true",
         help="Verify the scorer + cost math on synthetic data (no network).",
     )
-    p.add_argument(
-        "--smoke", action="store_true", help="Cheap OpenAI-caller-only connectivity check (no assistant/dev-stack)."
-    )
+    p.add_argument("--smoke", action="store_true", help="Caller-only connectivity check (no assistant/dev-stack).")
     p.add_argument("--trace", action="store_true", help="Dump the per-run event timeline + marks (debugging).")
     p.add_argument(
         "--telephony",
@@ -658,10 +770,12 @@ def main() -> None:
         "--snr", type=float, default=None, help="Telephony-band noise SNR in dB on top of --telephony (e.g. 10)."
     )
     args = p.parse_args()
-    if args.suite == "fidelity" and (args.caller_model != CallerModel.LIVE or args.output is None):
-        p.error("--suite fidelity requires --caller-model gpt-live-1 and --output")
-    if args.compare_coach and args.suite != "fidelity":
-        p.error("--compare-coach requires --suite fidelity")
+    if args.directed and (args.suite != "fidelity" or args.caller_model == CallerModel.LIVE or args.compare_coach):
+        p.error("--directed requires the fidelity suite and a non-Live caller without coaching")
+    if args.suite == "fidelity" and args.output is None:
+        p.error("--suite fidelity requires --output")
+    if args.compare_coach and (args.suite != "fidelity" or args.caller_model != CallerModel.LIVE):
+        p.error("--compare-coach requires GPT-Live --suite fidelity")
     if args.coach != CallerCoach.OFF and (args.caller_model != CallerModel.LIVE or args.smoke):
         p.error("--coach requires GPT-Live continuous conversation mode")
     if args.selftest:
@@ -686,6 +800,7 @@ def main() -> None:
         coach=args.coach,
         output=args.output,
         compare_coach=args.compare_coach,
+        directed=args.directed,
     )
     sys.exit(asyncio.run(_main_async(args.suite, cfg)))
 

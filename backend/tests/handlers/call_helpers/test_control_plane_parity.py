@@ -559,15 +559,256 @@ async def test_parity_clear_goodbye_ends_the_call(make_leg):
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_goodbye_not_repeated_when_model_already_said_it(make_leg):
-    leg = make_leg()
-    leg.h.debt.mark_answered(leg.h._cp_caller_turns, None)
-    _skip_the_grace(leg)
+@pytest.mark.parametrize("ending_error", [TimeoutError(), RuntimeError("provider unavailable"), None])
+async def test_parity_idle_does_not_reopen_a_delivered_end_after_failed_verification(
+    make_leg,
+    caller_finished,
+    ending_error,
+):
+    leg = make_leg(clock=DrivenClock())
+    h = leg.h
+    h._cp_on_accepted_caller_turn()
+    leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "Спасибо, больше вопросов нет, до свидания")])
+    caller_finished.side_effect = ending_error
+    caller_finished.return_value.output.caller_closes = False
+    response_id = "resp_goodbye_before_ending_failure"
+    await _lifecycle_event(leg, native_response_created(h, response_id))
+    await _lifecycle_event(leg, _lifecycle_audio(response_id))
+    done = _lifecycle_done(response_id, "До свидания!")
+    done["control"] = {"action": "end", "target": None, "actions": [], "intent": "other"}
+    await _lifecycle_event(leg, done)
+    await h._cp_await_tail()
+    assert not leg.ended()
+    caller_finished.assert_awaited_once()
+    assert h.debt.answered_by is h._cp_response_origins[response_id]
+    assert await leg.assistant_lines() == ["До свидания!"]
+    h.clock.advance(LIMITS.SILENCE_TIMEOUT)
+    await h._maybe_idle_reengage(LIMITS.SILENCE_TIMEOUT, LIMITS.SILENCE_TIMEOUT)
+    await h._cp_speak_farewell()
+    assert await leg.assistant_lines() == ["До свидания!"]
+    assert not leg.ended()
+    caller_finished.assert_awaited_once()
+    if leg.name == "web":
+        del h._force_end
+    await h._cp_silence_monitor_loop()
+    assert leg.ended()
+    assert await leg.assistant_lines() == ["До свидания!"]
+    caller_finished.assert_awaited_once()
 
-    await leg.apply_end()
 
-    assert leg.ended() is True
-    assert (await leg.assistant_lines()) == []
+@pytest.mark.parametrize(
+    "make_leg, overlap, genuine",
+    [
+        (_web_leg, None, False),
+        (_telephony_leg, None, False),
+        (_telephony_leg, "before", False),
+        (_telephony_leg, "during", False),
+        (_telephony_leg, "before_retry", False),
+        (_telephony_leg, "during_retry", False),
+        (_telephony_leg, "before", True),
+        (_telephony_leg, "during", True),
+    ],
+    ids=[
+        "web",
+        "telephony",
+        "echo-before",
+        "echo-during",
+        "spent-before",
+        "spent-during",
+        "caller-before",
+        "caller-during",
+    ],
+)
+@pytest.mark.parametrize("answered_on_retry", [False, True])
+async def test_parity_a_known_unanswered_question_survives_a_spoken_farewell(
+    make_leg,
+    caller_finished,
+    answered_on_retry,
+    overlap,
+    genuine,
+):
+    leg = make_leg(clock=DrivenClock())
+    h = leg.h
+    h.clock.advance(10)
+    if leg.name == "telephony":
+        h.tools_executor = CallToolsExecutor(h)
+    h._cp_on_accepted_caller_turn()
+    leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "А по воскресеньям вы работаете? Спасибо, до свидания")])
+    caller_finished.return_value.output.question_pending = True
+    caller_finished.return_value.output.caller_closes = True
+    for attempt in range(2):
+        answered = attempt == 1 and answered_on_retry
+        interrupted = genuine and attempt == 1
+        overlapping = overlap is not None and (attempt == 1 if genuine or overlap.endswith("_retry") else True)
+        waiting = asyncio.Event()
+        release = asyncio.Event()
+
+        async def start_overlap():
+            await h._cp_own_playout(True)
+            h.caller_turn.voice_started()
+            h.clock.advance(0.6)
+            h.caller_turn.caller_audio(b"\x01\x00" * 14400, 24000)
+            h._cp_replay.forwarded((b"\x01\x00" * 14400,), 24000, 30)
+
+        async def check(overlapping, prompt, usage):
+            if overlapping and overlap.startswith("during"):
+                await start_overlap()
+            return caller_finished.return_value
+
+        async def on_wait(overlapping, waiting, release, delay):
+            if overlapping and not release.is_set() and asyncio.current_task() is h._cp_tail_task:
+                waiting.set()
+                await asyncio.wait_for(release.wait(), 2)
+
+        caller_finished.side_effect = partial(check, overlapping)
+        h.clock.on_wait = partial(on_wait, overlapping, waiting, release)
+        caller_finished.return_value.output.question_pending = not answered
+        response_id = f"resp_unanswered_farewell_{attempt}"
+        await _lifecycle_event(leg, native_response_created(h, response_id))
+        await _lifecycle_event(leg, _lifecycle_audio(response_id))
+        if overlapping and overlap.startswith("before"):
+            await start_overlap()
+        done = _lifecycle_done(response_id, "В воскресенье мы закрыты. До свидания!" if answered else "До свидания!")
+        done["control"] = {"action": "end", "target": None, "actions": [], "intent": "other"}
+        await _lifecycle_event(leg, done)
+        if overlapping:
+            try:
+                waiter = asyncio.create_task(waiting.wait())
+                await asyncio.wait_for(asyncio.wait((h._cp_tail_task, waiter), return_when=asyncio.FIRST_COMPLETED), 2)
+                waiter.cancel()
+                await asyncio.gather(waiter, return_exceptions=True)
+                await h._cp_tick_response_debt()
+                retained = (h.debt.answered_by is h._cp_response_origins[response_id], h.debt.remedy_attempted)
+                score = h.caller_turn.silence_began()[0]
+                h.caller_turn.endpoint_scored(score.score_id, True, 1.0)
+                intents = h.caller_turn.voice_ended()
+                commit = next(intent for intent in intents if isinstance(intent, CommitCallerTurn))
+                h._cp_replay.committed(commit.provisional, commit.started_at)
+                item_id = f"input_farewell_overlap_{attempt}"
+                h._cp_bind_caller_input(item_id)
+                await h._cp_own_playout(False)
+                await leg.caller_says(
+                    "А в субботу?" if genuine else done["response"]["output"][0]["content"][0]["transcript"], item_id
+                )
+            finally:
+                release.set()
+        await h._cp_await_tail()
+        assert leg.ended() is (attempt == 1 and not interrupted)
+        assert h._cp_reply_owed() is (interrupted or not answered)
+        assert len(_reply_requests(leg)) == 1
+        assert not h._reconnect_requested
+        if overlapping and not genuine:
+            assert retained == (True, bool(attempt))
+            assert h._cp_caller_turns == 1
+            assert not h.caller_turn.provisional_pending
+        if interrupted:
+            assert h._cp_caller_turns == 2
+            assert leg.caller_lines()[-1] == "А в субботу?"
+
+    assert await leg.assistant_lines() == [
+        "До свидания!",
+        "В воскресенье мы закрыты. До свидания!" if answered_on_retry else "До свидания!",
+    ] + ([] if answered_on_retry or genuine else [PROVIDER_STALLED_LINE])
+    assert caller_finished.await_count == 2
+
+
+@pytest.mark.parametrize("spent", [False, True])
+@pytest.mark.parametrize("expired", [False, True])
+async def test_parity_unresolved_ending_input_keeps_bounded_recovery(caller_finished, spent, expired):
+    leg = _telephony_leg(clock=DrivenClock())
+    h = leg.h
+    h.tools_executor = CallToolsExecutor(h)
+    h.clock.advance(10)
+    h._cp_on_accepted_caller_turn()
+    h.debt.remedy_attempted = spent
+    leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "А по воскресеньям вы работаете? Спасибо, до свидания")])
+    caller_finished.return_value.output.question_pending = True
+    caller_finished.return_value.output.caller_closes = True
+
+    def commit_overlap():
+        score = h.caller_turn.silence_began()[0]
+        h.caller_turn.endpoint_scored(score.score_id, True, 1.0)
+        intents = h.caller_turn.voice_ended()
+        commit = next(intent for intent in intents if isinstance(intent, CommitCallerTurn))
+        h._cp_replay.committed(commit.provisional, commit.started_at)
+        h._cp_bind_caller_input("input_unresolved_farewell")
+        assert h.caller_turn.provisional_pending
+
+    async def check(prompt, usage):
+        await h._cp_own_playout(True)
+        h.caller_turn.voice_started()
+        h.clock.advance(0.6)
+        h.caller_turn.caller_audio(b"\x01\x00" * 14400, 24000)
+        h._cp_replay.forwarded((b"\x01\x00" * 14400,), 24000, 30)
+        if expired:
+            commit_overlap()
+        return caller_finished.return_value
+
+    async def on_wait(delay):
+        await h._cp_tick_caller_turns()
+
+    caller_finished.side_effect = check
+    h.clock.on_wait = on_wait
+    response_id = "resp_unresolved_farewell"
+    await _lifecycle_event(leg, native_response_created(h, response_id))
+    await _lifecycle_event(leg, _lifecycle_audio(response_id))
+    done = _lifecycle_done(response_id, "До свидания!")
+    done["control"] = {"action": "end", "target": None, "actions": [], "intent": "other"}
+    await _lifecycle_event(leg, done)
+    started_at = h.clock.now()
+    await asyncio.wait_for(h._cp_await_tail(), 2)
+    assert h.clock.now() - started_at <= 0.6 + MANUAL_PROVISIONAL_WAIT_MS / 1000 + TIMEOUTS.SILENCE_CHECK_INTERVAL
+    assert h.debt.owed and h._cp_reply_owed()
+    assert h.debt.remedy_attempted is spent
+    assert h._cp_terminal_reply_delivered() and not h._cp_turn_settled()
+    assert not _reply_requests(leg) and not leg.ended() and not h._reconnect_requested
+    if expired:
+        assert not h.caller_turn.provisional_pending and h._cp_orphan_until > h.clock.now()
+    else:
+        h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
+        await h._cp_tick_response_debt()
+        await asyncio.wait_for(h._maybe_idle_reengage(LIMITS.SILENCE_TIMEOUT, LIMITS.SILENCE_TIMEOUT), 2)
+        assert h.debt.owed and h.debt.remedy_attempted is spent
+        assert not _reply_requests(leg) and not h._reconnect_requested and not h._idle_reengaged
+        commit_overlap()
+        await leg.caller_says("До свидания!", "input_unresolved_farewell")
+    await h._cp_own_playout(False)
+    h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
+    await h._cp_tick_response_debt()
+    assert len(_reply_requests(leg)) == int(not spent)
+    assert not h._reconnect_requested
+    assert h.debt.remedy_attempted
+    assert leg.ended() is spent
+    assert await leg.assistant_lines() == ["До свидания!"] + ([PROVIDER_STALLED_LINE] if spent else [])
+    caller_finished.assert_awaited_once()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_new_answer_after_rejected_end_keeps_ordinary_idle_speech(make_leg, caller_finished):
+    leg = make_leg(clock=DrivenClock())
+    h = leg.h
+    caller_finished.side_effect = TimeoutError()
+    for response_id, action, text in (
+        ("resp_old_farewell", "end", "До свидания!"),
+        ("resp_new_question", "stay", "По воскресеньям работаем с 10 до 18 часов."),
+    ):
+        h._cp_on_accepted_caller_turn()
+        await _lifecycle_event(leg, native_response_created(h, response_id))
+        await _lifecycle_event(leg, _lifecycle_audio(response_id))
+        done = _lifecycle_done(response_id, text)
+        done["control"] = {"action": action, "target": None, "actions": [], "intent": "question"}
+        await _lifecycle_event(leg, done)
+        await h._cp_await_tail()
+
+    h.clock.advance(LIMITS.SILENCE_TIMEOUT)
+    await h._maybe_idle_reengage(LIMITS.SILENCE_TIMEOUT, LIMITS.SILENCE_TIMEOUT)
+    await h._cp_speak_farewell()
+    assert await leg.assistant_lines() == [
+        "До свидания!",
+        "По воскресеньям работаем с 10 до 18 часов.",
+        IDLE_REENGAGE_LINE,
+        IDLE_FAREWELL_LINE,
+    ]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -582,20 +823,6 @@ async def test_parity_an_afterthought_after_the_models_own_goodbye_cancels_the_h
 
     assert leg.ended() is False
     assert (await leg.assistant_lines()) == []
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_response_done_resolves_and_applies_native_control(make_leg):
-    leg = make_leg()
-    response_id = "resp_native_end"
-    await _lifecycle_event(leg, native_response_created(leg.h, response_id))
-    await _lifecycle_event(leg, _lifecycle_audio(response_id))
-    done = _lifecycle_done(response_id, "Чем могу помочь?")
-    done["control"] = {"action": "end", "target": None, "actions": [], "intent": "other"}
-    await _lifecycle_event(leg, done)
-    await leg.h._cp_await_tail()
-    assert await leg.assistant_lines() == ["Чем могу помочь?"]
-    assert leg.ended() is True
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -642,6 +869,88 @@ async def test_parity_partial_synthesis_never_repeats_or_leaks_audio(
     assert leg.audio_bytes() == (lin2ulaw(expected) if leg.name == "telephony" else expected)
     assert (await leg.assistant_lines()) == ([IDLE_REENGAGE_LINE] if failures < 2 else [])
     assert len(synthesizer.requests) == min(failures + 1, 2)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_injected_drain_rechecks_early_wakes_without_promoting_cut_speech(make_leg, monkeypatch, subtests):
+    monkeypatch.setattr(control_plane, "TIMEOUTS", TIMEOUTS)
+
+    async def scenario(duration_ms, change):
+        clock = DrivenClock()
+        leg = make_leg(clock=clock)
+        h = leg.h
+        text = "Начало. Конец."
+        pcm = b"\x01\x10" * (h._cp_audio_rate * duration_ms // 1000)
+        words = (
+            ()
+            if change == "complete"
+            else (SpeechWord("Начало.", 0, duration_ms // 2), SpeechWord("Конец.", duration_ms // 2, duration_ms))
+        )
+        speech = SynthesizedSpeech(pcm, words)
+        origin = ResponseOrigin(h._cp_tool_generation(), h._cp_caller_turns, h._cp_tools, ResponsePurposeEnum.CONTROL)
+        early_wakes = 0
+        deadline = None
+        revoked_at = None
+
+        async def recognize(audio, rate, usage):
+            if False:
+                yield ()
+
+        async def wait(seconds):
+            nonlocal early_wakes, deadline, revoked_at
+            playback = origin.playback
+            draining = (
+                playback is not None
+                and playback.sent_bytes == len(pcm)
+                and clock.now() + seconds >= playback.queued_until - 1e-9
+                and clock.now() < playback.queued_until
+            )
+            if draining and early_wakes < 2:
+                deadline = playback.queued_until
+                clock.advance(max(0.0, seconds - min(0.0005, seconds / 2)))
+                early_wakes += 1
+                if change != "complete":
+                    revoked_at = clock.now()
+                    if change == "cancel":
+                        raise asyncio.CancelledError()
+                    if change == "caller":
+                        h._cp_caller_turns += 1
+                    elif change == "assistant":
+                        monkeypatch.setattr(h, "_cp_tool_generation", lambda: origin.generation + 1)
+                    elif change == "playback":
+                        h._cp_playback_generation += 1
+                    elif change == "stop":
+                        h._cp_stop_self_speech()
+            else:
+                clock.advance(seconds)
+            await asyncio.sleep(0)
+
+        monkeypatch.setattr(clock, "wait", wait)
+        monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+        if change == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await h._cp_play_pcm(speech, h._cp_audio_rate, text, origin, HeardSourceEnum.NOTICE)
+        else:
+            completed = await h._cp_play_pcm(speech, h._cp_audio_rate, text, origin, HeardSourceEnum.NOTICE)
+            assert completed is (change == "complete")
+        assert early_wakes and deadline is not None
+        assert leg.audio_bytes() == (lin2ulaw(pcm) if leg.name == "telephony" else pcm)
+        assert await leg.assistant_lines() == ([text] if change == "complete" else ["Начало."])
+        assert origin.history.interrupted is (change != "complete")
+        if change == "complete":
+            assert origin.playback.stopped_ms == duration_ms
+            assert not origin.recovery_started
+            tail = 0 if leg.name == "web" else TIMEOUTS.IDLE_ECHO_TAIL
+            assert clock.now() == pytest.approx(deadline + tail, abs=1e-9)
+        else:
+            assert origin.playback.stopped_ms < duration_ms
+            assert clock.now() == revoked_at
+        await h._cp_drain_history()
+
+    for duration_ms in (40, 12000):
+        for change in ("complete", "cancel", "caller", "assistant", "playback", "stop"):
+            with subtests.test(duration_ms=duration_ms, change=change):
+                await scenario(duration_ms, change)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -731,7 +1040,7 @@ async def test_parity_reconnect_keeps_response_debt_during_the_first_request(mak
     h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Сколько стоит услуга?")]
     h._cp_on_accepted_caller_turn()
     h.debt.mark_answered(0, None)
-    fresh = AsyncMock()
+    fresh = AsyncMock(reply=None)
     fresh.state.name = "OPEN"
     fresh.reply = None
     sending = asyncio.Event()
@@ -1651,12 +1960,12 @@ async def test_callback_readback_requires_its_delivered_row_and_later_consent(mo
                 (SpeakerEnum.ASSISTANT, "Записала: восемь-девять-пять-три, пять-девять-три, ноль-ноль-девять-восемь?"),
                 (SpeakerEnum.CALLER, "да, верно"),
             ],
-            True,
+            False,
         ),
         ([(SpeakerEnum.CALLER, "перезвоните мне как можно скорее")], False),
         ([(SpeakerEnum.CALLER, "мой номер 8 953 593 00 87")], False),
     ],
-    ids=["dictated-digits", "dictated-words", "assistant-readback-confirmed", "never-spoken", "different-number"],
+    ids=["dictated-digits", "dictated-words", "assistant-only-number", "never-spoken", "different-number"],
 )
 def test_parity_a_callback_number_nobody_said_aloud_is_refused(make_leg, turns, accepted):
     leg = make_leg()
@@ -2715,27 +3024,6 @@ async def test_parity_callback_correction_invalidates_preparation_but_drains_dis
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_schedule_callback_deduped_once_per_call(monkeypatch, make_leg):
-    extracted = _stub_callback_extract(
-        monkeypatch,
-        ExtractedCallback(
-            request_turn=2,
-            request_state=CallbackRequestEnum.CONFIRMED,
-            destination=CallbackDestinationEnum.UNCHANGED,
-            datetime_iso="2099-01-02T15:00:00",
-        ),
-    )
-    leg = _attach_callback(make_leg())
-
-    await leg.h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, extracted)
-    leg.h._cp_create_callback.reset_mock()
-    ok = await leg.h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, extracted)
-
-    assert ok is False
-    leg.h._cp_create_callback.assert_not_awaited()
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_schedule_callback_correction_reschedules(monkeypatch, make_leg):
     interpretations = iter(
         [
@@ -2960,7 +3248,8 @@ async def test_parity_dictated_number_reaches_the_callback(monkeypatch, make_leg
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("booked", [False, True], ids=["new-request", "move-booked"])
-async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_leg, booked):
+@pytest.mark.parametrize("dictated,proposed", [("8 953 593 00 98", "593 00"), ("8 000 953 00 98", "8009530098")])
+async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_leg, booked, dictated, proposed):
     extracted = _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
@@ -2968,10 +3257,10 @@ async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_le
             request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
-            phone="593 00",
+            phone=proposed,
         ),
     )
-    leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
+    leg = _attach_callback(make_leg(), dictated=dictated)
     receipt = "2099-01-02T09:00:00+00:00|"
     if booked:
         seed_callback(leg.h, receipt)
@@ -3665,7 +3954,7 @@ async def test_native_callback_retains_its_receipt_without_continuing_after_auth
             dispatcher.retarget(dispatcher.ctx)
             assert h._cp_tool_generation() == generation + 1
         else:
-            h.provider_ws = AsyncMock()
+            h.provider_ws = AsyncMock(reply=None)
         assert h._cp_callback_booking_in_flight()
         assert not h._cp_owns_response_timeout()
         if changed == "caller":
@@ -3840,7 +4129,7 @@ def _native_context_texts(leg: ParityLeg) -> list[str]:
 
 
 def _fresh_session(monkeypatch) -> AsyncMock:
-    fresh = AsyncMock()
+    fresh = AsyncMock(reply=None)
     fresh.recognized = None
     fresh.state.name = "OPEN"
     fresh.reply = None
@@ -4048,46 +4337,6 @@ async def test_parity_a_failed_number_lookup_never_breaks_a_session_push(make_le
     assert _native_context_texts(leg) == []
     assert "BASE PROMPT" in _session_instructions(leg)[0]
     assert CALL_FACTS_HEADING not in _session_instructions(leg)[0]
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_reconnect_carries_call_facts_in_the_session_instructions(make_leg, monkeypatch):
-    leg = _wire_reconnect(make_leg())
-    leg.h.system_message = "BASE PROMPT"
-    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"))
-    _fresh_session(monkeypatch)
-
-    await leg.h._cp_reconnect_session()
-
-    assert [text for text in _session_instructions(leg) if "+79991234567" in text]
-    assert not [text for text in _native_context_texts(leg) if "+79991234567" in text]
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_native_reconnect_keeps_canonical_turns_without_provider_replay(make_leg, monkeypatch):
-    leg = _wire_reconnect(make_leg())
-    leg.h.state.messages = [
-        MessageBuilder.assistant_message(OPENING_LINE),
-        MessageBuilder.caller_message("Сколько стоит женская стрижка?"),
-        MessageBuilder.assistant_message("Полторы тысячи рублей."),
-        MessageBuilder.caller_message("А маникюр?"),
-    ]
-    leg.h._cp_on_accepted_caller_turn()
-    leg.h._cp_mark_turn_answered(leg.h._cp_caller_turns, None)
-    leg.h._cp_on_accepted_caller_turn()
-    _fresh_session(monkeypatch)
-
-    await leg.h._cp_reconnect_session()
-
-    sent = leg.reconnect_sent()
-    assert conversation_turns(sent) == []
-    assert leg.h._cp_composed_context(leg.h._cp_tool_generation(), ()) == [
-        {"role": "assistant", "content": OPENING_LINE, "turn": 0, "speaker": SpeakerEnum.ASSISTANT},
-        {"role": "user", "content": "Сколько стоит женская стрижка?", "turn": 1, "speaker": SpeakerEnum.CALLER},
-        {"role": "assistant", "content": "Полторы тысячи рублей.", "turn": 2, "speaker": SpeakerEnum.ASSISTANT},
-        {"role": "user", "content": "А маникюр?", "turn": 3, "speaker": SpeakerEnum.CALLER},
-    ]
-    assert directed_requests(leg.reconnect_sent()) == [None]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -4725,36 +4974,6 @@ async def test_parity_a_reconnect_keeps_our_answer_when_the_owed_turn_has_no_wor
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_native_reconnect_keeps_the_heard_write_readback_not_a_stale_directive(make_leg, monkeypatch):
-    leg = _wire_reconnect(make_leg())
-    h = leg.h
-    h.state.messages = [
-        MessageBuilder.assistant_message(OPENING_LINE),
-        MessageBuilder.caller_message("Запишите меня на стрижку на завтра"),
-    ]
-    await h._cp_request_readback("book", {"phone": "+70001234567"}, ("phone",))
-    h.state.messages.extend(
-        [
-            MessageBuilder.assistant_message("Записываю на номер плюс семь, ноль ноль ноль, верно?"),
-            MessageBuilder.caller_message("Да, верно"),
-        ]
-    )
-    h._cp_on_accepted_caller_turn()
-    _fresh_session(monkeypatch)
-
-    await h._cp_reconnect_session()
-
-    assert _native_context_texts(leg) == [
-        OPENING_LINE,
-        "Запишите меня на стрижку на завтра",
-        "Записываю на номер плюс семь, ноль ноль ноль, верно?",
-        "Да, верно",
-    ]
-    assert not _native_directives(leg)
-    assert not conversation_turns(leg.reconnect_sent())
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_reconnect_before_anyone_spoke_stays_quiet_when_the_caller_speaks_first(make_leg, monkeypatch):
     leg = _opening_leg(make_leg, monkeypatch, None)
     h = leg.h
@@ -5294,6 +5513,7 @@ def test_both_legs_handle_the_same_provider_events():
             "response.created",
             "response.output_text.delta",
             "response.audio.delta",
+            "response.audio.unit_done",
             "response.output_audio.delta",
             "conversation.item.input_audio_transcription.completed",
             "response.done",
@@ -5468,7 +5688,7 @@ async def test_end_check_cannot_outlive_authority_and_retains_received_usage(
             if replacement == "caller":
                 h._cp_caller_turns += 1
             elif replacement == "socket":
-                h.provider_ws = AsyncMock()
+                h.provider_ws = AsyncMock(reply=None)
             elif replacement == "assistant":
                 dispatcher.retarget(dispatcher.ctx)
             elif replacement == "monitoring":
@@ -5499,10 +5719,15 @@ async def test_callback_confirmation_keeps_the_line_open_for_the_callers_next_re
     monkeypatch,
     caller_finished,
 ):
-    leg = await lifecycle_leg(make_leg)
+    lifecycle = await lifecycle_leg(make_leg)
+    leg = ParityLeg(lifecycle.name, lifecycle.h)
     h = leg.h
     h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
-    h._cp_apply_end = AsyncMock()
+    h._cp_apply_end = AsyncMock(wraps=h._cp_apply_end)
+    if leg.name == "telephony":
+        del h.lifecycle_manager.drain_playback
+        h.call.call_sid = "CA" + uuid4().hex
+        h.telephony_control.terminate_call.return_value = True
     h.state.messages = [
         MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в три"),
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Завтра в 15:00 на этот номер, верно?"),
@@ -5565,19 +5790,53 @@ async def test_callback_confirmation_keeps_the_line_open_for_the_callers_next_re
     h._cp_apply_end.assert_not_awaited()
     assert SideActionEnum.SCHEDULE_CALLBACK in h._completed_side_actions
     assert h._cp_compensations[CompensationEnum.END_UNCONFIRMED] == 1
+    assert CompensationEnum.CALLBACK_READBACK_REQUIRED not in h._cp_compensations
     await h._cp_drain_history()
+    notice = h._cp_callback_result_notice
+    assert notice is not None and notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
+    heard = await leg.assistant_lines()
+    assert heard.count(notice.line) == 1 and leg.audio_emitted()
     child = None
     if leg.name == "telephony":
         child = (await db_session.execute(select(Call).where(Call.parent_call_id == h.call.id))).scalar_one()
         assert child.status is CallStatusEnum.SCHEDULED
     else:
-        assert (
-            sum(
-                frame.args[0].get("type") == "test_mode" and "15:00" in frame.args[0].get("message", "")
-                for frame in h.send_to_browser.call_args_list
+        booking_events = [
+            frame.args[0] for frame in h.send_to_browser.call_args_list if frame.args[0].get("type") == "test_mode"
+        ]
+        assert len(booking_events) == 1 and "15:00" in booking_events[0]["message"]
+    attempt = h._cp_callback_attempt
+    assert attempt is not None
+    for later in (False, True):
+        if later:
+            h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Да, буду ждать звонка"))
+            h._cp_on_accepted_caller_turn()
+            h._cp_conversation_context().caller_started_at[len(h.state.messages) - 1] = h.clock.now()
+            extracted = extracted.model_copy(
+                update={"request_turn": len(control_plane.callback_transcript(tuple(h.state.messages))) - 1}
             )
-            == 1
-        )
+            assert h._cp_callback_attempt is None
+        assert h._cp_confirmed_callback_readback(extracted, tuple(h.state.messages), notice.terms) is not None
+        assert not await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, extracted)
+        assert h._cp_callback_attempt.sequence == last_caller_sequence(h.state.messages)
+        assert (h._cp_callback_attempt is attempt) is (not later)
+        assert h._cp_callback_result_notice is notice
+        assert h._completed_side_actions == {SideActionEnum.SCHEDULE_CALLBACK: notice.receipt}
+        assert CompensationEnum.CALLBACK_READBACK_REQUIRED not in h._cp_compensations
+        assert await leg.assistant_lines() == heard
+        if child is not None:
+            assert list(
+                await db_session.execute(
+                    select(Call.id, Call.status, Call.scheduled_at, Call.called_number).where(
+                        Call.parent_call_id == h.call.id
+                    )
+                )
+            ) == [(child.id, CallStatusEnum.SCHEDULED, child.scheduled_at, child.called_number)]
+        else:
+            assert [
+                frame.args[0] for frame in h.send_to_browser.call_args_list if frame.args[0].get("type") == "test_mode"
+            ] == booking_events
+    h._cp_apply_end.assert_not_awaited()
     h.state.messages.append(
         MessageInput(speaker=SpeakerEnum.CALLER, content="Отмените этот перезвон, я сам свяжусь. До свидания")
     )
@@ -5605,11 +5864,23 @@ async def test_callback_confirmation_keeps_the_line_open_for_the_callers_next_re
     await h._cp_apply_control_tail(True, TurnVerdictEnum.COMPLETE, "", origin)
 
     h._cp_apply_end.assert_awaited_once()
+    assert leg.ended()
+    if leg.name == "telephony":
+        await h.tasks.hangup_playback
+        h.telephony_control.terminate_call.assert_awaited_once_with(h.call.call_sid)
+    else:
+        assert [
+            frame.args[0]["reason"]
+            for frame in h.send_to_browser.call_args_list
+            if frame.args[0].get("type") == "call_ended"
+        ] == ["assistant_request"]
     await h._cp_drain_history()
     assert SideActionEnum.SCHEDULE_CALLBACK not in h._completed_side_actions
     assert sum(message.content == CALLBACK_CANCELLED_LINE for message in h.state.messages) == 1
     if child is not None:
-        assert await db_session.scalar(select(Call.status).where(Call.id == child.id)) is CallStatusEnum.CANCELLED
+        assert list(await db_session.execute(select(Call.id, Call.status).where(Call.parent_call_id == h.call.id))) == [
+            (child.id, CallStatusEnum.CANCELLED)
+        ]
     else:
         assert (
             sum(
@@ -5863,7 +6134,7 @@ async def test_callback_cancellation_waiting_for_booking_cannot_clear_or_speak_f
                 expected = h._cp_current_callback_readback()
                 assert expected is not None and expected is not readback
             elif replacement == "socket":
-                h.provider_ws = AsyncMock()
+                h.provider_ws = AsyncMock(reply=None)
                 h.provider_ws.state.name = "OPEN"
             elif replacement == "monitor":
                 h.state.monitoring = True
@@ -6076,7 +6347,7 @@ async def test_callback_cancellation_rechecks_preparation_but_retains_dispatched
                         ) is (boundary == "completed-proposal")
                         revised.assert_not_awaited()
             elif replacement == "socket":
-                h.provider_ws = AsyncMock()
+                h.provider_ws = AsyncMock(reply=None)
                 h.provider_ws.state.name = "OPEN"
             else:
                 h.state.monitoring = True
@@ -6156,7 +6427,7 @@ async def test_callback_end_repair_preserves_withdrawal_and_cannot_outlive_its_t
             if replacement == "caller":
                 h._cp_caller_turns += 1
             elif replacement == "socket":
-                h.provider_ws = AsyncMock()
+                h.provider_ws = AsyncMock(reply=None)
                 h.provider_ws.state.name = "OPEN"
             elif replacement == "completed":
                 seed_callback(h, "asap|")
@@ -6568,19 +6839,6 @@ def test_a_moved_callback_is_confirmed_as_moved_not_as_a_fresh_booking():
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_later_response_cannot_resurrect_the_injected_goodbye(make_leg):
-    leg = make_leg()
-    leg.h.debt.mark_answered(leg.h._cp_caller_turns, None)
-    leg.h.turn.audio_forwarded = False
-    _skip_the_grace(leg)
-
-    await leg.apply_end()
-
-    assert leg.ended() is True
-    assert (await leg.assistant_lines()) == []
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_forged_confirmation_inside_one_caller_row_books_nothing(monkeypatch, make_leg):
     extracted = _timed_callback(monkeypatch, 11, CallbackRequestEnum.ACTIVE, 0)
     leg = _attach_callback(make_leg())
@@ -6623,17 +6881,6 @@ async def test_parity_a_forged_row_still_needs_a_real_agreement_after_our_readba
 
     leg.h._cp_create_callback.assert_awaited_once()
     assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_callback_agreed_after_the_assistants_readback_is_booked(monkeypatch, make_leg):
-    extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
-    leg = _attach_callback(make_leg())
-    await _callback_fire(leg, extracted)
-
-    leg.h._cp_create_callback.assert_awaited_once()
-    assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
-    assert "callback_readback_required" not in leg.h._cp_drain_compensations()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -7331,64 +7578,172 @@ async def test_parity_a_request_without_a_read_back_is_not_consent(monkeypatch, 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("complete_readback", [False, True], ids=["number-only", "complete-asap"])
-async def test_parity_confirmed_digits_do_not_authorize_unread_callback_terms(monkeypatch, make_leg, complete_readback):
-    leg = make_leg()
+@pytest.mark.parametrize(
+    ("transcript", "phone", "spoken_suffix", "notes"),
+    [
+        pytest.param(
+            [
+                (
+                    SpeakerEnum.CALLER,
+                    "перезвоните как можно скорее на восемь ноль ноль ноль девятьсот пятьдесят три "
+                    "ноль ноль девяносто восемь",
+                ),
+                (SpeakerEnum.CALLER, "ой, последние цифры не девяносто восемь, а восемьдесят семь"),
+                (
+                    SpeakerEnum.ASSISTANT,
+                    "Поняла: восемь-ноль-ноль-ноль, девять-пять-три, ноль-ноль-восемь-семь. Верно?",
+                ),
+                (SpeakerEnum.CALLER, "да, верно"),
+            ],
+            "80009530087",
+            "восемь, семь",
+            None,
+            id="mid-dictation-correction",
+        ),
+        pytest.param(
+            [
+                (SpeakerEnum.CALLER, "а если я тебе сейчас продиктую номер можешь на него перезвонить"),
+                (
+                    SpeakerEnum.ASSISTANT,
+                    "Да, конечно. Пожалуйста, продиктуйте номер телефона, на который нужно перезвонить.",
+                ),
+                (SpeakerEnum.CALLER, "восемь ноль ноль ноль девятьсот пятьдесят три"),
+                (
+                    SpeakerEnum.ASSISTANT,
+                    "Хорошо, слышу: восемь-ноль-ноль-ноль. Продолжайте, пожалуйста, диктуйте дальше.",
+                ),
+                (SpeakerEnum.CALLER, "восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь"),
+                (
+                    SpeakerEnum.ASSISTANT,
+                    "Я услышала номер: восемь-ноль-ноль-ноль, девять-пять-три, ноль-ноль-девять-восемь. "
+                    "Подтвердите, пожалуйста, что это верный номер для обратного звонка.",
+                ),
+                (
+                    SpeakerEnum.CALLER,
+                    "да это верный номер можете пожалуйста позвонить туда и уточнить когда человек придет на работу",
+                ),
+                (
+                    SpeakerEnum.ASSISTANT,
+                    "К сожалению, я не смогу выполнить эту просьбу. Я могу только перезвонить на указанный номер. "
+                    "Если хотите, я могу сейчас совершить звонок.",
+                ),
+                (SpeakerEnum.CALLER, "в ближайшее время сейчас"),
+            ],
+            "80009530098",
+            "девять, восемь",
+            "Уточнить, когда человек придёт на работу",
+            id="prod-call-1-verbatim",
+        ),
+    ],
+)
+async def test_parity_confirmed_digits_do_not_authorize_unread_callback_terms(
+    monkeypatch,
+    make_leg,
+    complete_readback,
+    transcript,
+    phone,
+    spoken_suffix,
+    notes,
+    lifecycle_leg,
+    db_session,
+):
+    leg = await lifecycle_leg(make_leg)
     h = leg.h
     h.assistant_config.workspace_id = None
-    leg.seed_messages(
-        [
-            MessageInput(
-                speaker=SpeakerEnum.CALLER,
-                content="Перезвоните как можно скорее на восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь",
-            ),
-            MessageInput(
-                speaker=SpeakerEnum.CALLER,
-                content="Ой, последние цифры не девяносто восемь, а восемьдесят семь",
-            ),
-        ]
-    )
-    number = "+375009530087"
-    if complete_readback:
-        _read_back(leg, "Перезвонить в ближайшие минуты на номер 8 000 953 00 87, всё верно?", None, number)
-    else:
-        h.state.messages.extend(
-            [
-                MessageInput(
-                    speaker=SpeakerEnum.ASSISTANT,
-                    content="Поняла: восемь-ноль-ноль-ноль, девять-пять-три, ноль-ноль-восемь-семь. Верно?",
-                ),
-                MessageInput(speaker=SpeakerEnum.CALLER, content="Да, верно"),
-            ]
-        )
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    leg.seed_messages([MessageInput(speaker=speaker, content=content) for speaker, content in transcript])
+    h._cp_caller_turns = sum(speaker is SpeakerEnum.CALLER for speaker, _ in transcript)
+    h._cp_conversation_context().caller_started_at[len(transcript) - 1] = h.clock.now()
+    number = "+375009530087" if phone == "80009530087" else "+375009530098"
     h._cp_callback_request_sequence = 0
-    h._cp_create_callback = AsyncMock(return_value=True)
     extracted = ExtractedCallback(
-        request_turn=3,
+        request_turn=len(transcript) - 1,
         request_state=CallbackRequestEnum.CONFIRMED,
         datetime_iso=None,
-        phone="80009530087",
+        phone=phone,
         asap=True,
         destination=CallbackDestinationEnum.ALTERNATE,
+        notes=notes,
     )
     extracted = _stub_callback_extract(monkeypatch, extracted)
 
+    assert h._cp_current_callback_readback() is None
     await _consent_tail(
         leg,
         ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK], callback=extracted),
     )
+    assert h._cp_callback_result_notice is None
+    readback = h._cp_current_callback_readback()
+    assert readback is not None and readback.terms.target_number == number
+    assert readback.after_sequence > extracted.request_turn
+    assert readback.line == (
+        "Перезвон ещё не назначен. Перезвонить в ближайшие минуты на номер "
+        f"восемь, ноль, ноль, ноль, девять, пять, три, ноль, ноль, {spoken_suffix}, всё верно?"
+    )
+    assert readback.line in await leg.assistant_lines()
+    delivered_at = h._cp_readback_delivered_at(readback.after_sequence)
+    assert delivered_at is not None and delivered_at <= h.clock.now()
+    if leg.name == "telephony":
+        assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == h.call.id)) is None
+    else:
+        assert not any(call.args[0].get("type") == "test_mode" for call in h.send_to_browser.await_args_list)
+
+    if complete_readback:
+        h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Да, всё верно, подтверждаю"))
+        h._cp_conversation_context().caller_started_at[len(h.state.messages) - 1] = h.clock.now()
+        h._cp_on_accepted_caller_turn()
+        extracted = _stub_callback_extract(
+            monkeypatch,
+            extracted.model_copy(update={"request_turn": len(control_plane.callback_transcript(h.state.messages)) - 1}),
+        )
+        await _consent_tail(
+            leg,
+            ControlOutcome(
+                ControlAction.STAY,
+                None,
+                None,
+                actions=[SideActionEnum.SCHEDULE_CALLBACK],
+                callback=extracted,
+            ),
+        )
     h.state.finalized = True
     assert not await h._cp_commit_consented_callback()
 
-    assert h._cp_create_callback.await_count == int(complete_readback)
+    control_plane.callback_extract_agent.run.assert_not_awaited()
     assert (SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)) is complete_readback
     lines = await leg.assistant_lines()
+    assert lines.count(readback.line) == 1
     if complete_readback:
-        assert h._cp_callback_result_notice.terms.target_number == number
-        assert h._cp_callback_result_notice.line in lines
+        notice = h._cp_callback_result_notice
+        assert notice.terms == readback.terms
+        assert notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
+        assert lines.count(notice.line) == 1
     else:
         assert h._cp_callback_result_notice is None
-        assert h._cp_callback_readback.terms.target_number == number
+        assert h._cp_current_callback_readback() is readback
         assert any("Перезвонить в ближайшие минуты" in line for line in lines)
+    if leg.name == "telephony":
+        children = list(await db_session.scalars(select(Call).where(Call.parent_call_id == h.call.id)))
+        assert len(children) == int(complete_readback)
+        if complete_readback:
+            assert children[0].status is CallStatusEnum.SCHEDULED
+            assert children[0].schedule_type is ScheduleTypeEnum.SCHEDULED
+            assert children[0].called_number == number
+            assert children[0].scheduled_at == readback.terms.callback_dt
+            assert (children[0].call_variables or {}).get("callback_notes") == notes
+    else:
+        receipts = [
+            call.args[0]["message"]
+            for call in h.send_to_browser.await_args_list
+            if call.args[0].get("type") == "test_mode"
+        ]
+        assert len(receipts) == int(complete_readback)
+        if complete_readback:
+            assert number in receipts[0]
+            assert (
+                readback.terms.callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE)).strftime("%d.%m в %H:%M")
+                in receipts[0]
+            )
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -7617,7 +7972,8 @@ async def test_parity_a_caller_hang_up_after_the_read_back_books_the_callback(mo
     assert extract.await_count == expected_extractions
     leg.h._cp_callback_result_notice.admitted_sequence = None
     assert await leg.h._cp_commit_consented_callback() is False
-    assert extract.await_count == expected_extractions + 1
+    reused = completion in ("explicit", "pending-eligibility", "latest-explicit", "price-explicit")
+    assert extract.await_count == expected_extractions + int(not reused)
     leg.h._cp_create_callback.assert_awaited_once()
     assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
 
@@ -7906,7 +8262,7 @@ async def test_callback_correction_rechecks_authority_and_does_not_claim_failed_
         if replacement == "caller":
             h._cp_caller_turns += 1
         elif replacement == "socket":
-            h.provider_ws = AsyncMock()
+            h.provider_ws = AsyncMock(reply=None)
             h.provider_ws.state.name = "OPEN"
         elif replacement == "assistant":
             dispatcher.retarget(dispatcher.ctx)
@@ -8691,7 +9047,7 @@ async def test_parity_an_end_the_caller_has_not_finished_leaves_a_dead_reply_to_
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("delivery", ["unheard", "held", "delivered"])
+@pytest.mark.parametrize("delivery", ["unheard", "held"])
 @pytest.mark.parametrize("intent", [CallerIntentEnum.QUESTION, CallerIntentEnum.OTHER])
 async def test_a_final_question_cannot_hang_up_before_its_answer_is_settled(
     make_leg, delivery, intent, caller_finished
@@ -8713,20 +9069,16 @@ async def test_a_final_question_cannot_hang_up_before_its_answer_is_settled(
     origin = h._cp_response_origins[response_id]
     assert origin.completion_status is CompletionStatusEnum.COMPLETED
     assert origin.control.action is ControlAction.END
-    assert origin.audio_admitted is (delivery == "delivered")
-    assert (h.debt.answered_turn == h._cp_caller_turns) is (delivery == "delivered")
+    assert not origin.audio_admitted
+    assert h.debt.answered_turn != h._cp_caller_turns
     await h._cp_apply_control_tail(*tail.call_args.args, origin)
     await h._cp_drain_history()
-    assert leg.ended() is (delivery == "delivered")
-    if delivery == "delivered":
-        assert await leg.assistant_lines() == [answer]
-        assert caller_finished.await_count == 1
-    else:
-        assert not await leg.assistant_lines()
-        caller_finished.assert_not_awaited()
-        assert len(_reply_requests(leg)) == int(delivery == "unheard")
-        if delivery == "held":
-            assert h.turn.held_deltas and h.turn.held_commit.text == answer
+    assert not leg.ended()
+    assert not await leg.assistant_lines()
+    caller_finished.assert_not_awaited()
+    assert len(_reply_requests(leg)) == int(delivery == "unheard")
+    if delivery == "held":
+        assert h.turn.held_deltas and h.turn.held_commit.text == answer
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -8864,6 +9216,10 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
 
     async def check(prompt, usage):
         nonlocal checked, checked_at
+        if stop == "none":
+            assert not h.turn.audio_forwarded
+            assert h.debt.answered_turn == origin.caller_turn == h._cp_caller_turns
+            assert h.debt.answered_by is origin
         checked = True
         h.clock.advance(check_seconds)
         if stop in ("check", "full", "replace_check"):
@@ -8911,6 +9267,9 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
     if leg.name == "telephony" and h.tasks.hangup_playback is not None:
         await h.tasks.hangup_playback
     await h._cp_drain_history()
+    assert origin.completion_status is CompletionStatusEnum.COMPLETED
+    assert origin.control.action is ControlAction.END
+    assert origin.audio_admitted
     interrupted = stop in ("check", "grace")
     replaced = stop.startswith("replace") or (stop.startswith("echo_replace") and leg.name == "telephony")
     confirmed = stop.startswith("confirmed") and leg.name == "telephony"
@@ -9177,10 +9536,10 @@ async def test_parity_a_caller_who_resumes_during_goodbye_synthesis_is_not_hung_
 
     async def finished(messages, usage):
         verified.set()
-        return True
+        return CallEnding(question_pending=False, caller_closes=True)
 
     h._cp_synthesize_reengagement = slow_synthesis
-    monkeypatch.setattr(control_plane, "caller_finished", finished)
+    monkeypatch.setattr(control_plane, "check_call_ending", finished)
     ending = asyncio.create_task(leg.apply_end())
     await asyncio.wait_for(asyncio.gather(verified.wait(), in_synthesis.wait()), 2)
     await asyncio.sleep(0)

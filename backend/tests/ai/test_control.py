@@ -187,7 +187,12 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
             ]
             usage = RunUsage()
             with control.call_end_agent.override(model=CONFIGURED_ENDING_MODEL):
-                assert await control.caller_finished(messages, usage) is finished
+                ending = await control.check_call_ending(messages, usage)
+                assert (ending is not None and ending.finished) is finished
+                if isinstance(output.get("question_pending"), bool):
+                    assert ending.model_dump() == output
+                else:
+                    assert ending is None
             expected_requests = 1 if isinstance(output.get("question_pending"), bool) else 2
             assert len(requests) == expected_requests
             assert (usage.input_tokens, usage.output_tokens, usage.requests) == (
@@ -215,7 +220,12 @@ async def test_call_ending_check_fails_closed_without_losing_received_usage(call
     for failure in (None, TimeoutError(), RuntimeError("provider failed")):
         caller_finished.side_effect = partial(answer, failure)
         usage = RunUsage()
-        assert not await control.caller_finished(messages, usage)
+        ending = await control.check_call_ending(messages, usage)
+        if failure is None:
+            assert not ending.finished
+            assert ending is caller_finished.return_value.output
+        else:
+            assert ending is None
 
         assert usage.input_tokens == 30
         assert usage.output_tokens == 4

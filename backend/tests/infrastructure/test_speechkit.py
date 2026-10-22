@@ -1,7 +1,7 @@
 import asyncio
 import contextlib
 import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import grpc
 import pytest
@@ -19,6 +19,7 @@ from src.infrastructure.speechkit import (
     TTS_INJECTED_TIMEOUT_SECONDS,
     TTS_SERVICE_NAME,
     BufferedSynthesisUsage,
+    SpeechSynthesisError,
     StreamingSynthesisUsage,
     get_ai_studio,
     stream_speech,
@@ -37,7 +38,7 @@ from tests.e2e.fake_speechkit import (
 
 
 class StreamingSynthesizer(FakeSynthesizer):
-    def __init__(self, fail: bool, empty: bool):
+    def __init__(self, fail: grpc.StatusCode | None, empty: bool):
         super().__init__()
         self.fail = fail
         self.empty = empty
@@ -52,13 +53,13 @@ class StreamingSynthesizer(FakeSynthesizer):
                 if request.HasField("synthesis_input") and not self.empty:
                     yield tts_pb2.StreamSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=EXPECTED_AUDIO))
                     if self.fail:
-                        await context.abort(grpc.StatusCode.UNAVAILABLE, "injected failure")
+                        await context.abort(self.fail, "injected failure")
         finally:
             self.closed.set()
 
 
 async def test_streaming_synthesis_starts_before_the_last_text_and_accounts_submitted_input(start_synthesizer):
-    service = await start_synthesizer(StreamingSynthesizer(False, False))
+    service = await start_synthesizer(StreamingSynthesizer(None, False))
     first_heard = asyncio.Event()
 
     async def fragments():
@@ -81,7 +82,9 @@ async def test_streaming_synthesis_starts_before_the_last_text_and_accounts_subm
     assert service.metadata["x-data-logging-enabled"] == "false"
 
 
-@pytest.mark.parametrize("fail,empty", [(True, False), (False, True)])
+@pytest.mark.parametrize(
+    "fail,empty", [(grpc.StatusCode.UNAVAILABLE, False), (grpc.StatusCode.INTERNAL, False), (None, True)]
+)
 async def test_streaming_synthesis_never_retries_an_audible_prefix(start_synthesizer, fail, empty):
     service = await start_synthesizer(StreamingSynthesizer(fail, empty))
 
@@ -90,18 +93,21 @@ async def test_streaming_synthesis_never_retries_an_audible_prefix(start_synthes
 
     usage = StreamingSynthesisUsage()
     chunks = []
-    with pytest.raises((grpc.aio.AioRpcError, RuntimeError)):
+    with pytest.raises(SpeechSynthesisError) as raised:
         async for pcm in stream_speech(fragments(), "sofia", "casual", 8000, 2, usage):
             assert pcm == EXPECTED_AUDIO
             chunks.append(pcm)
     assert chunks == ([] if empty else [EXPECTED_AUDIO])
     assert not usage.completed
+    assert isinstance(raised.value.__cause__, RuntimeError if empty else grpc.aio.AioRpcError)
+    if not empty:
+        assert raised.value.__cause__.code() is fail
     assert sum(request.HasField("options") for request in service.requests) == 1
     await asyncio.wait_for(service.closed.wait(), 1)
 
 
 async def test_stopping_streamed_speech_cancels_its_rpc_but_not_the_shared_channel(start_synthesizer):
-    service = await start_synthesizer(StreamingSynthesizer(False, False))
+    service = await start_synthesizer(StreamingSynthesizer(None, False))
 
     async def fragments():
         yield "Начало."
@@ -115,6 +121,22 @@ async def test_stopping_streamed_speech_cancels_its_rpc_but_not_the_shared_chann
     assert (
         speechkit.speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT).get_state() is not grpc.ChannelConnectivity.SHUTDOWN
     )
+
+
+async def test_streaming_setup_failure_is_typed_without_submitting_or_retrying(monkeypatch):
+    failure = RuntimeError("Channel unavailable")
+    channel = Mock(side_effect=failure)
+    monkeypatch.setattr(speechkit, "speechkit_channel", channel)
+
+    async def fragments():
+        yield "Ответ"
+
+    usage = StreamingSynthesisUsage()
+    with pytest.raises(SpeechSynthesisError) as raised:
+        await anext(stream_speech(fragments(), "sofia", "casual", 24000, 2, usage))
+    assert raised.value.__cause__ is failure
+    assert usage == StreamingSynthesisUsage()
+    channel.assert_called_once_with(CONFIG.SPEECHKIT_TTS_ENDPOINT)
 
 
 def hints_of(request) -> dict:

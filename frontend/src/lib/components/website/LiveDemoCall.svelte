@@ -80,6 +80,7 @@
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	let reconnectAttempts = 0;
 	let cancelSubmission: (() => void) | null = null;
+	let conversationTracked = false;
 
 	let dialogOpen = $state(false);
 	let phoneNumber = $state('');
@@ -139,6 +140,20 @@
 		callState.sentiment = data.sentiment ?? null;
 		callState.sentimentScore = data.sentiment_score ?? null;
 		callState.moodPoints = data.mood_curve ?? [];
+	}
+
+	function trackConversation() {
+		if (conversationTracked) return;
+		let callerSpoke = false;
+		for (const message of callState.messages) {
+			if (!message.content.trim()) continue;
+			if (message.speaker === Speaker.CALLER) callerSpoke = true;
+			else if (callerSpoke && message.speaker === Speaker.ASSISTANT) {
+				conversationTracked = true;
+				reachGoal(MetrikaGoal.DemoCallConversation);
+				return;
+			}
+		}
 	}
 
 	function transcriptUnavailable() {
@@ -212,6 +227,7 @@
 					wsToken = '';
 					closeWebSocket();
 				}
+				trackConversation();
 			} catch {}
 		};
 
@@ -309,7 +325,7 @@
 			callId = data.call_id;
 			wsToken = data.ws_token;
 
-			reachGoal(MetrikaGoal.DemoCall);
+			reachGoal(MetrikaGoal.DemoCallRequested);
 			connectWebSocket();
 		} catch {
 			if (cancelled || cancelSubmission !== cancel) return;
@@ -331,6 +347,7 @@
 		callState.sentimentScore = null;
 		callId = '';
 		wsToken = '';
+		conversationTracked = false;
 	}
 
 	async function handleSubmit() {

@@ -17,6 +17,24 @@ from src.enums.telephony import CallerIntentEnum, ControlAction, ConversationSpe
 REASONING_MARKERS = ("<think>", "</think>", "<｜", "<ds_safety>")
 CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
 CONVERSATION_BASIS_MAX_CHARACTERS = 1024
+CONVERSATION_MAX_SENTENCES = 32
+CONVERSATION_SENTENCE_HEADER = ("intent", "actions", "action")
+CONVERSATION_TOOL_INSTRUCTION = (
+    "Для следующей реплики или управления разговором вызови conversation_turn. "
+    "Для действия во внешней системе выбери соответствующий доступный инструмент. "
+    "Верни ровно один вызов инструмента без текста рядом с ним. "
+    "Только speech внутри conversation_turn будет озвучено."
+)
+CONVERSATION_SENTENCE_INSTRUCTION = (
+    "Верни один JSON-объект по указанной схеме, без Markdown или текста рядом. "
+    "Сначала intent, actions, action, затем sentences, callback, последним basis. "
+    "Вместо speech передавай sentences: каждое значение — одно полное предложение "
+    "для собеседника. Пустому speech соответствует []. Все правила для speech "
+    "относятся к соединённым sentences. Первое предложение даёт полезный ответ, "
+    "а не заполняет паузу. Условия цены и ограничения указывай вместе с утверждением, "
+    "не исправляй его в следующем предложении. Не объявляй действие выполненным "
+    "без результата платформы. Остальные правила и полномочия неизменны."
+)
 CONVERSATION_BASIS_INSTRUCTION = (
     "\nВ basis кратко процитируй ещё не отвеченную просьбу словами собеседника и укажи факты компании "
     "для ответа либо недостающее обязательное уточнение. Не заменяй просьбу пересказом предыдущих тем. "
@@ -25,15 +43,14 @@ CONVERSATION_BASIS_INSTRUCTION = (
     "Прощание само по себе вопрос не отменяет. Если компания требует уточнение перед ответом, "
     "сначала задай только этот вопрос: найденная цена не выполняет обязательное условие. "
     "Не придумывай отсутствующие условия и не спрашивай уже выясненное. "
-    "Затем выбери intent, actions, action и speech по правилам выше. "
+    "Решения intent, actions, action и speech должны соответствовать этим фактам. "
     "Если нужно ответить, но данных нет, честно скажи об этом. basis не озвучивается."
 )
 
 CONVERSATION_TURN_POLICY = """\
 ## Следующий шаг разговора
-Для следующей реплики или управления разговором вызови conversation_turn. Для действия во внешней системе выбери соответствующий доступный инструмент. Верни ровно один вызов инструмента без текста рядом с ним. Только speech внутри conversation_turn будет озвучено.
 - Обычный ответ: action=stay, actions=[], speech — короткий ответ по текущей задаче. Профильного специалиста уже выбрала платформа; не объявляй новый перевод. reachable_specialists описывает доступную помощь коллег, а не твои факты или инструменты. Отсутствие ответа у тебя не означает отсутствие такой помощи в звонке. external_calls_allowed_in_this_reply=false запрещает вызовы только в этой реплике, а не отключает подключённые системы.
-- end: собеседник явно заканчивает весь разговор, а не отказывается от отдельного действия. Более поздняя просьба продолжить или новый вопрос после прощания возвращает action=stay. Если остался последний вопрос перед прощанием, выбери intent=question, actions=[] и подготовь в speech короткий ответ с прощанием. Без оставшегося вопроса, в том числе после явного отказа от ответа, intent=other: можно кратко попрощаться или оставить speech="", тогда попрощается платформа. Подтверждение времени звонка — не прощание. Прощание ассистента не доказывает намерение собеседника.
+- end: собеседник явно заканчивает весь разговор, а не отказывается от отдельного действия. Более поздняя просьба продолжить или новый вопрос после прощания возвращает action=stay. Если остался последний вопрос перед прощанием, выбери intent=question, actions=[] и подготовь в speech короткий ответ, затем «До свидания!». Без оставшегося вопроса, в том числе после явного отказа от ответа, intent=other: сохрани необходимый ещё не озвученный статус результата, если он есть, затем скажи только «До свидания!». Если ни ответа, ни сообщения о результате не требуется, можно оставить speech="", тогда попрощается платформа. Подтверждение времени звонка — не прощание. Прощание ассистента не доказывает намерение собеседника.
 - escalate: собеседник просит живого человека и перевод доступен.
 - hold: собеседник просит время и сам продолжит. aside: говорит кому-то рядом. В обоих случаях action=stay, actions=[], speech="". Не отвечай на фоновую речь и не выполняй просьбу в середине исправления.
 - Телефонные actions не зависят от специальности. schedule_callback — прямая просьба о перезвоне, уточнение его условий или согласие с прочитанными платформой условиями. Передавай запрос и при неполных данных: платформа сама проверит их и спросит подтверждение. Время визита, встречи или доставки не разрешает перезвон. Не предлагай перезвон сам.
@@ -272,3 +289,65 @@ def conversation_decision_schema(permission: ConversationSpeechEnum) -> dict:
     schema["then"] = {"properties": {"callback": {"$ref": "#/$defs/ExtractedCallback"}}}
     schema["else"] = {"properties": {"callback": {"type": "null"}}}
     return schema
+
+
+def conversation_sentence_schema(permission: ConversationSpeechEnum) -> dict:
+    schema = conversation_decision_schema(permission)
+    _sentence_constraints(schema)
+    fields = schema["properties"]
+    schema["properties"] = {
+        **{name: fields[name] for name in CONVERSATION_SENTENCE_HEADER},
+        "sentences": {
+            "type": "array",
+            "maxItems": CONVERSATION_MAX_SENTENCES,
+            "items": {"type": "string", "minLength": 1, "maxLength": 4000},
+            "description": "Реплика по полным предложениям; пустой массив вместо пустого speech",
+        },
+        "callback": fields["callback"],
+        "basis": fields["basis"],
+    }
+    schema["required"] = list(schema["properties"])
+    return schema
+
+
+def _sentence_constraints(node: dict | list) -> None:
+    if isinstance(node, list):
+        for item in node:
+            if isinstance(item, (dict, list)):
+                _sentence_constraints(item)
+        return
+    properties = node.get("properties", {})
+    if "speech" in properties:
+        speech = properties.pop("speech")
+        properties["sentences"] = {
+            **({"minItems": 1} if speech.get("minLength", 0) else {}),
+            **({"maxItems": 0} if speech.get("maxLength") == 0 else {}),
+        }
+    if "required" in node:
+        node["required"] = ["sentences" if key == "speech" else key for key in node["required"]]
+    for value in node.values():
+        if isinstance(value, (dict, list)):
+            _sentence_constraints(value)
+
+
+class SentenceProjectionError(ValueError):
+    pass
+
+
+def sentence_turn_arguments(value: dict) -> dict:
+    if not isinstance(value, dict) or set(value) - {*CONVERSATION_SENTENCE_HEADER, "callback", "sentences", "basis"}:
+        raise SentenceProjectionError("Unknown sentence decision fields")
+    if not {*CONVERSATION_SENTENCE_HEADER, "callback", "sentences"} <= set(value):
+        raise SentenceProjectionError("Incomplete sentence decision")
+    sentences = value["sentences"]
+    if (
+        not isinstance(sentences, list)
+        or len(sentences) > CONVERSATION_MAX_SENTENCES
+        or any(not isinstance(sentence, str) or not sentence.strip() for sentence in sentences)
+    ):
+        raise SentenceProjectionError("Invalid sentence list")
+    return {
+        **{name: value[name] for name in CONVERSATION_SENTENCE_HEADER},
+        "callback": value["callback"],
+        "speech": " ".join(sentences),
+    }

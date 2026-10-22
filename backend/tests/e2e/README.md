@@ -9,7 +9,7 @@ profile in the root `compose.test.yml`: real `app` (`uvicorn src.main:app`) + re
 command `uvicorn ...livekit_dispatcher:create_app`) + `livekit-server` + `livekit-sip` + `e2e-migrate` +
 `e2e-runner`, on a Docker **bridge** net (stack configs in `stack/`, `use_external_ip: false`). The subject is
 the production `realtime_provider.py:CascadeProvider` and `cascade.py:CascadeSession`, with manual endpointing
-on both legs. `fake-yandex` serves non-streaming native Chat Completions through `YANDEX_BASE_URL` and forwards classifier Chat
+on both legs. `fake-yandex` serves streaming sentence decisions and non-streaming tool Chat Completions through `YANDEX_BASE_URL` and forwards classifier Chat
 Completions to `fake-classifier`. `fake-speechkit` implements streaming STT, LiveTTS `StreamSynthesis` and
 injected `UtteranceSynthesis`; `fake-vendor` owns the external write seam. No fake session emits application
 lifecycle events: the native session owns them. Every fake starts in its code-level baseline shape (silent
@@ -146,7 +146,7 @@ conftest import; pytest aborting against a retired path cannot satisfy the guard
 ## Shared-stack rules
 
 Recognition closes after the native continuation window; generation waits for its recognition and platform
-admission. `fake_yandex.py:chat_completion` returns the actual non-streaming Chat Completions tool-call
+admission. `fake_yandex.py:chat_completion` returns the actual streamed JSON sentence or non-streaming tool-call
 and usage contract used by `cascade.py:CascadeSession.generate`; no Responses migration is assumed.
 Scripted tools must be offered in the captured catalog. A chain advances only when its actual tool receipt returns; it cannot manufacture the vendor result. Native generation,
 recognition and synthesis retain their individual costs rather than realtime aggregate tokens. Stalled

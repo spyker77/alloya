@@ -143,9 +143,10 @@ async def test_native_session_runs_streaming_recognition_generation_and_synthesi
     assert done["response"]["output"][-1]["content"][0]["transcript"] == ANSWER
     assert synthesizer.streaming_requests[0].options.model == "livetts"
     request = harness.fake.requests[0]
-    assert request.get("stream", False) is False
-    assert request["tool_choice"] == "required"
-    assert request["parallel_tool_calls"] is False
+    assert request["stream"] is True
+    assert request["stream_options"] == {"include_usage": True}
+    assert request["response_format"]["json_schema"]["name"] == "conversation_turn"
+    assert "tools" not in request and "tool_choice" not in request
     assert ORDER_TURNS[0] in orjson.dumps(request["messages"]).decode()
     categories = {category for category, _, _, _, known in harness.host.costs if known}
     assert {

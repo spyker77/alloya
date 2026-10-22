@@ -176,7 +176,7 @@ class ResponseDebt:
         if ctx.suppressed:
             return CompletionActionEnum.NONE
         answered = self.answered_turn == ctx.caller_turn
-        if ctx.verdict is TurnVerdictEnum.DEADLINE_EXHAUSTED:
+        if ctx.verdict is TurnVerdictEnum.TERMINAL_FAILURE:
             if ctx.caller_engaged or (answered and not self.continuation_expected):
                 return CompletionActionEnum.NONE
             self.settle()

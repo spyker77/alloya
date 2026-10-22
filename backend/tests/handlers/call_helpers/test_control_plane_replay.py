@@ -8,23 +8,18 @@ from uuid import uuid4
 
 import orjson
 import pytest
+from sqlalchemy import select
 
 from src.ai.control import ControlOutcome
-from src.enums.assistant import EndpointReasonEnum
+from src.ai.prompt_assembler import build_call_facts_section
 from src.enums.integration import IntegrationOutcomeStatusEnum
-from src.enums.telephony import ControlAction, EndCallReasonEnum, SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import CallDirectionEnum, ControlAction, EndCallReasonEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import cascade as cascade_module
 from src.handlers.call_helpers import control_plane as control_plane_module
-from src.handlers.call_helpers.caller_turn_engine import (
-    CommitCallerTurn,
-    ForwardCallerAudio,
-    NotifyCallerSpeaking,
-    ReplyKindEnum,
-    RequestReply,
-)
 from src.handlers.call_helpers.cascade import CallerInput
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import CALLBACK_DONE_WHISPER, CALLBACK_NOT_TOLD_SUFFIX
+from src.handlers.call_helpers.lines import GOODBYE_LINE
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.readback import ReadbackEvidence, ReadbackSpeech
@@ -32,12 +27,13 @@ from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_debt import MAX_CANCELLED_REDRIVES
 from src.handlers.call_helpers.response_lifecycle import CompletionFailureReasonEnum, CompletionStatusEnum
 from src.handlers.call_helpers.response_output import ResponsePurposeEnum, route_recovery_command
+from src.infrastructure.db import db_context
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
-from src.infrastructure.transcription import TranscriptUpdate
 from src.integrations.base import IntegrationOutcome
 from src.integrations.yclients.tools import BOOK_APPOINTMENT, FIND_AVAILABLE_SLOTS
+from src.models.message import Message
 from src.schemas.call import ActionOutcome, TeammateRef
-from tests._transcript import clip_recognizer, line_synthesizer
+from tests._transcript import line_synthesizer
 from tests.handlers import _replay
 from tests.handlers._factories import native_response_created, run_native_turn
 from tests.handlers._replay import (
@@ -55,7 +51,7 @@ from tests.handlers._replay import (
 )
 from tests.handlers._replay import _Tape as _ReplayTape
 from tests.handlers._tool_catalog import capture_integrations, offer_integrations
-from tests.handlers._wire import directed_requests
+from tests.handlers._wire import conversation_turns, directed_requests, wire_frames
 
 pytestmark = pytest.mark.usefixtures("replay_boundaries")
 
@@ -436,56 +432,6 @@ async def test_the_pump_keeps_reading_while_the_control_tail_runs():
     assert delay < 0.1
 
 
-async def test_a_spurious_empty_response_does_not_re_prompt_an_answered_turn():
-    h = _web_handler(CascadeProvider())
-    h._cp_play_reengagement = AsyncMock(return_value=True)
-    tape = _Tape(
-        h,
-        [
-            {"type": "input_audio_buffer.speech_started"},
-            {"type": "input_audio_buffer.speech_stopped"},
-            {"type": "response.created"},
-            _audio("A", _PCM24),
-            _spoken("Хорошо, записываю вас на маникюр. На какое время?"),
-            _EMPTY_RESPONSE,
-        ],
-    )
-    h.provider_ws = tape
-
-    await h.send_to_browser_from_provider()
-    await h._cp_await_tail()
-
-    assert not [m for m in tape.sent if m.get("type") == "response.create"]
-
-
-async def test_a_new_caller_turn_reopens_the_dead_turn_ladder():
-    h = _web_handler(CascadeProvider())
-    session_end = _keep_session_open(h)
-    h._cp_play_reengagement = AsyncMock(return_value=True)
-    tape = _Tape(
-        h,
-        [
-            {"type": "input_audio_buffer.speech_started"},
-            {"type": "input_audio_buffer.speech_stopped"},
-            {"type": "response.created"},
-            _audio("A", _PCM24),
-            _spoken("Хорошо, записываю."),
-            {"type": "input_audio_buffer.speech_started"},
-            {"type": "input_audio_buffer.speech_stopped"},
-            _caller_said("а во сколько вы работаете?"),
-            {"type": "response.created"},
-            _EMPTY_RESPONSE,
-        ],
-    )
-    h.provider_ws = tape
-
-    await h.send_to_browser_from_provider()
-    await h._cp_await_tail()
-
-    assert [m for m in tape.sent if m.get("type") == "response.create"]
-    assert session_end.await_count == 1
-
-
 async def test_a_barged_in_answer_does_not_settle_the_turn_the_caller_moved_to():
     h = _web_handler(CascadeProvider())
     h.clock.advance(1)
@@ -549,10 +495,6 @@ async def test_wordless_input_after_a_completed_answer_does_not_reopen_it():
     assert not next(m for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT).interrupted
     assert not h.debt.owed
     assert h.debt.answered_turn < h._cp_caller_turns
-
-
-async def _resolved(value: str) -> str:
-    return value
 
 
 def _attach_store(h, store_id: str | None) -> None:
@@ -628,17 +570,31 @@ async def test_a_reprompt_is_owed_exactly_when_the_last_real_caller_turn_went_un
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
+@pytest.mark.usefixtures("native_stage_database")
 async def test_native_generation_failure_reconnects_without_repeating_a_confirmed_write(
     leg,
     assistant_config_factory,
     native_vendor_seams,
     monkeypatch,
+    create_call,
+    test_user,
+    db_session,
+    caller_finished,
 ):
     h, _chunk, texts = _delivery_leg(leg)
     h.state.waiting_for_initial_greeting = False
     session_end = _keep_session_open(h) if leg == "web" else None
     h.realtime = CascadeProvider()
-    h.assistant_config = assistant_config_factory(enabled_integration_connection_ids=[uuid4()])
+    h.assistant_config = assistant_config_factory(
+        workspace_id=test_user.workspace_id, enabled_integration_connection_ids=[uuid4()]
+    )
+    if leg == "telephony":
+        h.call = await create_call(call_sid="CA" + uuid4().hex, direction=CallDirectionEnum.INCOMING)
+        h.call_id = str(h.call.id)
+        h.telephony_control.terminate_call.return_value = True
+        monkeypatch.setattr("src.handlers.call.db_context", db_context)
+        monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
+    monkeypatch.setattr(type(h), "_cp_caller_number", property(lambda _: "+70007654321"))
     h.system_message = "Отвечай только по подтверждённым данным филиала"
     dispatcher = h._cp_tool_dispatcher
     dispatcher.ctx = replace(dispatcher.ctx, assistant_config=h.assistant_config, test_mode=False)
@@ -650,12 +606,12 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
     )
     monkeypatch.setattr(dispatcher, "_mcp_tool_definitions", AsyncMock(return_value=[]))
     readback = "Анна, телефон 000 123 45 67, первое мая в 11:00. Всё верно?"
+    h.state.messages.append(
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Я из компании Север, нужна запись для Анны")
+    )
+    await h._cp_request_readback("book", {"phone": "+70001234567"}, ("phone",))
     h.state.messages.extend(
-        [
-            MessageInput(speaker=SpeakerEnum.CALLER, content="Я из компании Север, нужна запись для Анны"),
-            MessageBuilder.assistant_message(readback),
-            MessageInput(speaker=SpeakerEnum.CALLER, content="Да, и подскажите адрес филиала"),
-        ]
+        [MessageBuilder.assistant_message(readback), MessageBuilder.caller_message("Да, и подскажите адрес филиала")]
     )
     h._cp_on_accepted_caller_turn()
     h._cp_play_reengagement = AsyncMock(return_value=True)
@@ -714,11 +670,17 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
         event = provider_event(raw)
         if event["type"] == "response.done":
             completions.append(event["response"])
-            if event["response"]["status"] == "completed":
+            if event["response"]["status"] == "completed" and event["response"].get("output"):
                 answered.set()
 
     monkeypatch.setattr(h, "_cp_dispatch_provider_event", observe_completion)
-    connect = AsyncMock(side_effect=open_session)
+
+    async def reopen(host):
+        fresh = await open_session(host)
+        monkeypatch.setattr(fresh, "send", AsyncMock(wraps=fresh.send))
+        return fresh
+
+    connect = AsyncMock(side_effect=reopen)
     monkeypatch.setattr(CascadeProvider, "open_session", connect)
     pump = asyncio.create_task(h._cp_pump_provider())
     try:
@@ -733,11 +695,24 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
         assert session_end is None or session_end.await_count == 0
         assert [completion["status"] for completion in completions] == ["failed"] * failed_attempts + ["completed"]
         assert len(attempts) == failed_attempts + 1
+        assert fresh.configuration == old.configuration
+        assert set(fresh.configuration) == {"voice", "amplua", "instructions", "tools", "assistant"}
         assert h.system_message in fresh.configuration["instructions"]
+        assert build_call_facts_section("+70007654321") in fresh.configuration["instructions"]
+        assert not conversation_turns(wire_frames(fresh))
+        assert directed_requests(wire_frames(fresh)) == [None]
+        assert not h.state.waiting_for_initial_greeting
         restored = _canonical_content(h)
         restored_history = "\n".join(restored)
         positions = [restored_history.index(message) for message in history]
         assert positions == sorted(positions)
+        assert not any("+70007654321" in text for text in restored)
+        assert h._cp_composed_context(dispatcher.generation, [])[:3] == [
+            {"role": "user", "content": history[0], "turn": 0, "speaker": SpeakerEnum.CALLER},
+            {"role": "assistant", "content": readback, "turn": 1, "speaker": SpeakerEnum.ASSISTANT},
+            {"role": "user", "content": history[2], "turn": 2, "speaker": SpeakerEnum.CALLER},
+        ]
+        assert not any(item.get("role") == "developer" for item in h._cp_composed_context(dispatcher.generation, []))
         assert len(native_vendor_seams.requests) == 1
         assert texts(h) == [readback, answer]
         assert _delivered_audio_count(leg, h) == 1
@@ -761,6 +736,61 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
             )
         ]
         assert ledger.writes == 1 and not ledger.pending
+        await h._cp_dispatch_provider_event(native_response_created(h, "resp_duplicate_empty"))
+        await h._cp_dispatch_provider_event(
+            {"type": "response.done", "response": {"id": "resp_duplicate_empty", "status": "completed", "output": []}}
+        )
+        await h._cp_await_tail()
+        assert len(attempts) == failed_attempts + 1 and texts(h) == [readback, answer]
+        assert directed_requests(wire_frames(fresh)) == [None]
+
+        answered.clear()
+        follow_up = "По воскресеньям филиал закрыт."
+        native_vendor_seams.reply["speech"] = follow_up
+        h._cp_on_accepted_caller_turn()
+        await h._cp_commit_caller_turn("А в воскресенье работаете?", TurnPlacementEnum.NEW_TURN, h.clock.now(), False)
+        await h._cp_dispatch_provider_event(native_response_created(h, "resp_empty_follow_up"))
+        await h._cp_dispatch_provider_event(
+            {"type": "response.done", "response": {"id": "resp_empty_follow_up", "status": "completed", "output": []}}
+        )
+        await asyncio.wait_for(answered.wait(), 3)
+        await h._cp_await_tail()
+        await h._cp_drain_history()
+        assert len(attempts) == failed_attempts + 2
+        assert texts(h) == [readback, answer, follow_up]
+        assert h.debt.answered_turn == h._cp_caller_turns and not h.debt.owed
+        assert h.debt.reconnects == 0
+        connect.assert_awaited_once()
+        assert len(bookings) == ledger.writes == 1
+
+        h._cp_on_accepted_caller_turn()
+        await h._cp_commit_caller_turn("Спасибо, до свидания", TurnPlacementEnum.NEW_TURN, h.clock.now(), False)
+        h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+        assert await h._apply_end_decision(ControlOutcome(ControlAction.END, None, None), None)
+        await h._cp_drain_history()
+        assert texts(h) == [readback, answer, follow_up, GOODBYE_LINE]
+        caller_finished.assert_awaited_once()
+        if leg == "telephony":
+            await h.tasks.hangup_playback
+            h.telephony_control.terminate_call.assert_awaited_once_with(h.call.call_sid)
+            assert h.provider_ws is None and fresh.state.name == "CLOSED"
+            rows = list(
+                (
+                    await db_session.scalars(
+                        select(Message).where(Message.call_id == h.call.id).order_by(Message.sequence)
+                    )
+                ).all()
+            )
+            assert [row.content for row in rows if row.speaker is SpeakerEnum.ASSISTANT] == [
+                answer,
+                follow_up,
+                GOODBYE_LINE,
+            ]
+        else:
+            frames = [call.args[0] for call in h.send_to_browser.await_args_list]
+            assert [frame["reason"] for frame in frames if frame["type"] == "call_ended"] == ["assistant_request"]
+            assert h.state.finalized
+            session_end.assert_not_awaited()
     finally:
         pump.cancel()
         await asyncio.gather(pump, return_exceptions=True)
@@ -771,15 +801,15 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
         await h._cp_drain_costs()
 
 
-def _native_deadline_completion(response_id):
+def _native_failure_completion(response_id, reason):
     return {
         "type": "response.done",
         "response": {
             "id": response_id,
             "status": "failed",
             "status_details": {
-                "reason": CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED,
-                "error": "Conversation reply deadline exhausted",
+                "reason": reason,
+                "error": "Native reply failed",
             },
             "output": [],
             "usage": {},
@@ -805,9 +835,21 @@ def _native_deadline_completion(response_id):
         "deadline-unknown-then-declined",
         "deadline-pending",
         "deadline-pending-settles",
+        "synthesis-notice-unavailable",
+        "synthesis-route",
+        "synthesis-confirmed",
+        "synthesis-accepted",
+        "synthesis-unknown",
+        "synthesis-pending-settles",
     ],
 )
 async def test_native_recovery_ends_when_unavailable(leg, failure, monkeypatch, caplog):
+    reason = (
+        CompletionFailureReasonEnum.SPEECH_SYNTHESIS_FAILED
+        if failure.startswith("synthesis")
+        else CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
+    )
+    failure = failure.replace("synthesis", "deadline", 1)
     h, _chunk, texts = _delivery_leg(leg)
     h.realtime = CascadeProvider()
     h._cp_play_reengagement = AsyncMock(return_value=True)
@@ -876,7 +918,7 @@ async def test_native_recovery_ends_when_unavailable(leg, failure, monkeypatch, 
                 return speech
 
             h._cp_synthesize_reengagement.side_effect = prepare_after_settlement
-        await h._cp_dispatch_provider_event(_native_deadline_completion(response_id))
+        await h._cp_dispatch_provider_event(_native_failure_completion(response_id, reason))
         await h._cp_await_tail()
         await h._cp_drain_history()
         available = failure != "deadline-notice-unavailable"
@@ -937,7 +979,8 @@ async def test_native_recovery_ends_when_unavailable(leg, failure, monkeypatch, 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
 @pytest.mark.parametrize("replacement", ["caller", "assistant"])
 @pytest.mark.parametrize("ordering", ["before-completion", "during-notice-preparation"])
-async def test_native_deadline_exhaustion_cannot_end_a_replacement_turn(leg, replacement, ordering, monkeypatch):
+@pytest.mark.parametrize("reason", list(CompletionFailureReasonEnum))
+async def test_native_terminal_failure_cannot_end_a_replacement_turn(leg, replacement, ordering, reason, monkeypatch):
     h, _chunk, texts = _delivery_leg(leg)
     h._cp_on_accepted_caller_turn()
     old = _Tape(h, [])
@@ -965,7 +1008,7 @@ async def test_native_deadline_exhaustion_cannot_end_a_replacement_turn(leg, rep
     try:
         if ordering == "before-completion":
             supersede()
-        await h._cp_dispatch_provider_event(_native_deadline_completion(response_id))
+        await h._cp_dispatch_provider_event(_native_failure_completion(response_id, reason))
         if ordering == "during-notice-preparation":
             async with asyncio.timeout(1):
                 await entered.wait()
@@ -1597,166 +1640,6 @@ async def test_the_greeting_plants_a_single_no_regreet_whisper(leg: str):
     assert not any(
         "НЕ здоровайся" in item.get("content", "") for item in h._cp_composed_context(h._cp_tool_generation(), [])
     )
-
-
-@pytest.mark.parametrize("leg", ["web", "telephony"])
-@pytest.mark.parametrize(
-    "continuation_fails,wordless_interruption",
-    [(False, False), (True, False), (False, True)],
-    ids=["complete", "failed-before-audio", "wordless-onset"],
-)
-async def test_a_native_synthesis_failure_recovers_from_only_heard_canonical_history(
-    leg,
-    monkeypatch,
-    native_vendor_seams,
-    continuation_fails,
-    wordless_interruption,
-):
-    h, _chunk, spoken_texts = _delivery_leg(leg)
-    clock = _drive_clock(h)
-    clock.advance(1)
-    question = "Расскажите, сколько это стоит"
-    h._cp_on_accepted_caller_turn()
-    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
-    partial = "Первый — «Росток» за 9 900 рублей."
-    answer = "«Оазис» стоит 99 000 рублей в месяц, включено 10 000 минут."
-    generated = f"{partial} {answer}"
-    native_vendor_seams.reply["speech"] = generated
-    native_vendor_seams.prime_prepared_lines(h)
-    client = cascade_module.get_yandex_vector_store_client()
-    generate = client.chat.completions.create
-    attempts = 0
-    continuation_started = asyncio.Event()
-    continuation_released = asyncio.Event()
-    received = bytearray()
-
-    async def synthesize(fragments, voice, role, rate, timeout, usage):
-        async for text in fragments:
-            native_vendor_seams.synthesized.append(text)
-            usage.submitted_characters += len(text)
-            pcm = b"\x01\x00" * (rate if attempts == 1 else 480)
-            usage.received_bytes += len(pcm)
-            yield pcm
-        if attempts == 1:
-            raise ConnectionError("Synthesis failed after the first tariff")
-        usage.completed = True
-
-    monkeypatch.setattr(cascade_module, "stream_speech", synthesize)
-    monkeypatch.setattr(control_plane_module, "transcribe_clip", clip_recognizer((SpeechWord(partial, 0, 500),)))
-
-    class EmptyRecognizer:
-        def __init__(self):
-            self.finished = asyncio.Event()
-
-        async def send(self, pcm):
-            received.extend(pcm)
-
-        async def finish(self):
-            self.finished.set()
-
-        async def __aiter__(self):
-            await self.finished.wait()
-            yield TranscriptUpdate("", True)
-
-    if wordless_interruption:
-        monkeypatch.setattr(
-            cascade_module,
-            "get_speech_transcriber",
-            lambda: SimpleNamespace(open=lambda *args: EmptyRecognizer()),
-        )
-
-    async def complete(**request):
-        nonlocal attempts
-        attempts += 1
-        result = await generate(**request)
-        if wordless_interruption and attempts == 2:
-            continuation_started.set()
-            await continuation_released.wait()
-        if continuation_fails and attempts == 2:
-            raise RuntimeError("Generation unavailable before continuation audio")
-        native_vendor_seams.reply["speech"] = answer
-        return result
-
-    client.chat.completions.create = complete
-    monkeypatch.setattr(cascade_module, "get_yandex_vector_store_client", lambda: client)
-
-    async def interrupt_continuation():
-        await continuation_started.wait()
-        await h._cp_await_tail()
-        await h._cp_drain_history()
-        assert spoken_texts(h) == [partial]
-        assert h.debt.answered_turn != h._cp_caller_turns
-        continuation_id = h.provider_ws.reply.identity
-        (failed,) = [
-            origin
-            for origin in h._cp_response_origins.values()
-            if origin.completion_status is CompletionStatusEnum.FAILED
-        ]
-        playback = failed.playback
-        assert playback is not None and playback.stopped_ms is None
-        clock.advance(0.6)
-        assert playback.played_ms(clock.now()) == 600
-        await h._cp_own_playout(False)
-        started_at = clock.now()
-        await h._cp_run_caller_intent(NotifyCallerSpeaking(True))
-        await h._cp_run_caller_intent(NotifyCallerSpeaking(False))
-        rate = h._cp_audio_rate
-        frames = (b"\x10\x27" * (rate // 50),) * 100
-        await h._cp_run_caller_intent(ForwardCallerAudio(frames, rate, len(frames)))
-        current_input = h.provider_ws.input
-        input_id = current_input.identity
-        await h._cp_run_caller_intent(
-            CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, clock.now(), 0, False, started_at)
-        )
-        await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
-        await asyncio.wait({current_input.task})
-        continuation_released.set()
-        return continuation_id, input_id
-
-    interruption = asyncio.create_task(interrupt_continuation()) if wordless_interruption else None
-    try:
-        _session, events = await run_native_turn(h, b"", [])
-        interrupted = await interruption if interruption is not None else None
-    finally:
-        continuation_released.set()
-        if interruption is not None:
-            interruption.cancel()
-            await asyncio.gather(interruption, return_exceptions=True)
-
-    expected_attempts = 3 if continuation_fails else 2
-    assert len(native_vendor_seams.requests) == expected_attempts
-    assert native_vendor_seams.synthesized == [generated, answer]
-    assert len([event for event in events if event["type"] == "response.created"]) == expected_attempts
-    assert sum(
-        event["type"] == "response.done" and event["response"]["status"] == "failed" for event in events
-    ) == 1 + int(continuation_fails)
-    assert spoken_texts(h) == [partial, answer]
-    heard = [m for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
-    assert [m.interrupted for m in heard] == [True, False]
-    assert h.debt.answered_turn == h._cp_caller_turns
-    if interrupted is not None:
-        continuation_id, input_id = interrupted
-        assert received
-        assert h._cp_response_origins[continuation_id].audio_admitted
-        assert any(
-            event["type"] == "response.done"
-            and event["response"]["id"] == continuation_id
-            and event["response"]["status"] == "completed"
-            for event in events
-        )
-        transcription = next(
-            event for event in events if event["type"] == "conversation.item.input_audio_transcription.completed"
-        )
-        assert transcription["item_id"] == input_id
-        assert transcription["transcript"] == "" and not transcription["incomplete"]
-        assert [m.content for m in h.state.messages if m.speaker is SpeakerEnum.CALLER] == [question]
-        assert not (h._cp_compensations or {}).get("wordless_turn_retracted")
-        assert not (h._cp_compensations or {}).get("owed_reply_redriven")
-    follow_up = native_vendor_seams.requests[-1]["messages"]
-    question_content = orjson.dumps({"speaker": "caller", "turn": 0, "content": question}).decode()
-    assert sum(item.get("role") == "user" and item.get("content") == question_content for item in follow_up) == 1
-    assert partial in str(follow_up)
-    assert generated not in str(follow_up)
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])

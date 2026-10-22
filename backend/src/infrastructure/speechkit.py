@@ -185,6 +185,10 @@ class BufferedSynthesisUsage:
     attempts: list[StreamingSynthesisUsage] = field(default_factory=list)
 
 
+class SpeechSynthesisError(Exception):
+    pass
+
+
 async def stream_speech(
     fragments: AsyncIterator[str],
     voice: str,
@@ -207,13 +211,14 @@ async def stream_speech(
             usage.submitted_characters += len(text)
             yield tts_pb2.StreamSynthesisRequest(synthesis_input=tts_pb2.SynthesisInput(text=text))
 
-    call = SynthesizerStub(speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)).StreamSynthesis(
-        requests(),
-        metadata=speechkit_metadata(),
-        timeout=timeout,
-        wait_for_ready=True,
-    )
+    call = None
     try:
+        call = SynthesizerStub(speechkit_channel(CONFIG.SPEECHKIT_TTS_ENDPOINT)).StreamSynthesis(
+            requests(),
+            metadata=speechkit_metadata(),
+            timeout=timeout,
+            wait_for_ready=True,
+        )
         async for part in call:
             pcm = part.audio_chunk.data
             if pcm:
@@ -222,8 +227,11 @@ async def stream_speech(
         if not usage.received_bytes:
             raise RuntimeError("SpeechKit returned no audio")
         usage.completed = True
+    except Exception as exc:
+        raise SpeechSynthesisError() from exc
     finally:
-        call.cancel()
+        if call is not None:
+            call.cancel()
 
 
 def speechkit_metadata() -> tuple[tuple[str, str], ...]:

@@ -6,6 +6,7 @@ import { getToken, setToken } from '$lib/api/session';
 import * as m from '$lib/i18n/messages-website';
 import * as shared from '$lib/i18n/messages-shared';
 import { getLocale } from '$lib/i18n/runtime';
+import { METRIKA_ID } from '$lib/utils/metrika';
 import {
 	WS_CLOSE_AUTH_FAILED,
 	WS_CLOSE_NOT_FOUND,
@@ -18,7 +19,6 @@ vi.mock('$lib/utils/socket', async (original) => ({
 	...(await original<typeof import('$lib/utils/socket')>()),
 	openSocket: vi.fn()
 }));
-vi.mock('$lib/utils/metrika', () => ({ reachGoal: vi.fn(), MetrikaGoal: { DemoCall: 'demo' } }));
 vi.mock('$lib/stores/demo-call-orb.svelte', () => ({ demoCallOrb: { start: vi.fn(), stop: vi.fn(), speak: vi.fn() } }));
 vi.mock('$lib/motion', async (original) => ({
 	...(await original<typeof import('$lib/motion')>()),
@@ -30,6 +30,7 @@ const EARLY = '2026-09-10T10:00:00.000001Z';
 const CURRENT = '2026-09-10T10:00:00.000002Z';
 const LATER = '2026-09-10T10:00:00.000003Z';
 const CREATED = '2026-09-10T09:59:12Z';
+const ym = vi.fn();
 let component: ReturnType<typeof mount> | null;
 let sockets: WebSocket[];
 
@@ -112,6 +113,7 @@ async function snapshot(status: string, messages: ReturnType<typeof message>[], 
 
 beforeEach(async () => {
 	sockets = [];
+	vi.stubGlobal('ym', ym);
 	vi.mocked(openSocket).mockImplementation(() => {
 		const socket = { readyState: WebSocket.OPEN, close: vi.fn() } as unknown as WebSocket;
 		sockets.push(socket);
@@ -157,6 +159,153 @@ afterEach(async () => {
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
 	setToken(null);
+});
+
+it('records acceptance separately from an observed caller-to-assistant exchange', async () => {
+	await startDemo();
+	expect(ym.mock.calls).toEqual([[METRIKA_ID, 'reachGoal', 'demo_call']]);
+	await snapshot('processing', [{ ...message(0, 'Здравствуйте'), speaker: 'assistant' }]);
+	await emit({ type: 'transcript_update', message: { ...message(1, 'Сколько стоит?'), speaker: 'caller' } });
+	await emit({ type: 'transcript_update', message: message(2, ' ') });
+	expect(ym).toHaveBeenCalledTimes(1);
+	await emit({ type: 'transcript_update', message: message(2, 'Сейчас уточню', LATER) });
+	expect(document.body.textContent).toContain('Сейчас уточню');
+	expect(ym.mock.calls).toEqual([
+		[METRIKA_ID, 'reachGoal', 'demo_call'],
+		[METRIKA_ID, 'reachGoal', 'demo_call_conversation']
+	]);
+	await emit({ type: 'call_ended', data: { status: 'failed', summary: null } });
+	expect(ym).toHaveBeenCalledTimes(2);
+});
+
+it('does not infer an exchange from completion, duration, summary or one-sided speech', async () => {
+	await startDemo();
+	for (const messages of [
+		[],
+		[message(0, 'Есть вопрос')],
+		[message(1, 'Здравствуйте')],
+		[message(0, 'Есть вопрос'), { ...message(1, 'Ответ человека'), speaker: 'operator' }],
+		[message(0, ' '), message(1, 'Здравствуйте')],
+		[
+			{ ...message(0, 'Здравствуйте'), speaker: 'assistant' },
+			{ ...message(1, 'Алло'), speaker: 'caller' }
+		],
+		[message(0, 'Вопрос'), { ...message(1, 'Внутреннее действие'), kind: 'action' }]
+	]) {
+		await emit({
+			type: 'call_snapshot',
+			found: true,
+			call: { status: 'completed', duration: 120, summary: 'Разговор завершён', messages }
+		});
+	}
+	await emit({ type: 'call_ended', data: { status: 'completed', duration: 120, summary: 'Разговор завершён' } });
+	expect(ym.mock.calls).toEqual([[METRIKA_ID, 'reachGoal', 'demo_call']]);
+});
+
+it('connects an accepted demo and receives its result even when request tracking throws', async () => {
+	ym.mockImplementationOnce(() => {
+		throw new Error('Analytics unavailable');
+	});
+	await startDemo();
+	expect(fetch).toHaveBeenCalledOnce();
+	expect(ym.mock.calls).toEqual([[METRIKA_ID, 'reachGoal', 'demo_call']]);
+	expect(document.body.textContent).not.toContain(m.website_testcall_unavailable());
+	await snapshot('processing', [message(0, 'Вопрос'), message(1, 'Ответ')]);
+	expect(document.body.textContent).toContain('Вопрос');
+	expect(document.body.textContent).toContain('Ответ');
+	await emit({ type: 'call_ended', data: { status: 'completed', summary: 'Итог звонка' } });
+	expect(document.body.textContent).toContain(m.website_testcall_callended());
+	expect(document.body.textContent).toContain('Итог звонка');
+	expect(sockets[0].close).toHaveBeenCalledOnce();
+	expect(fetch).toHaveBeenCalledOnce();
+	expect(ym.mock.calls).toEqual([
+		[METRIKA_ID, 'reachGoal', 'demo_call'],
+		[METRIKA_ID, 'reachGoal', 'demo_call_conversation']
+	]);
+});
+
+it('applies the call snapshot even when conversation tracking throws', async () => {
+	await startDemo();
+	ym.mockImplementationOnce(() => {
+		throw new Error('Analytics unavailable');
+	});
+	await snapshot('completed', [message(0, 'Вопрос'), message(1, 'Ответ')], 'Итог звонка');
+	expect(document.body.textContent).toContain(m.website_testcall_callended());
+	expect(document.body.textContent).toContain('Итог звонка');
+	await emit({ type: 'call_ended', data: { summary: 'Итог звонка' } });
+	expect(sockets[0].close).toHaveBeenCalledOnce();
+	expect(ym).toHaveBeenCalledTimes(2);
+});
+
+it('counts an exchange once across canonical ordering, corrections, reconnect and late analysis', async () => {
+	await startDemo();
+	await emit({ type: 'transcript_update', message: message(3, 'Ответ') });
+	expect(ym).toHaveBeenCalledTimes(1);
+	await emit({ type: 'transcript_update', message: message(0, 'Вопрос') });
+	await emit({ type: 'transcript_update', message: message(0, 'Уточнённый вопрос', LATER) });
+	await emit({ type: 'transcript_update', message: message(0, 'Старый вопрос', EARLY) });
+	await emit({ type: 'transcript_update', message: message(3, 'Ответ') });
+	const obsolete = sockets[0].onmessage!;
+	vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+	document.dispatchEvent(new Event('visibilitychange'));
+	await settle();
+	expect(sockets).toHaveLength(2);
+	await snapshot('completed', [message(3, 'Ответ'), message(0, 'Уточнённый вопрос', LATER)]);
+	obsolete.call(sockets[0], {
+		data: JSON.stringify({
+			type: 'call_snapshot',
+			call_id: CALL_ID,
+			found: true,
+			call: { status: 'processing', messages: [] }
+		})
+	} as MessageEvent);
+	await emit({ type: 'call_ended', data: { summary: 'Поздний итог' } });
+	expect(document.body.textContent).toContain('Уточнённый вопрос');
+	expect(document.body.textContent).not.toContain('Старый вопрос');
+	expect(ym.mock.calls).toEqual([
+		[METRIKA_ID, 'reachGoal', 'demo_call'],
+		[METRIKA_ID, 'reachGoal', 'demo_call_conversation']
+	]);
+});
+
+it('does not count retracted caller speech or stale corrections as an exchange', async () => {
+	await startDemo();
+	await snapshot('processing', [message(0, 'Ошибочная реплика')]);
+	await emit({ type: 'transcript_update', message: message(0, '', LATER) });
+	await emit({ type: 'transcript_update', message: message(1, 'Здравствуйте') });
+	await emit({ type: 'transcript_update', message: message(0, 'Ошибочная реплика', EARLY) });
+	expect(ym).toHaveBeenCalledTimes(1);
+	await emit({ type: 'transcript_update', message: { ...message(2, 'Новый вопрос'), speaker: 'caller' } });
+	expect(ym).toHaveBeenCalledTimes(1);
+	await emit({ type: 'transcript_update', message: message(3, 'Новый ответ') });
+	expect(ym).toHaveBeenCalledTimes(2);
+});
+
+it('restores an exchange from a terminal snapshot and resets goals only for a new call', async () => {
+	await startDemo();
+	await snapshot('completed', [message(1, 'Ответ'), message(0, 'Вопрос')]);
+	expect(ym).toHaveBeenCalledTimes(2);
+	const obsolete = sockets[0].onmessage!;
+	await dismissDemo();
+	const nextCallId = 'e3ec67bc-ce08-4dd6-ab3c-1e3da4ff323c';
+	vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ call_id: nextCallId, ws_token: 'next-token' })));
+	await submitDemo();
+	await vi.waitFor(() => expect(sockets).toHaveLength(2));
+	const frame = {
+		type: 'call_snapshot',
+		found: true,
+		call: { status: 'completed', messages: [message(0, 'Вопрос'), message(1, 'Ответ')] }
+	};
+	obsolete.call(sockets[0], { data: JSON.stringify({ call_id: CALL_ID, ...frame }) } as MessageEvent);
+	await emit(frame);
+	expect(ym).toHaveBeenCalledTimes(3);
+	await emit({ call_id: nextCallId, ...frame });
+	expect(ym.mock.calls).toEqual([
+		[METRIKA_ID, 'reachGoal', 'demo_call'],
+		[METRIKA_ID, 'reachGoal', 'demo_call_conversation'],
+		[METRIKA_ID, 'reachGoal', 'demo_call'],
+		[METRIKA_ID, 'reachGoal', 'demo_call_conversation']
+	]);
 });
 
 it('retries a dropped post-call stream until late analysis arrives', async () => {
@@ -278,6 +427,7 @@ it('excludes system, non-speech and other-call frames from public history', asyn
 		'Чужой итог'
 	])
 		expect(document.body.textContent).not.toContain(hidden);
+	expect(ym.mock.calls).toEqual([[METRIKA_ID, 'reachGoal', 'demo_call']]);
 });
 
 it.each(['call_snapshot', 'transcript_update'])('does not invent a message time from %s', async (type) => {
@@ -322,6 +472,7 @@ it.each([WS_CLOSE_AUTH_FAILED, WS_CLOSE_NOT_FOUND, LIVE_STREAM_UNAVAILABLE_CODE]
 		sockets[0].onclose?.call(sockets[0], { code } as CloseEvent);
 		await settle();
 		expect(document.body.textContent).toContain('Не удалось загрузить расшифровку');
+		expect(ym.mock.calls).toEqual([[METRIKA_ID, 'reachGoal', 'demo_call']]);
 		expect(document.body.textContent).not.toContain(m.website_testcall_success());
 		vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
 		document.dispatchEvent(new Event('visibilitychange'));
@@ -349,6 +500,7 @@ it('remembers explicit dismissal before create completes without reopening or ca
 	let resolve!: (response: Response) => void;
 	vi.mocked(fetch).mockImplementationOnce(() => new Promise((done) => (resolve = done)));
 	await submitDemo();
+	expect(ym).not.toHaveBeenCalled();
 	await dismissDemo();
 	expect(fetch).toHaveBeenCalledTimes(1);
 	await startDemo();
@@ -362,6 +514,7 @@ it('remembers explicit dismissal before create completes without reopening or ca
 	});
 	expect(sockets).toHaveLength(1);
 	expect(sockets[0].close).not.toHaveBeenCalled();
+	expect(ym.mock.calls).toEqual([[METRIKA_ID, 'reachGoal', 'demo_call']]);
 });
 
 it('does not cancel or attach an observer when create resolves after page unmount', async () => {
@@ -374,6 +527,7 @@ it('does not cancel or attach an observer when create resolves after page unmoun
 	await settle();
 	expect(fetch).toHaveBeenCalledTimes(1);
 	expect(openSocket).not.toHaveBeenCalled();
+	expect(ym).not.toHaveBeenCalled();
 });
 
 it('background, stale-open ringing renewal and page unmount never request cancellation', async () => {
@@ -394,6 +548,7 @@ it('does not claim connection or request cancellation from a processing snapshot
 	await snapshot('processing', []);
 	expect(document.querySelector('[role="dialog"] [role="status"]')?.textContent?.trim()).toBe('Демо-звонок');
 	expect(document.body.textContent).not.toContain('На связи');
+	expect(ym.mock.calls).toEqual([[METRIKA_ID, 'reachGoal', 'demo_call']]);
 	await dismissDemo();
 	expect(fetch).toHaveBeenCalledTimes(1);
 });
@@ -487,6 +642,7 @@ it.each(['server', 'network'])(
 		expect(dialog.textContent).not.toContain('Failed to fetch');
 		expect(dialog.textContent).not.toContain(shared.errors_serviceunavailable());
 		expect(sockets).toHaveLength(0);
+		expect(ym).not.toHaveBeenCalled();
 	}
 );
 

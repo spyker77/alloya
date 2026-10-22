@@ -31,6 +31,8 @@ COACH_INSTRUCTIONS = (
 class CallerModel(StrEnum):
     REALTIME = "gpt-realtime-2.1"
     LIVE = "gpt-live-1"
+    ELEVEN_MINI = "eleven_realtime_v1_mini"
+    ELEVEN_MAX = "eleven_realtime_v1_max"
 
 
 class CallerCoach(StrEnum):
@@ -65,6 +67,7 @@ class AudioBuffer:
         self.pending = bytearray()
         self.playing_until = 0.0
         self.segments: deque[tuple[str | None, int]] = deque()
+        self.frame_spans: list[tuple[str | None, int, int]] = []
         self.played: dict[str, int] = {}
         self.last_item: str | None = None
         self.active = False
@@ -99,12 +102,14 @@ class AudioBuffer:
             raise ValueError("Playback time must be finite and non-negative")
         pcm = bytes(self.pending[:FRAME_BYTES])
         del self.pending[:FRAME_BYTES]
+        self.frame_spans = []
         if pcm:
             self.playing_until = now + len(pcm) / (PCM_RATE * 2)
             remaining = len(pcm)
             while remaining:
                 item_id, size = self.segments.popleft()
                 consumed = min(remaining, size)
+                self.frame_spans.append((item_id, len(pcm) - remaining, consumed))
                 if item_id is not None:
                     self.played[item_id] += consumed
                 remaining -= consumed
@@ -139,6 +144,20 @@ class AudioBuffer:
                 }
             )
         self.transitions.append({"type": "playback", "active": False})
+
+    def discard_items(self, item_ids: set[str]) -> int:
+        kept = bytearray()
+        segments = deque()
+        offset = 0
+        for item_id, size in self.segments:
+            if item_id not in item_ids:
+                kept.extend(self.pending[offset : offset + size])
+                segments.append((item_id, size))
+            offset += size
+        discarded = len(self.pending) - len(kept)
+        self.pending = kept
+        self.segments = segments
+        return discarded
 
     def take_transitions(self) -> list[dict]:
         transitions, self.transitions = self.transitions, []

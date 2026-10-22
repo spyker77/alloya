@@ -61,6 +61,7 @@ from src.infrastructure.transcription import ClipTranscriptionUsage, Recognition
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
 from tests.handlers._factories import make_call_handler, make_web_handler
+from tests.handlers._generation import CompletionStream, completion_response
 
 LEGS = ("web", "telephony")
 FRAME_SECONDS = 0.02
@@ -1058,7 +1059,7 @@ class NativeWorld(World):
         assert sample_rate == PROVIDER_RATE
         return NativeRecognition(self)
 
-    async def generate(self, **request) -> ChatCompletion:
+    async def generate(self, **request) -> ChatCompletion | CompletionStream:
         reply = self.handler.provider_ws.reply
         self.native.append(
             {
@@ -1074,18 +1075,29 @@ class NativeWorld(World):
             }
         )
         await asyncio.sleep(draw(self.stream("native-generation"), self.scenario.provider.text))
-        question = next(
-            (message["content"] for message in reversed(request["messages"]) if message["role"] == "user"),
-            "",
-        )
-        try:
-            annotated = orjson.loads(question)
-        except orjson.JSONDecodeError:
-            annotated = None
-        if isinstance(annotated, dict) and annotated.get("speaker") == "caller" and "turn" in annotated:
-            question = annotated["content"]
-        speech = GREETING if question == "Начни разговор с заданной первой реплики." else f"Ваш вопрос: {question}."
-        return ChatCompletion.model_validate(
+        question = None
+        for message in reversed(request["messages"]):
+            if message["role"] != "user":
+                continue
+            try:
+                annotated = orjson.loads(message["content"])
+            except orjson.JSONDecodeError:
+                continue
+            if isinstance(annotated, dict) and annotated.get("speaker") == "caller":
+                if "turn" not in annotated:
+                    raise ValueError("Simulated caller speech has no turn attribution")
+                question = annotated["content"]
+                break
+        if question is None:
+            if reply.origin.caller_turn != 0 or not any(
+                message == {"role": "user", "content": "Начни разговор с заданной первой реплики."}
+                for message in request["messages"]
+            ):
+                raise ValueError("Simulated generation has no attributed caller speech")
+            speech = GREETING
+        else:
+            speech = f"Ваш вопрос: {question}."
+        completion = ChatCompletion.model_validate(
             {
                 "id": f"chatcmpl_{self.uuid().hex}",
                 "object": "chat.completion",
@@ -1122,6 +1134,7 @@ class NativeWorld(World):
                 "usage": {"prompt_tokens": 100, "completion_tokens": len(speech), "total_tokens": 100 + len(speech)},
             }
         )
+        return completion_response(completion, request)
 
     async def stream_speech(self, fragments, voice, role, rate, timeout, usage):
         item = self.handler.provider_ws.reply.item_id

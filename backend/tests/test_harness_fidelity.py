@@ -35,7 +35,7 @@ E2E_SEED = Path(tests.e2e.__file__).parent / "seed.py"
 SRC = Path(tests.manual.__file__).parents[2] / "src"
 ASSEMBLER = "assemble_system_prompt"
 
-PROMPT_FORWARDERS = {"_caller_stream.py", "_retrieval_contract.py"}
+PROMPT_FORWARDERS = {"_caller_bridge.py", "_caller_stream.py", "_retrieval_contract.py"}
 SPEECH_STYLE_SENDERS = {"voice_corpus.py"}
 REQUIRED_KWARGS = {"TeammateRef": ("specialty",)}
 PRODUCTION_LOADERS = {

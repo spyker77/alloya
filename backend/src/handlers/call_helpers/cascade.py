@@ -2,6 +2,7 @@ import asyncio
 import base64
 import contextlib
 import copy
+import json
 import logging
 import math
 from collections.abc import Sequence
@@ -12,16 +13,25 @@ from typing import Protocol
 from uuid import uuid4
 
 import orjson
+from openai.types.completion_usage import CompletionUsage
 from pydantic import ValidationError
+from pydantic_core import from_json
 
 from src.ai.control import ControlOutcome
 from src.ai.conversation_turn import (
     CONVERSATION_BASIS_INSTRUCTION,
+    CONVERSATION_MAX_SENTENCES,
+    CONVERSATION_SENTENCE_HEADER,
+    CONVERSATION_SENTENCE_INSTRUCTION,
+    CONVERSATION_TOOL_INSTRUCTION,
     CONVERSATION_TURN_POLICY,
     CONVERSATION_TURN_TOOL_NAME,
     ConversationDecision,
     ConversationTurn,
+    SentenceProjectionError,
     conversation_decision_schema,
+    conversation_sentence_schema,
+    sentence_turn_arguments,
 )
 from src.ai.models import (
     STREAMING_STT_MODEL,
@@ -45,7 +55,7 @@ from src.handlers.call_helpers.response_lifecycle import (
     ReplyRequestOrigin,
 )
 from src.handlers.call_helpers.session import wire_tools
-from src.infrastructure.speechkit import StreamingSynthesisUsage, stream_speech
+from src.infrastructure.speechkit import SpeechSynthesisError, StreamingSynthesisUsage, stream_speech
 from src.infrastructure.transcription import RecognitionModeEnum, get_speech_transcriber
 from src.infrastructure.yandex import get_yandex_vector_store_client, yandex_model_uri
 from src.utils.time_utils import current_business_time
@@ -117,6 +127,7 @@ class CascadeHost(Protocol):
     def _cp_composed_action_state(self) -> dict: ...
     def _cp_history_length(self) -> int: ...
     def _cp_bind_caller_input(self, identity: str) -> None: ...
+    def _cp_resume_caller_input(self, session: object) -> None: ...
     def _cp_prepare_input_knowledge(
         self,
         session: object,
@@ -167,7 +178,7 @@ class ComposedReply:
     text: str = ""
     output: list[dict] = field(default_factory=list)
     usage: dict | None = None
-    synthesis: StreamingSynthesisUsage = field(default_factory=StreamingSynthesisUsage)
+    synthesis: list[StreamingSynthesisUsage] = field(default_factory=list)
     task: asyncio.Task | None = None
     started: bool = False
     cancelled: bool = False
@@ -184,6 +195,7 @@ class FirstAudio:
     reply: ComposedReply
     arguments: str
     error: Exception | None = None
+    released: bool = False
 
 
 def bounded_inputs(inputs: list[dict]) -> list[dict]:
@@ -199,6 +211,15 @@ def bounded_inputs(inputs: list[dict]) -> list[dict]:
         while kept and kept[0].get("type") == "function_call_output":
             kept.pop(0)
     return kept
+
+
+def unique_decision_fields(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate decision field")
+        result[key] = value
+    return result
 
 
 class CascadeSession:
@@ -243,6 +264,7 @@ class CascadeSession:
                     except Exception as exc:
                         event.error = exc
                     if event.error is None:
+                        event.released = True
                         yield event.event
                 else:
                     yield event
@@ -365,7 +387,8 @@ class CascadeSession:
             return
         if len(pcm) % 2 or len(pcm) > CASCADE_FRAME_BYTES:
             raise ValueError("Invalid PCM frame size")
-        self.cancel_input_close()
+        if self.cancel_input_close() and self.input is not None and not self.input.committed.is_set():
+            self.host._cp_resume_caller_input(self)
         if self.input is None:
             self.input = CallerInput(self.recognized)
             if sum(not task.done() for task in self.inputs) >= CASCADE_PENDING_INPUTS:
@@ -400,17 +423,23 @@ class CascadeSession:
         current.space.set()
         logger.warning(f"{self.host._cp_label} - caller input marked incomplete: {reason}")
 
-    def cancel_input_close(self) -> None:
-        if self.input_close_task is not None and not self.input_close_task.done():
+    def cancel_input_close(self) -> bool:
+        if (
+            self.input_close_task is not None
+            and not self.input_close_task.done()
+            and not self.input_close_task.cancelling()
+        ):
             self.input_close_task.cancel()
             if self.input is not None and self.input.knowledge is not None:
                 self.input.knowledge.task.cancel()
                 self.input.knowledge = None
+            return True
+        return False
 
     async def finish_input(self, current: CallerInput) -> None:
         if not current.incomplete:
             transcript = " ".join([*current.text, current.partial]).strip()
-            current.knowledge = self.host._cp_prepare_input_knowledge(self, transcript, None)
+            current.knowledge = self.host._cp_prepare_input_knowledge(self, transcript, current.knowledge)
         await self.host.clock.wait(MANUAL_RESUME_AFTER_COMMIT_MS / 1000)
         if self.state is ConversationStateEnum.OPEN and self.input is current:
             self.input = None
@@ -528,7 +557,20 @@ class CascadeSession:
                         current.partial = ""
                     else:
                         current.partial = update.text
-                    if current.knowledge is not None and not current.incomplete:
+                    if (
+                        not current.incomplete
+                        and self.state is ConversationStateEnum.OPEN
+                        and self.recognized is current.task
+                        and (
+                            (self.input is None and current.committed.is_set())
+                            or (
+                                self.input is current
+                                and self.input_close_task is not None
+                                and not self.input_close_task.done()
+                                and not self.input_close_task.cancelling()
+                            )
+                        )
+                    ):
                         current.knowledge = self.host._cp_prepare_input_knowledge(
                             self, " ".join([*current.text, current.partial]).strip(), current.knowledge
                         )
@@ -595,7 +637,7 @@ class CascadeSession:
         except asyncio.CancelledError:
             status = CompletionStatusEnum.CANCELLED
             raise
-        except ValidationError as exc:
+        except (ValidationError, SentenceProjectionError) as exc:
             reply.control = None
             feedback = orjson.dumps(
                 [
@@ -607,12 +649,20 @@ class CascadeSession:
                     }
                     for issue in exc.errors(include_input=False, include_context=False, include_url=False)
                 ]
+                if isinstance(exc, ValidationError)
+                else [{"field": "arguments", "error": str(exc)}]
             ).decode()
-            if origin is not None:
+            if origin is not None and self.current(reply) and not reply.text:
                 reply.validation_feedback = DecisionFeedback(origin, feedback)
             error = "Invalid conversation decision"
             logger.error(f"{self.host._cp_label} - invalid conversation decision: {feedback}")
+        except SpeechSynthesisError:
+            failure = CompletionFailureReasonEnum.SPEECH_SYNTHESIS_FAILED
+            error = "Speech synthesis failed"
+            logger.exception(f"{self.host._cp_label} - speech synthesis failed")
         except Exception:
+            if reply.incomplete:
+                status = CompletionStatusEnum.INCOMPLETE
             if body_timeout.expired():
                 failure = CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
             error = "Conversation reply deadline exhausted" if failure is not None else "Conversation generation failed"
@@ -701,13 +751,15 @@ class CascadeSession:
                 {"response_id": reply.identity},
                 known,
             )
-        if reply.synthesis.submitted_characters:
+        for synthesis in reply.synthesis:
+            if not synthesis.submitted_characters:
+                continue
             self.host._cp_record_vendor_cost(
                 CostCategoryEnum.SPEECH_SYNTHESIS,
                 SYNTHESIS_MODEL,
-                {Unit.SYNTHESIS_REQUEST: math.ceil(reply.synthesis.submitted_characters / SYNTHESIS_CHARS_PER_REQUEST)},
-                {"response_id": reply.identity, "submitted_characters": reply.synthesis.submitted_characters},
-                reply.synthesis.completed,
+                {Unit.SYNTHESIS_REQUEST: math.ceil(synthesis.submitted_characters / SYNTHESIS_CHARS_PER_REQUEST)},
+                {"response_id": reply.identity, "submitted_characters": synthesis.submitted_characters},
+                synthesis.completed,
             )
 
     async def generate(self, reply: ComposedReply) -> None:
@@ -723,9 +775,8 @@ class CascadeSession:
                 },
                 context=self.turn_validation_context(self.host._cp_composed_action_state()),
             )
-            reply.text = turn.speech
             reply.control = turn.outcome()
-            await self.synthesize(reply, turn.model_dump_json())
+            await self.synthesize(reply, turn.model_dump_json(), turn.speech)
             return
         inputs = self.host._cp_composed_context(reply.origin.generation, reply.anchored)
         evidence = await self.host._cp_composed_evidence()
@@ -733,17 +784,13 @@ class CascadeSession:
             raise StaleReply()
         if evidence is not None:
             query, found = evidence
-            call_id = f"search_{uuid4().hex}"
-            inputs.extend(
-                [
-                    {
-                        "type": "function_call",
-                        "call_id": call_id,
-                        "name": FILE_SEARCH_TOOL_NAME,
-                        "arguments": orjson.dumps({"query": query}).decode(),
-                    },
-                    {"type": "function_call_output", "call_id": call_id, "output": fence_tool_result(found)},
-                ]
+            inputs.append(
+                {
+                    "role": "user",
+                    "content": orjson.dumps(
+                        {"source": "Результат поиска платформы", "query": query, "result": fence_tool_result(found)}
+                    ).decode(),
+                }
             )
         if evidence := reply.request.get("evidence"):
             inputs.append({"role": "user", "content": f"{CONTEXT_PREFIX} {evidence}"})
@@ -785,83 +832,83 @@ class CascadeSession:
             inputs,
             reply.configuration["instructions"]
             + "\n\n"
+            + (CONVERSATION_TOOL_INSTRUCTION if functions else CONVERSATION_SENTENCE_INSTRUCTION)
+            + "\n"
             + CONVERSATION_TURN_POLICY
             + "\n\nТекущее состояние платформы: "
             + orjson.dumps(state).decode()
             + CONVERSATION_BASIS_INSTRUCTION,
         )
         reply.generation_started = True
-        response = await get_yandex_vector_store_client().chat.completions.create(
-            model=yandex_model_uri(self.model),
-            messages=messages,
-            tools=[
-                *(
-                    {"type": "function", "function": {key: value for key, value in tool.items() if key != "type"}}
-                    for tool in wire_tools(functions)
-                ),
-                {
-                    "type": "function",
-                    "function": {
-                        "name": CONVERSATION_TURN_TOOL_NAME,
-                        "description": "Следующий шаг разговора: реплика, управление или ожидание собеседника",
-                        "parameters": conversation_decision_schema(self.speech_permission(state["actions"])),
+        request = {
+            "model": yandex_model_uri(self.model),
+            "messages": messages,
+            "reasoning_effort": "none",
+            "temperature": 0,
+            "max_tokens": CASCADE_REPLY_MAX_TOKENS,
+            "store": False,
+        }
+        if functions:
+            response = await get_yandex_vector_store_client().chat.completions.create(
+                **request,
+                tools=[
+                    *(
+                        {"type": "function", "function": {key: value for key, value in tool.items() if key != "type"}}
+                        for tool in wire_tools(functions)
+                    ),
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": CONVERSATION_TURN_TOOL_NAME,
+                            "description": "Следующий шаг разговора: реплика, управление или ожидание собеседника",
+                            "parameters": conversation_decision_schema(self.speech_permission(state["actions"])),
+                        },
                     },
-                },
-            ],
-            tool_choice="required",
-            parallel_tool_calls=False,
-            reasoning_effort="none",
-            temperature=0,
-            max_tokens=CASCADE_REPLY_MAX_TOKENS,
-            store=False,
-        )
-        if response.usage is not None:
-            usage = response.usage.model_dump(mode="json")
-            reply.usage = {
-                "input_tokens": usage.get("prompt_tokens"),
-                "output_tokens": usage.get("completion_tokens"),
-                "input_tokens_details": usage.get("prompt_tokens_details"),
-                "output_tokens_details": usage.get("completion_tokens_details"),
-            }
-        intervening_input = False
-        recognized = reply.recognized
-        while self.current(reply):
-            pending = self.input.task if self.input is not None else self.recognized
-            if pending is recognized:
-                break
-            intervening_input = True
-            if pending is None:
-                raise StaleReply()
-            await asyncio.wait({pending})
-            recognized = pending
-        if not self.current(reply) or self.host._cp_composed_input_pending():
-            raise StaleReply()
-        choice = response.choices[0]
-        message = choice.message
-        if choice.finish_reason != "tool_calls" or not message.tool_calls or message.refusal:
-            reply.incomplete = True
+                ],
+                tool_choice="required",
+                parallel_tool_calls=False,
+            )
+            self.receive_usage(reply, response.usage)
+            intervening_input = await self.resolve_generation_input(reply)
+            choice = response.choices[0]
+            message = choice.message
+            if choice.finish_reason != "tool_calls" or not message.tool_calls or message.refusal:
+                reply.incomplete = True
+                return
+            if len(message.tool_calls) != 1 or (message.content and message.content.strip()):
+                raise ValueError("A reply must choose exactly one outcome without accompanying speech")
+            tool = message.tool_calls[0]
+            if tool.function.name != CONVERSATION_TURN_TOOL_NAME:
+                if intervening_input:
+                    raise StaleReply()
+                if tool.function.name not in {function["name"] for function in functions}:
+                    raise ValueError("Tool is outside the captured catalog")
+                call = {
+                    "type": "function_call",
+                    "call_id": tool.id,
+                    "name": tool.function.name,
+                    "arguments": tool.function.arguments,
+                }
+                self.calls[tool.id] = call
+                reply.output.append(call)
+                return
+            decision = ConversationDecision.model_validate_json(
+                tool.function.arguments,
+                context=self.turn_validation_context(self.host._cp_composed_action_state()),
+            )
+        else:
+            await self.generate_sentences(reply, request, state["actions"], inputs)
             return
-        if len(message.tool_calls) != 1 or (message.content and message.content.strip()):
-            raise ValueError("A reply must choose exactly one outcome without accompanying speech")
-        tool = message.tool_calls[0]
-        if tool.function.name != CONVERSATION_TURN_TOOL_NAME:
-            if intervening_input:
-                raise StaleReply()
-            if tool.function.name not in {function["name"] for function in functions}:
-                raise ValueError("Tool is outside the captured catalog")
-            call = {
-                "type": "function_call",
-                "call_id": tool.id,
-                "name": tool.function.name,
-                "arguments": tool.function.arguments,
-            }
-            self.calls[tool.id] = call
-            reply.output.append(call)
-            return
-        decision = ConversationDecision.model_validate_json(
-            tool.function.arguments,
-            context=self.turn_validation_context(self.host._cp_composed_action_state()),
-        )
+        arguments = self.admit_decision(reply, decision, inputs, intervening_input)
+        await self.synthesize(reply, arguments, decision.speech)
+
+    def admit_decision(
+        self,
+        reply: ComposedReply,
+        decision: ConversationDecision,
+        inputs: list[dict],
+        intervening_input: bool,
+    ) -> str:
         if (
             decision.callback is not None
             and decision.callback.request_turn is not None
@@ -881,35 +928,210 @@ class CascadeSession:
         arguments = decision.model_dump_json(exclude={"basis", "callback"})
         turn = self.admit_turn(arguments)
         reply.control = replace(turn.outcome(), callback=decision.callback)
-        reply.text = turn.speech
-        await self.synthesize(reply, arguments)
+        return arguments
 
-    async def synthesize(self, reply: ComposedReply, arguments: str) -> None:
-        text = reply.text
+    def receive_usage(self, reply: ComposedReply, received: CompletionUsage | None) -> None:
+        if received is not None:
+            usage = received.model_dump(mode="json")
+            reply.usage = {
+                "input_tokens": usage.get("prompt_tokens"),
+                "output_tokens": usage.get("completion_tokens"),
+                "input_tokens_details": usage.get("prompt_tokens_details"),
+                "output_tokens_details": usage.get("completion_tokens_details"),
+            }
+
+    async def resolve_generation_input(self, reply: ComposedReply) -> bool:
+        intervening_input = False
+        recognized = reply.recognized
+        while self.current(reply):
+            pending = self.input.task if self.input is not None else self.recognized
+            if pending is recognized:
+                break
+            intervening_input = True
+            if pending is None:
+                raise StaleReply()
+            await asyncio.wait({pending})
+            recognized = pending
+        if not self.current(reply) or self.host._cp_composed_input_pending():
+            raise StaleReply()
+        return intervening_input
+
+    async def generate_sentences(
+        self,
+        reply: ComposedReply,
+        request: dict,
+        actions: dict,
+        inputs: list[dict],
+    ) -> None:
+        queue: asyncio.Queue[str | None] = asyncio.Queue(CONVERSATION_MAX_SENTENCES + 1)
+        queued: list[str] = []
+        header: dict | None = None
+        worker: asyncio.Task | None = None
+        content = ""
+        finish = None
+        chunks = 0
+        provider_id = None
+
+        def incomplete_decision() -> ValueError:
+            return ValueError(
+                f"Incomplete sentence decision: finish={finish!r} content_chars={len(content)} "
+                f"chunks={chunks} output_tokens={(reply.usage or {}).get('output_tokens')} "
+                f"provider_id={provider_id!r}"
+            )
+
+        async def speak() -> None:
+            while (sentence := await queue.get()) is not None:
+                if not self.current(reply):
+                    raise StaleReply()
+                speech = " ".join([*([reply.text] if reply.text else []), sentence])
+                arguments = orjson.dumps(
+                    {
+                        **{name: header[name] for name in CONVERSATION_SENTENCE_HEADER},
+                        "speech": speech,
+                    }
+                ).decode()
+                self.admit_turn(arguments)
+                await self.synthesize(reply, arguments, sentence)
+                if reply.text != speech:
+                    raise ValueError("Sentence has no released audio")
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                stream = await get_yandex_vector_store_client().chat.completions.create(
+                    **request,
+                    response_format={
+                        "type": "json_schema",
+                        "json_schema": {
+                            "name": CONVERSATION_TURN_TOOL_NAME,
+                            "schema": conversation_sentence_schema(self.speech_permission(actions)),
+                            "strict": False,
+                        },
+                    },
+                    stream=True,
+                    stream_options={"include_usage": True},
+                )
+                async with stream:
+                    async for chunk in stream:
+                        chunks += 1
+                        provider_id = chunk.id
+                        if not chunk.choices:
+                            self.receive_usage(reply, chunk.usage)
+                        if not self.current(reply):
+                            raise StaleReply()
+                        for choice in chunk.choices:
+                            delta = choice.delta
+                            if choice.index != 0 or delta.tool_calls or delta.function_call or delta.refusal:
+                                raise ValueError("Unexpected streamed outcome")
+                            finish = choice.finish_reason or finish
+                            content += delta.content or ""
+                            if finish is not None and finish != "stop":
+                                reply.incomplete = True
+                                raise incomplete_decision()
+                            if not content.strip():
+                                continue
+                            try:
+                                partial = from_json(content)
+                            except ValueError as exc:
+                                if finish == "stop" or not str(exc).startswith("EOF while parsing"):
+                                    raise
+                                partial = from_json(content, allow_partial=True)
+                            else:
+                                self.sentence_decision(json.loads(content, object_pairs_hook=unique_decision_fields))
+                            if not isinstance(partial, dict) or not {*CONVERSATION_SENTENCE_HEADER, "sentences"} <= set(
+                                partial
+                            ):
+                                continue
+                            projected = sentence_turn_arguments({"callback": None, **partial})
+                            sentences = partial["sentences"]
+                            proposed = {name: partial[name] for name in CONVERSATION_SENTENCE_HEADER}
+                            if header is not None and proposed != header:
+                                raise ValueError("Decision changed after sentence admission")
+                            if sentences[: len(queued)] != queued:
+                                raise ValueError("Sentence prefix changed")
+                            if (
+                                not sentences
+                                or projected["intent"] != CallerIntentEnum.QUESTION
+                                or projected["action"] != ControlAction.STAY
+                            ):
+                                continue
+                            self.admit_turn(
+                                orjson.dumps(
+                                    {key: value for key, value in projected.items() if key != "callback"}
+                                ).decode()
+                            )
+                            header = proposed
+                            if worker is None:
+                                worker = group.create_task(speak())
+                            for sentence in sentences[len(queued) :]:
+                                queued.append(sentence)
+                                queue.put_nowait(sentence)
+                if finish != "stop" or not content.strip():
+                    reply.incomplete = True
+                    raise incomplete_decision()
+                decision = self.sentence_decision(json.loads(content, object_pairs_hook=unique_decision_fields))
+                if worker is not None:
+                    queue.put_nowait(None)
+                    if not decision.actions:
+                        await worker
+                intervening_input = await self.resolve_generation_input(reply)
+                arguments = self.admit_decision(reply, decision, inputs, intervening_input)
+                if worker is not None:
+                    await worker
+                    if reply.text != decision.speech:
+                        raise ValueError("Released sentences differ from final decision")
+                else:
+                    await self.synthesize(reply, arguments, decision.speech)
+        except ExceptionGroup as exc:
+            if not self.current(reply):
+                raise StaleReply() from exc
+            if exc.subgroup(SpeechSynthesisError) is not None:
+                raise SpeechSynthesisError() from exc
+            cause = exc.exceptions[0] if len(exc.exceptions) == 1 else exc
+            if isinstance(cause, (ValidationError, SentenceProjectionError)) and reply.text:
+                raise ValueError("Invalid decision after released speech") from cause
+            raise cause from exc
+
+    def sentence_decision(self, value: dict) -> ConversationDecision:
+        projected = sentence_turn_arguments(value)
+        return ConversationDecision.model_validate(
+            {**projected, "basis": value.get("basis")},
+            context=self.turn_validation_context(self.host._cp_composed_action_state()),
+        )
+
+    async def synthesize(self, reply: ComposedReply, arguments: str, text: str) -> None:
         if not text:
             return
+        previous = reply.text
+        delta = " " + text if previous else text
+        reply.text = previous + delta
+        usage = StreamingSynthesisUsage()
+        reply.synthesis.append(usage)
         text_event = {
             "type": "response.output_text.delta",
             "response_id": reply.identity,
             "item_id": reply.item_id,
-            "delta": text,
+            "delta": delta,
         }
 
         async def text_stream():
             yield text
 
         first_chunk = True
+        frame = None
         try:
-            async with contextlib.aclosing(
-                stream_speech(
-                    text_stream(),
-                    reply.configuration["voice"],
-                    reply.configuration["amplua"],
-                    CASCADE_RATE,
-                    CASCADE_REPLY_TIMEOUT,
-                    reply.synthesis,
-                )
-            ) as speech:
+            async with (
+                contextlib.aclosing(text_stream()) as fragments,
+                contextlib.aclosing(
+                    stream_speech(
+                        fragments,
+                        reply.configuration["voice"],
+                        reply.configuration["amplua"],
+                        CASCADE_RATE,
+                        CASCADE_REPLY_TIMEOUT,
+                        usage,
+                    )
+                ) as speech,
+            ):
                 async for pcm in speech:
                     if not self.current(reply):
                         raise StaleReply()
@@ -936,9 +1158,21 @@ class CascadeSession:
                     await self.emit(audio_event, False)
             if not self.current(reply):
                 raise StaleReply()
+            if usage.completed and usage.received_bytes:
+                await self.emit(
+                    {
+                        "type": "response.audio.unit_done",
+                        "response_id": reply.identity,
+                        "item_id": reply.item_id,
+                        "audio_bytes": sum(part.received_bytes for part in reply.synthesis),
+                        "sample_rate": CASCADE_RATE,
+                        "text": text,
+                    },
+                    False,
+                )
         finally:
-            if first_chunk:
-                reply.text = ""
+            if frame is None or not frame.released:
+                reply.text = previous
 
     def admit_turn(self, arguments: str) -> ConversationTurn:
         actions = self.host._cp_composed_action_state()

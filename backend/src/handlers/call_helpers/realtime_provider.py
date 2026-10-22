@@ -4,7 +4,7 @@ from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.control import ControlOutcome
 from src.ai.prompt_assembler import with_tool_capabilities
 from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum, TranscriptScopeEnum
-from src.handlers.call_helpers.cascade import CascadeHost, CascadeSession
+from src.handlers.call_helpers.cascade import CascadeHost, CascadeSession, ConversationStateEnum
 from src.handlers.call_helpers.response_lifecycle import (
     ReplyRequestOrigin,
     ResponseCompletion,
@@ -32,12 +32,17 @@ class CascadeProvider:
         if session is None or session.reply is None:
             return False
         reply = session.reply
-        return (
-            reply.identity == response_id
-            and reply.task is not None
-            and not reply.task.done()
-            and session.current(reply)
-        )
+        if reply.task is None or reply.task.done():
+            return False
+        if not reply.started:
+            return (
+                session.state is ConversationStateEnum.OPEN
+                and session.failure is None
+                and session.host.provider_ws is session
+                and not reply.cancelled
+                and reply.origin == session.host._cp_reply_request_origin()
+            )
+        return reply.identity == response_id and session.current(reply)
 
     def can_adopt_current_input(self, session: CascadeSession | None, response_id: str | None) -> bool:
         if session is None or session.reply is None:

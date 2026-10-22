@@ -101,6 +101,7 @@ async def test_disabling_and_re_enabling_clears_the_failure_streak(
     test_client, auth_headers, db_session, resolvable_webhook_urls
 ):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
+    assert created.status_code == 201, created.text
     endpoint_id = created.json()["endpoint"]["id"]
     stored = (await db_session.execute(select(WebhookEndpoint))).scalar_one()
     stored.consecutive_failures = 4

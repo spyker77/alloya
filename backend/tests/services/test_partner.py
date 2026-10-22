@@ -990,7 +990,6 @@ async def test_a_partial_wire_topup_earns_commission_only_on_its_wallet_credit(
     create_payment,
     monkeypatch,
 ):
-    monkeypatch.setattr("src.services.payment_settlement.on_payment_credited", AsyncMock())
     partner = await make_workspace(db_session, "WirePartner")
     client = await db_session.get(Workspace, test_user.workspace_id)
     client.partner_id = partner.id
@@ -1410,7 +1409,6 @@ async def test_pending_payment_settled_after_partner_deletion_closes_in_receipt_
     monkeypatch,
     customer_deleted,
 ):
-    monkeypatch.setattr("src.services.payment_settlement.on_payment_credited", AsyncMock())
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
         partner = await make_workspace(db_session, "PendingPartner", enrolled_days_ago=5)
         partner_id = partner.id
@@ -1516,7 +1514,6 @@ async def test_partner_close_progresses_across_more_than_one_batch_of_empty_mont
     archived,
     late_event,
 ):
-    monkeypatch.setattr("src.services.payment_settlement.on_payment_credited", AsyncMock())
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
         partner = await make_workspace(db_session, "LongGapPartner", enrolled_days_ago=5)
         partner_id = partner.id

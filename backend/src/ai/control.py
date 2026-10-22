@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import orjson
 from pydantic_ai.usage import RunUsage
 
-from src.ai.agents.call_end_agent import call_end_agent
+from src.ai.agents.call_end_agent import CallEnding, call_end_agent
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.team_agent import team_agent
 from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum, SpeakerEnum
@@ -91,14 +91,14 @@ async def decide_route(
     return ControlOutcome(ControlAction.ROUTE if target else ControlAction.STAY, target, result.usage)
 
 
-async def caller_finished(messages: list[MessageInput], usage: RunUsage) -> bool:
+async def check_call_ending(messages: list[MessageInput], usage: RunUsage) -> CallEnding | None:
     try:
         async with asyncio.timeout(CONTROL_TIMEOUT):
             result = await call_end_agent.run(_format_transcript(messages), usage=usage)
     except TimeoutError:
         logger.warning("Control: caller-ending check timed out — staying")
-        return False
+        return None
     except Exception:
         logger.exception("Control: caller-ending check failed — staying")
-        return False
-    return result.output.finished
+        return None
+    return result.output

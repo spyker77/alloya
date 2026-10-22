@@ -270,6 +270,9 @@ class WebCallHandler(ControlPlaneMixin):
         kind = response.get("type", "")
         if not self._cp_response_event_is_current(response):
             return
+        if kind == "response.audio.unit_done":
+            self._cp_on_audio_unit_done(response)
+            return
         if kind == "response.created":
             await self._cp_on_response_created(response)
         if kind != "response.done":

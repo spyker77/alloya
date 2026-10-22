@@ -33,7 +33,6 @@ from src.handlers.call_helpers.caller_turn_engine import (
     CommitCallerTurn,
     ForwardCallerAudio,
     NotifyCallerSpeaking,
-    ReplyKindEnum,
     RequestReply,
     ScoreEndpoint,
 )
@@ -47,7 +46,6 @@ from src.handlers.call_helpers.constants import (
     MANUAL_ENDPOINT_SILENCE_MS,
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
     MANUAL_PROVISIONAL_WAIT_MS,
-    MANUAL_REASK_AFTER_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
     MANUAL_SPEECH_LOOKBACK_MS,
     MANUAL_SPEECH_ONSET_MS,
@@ -227,7 +225,7 @@ def decides(monkeypatch, complete: bool, probability: float = 0.9) -> list[float
 def manual_handler(monkeypatch, complete: bool = True, make=make_call_handler):
     decides(monkeypatch, complete)
     handler = make()
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
     handler.provider_ws.reply = None
     handler._launch_control_decision = MagicMock()
@@ -414,10 +412,39 @@ async def test_a_turn_that_answered_is_never_reasked(monkeypatch):
     await handler._cp_caller_turns_reply_started()
     handler.provider_ws.reset_mock()
 
-    handler.clock.advance(MANUAL_REASK_AFTER_MS / 1000 * 3)
+    handler.clock.advance(1.2)
     await handler._cp_run_caller_intents(handler.caller_turn.tick())
 
     assert sent(handler) == []
+
+
+@pytest.mark.parametrize("make", [make_web_handler, make_call_handler], ids=["web", "telephony"])
+async def test_an_accepted_question_keeps_one_request_while_native_start_delivery_is_delayed(monkeypatch, make):
+    handler = manual_handler(monkeypatch, complete=True, make=partial(make, clock=DrivenClock()))
+    quiet_caller_turn_side_effects(handler)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+    await handler._cp_caller_turns_frame(_pcm8k(3000), 8000)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
+    await settle(handler)
+    assert sent(handler).count("response.create") == 1
+    await handler._cp_ingest_caller_transcript({"transcript": "Сколько стоит маникюр?"})
+
+    for delay in (0.5, 0.7):
+        handler.clock.advance(delay)
+        await handler._cp_tick_caller_turns()
+        await handler._cp_caller_turns_frame(bytes(320), 8000)
+
+    assert sent(handler).count("response.create") == 1
+    assert _caller_rows(handler) == ["Сколько стоит маникюр?"]
+    await provider_sends(
+        handler,
+        native_response_created(handler, "resp_delayed_native_start"),
+        _lifecycle_audio("resp_delayed_native_start"),
+    )
+    if make is make_web_handler:
+        assert any(call.args[0].get("type") == "audio" for call in handler.send_to_browser.await_args_list)
+    else:
+        handler.telephony.send_audio.assert_awaited()
 
 
 async def test_playing_an_injected_clip_puts_the_caller_engine_into_self_speaking(monkeypatch):
@@ -586,6 +613,32 @@ async def test_a_caller_talking_over_our_clip_requests_one_answer_only_after_val
     finally:
         release_clip.set()
         await asyncio.gather(clip, return_exceptions=True)
+
+
+async def test_a_late_accepted_carrier_question_does_not_race_its_native_reply(monkeypatch):
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
+    quiet_caller_turn_side_effects(handler)
+    await handler._cp_own_playout(True)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+    await handler._cp_caller_turns_frame(_pcm8k(3000), 8000)
+    await handler._cp_own_playout(False)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
+    await settle(handler)
+    assert handler.caller_turn.provisional_pending
+    assert "response.create" not in sent(handler)
+    handler.clock.advance(0.5)
+
+    await handler._cp_ingest_caller_transcript({"transcript": "подскажите сколько стоит маникюр"})
+    await handler._cp_tick_caller_turns()
+
+    assert sent(handler).count("response.create") == 1
+    assert _caller_rows(handler) == ["подскажите сколько стоит маникюр"]
+    await provider_sends(
+        handler,
+        native_response_created(handler, "resp_late_carrier_question"),
+        _lifecycle_audio("resp_late_carrier_question"),
+    )
+    handler.telephony.send_audio.assert_awaited()
 
 
 async def test_our_own_echo_through_our_clip_never_requests_or_cancels_an_answer(monkeypatch):
@@ -892,7 +945,7 @@ async def test_the_web_probe_drives_the_same_commit_path_as_the_telephony_bridge
 
 async def test_a_score_from_a_dead_session_never_drives_the_new_sessions_turn(monkeypatch):
     handler = make_call_handler()
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
     old_session_gate, new_session_gate = threading.Event(), threading.Event()
 
@@ -932,7 +985,7 @@ def _is_score(task) -> bool:
 
 async def test_cancelling_caller_turn_tasks_reaches_every_score_in_flight(monkeypatch):
     handler = make_call_handler()
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
     release = threading.Event()
 
@@ -1038,7 +1091,7 @@ def reconnecting(monkeypatch, make):
     handler.realtime = CascadeProvider()
     quiet_caller_turn_side_effects(handler)
     _wire_reconnect(ParityLeg("web" if make is make_web_handler else "telephony", handler))
-    fresh = AsyncMock()
+    fresh = AsyncMock(reply=None)
     fresh.state = SimpleNamespace(name="OPEN")
     monkeypatch.setattr(
         "src.handlers.call_helpers.realtime_provider.CascadeProvider.open_session",
@@ -1250,7 +1303,7 @@ async def test_fresh_words_after_a_reconnect_are_heard_when_the_doubtful_remaind
         [
             ForwardCallerAudio((bytes(rate // 50 * 2),) * 5, rate, 0),
             CommitCallerTurn(EndpointReasonEnum.CAP, 0.5, handler.clock.now(), 0, False, 0.0),
-            RequestReply(ReplyKindEnum.TURN, False),
+            RequestReply(False),
         ]
     )
     await settle(handler)
@@ -1303,7 +1356,7 @@ def _payloads(handler):
 
 def _pushing_handler(monkeypatch):
     handler = make_call_handler()
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
     handler.tools_executor = AsyncMock()
     handler.tools_executor.build_tools_list = AsyncMock(return_value=[])
@@ -1344,7 +1397,7 @@ async def test_a_reconnected_session_receives_the_complete_native_profile(monkey
 
     await handler._cp_push_active_config()
     (initial,) = _payloads(handler)
-    fresh = AsyncMock()
+    fresh = AsyncMock(reply=None)
     fresh.state = SimpleNamespace(name="OPEN")
     handler.provider_ws = fresh
     await handler._cp_push_session(fresh, handler.system_message)
@@ -1764,11 +1817,11 @@ async def test_endpoint_uncertainty_belongs_only_to_its_native_reply_request(mon
     await handler._cp_run_caller_intent(NotifyCallerSpeaking(True))
     await handler._cp_run_caller_intent(ForwardCallerAudio((frame,) * 50, rate, 50))
     await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.CAP, 0.0, 0.0, 0, False, 0.0))
-    await handler._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, True))
+    await handler._cp_run_caller_intent(RequestReply(True))
     await handler._cp_run_caller_intent(NotifyCallerSpeaking(True))
     await handler._cp_run_caller_intent(ForwardCallerAudio((frame,) * 40, rate, 40))
     await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, 1.0, 0, False, 0.0))
-    await handler._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+    await handler._cp_run_caller_intent(RequestReply(False))
 
     wire = _provider_messages(handler)
     assert [m["type"] for m in wire] == [

@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -8,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
+from src.ai.control import ControlOutcome
 from src.enums.telephony import (
     CallbackDestinationEnum,
     CallbackRequestEnum,
@@ -329,32 +331,6 @@ async def test_hang_up_settles_callback_after_final_handover_transcript(
     assert snapshots == [[{"speaker": row.speaker, "turn": row.sequence, "content": row.content} for row in rows]]
 
 
-async def test_a_booking_that_completes_before_the_withdrawal_is_cancelled_the_same_way(
-    committed_billing_assistant,
-    monkeypatch,
-):
-    h = await consenting_handler(committed_billing_assistant)
-    extract = extractor(monkeypatch)
-    assert (
-        await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
-    ) is True
-    assert await callback_states(h.call) == [CallStatusEnum.SCHEDULED.value]
-
-    await withdraw(h, extract)
-    del h._cp_callback_notice
-    assert (
-        await h._cp_resolve_callback(
-            SideActionEnum.CANCEL_CALLBACK,
-            h._cp_caller_intent is CallerIntentEnum.QUESTION,
-            ControlAction.STAY,
-            WITHDRAWN,
-        )
-        is True
-    )
-
-    assert await callback_states(h.call) == [CallStatusEnum.CANCELLED.value]
-
-
 @pytest.mark.parametrize("queued", [False, True], ids=["replacement-completed", "replacement-committing"])
 async def test_a_late_cancellation_cannot_cancel_a_recreated_booking_with_identical_terms(
     committed_billing_assistant,
@@ -554,3 +530,120 @@ async def test_speech_that_lands_during_the_hang_up_extraction_cannot_move_an_ol
     extract.assert_awaited_once()
     assert await callback_states(h.call) == [CallStatusEnum.SCHEDULED.value]
     assert cancellations(h) == []
+
+
+@pytest.mark.parametrize("change", ["unchanged", "revised", "later", "authority"])
+async def test_hangup_reuses_only_the_current_native_callback_interpretation(
+    committed_billing_assistant,
+    monkeypatch,
+    change,
+):
+    h = await consenting_handler(committed_billing_assistant)
+    extract = extractor(monkeypatch)
+    assert await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
+    h._cp_on_caller_speech()
+    h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Заказ отмените, а перезвон оставьте"))
+    response_id = "resp_KeptCallbackCurrentInput1"
+    await h._cp_on_response_created(native_response_created(h, response_id))
+    assert await h._cp_admit_composed_reply(response_id, h._cp_turn_settled()) is not None
+    await h._cp_finish_response(
+        {
+            "response": {"id": response_id, "status": "completed", "output": []},
+            "control": {
+                "action": "stay",
+                "target": None,
+                "actions": ["schedule_callback"],
+                "intent": "other",
+                "callback": CONFIRMED.model_copy(update={"request_turn": 3}).model_dump(mode="json"),
+            },
+        }
+    )
+    await h._cp_await_tail()
+    assert await callback_states(h.call) == [CallStatusEnum.SCHEDULED.value]
+    origin = h._cp_response_origins[response_id]
+    assert origin.caller_source == (3, h.state.messages[3].content)
+    assert origin.control.callback.request_state is CallbackRequestEnum.CONFIRMED
+    extract.reset_mock()
+    if change == "revised":
+        h.state.messages[3] = replace(h.state.messages[3], content=WITHDRAWAL)
+    elif change == "later":
+        h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=WITHDRAWAL))
+        h._cp_on_accepted_caller_turn()
+    elif change == "authority":
+        origin.generation -= 1
+    extracted = CONFIRMED if change == "authority" else WITHDRAWN
+    extract.return_value = SimpleNamespace(
+        output=extracted.model_copy(update={"request_turn": len(h.state.messages) - 1}),
+        usage=None,
+    )
+    h.state.finalized = True
+
+    await h._cp_settle_consented_callback()
+
+    cancelled = change in ("revised", "later")
+    expected = CallStatusEnum.CANCELLED if cancelled else CallStatusEnum.SCHEDULED
+    assert await callback_states(h.call) == [expected.value]
+    assert extract.await_count == int(change != "unchanged")
+
+
+@pytest.mark.parametrize(
+    "latest", ["current", "tts-failed", "failed-without-control", "cancelled", "actionless", "invalid-source"]
+)
+async def test_hangup_reuses_withdrawal_but_never_an_older_native_decision(
+    committed_billing_assistant,
+    monkeypatch,
+    latest,
+):
+    h = await consenting_handler(committed_billing_assistant)
+    extract = extractor(monkeypatch)
+    assert await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, CONFIRMED)
+    await withdraw(h, extract)
+    original_commit = AsyncSession.commit
+
+    async def failed_cancel_commit(db):
+        if any(isinstance(row, Call) and row.status is CallStatusEnum.CANCELLED for row in db.dirty):
+            raise ConnectionError("Synthetic cancellation persistence failure")
+        await original_commit(db)
+
+    monkeypatch.setattr(AsyncSession, "commit", failed_cancel_commit)
+    response_id = "resp_WithdrawCallbackCurrentInput1"
+    await h._cp_on_response_created(native_response_created(h, response_id))
+    assert await h._cp_admit_composed_reply(response_id, h._cp_turn_settled()) is not None
+    await h._cp_finish_response(
+        {
+            "response": {"id": response_id, "status": "completed", "output": []},
+            "control": {
+                "action": "stay",
+                "target": None,
+                "actions": ["cancel_callback"],
+                "intent": "other",
+                "callback": WITHDRAWN.model_dump(mode="json"),
+            },
+        }
+    )
+    await h._cp_await_tail()
+    assert await callback_states(h.call) == [CallStatusEnum.SCHEDULED.value]
+    origin = h._cp_response_origins[response_id]
+    assert origin.control.callback == WITHDRAWN
+    monkeypatch.setattr(AsyncSession, "commit", original_commit)
+    if latest == "tts-failed":
+        origin.completion_status = CompletionStatusEnum.FAILED
+    elif latest != "current":
+        newest = replace(origin)
+        h._cp_response_origins["resp_WithdrawCallbackNewestInput2"] = newest
+        if latest == "cancelled":
+            newest.completion_status = CompletionStatusEnum.CANCELLED
+        elif latest == "failed-without-control":
+            newest.completion_status = CompletionStatusEnum.FAILED
+            newest.control = None
+        elif latest == "actionless":
+            newest.control = ControlOutcome(ControlAction.STAY, None, None)
+        else:
+            newest.control = replace(origin.control, callback=WITHDRAWN.model_copy(update={"request_turn": 1}))
+    extract.reset_mock()
+    h.state.finalized = True
+
+    await h._cp_settle_consented_callback()
+
+    assert await callback_states(h.call) == [CallStatusEnum.CANCELLED.value]
+    assert extract.await_count == int(latest not in ("current", "tts-failed"))

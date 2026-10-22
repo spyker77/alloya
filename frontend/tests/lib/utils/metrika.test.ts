@@ -17,11 +17,20 @@ describe('reachGoal', () => {
 	});
 
 	it('is a silent no-op when the tag is absent (dev/staging)', () => {
-		expect(() => reachGoal(MetrikaGoal.DemoCall)).not.toThrow();
+		expect(() => reachGoal(MetrikaGoal.DemoCallRequested)).not.toThrow();
 	});
 
 	it('ignores a non-function ym (queue stub corrupted)', () => {
 		(window as unknown as { ym: unknown }).ym = 'broken';
-		expect(() => reachGoal(MetrikaGoal.DemoCall)).not.toThrow();
+		expect(() => reachGoal(MetrikaGoal.DemoCallRequested)).not.toThrow();
+	});
+
+	it('does not propagate a tracker failure or retry the goal', () => {
+		const ym = vi.fn(() => {
+			throw new Error('Analytics unavailable');
+		});
+		(window as YmWindow).ym = ym;
+		expect(() => reachGoal(MetrikaGoal.DemoCallRequested)).not.toThrow();
+		expect(ym.mock.calls).toEqual([[METRIKA_ID, 'reachGoal', 'demo_call']]);
 	});
 });

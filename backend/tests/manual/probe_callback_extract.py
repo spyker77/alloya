@@ -579,7 +579,10 @@ async def run_case(case: Case, now: datetime) -> list[str]:
         transcript.append(MessageInput(speaker=roles[speaker], content=content))
     try:
         async with asyncio.timeout(CALLBACK_EXTRACT_DEADLINE):
-            result = await callback_extract_agent.run(callback_prompt(transcript), deps=CallbackDeps(current_time=now))
+            result = await callback_extract_agent.run(
+                callback_prompt(transcript),
+                deps=CallbackDeps(current_time=now, transcript=tuple(transcript)),
+            )
     except Exception as error:
         return [f"extraction failed: {type(error).__name__}: {error}"]
     extracted = result.output

@@ -1,0 +1,638 @@
+import asyncio
+import contextlib
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import orjson
+import pytest
+from openai.types.chat import ChatCompletionChunk
+
+from src.ai.models import Unit
+from src.enums.billing import CostCategoryEnum
+from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers import cascade, control_plane
+from src.handlers.call_helpers.cascade import CascadeSession
+from src.handlers.call_helpers.conversation_context import ConversationParticipant
+from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.realtime_provider import CascadeProvider
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
+from src.infrastructure.speechkit import SpeechWord
+from tests.handlers._parity import LEGS
+
+HEADER = '{"intent":"question","actions":[],"action":"stay","callback":null,"sentences":['
+FIRST = "Цена — 7000 рублей."
+SECOND = "Продолжительность — 180 минут."
+
+
+def _chunk(text, finish):
+    return ChatCompletionChunk.model_validate(
+        {
+            "id": "chatcmpl_sentence_test",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": cascade.VOICE_ANSWER_MODEL,
+            "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": finish}],
+        }
+    )
+
+
+class SentenceStream:
+    def __init__(self):
+        self.chunks = asyncio.Queue()
+        self.closed = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        self.closed = True
+
+    async def __aiter__(self):
+        while (chunk := await self.chunks.get()) is not None:
+            if isinstance(chunk, Exception):
+                raise chunk
+            yield chunk
+
+    def content(self, text, finish):
+        self.chunks.put_nowait(_chunk(text, finish))
+
+    def finish(self):
+        self.chunks.put_nowait(
+            ChatCompletionChunk.model_validate(
+                {
+                    "id": "chatcmpl_sentence_test",
+                    "object": "chat.completion.chunk",
+                    "created": 0,
+                    "model": cascade.VOICE_ANSWER_MODEL,
+                    "choices": [],
+                    "usage": {"prompt_tokens": 20, "completion_tokens": 12, "total_tokens": 32},
+                }
+            )
+        )
+        self.chunks.put_nowait(None)
+
+
+@contextlib.asynccontextmanager
+async def _running(monkeypatch, quiet_handler, make_leg):
+    leg = make_leg()
+    owner = quiet_handler(leg.h)
+    owner.realtime = CascadeProvider()
+    owner._cp_caller_turns = 1
+    owner.state.messages = [MessageInput(SpeakerEnum.CALLER, "Сколько стоит и сколько времени занимает?")]
+    owner._cp_conversation_context().participants[0] = ConversationParticipant(None, "Тест")
+    session = CascadeSession(owner)
+    owner.provider_ws = session
+    session.configuration = owner.realtime.build_session_update(owner.assistant_config, "Отвечай по фактам", [])[
+        "session"
+    ]
+    stream = SentenceStream()
+    requests, synthesized, completions, costs = [], [], [], []
+    audio, done = asyncio.Event(), asyncio.Event()
+
+    async def create(**request):
+        requests.append(request)
+        return stream if len(requests) == 1 else SentenceStream()
+
+    async def synthesize(fragments, voice, role, rate, timeout, usage):
+        async for text in fragments:
+            synthesized.append(text)
+            usage.submitted_characters += len(text)
+            pcm = b"\x01\x00" * 480
+            usage.received_bytes += len(pcm)
+            yield pcm
+        usage.completed = True
+
+    async def consume():
+        async for event in session:
+            await owner._cp_dispatch_provider_event(event)
+            if event["type"] == "response.audio.delta" and leg.audio_emitted():
+                audio.set()
+            if event["type"] == "response.done":
+                completions.append(event)
+                done.set()
+
+    monkeypatch.setattr(
+        cascade,
+        "get_yandex_vector_store_client",
+        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+    )
+    monkeypatch.setattr(cascade, "stream_speech", synthesize)
+    monkeypatch.setattr(owner, "_cp_record_vendor_cost", lambda *args: costs.append(args))
+    owner._maybe_recover_dead_turn = AsyncMock()
+    pump = asyncio.create_task(consume())
+    try:
+        await owner._cp_send_provider(session, {"type": "response.create"})
+        async with asyncio.timeout(3):
+            yield SimpleNamespace(
+                leg=leg,
+                owner=owner,
+                session=session,
+                stream=stream,
+                requests=requests,
+                synthesized=synthesized,
+                completions=completions,
+                costs=costs,
+                audio=audio,
+                done=done,
+            )
+    finally:
+        await session.close()
+        pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize("cut", [False, True])
+@pytest.mark.parametrize("samples", [9600, 9603], ids=["whole_ms", "fractional_ms"])
+async def test_finished_sentence_history_survives_metadata_cancellation_without_waiting_for_recognition(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    cut,
+    samples,
+):
+    release = asyncio.Event()
+
+    async def recognize(pcm, rate, usage):
+        await release.wait()
+        for word in ():
+            yield word
+
+    monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+    try:
+        async with _running(monkeypatch, quiet_handler, make_leg) as run:
+
+            async def synthesize(fragments, voice, role, rate, timeout, usage):
+                async for text in fragments:
+                    usage.submitted_characters += len(text)
+                    pcm = b"\x01\x00" * samples
+                    usage.received_bytes += len(pcm)
+                    yield pcm
+                usage.completed = True
+
+            monkeypatch.setattr(cascade, "stream_speech", synthesize)
+            run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+            await run.audio.wait()
+            for _ in range(20):
+                await asyncio.sleep(0)
+            reply = run.session.reply
+            assert reply.synthesis[0].completed and not run.done.is_set()
+            origin = run.owner._cp_response_origins[reply.identity]
+            playback = origin.playback
+            total_ms = playback.sent_bytes * 1000 // (playback.sample_rate * 2)
+            playback.queued_until = run.owner.clock.now() + (0.2 if cut else -1)
+            if run.leg.name == "web":
+                run.owner._cp_on_playback_position(reply.item_id, total_ms // 2 if cut else total_ms, True)
+            run.owner._cp_retire_response()
+            await origin.history_task
+            assert origin.history is not None
+            assert origin.history.content == (FIRST if not cut and samples == 9600 else "")
+            assert origin.history.interrupted
+            assert origin.control is None
+            assert run.owner._cp_readback_delivered_at(origin.history_sequence) is None
+            assert run.owner.debt.answered_turn != run.owner._cp_caller_turns
+            assert not release.is_set()
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+async def test_complete_sentences_reach_transport_before_generation_eof_and_bill_each_request(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+        await run.audio.wait()
+        assert run.leg.audio_bytes()
+        assert run.synthesized == [FIRST]
+        assert not run.done.is_set() and not run.stream.closed
+        run.stream.content("," + orjson.dumps(SECOND).decode() + '],"basis":"Ответ по условиям"}', "stop")
+        run.stream.finish()
+        await run.done.wait()
+        reply = run.session.reply
+        assert reply.text == FIRST + " " + SECOND
+        assert reply.completion_status is CompletionStatusEnum.COMPLETED
+        assert run.synthesized == [FIRST, SECOND]
+        assert len(run.requests) == 1
+        assert "tools" not in run.requests[0]
+        assert run.requests[0]["reasoning_effort"] == "none"
+        synthesis = [cost for cost in run.costs if cost[0] is CostCategoryEnum.SPEECH_SYNTHESIS]
+        assert [cost[2] for cost in synthesis] == [{Unit.SYNTHESIS_REQUEST: 1}, {Unit.SYNTHESIS_REQUEST: 1}]
+        assert [cost[3]["submitted_characters"] for cost in synthesis] == [len(FIRST), len(SECOND)]
+        assert all(cost[4] for cost in synthesis)
+        generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
+        assert len(generation) == 1
+        assert generation[0][2] == {
+            Unit.INPUT_TEXT_TOKEN: 20,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 0,
+            Unit.OUTPUT_TEXT_TOKEN: 12,
+        }
+        assert generation[0][4]
+        assert run.completions[0]["control"]["actions"] == []
+        assert run.stream.closed
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize(
+    "boundary",
+    ["complete", "withdrawal", "correction", "withdrawal_pending", "correction_pending", "invalid", "disconnect"],
+)
+async def test_early_callback_answer_cannot_export_control_before_current_valid_metadata(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    boundary,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        prefix = '{"intent":"question","actions":["schedule_callback"],"action":"stay","sentences":['
+        run.stream.content(prefix + orjson.dumps(FIRST).decode(), None)
+        await run.audio.wait()
+        assert run.synthesized == [FIRST] and run.leg.audio_bytes()
+        assert not run.done.is_set() and not run.completions and not run.stream.closed
+        reply = run.session.reply
+        origin = run.owner._cp_response_origins[reply.identity]
+        assert origin.control is None
+        recognition = asyncio.Event()
+        recognizing = None
+        if boundary.startswith(("withdrawal", "correction")):
+            caller = (
+                "Не перезванивайте" if boundary.startswith("withdrawal") else "Нет, в семнадцать, а не в пятнадцать"
+            )
+            run.owner.update_call_messages.side_effect = run.owner.state.messages.append
+            run.owner._cp_replay.forwarded((bytes(cascade.CASCADE_RATE * 2 * 3),), cascade.CASCADE_RATE, 1)
+            run.owner._cp_replay.committed(False, run.owner.clock.now())
+            run.owner._cp_replay.bind_input("input_callback_revision")
+            run.owner._cp_replay.requested()
+
+            async def recognize():
+                await recognition.wait()
+                await run.owner._cp_ingest_caller_transcript(
+                    {"item_id": "input_callback_revision", "content_index": 0, "transcript": caller}
+                )
+
+            recognizing = run.session.recognized = asyncio.create_task(recognize())
+            if not boundary.endswith("pending"):
+                recognition.set()
+                await recognizing
+                assert not run.session.current(reply)
+        if boundary == "disconnect":
+            run.stream.chunks.put_nowait(ConnectionError("Metadata disconnected"))
+        else:
+            run.stream.content(
+                '],"callback":null,"basis":' + ("null}" if boundary == "invalid" else '"Текущая просьба"}'),
+                "stop",
+            )
+            run.stream.finish()
+        if boundary.endswith("pending"):
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert not run.done.is_set() and reply.control is None
+            recognition.set()
+            await recognizing
+            assert not run.session.current(reply)
+        await run.done.wait()
+        if boundary == "complete":
+            assert reply.completion_status is CompletionStatusEnum.COMPLETED
+            assert run.completions[0]["control"]["actions"] == ["schedule_callback"]
+        else:
+            assert reply.completion_status is not CompletionStatusEnum.COMPLETED
+            assert run.completions[0]["control"] is None
+            assert run.owner.debt.answered_turn != run.owner._cp_caller_turns
+        assert run.synthesized == [FIRST]
+        if recognizing is None:
+            assert len(run.requests) == 1
+        else:
+            assert run.owner.state.messages[-1].content == caller
+        assert run.stream.closed
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize(
+    "content,finish,usage",
+    [("", "stop", True), (" \n\t", "stop", True), ("", None, True), ("", None, False), (None, None, False)],
+)
+async def test_empty_completed_stream_keeps_incomplete_recovery_and_received_usage(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    content,
+    finish,
+    usage,
+    caplog,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        if content is not None:
+            run.stream.content(content, finish)
+        if usage:
+            run.stream.finish()
+        else:
+            run.stream.chunks.put_nowait(None)
+        await run.done.wait()
+        reply = run.session.reply
+        assert reply.completion_status is CompletionStatusEnum.INCOMPLETE
+        assert not run.synthesized and not run.leg.audio_bytes()
+        assert not reply.text and reply.validation_feedback is None
+        assert run.completions[0]["control"] is None
+        generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
+        assert len(generation) == 1 and generation[0][4] is usage
+        assert generation[0][2] == (
+            {Unit.INPUT_TEXT_TOKEN: 20, Unit.CACHED_INPUT_TEXT_TOKEN: 0, Unit.OUTPUT_TEXT_TOKEN: 12} if usage else {}
+        )
+        assert run.stream.closed
+        assert (
+            f"finish={finish!r} content_chars={len(content or '')} chunks={int(content is not None) + int(usage)}"
+            in caplog.text
+        )
+        assert f"output_tokens={12 if usage else None}" in caplog.text
+        assert f"provider_id={('chatcmpl_sentence_test' if content is not None else None)!r}" in caplog.text
+        assert run.owner.state.messages[0].content not in caplog.text
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "invalid_final",
+        "unknown_field",
+        "invalid_sentences",
+        "duplicate_key",
+        "length",
+        "content_filter",
+        "missing_stop",
+        "connection",
+        "cancel",
+    ],
+)
+async def test_failed_stream_keeps_released_prefix_without_control_or_full_answer_credit(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    failure,
+    caplog,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+        await run.audio.wait()
+        if failure == "cancel":
+            run.session.reply.task.cancel()
+        elif failure == "connection":
+            run.stream.chunks.put_nowait(ConnectionError("Generation disconnected"))
+        else:
+            suffix = {
+                "invalid_final": '],"basis":null}',
+                "unknown_field": '],"basis":"Ответ","PRIVATE_FIELD":"PRIVATE_CONTENT"}',
+                "invalid_sentences": ',1],"basis":"Ответ"}',
+                "duplicate_key": '],"basis":"Ответ","action":"end"}',
+                "length": '],"basis":"Незакончено',
+                "content_filter": '],"basis":"Незакончено',
+                "missing_stop": '],"basis":"Ответ по условиям"}',
+            }[failure]
+            finish = (
+                failure if failure in ("length", "content_filter") else None if failure == "missing_stop" else "stop"
+            )
+            run.stream.content(suffix, finish)
+            run.stream.finish()
+        await run.done.wait()
+        reply = run.session.reply
+        assert reply.completion_status is not CompletionStatusEnum.COMPLETED
+        assert reply.text == FIRST
+        assert run.completions[0]["control"] is None
+        assert reply.validation_feedback is None
+        assert run.owner.debt.answered_turn != run.owner._cp_caller_turns
+        assert run.stream.closed
+        if failure == "unknown_field":
+            assert "PRIVATE_FIELD" not in caplog.text and "PRIVATE_CONTENT" not in caplog.text
+        if failure in ("length", "content_filter"):
+            content = HEADER + orjson.dumps(FIRST).decode() + suffix
+            assert reply.incomplete and reply.usage is None
+            assert run.stream.chunks.qsize() == 2
+            generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
+            assert len(generation) == 1 and generation[0][2] == {} and generation[0][4] is False
+            assert (
+                f"finish={finish!r} content_chars={len(content)} chunks=2 output_tokens=None "
+                "provider_id='chatcmpl_sentence_test'" in caplog.text
+            )
+            assert content not in caplog.text
+            assert run.owner.state.messages[0].content not in caplog.text
+        synthesis = [cost for cost in run.costs if cost[0] is CostCategoryEnum.SPEECH_SYNTHESIS]
+        assert len(synthesis) == 1
+        assert synthesis[0][4]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize(
+    "header,sentences",
+    [
+        ({"intent": "other", "actions": [], "action": "end", "callback": None}, ["До свидания!"]),
+        ({"intent": "other", "actions": [], "action": "stay", "callback": None}, ["Уточните, пожалуйста."]),
+        ({"intent": "question", "actions": [], "action": "end", "callback": None}, [FIRST]),
+    ],
+    ids=["farewell", "other", "answer_end"],
+)
+async def test_control_and_nonquestion_speech_wait_for_complete_decision(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    header,
+    sentences,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        partial = orjson.dumps({**header, "sentences": sentences}).decode()[:-1]
+        run.stream.content(partial, None)
+        for _ in range(15):
+            await asyncio.sleep(0)
+        assert run.requests and not run.synthesized and not run.leg.audio_emitted()
+        run.stream.content(',"basis":"Текущая просьба учтена"}', "stop")
+        run.stream.finish()
+        await run.done.wait()
+        assert run.session.reply.completion_status is CompletionStatusEnum.COMPLETED
+        assert run.leg.audio_emitted()
+        assert run.session.reply.text == sentences[0]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+async def test_unfinished_string_never_reaches_synthesis(monkeypatch, quiet_handler, make_leg):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        encoded = json.dumps(FIRST)
+        run.stream.content(HEADER, None)
+        for character in encoded[:-1]:
+            run.stream.content(character, None)
+            await asyncio.sleep(0)
+        for _ in range(15):
+            await asyncio.sleep(0)
+        assert run.requests and not run.synthesized
+        run.stream.content(encoded[-1] + '],"basis":"Условия компании"}', "stop")
+        run.stream.finish()
+        await run.done.wait()
+        assert run.synthesized == [FIRST]
+        assert run.session.reply.completion_status is CompletionStatusEnum.COMPLETED
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize(
+    "suffix",
+    [' ],"basis":"Условия компании"} BAD', ' "второе предложение"', ' ] "basis":"Условия компании"'],
+    ids=["trailing_junk", "missing_sentence_comma", "missing_field_comma"],
+)
+async def test_already_invalid_nonterminal_json_never_reaches_synthesis(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    suffix,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        run.stream.content(HEADER + orjson.dumps(FIRST).decode() + suffix, None)
+        for _ in range(15):
+            await asyncio.sleep(0)
+        assert run.requests and not run.synthesized and not run.leg.audio_emitted()
+        run.stream.content("", "stop")
+        run.stream.finish()
+        await run.done.wait()
+        assert run.session.reply.completion_status is CompletionStatusEnum.FAILED
+        assert run.completions[0]["control"] is None
+        assert not run.session.reply.text
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize("terminal_usage", [False, True])
+async def test_interim_usage_cannot_certify_the_final_generation_charge(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    terminal_usage,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        chunk = _chunk(HEADER + orjson.dumps(FIRST).decode(), None).model_dump(mode="json")
+        chunk["usage"] = {"prompt_tokens": 20, "completion_tokens": 1, "total_tokens": 21}
+        run.stream.chunks.put_nowait(ChatCompletionChunk.model_validate(chunk))
+        await run.audio.wait()
+        if terminal_usage:
+            run.stream.content('],"basis":"Условия компании"}', "stop")
+            run.stream.finish()
+        else:
+            run.stream.chunks.put_nowait(ConnectionError("No terminal usage"))
+        await run.done.wait()
+        generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
+        assert len(generation) == 1
+        assert generation[0][4] is terminal_usage
+        assert generation[0][2] == (
+            {
+                Unit.INPUT_TEXT_TOKEN: 20,
+                Unit.CACHED_INPUT_TEXT_TOKEN: 0,
+                Unit.OUTPUT_TEXT_TOKEN: 12,
+            }
+            if terminal_usage
+            else {}
+        )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize("release_first", [False, True])
+async def test_incomplete_sentence_history_follows_released_pcm_in_both_completion_orders(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    release_first,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        produced = asyncio.Event()
+
+        async def synthesize(fragments, voice, role, rate, timeout, usage):
+            async for text in fragments:
+                usage.submitted_characters += len(text)
+                pcm = b"\x01\x00" * 9600
+                usage.received_bytes += len(pcm)
+                run.owner.turn.awaiting_words = True
+                yield pcm
+                produced.set()
+            usage.completed = True
+
+        async def recognize(pcm, rate, usage):
+            usage.submitted_bytes = usage.sent_bytes = len(pcm)
+            yield (SpeechWord("Цена", 0, 150),)
+            usage.completed = True
+
+        monkeypatch.setattr(cascade, "stream_speech", synthesize)
+        monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+        run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+        await produced.wait()
+        assert not run.leg.audio_emitted()
+        if release_first:
+            run.owner.turn.awaiting_words = False
+            await run.owner._cp_release_patience_now()
+            assert run.leg.audio_emitted()
+        run.stream.content('],"basis":"Оборвано', "length")
+        await run.done.wait()
+        if not release_first:
+            run.owner.turn.awaiting_words = False
+            await run.owner._cp_release_patience_now()
+        await run.owner._cp_drain_history()
+        origin = run.owner._cp_response_origins[run.session.reply.identity]
+        assert run.leg.audio_emitted()
+        assert not origin.playback.completed_units
+        assert origin.completion_status is CompletionStatusEnum.INCOMPLETE
+        assert origin.history.content == "Цена"
+        assert origin.history.interrupted
+        assert run.owner.debt.answered_turn != run.owner._cp_caller_turns
+        generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
+        assert len(generation) == 1
+        assert generation[0][2] == {} and not generation[0][4]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+async def test_completed_unit_survives_cut_second_sentence_but_not_a_shorter_playback_receipt(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+):
+    release = asyncio.Event()
+    second = asyncio.Event()
+
+    async def recognize(pcm, rate, usage):
+        await release.wait()
+        yield (SpeechWord(FIRST, 0, 350), SpeechWord("Продолжительность", 400, 700))
+        usage.completed = True
+
+    monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+    try:
+        async with _running(monkeypatch, quiet_handler, make_leg) as run:
+
+            async def synthesize(fragments, voice, role, rate, timeout, usage):
+                async for text in fragments:
+                    usage.submitted_characters += len(text)
+                    pcm = b"\x01\x00" * 9600
+                    usage.received_bytes += len(pcm)
+                    yield pcm
+                    if text == SECOND:
+                        second.set()
+                        await release.wait()
+                usage.completed = True
+
+            monkeypatch.setattr(cascade, "stream_speech", synthesize)
+            run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+            await run.audio.wait()
+            run.stream.content("," + orjson.dumps(SECOND).decode(), None)
+            await second.wait()
+            for _ in range(20):
+                await asyncio.sleep(0)
+            reply = run.session.reply
+            origin = run.owner._cp_response_origins[reply.identity]
+            playback = origin.playback
+            assert playback.completed_units == [(400, FIRST)]
+            playback.queued_until = run.owner.clock.now() + 0.2
+            run.owner._cp_retire_response()
+            await origin.history_task
+            assert origin.history.content == FIRST and origin.history.interrupted
+            run.owner._cp_on_playback_position(reply.item_id, 320, True)
+            await origin.history_task
+            assert origin.history.content == ""
+            release.set()
+            await run.owner._cp_drain_history()
+            assert playback.words and origin.history.content == ""
+            assert origin.control is None
+            assert run.owner.debt.answered_turn != run.owner._cp_caller_turns
+    finally:
+        release.set()

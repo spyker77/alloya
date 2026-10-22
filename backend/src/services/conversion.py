@@ -52,6 +52,7 @@ async def emit_attributed_conversion(
     db: AsyncSession,
     workspace_id: UUID,
     goal: ConversionGoalEnum,
+    occurred_at: datetime,
     price_minor: int | None = None,
     currency: str | None = None,
 ) -> bool:
@@ -60,7 +61,7 @@ async def emit_attributed_conversion(
         return False
     if price_minor is not None and currency is None:
         currency = workspace.billing_currency.value
-    await emit_conversion(db, workspace_id, goal, utcnow(), price_minor=price_minor, currency=currency)
+    await emit_conversion(db, workspace_id, goal, occurred_at, price_minor=price_minor, currency=currency)
     return True
 
 

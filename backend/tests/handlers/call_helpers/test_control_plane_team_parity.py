@@ -635,7 +635,7 @@ async def test_parity_swap_recovery_answers_the_question_before_the_handoff_line
             await h._cp_await_tail()
         assert h._reconnect_requested
         h._cp_create_callback.assert_not_awaited()
-    replacement = AsyncMock()
+    replacement = AsyncMock(reply=None)
     replacement.state.name = "OPEN"
     replacement.recognized = None
     replacement.reply = None
@@ -665,7 +665,7 @@ async def test_parity_reconnected_history_survives_a_later_handoff(make_leg, mon
         MessageBuilder.assistant_message("Одна лицензия стоит три тысячи двести рублей"),
         MessageBuilder.caller_message("Поправлю: Андрей, четырнадцать лицензий"),
     ]
-    replacement = AsyncMock()
+    replacement = AsyncMock(reply=None)
     replacement.state.name = "OPEN"
     monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
 
@@ -696,7 +696,7 @@ async def test_parity_reconnected_history_survives_a_later_handoff(make_leg, mon
         for message in leg.h.state.messages
         if message.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)
     ]
-    second = AsyncMock()
+    second = AsyncMock(reply=None)
     second.state.name = "OPEN"
     monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=second))
 
@@ -725,7 +725,7 @@ async def test_parity_reconnect_records_the_interrupted_history_of_an_unsequence
     )
     h._cp_response_origins = {"resp_cut": origin}
     h._cp_record_response_history = AsyncMock()
-    replacement = AsyncMock()
+    replacement = AsyncMock(reply=None)
     replacement.state.name = "OPEN"
     monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
 
@@ -761,7 +761,7 @@ async def test_parity_reconnect_uses_current_caller_state_after_waits(make_leg, 
     h._cp_on_accepted_caller_turn()
     h.state.messages.append(MessageBuilder.caller_message("Я Сергей, тринадцать лицензий"))
     correction = "Поправлю: Андрей, четырнадцать лицензий"
-    replacement = AsyncMock()
+    replacement = AsyncMock(reply=None)
     replacement.state.name = "OPEN"
 
     def change_caller_state():
@@ -922,7 +922,7 @@ async def test_parity_failed_native_configuration_closes_the_unadopted_session(m
     leg = make_leg()
     leg.h.state.messages.append(MessageBuilder.caller_message("Сколько стоит лицензия?"))
     leg.h._cp_on_reopen_failure = AsyncMock()
-    replacement = AsyncMock()
+    replacement = AsyncMock(reply=None)
     replacement.state.name = "OPEN"
     replacement.send.side_effect = ConnectionError("native configuration send failed")
     monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
@@ -1682,7 +1682,7 @@ async def test_composed_handoff_reuses_only_current_destination_search(make_leg,
                 MessageBuilder.caller_message("Тринадцать лицензий" if change == "configuration" else question)
             )
         elif change == "socket":
-            h.provider_ws = AsyncMock()
+            h.provider_ws = AsyncMock(reply=None)
             h.provider_ws.state.name = "OPEN"
         configured.set()
 
@@ -1702,7 +1702,7 @@ async def test_composed_handoff_reuses_only_current_destination_search(make_leg,
                 question = "Тринадцать лицензий"
                 h.state.messages.append(MessageBuilder.caller_message(question))
             else:
-                h.provider_ws = AsyncMock()
+                h.provider_ws = AsyncMock(reply=None)
                 h.provider_ws.state.name = "OPEN"
         await asyncio.wait_for(routing, 1)
         if change == "send_lock_socket":
@@ -1791,7 +1791,7 @@ async def test_handoff_adopts_only_current_target_preparation(
         elif change == "generation":
             leg.dispatcher.retarget(leg.dispatcher.ctx)
         elif change == "socket":
-            h.provider_ws = AsyncMock()
+            h.provider_ws = AsyncMock(reply=None)
             h.provider_ws.state.name = "OPEN"
         release.set()
         await task
@@ -1949,7 +1949,7 @@ async def test_parity_stale_recovery_cannot_speak_or_end_the_replacement_context
         await entered.wait()
         second = asyncio.create_task(h._cp_escalate_unresponsive_session())
         await asyncio.sleep(0)
-        fresh = AsyncMock()
+        fresh = AsyncMock(reply=None)
         if changed == "socket":
             h.provider_ws = fresh
         elif changed == "caller":
@@ -1993,7 +1993,6 @@ async def test_parity_a_spent_leg_ends_rather_than_holding_a_silent_caller(
     h.debt.take_remedy()
     h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
     h.caller_turn.state = CallerTurnState.AWAITING_REPLY
-    h.caller_turn._reask_at = h.clock.now() + TIMEOUTS.PROVIDER_QUIET_DEADLINE
     reached = asyncio.Event()
     release = asyncio.Event()
     send = h._cp_send_audio_chunk
@@ -3171,7 +3170,7 @@ async def test_parity_completion_tail_rechecks_retired_origin(make_leg, retired_
         if retired_by == "response":
             h._cp_retire_response()
         else:
-            h.provider_ws = AsyncMock()
+            h.provider_ws = AsyncMock(reply=None)
     finally:
         h._cp_tail_lock.release()
     await h._cp_await_tail()

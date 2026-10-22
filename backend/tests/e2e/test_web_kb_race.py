@@ -73,6 +73,9 @@ async def test_native_generation_answers_from_prefetched_knowledge_before_the_de
     assert answer_started - asked_at < ANSWER_WITHIN_SECONDS, timeline
     status = await provider_status()
     evidence = [
-        item for request in status["requests"] for item in request.get("messages", []) if item.get("role") == "tool"
+        orjson.loads(item["content"])
+        for request in status["requests"]
+        for item in request.get("messages", [])
+        if item.get("role") == "user" and "Результат поиска платформы" in item.get("content", "")
     ]
-    assert any("4000" in item["content"] for item in evidence), status
+    assert any(item["source"] == "Результат поиска платформы" and "4000" in item["result"] for item in evidence), status

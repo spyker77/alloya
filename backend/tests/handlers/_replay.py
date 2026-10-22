@@ -60,17 +60,6 @@ def _audio(item_id: str, delta: str) -> dict:
     return {"type": "response.output_audio.delta", "item_id": item_id, "delta": delta}
 
 
-class _HangUpTape(_Tape):
-    def __init__(self, events: list[dict], state: object) -> None:
-        super().__init__(events)
-        self._state = state
-
-    async def _iter(self):
-        async for raw in super()._iter():
-            yield raw
-        self._state.finalized = True
-
-
 def _keep_session_open(h) -> AsyncMock:
     h._cp_on_receive_fatal = AsyncMock()
     return h._cp_on_receive_fatal

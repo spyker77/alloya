@@ -61,7 +61,6 @@ async def test_call_settlement_and_payment_commit_without_deadlock(committed_bil
     )
     reached = asyncio.Event()
     release = asyncio.Event()
-    monkeypatch.setattr("src.services.payment_settlement.on_payment_credited", AsyncMock())
     monkeypatch.setattr("src.services.payment_settlement.publish_phone_statuses", AsyncMock())
 
     async with async_session_maker() as call_db, async_session_maker() as payment_db:
@@ -210,7 +209,6 @@ async def test_bank_poll_releases_financial_locks_and_adopts_committed_changes(
         return invoice_status_to_event("PAID", document_id)
 
     monkeypatch.setattr(TBankBusinessProvider, "get_invoice_status", pending_bank_reply)
-    monkeypatch.setattr("src.services.payment_settlement.on_payment_credited", AsyncMock())
     monkeypatch.setattr("src.services.payment_settlement.publish_phone_statuses", AsyncMock())
     monkeypatch.setattr("src.services.payment_plan_change.publish_phone_statuses", AsyncMock())
     event = invoice_status_to_event("PAID", transaction_id)

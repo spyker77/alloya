@@ -27,7 +27,6 @@ from src.enums.telephony import (
     TurnPlacementEnum,
 )
 from src.handlers import web_call
-from src.handlers.call_helpers import clock as clock_module
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState
 from src.handlers.call_helpers.clock import ConversationClock
@@ -363,7 +362,7 @@ async def test_browser_send_failure_ends_the_session_and_drains_admitted_work(mo
     records = []
     sent = []
     failed_frame = "audio" if frame_type == "initialization" else frame_type
-    provider = AsyncMock()
+    provider = AsyncMock(reply=None)
     provider.state.name = "OPEN"
     provider.close.side_effect = provider_closed.set
     monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=provider))
@@ -475,7 +474,7 @@ _AUDIO_CHUNK = base64.b64encode(b"\x00\x01" * 240).decode()
 
 
 def _open_ws():
-    ws = AsyncMock()
+    ws = AsyncMock(reply=None)
     ws.recognized = None
     ws.state.name = "OPEN"
     return ws
@@ -1082,7 +1081,7 @@ async def test_clean_text_does_not_gate_audio():
 
 async def test_barge_in_truncates_response_and_stops_audio():
     handler = make_openai_web_handler()
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
 
     await handler._handle_provider_message(
         {
@@ -1113,7 +1112,7 @@ async def test_barge_in_truncates_response_and_stops_audio():
 
 async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
     handler = make_openai_web_handler()
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
 
     await handler._handle_provider_message(native_response_created(handler, "resp_1"))
     await handler._handle_provider_message(
@@ -1158,7 +1157,7 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
 
 async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch):
     handler = make_openai_web_handler()
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
 
     now = [100.0]
     monkeypatch.setattr("time.monotonic", lambda: now[0])
@@ -1495,7 +1494,7 @@ async def test_web_transcription_dedups_exact_duplicate():
 
 async def test_response_audio_bytes_tracks_current_response():
     handler = make_openai_web_handler()
-    handler.provider_ws = AsyncMock()
+    handler.provider_ws = AsyncMock(reply=None)
     chunk_bytes = len(base64.b64decode(_AUDIO_CHUNK))
 
     for _ in range(2):
@@ -1534,7 +1533,7 @@ async def test_the_call_ended_frame_follows_every_queued_transcript_frame(ending
 async def test_a_forced_end_delivers_its_last_transcript_and_call_ended_while_the_browser_keeps_streaming(monkeypatch):
     handler = make_openai_web_handler()
     closed = asyncio.Event()
-    provider = AsyncMock()
+    provider = AsyncMock(reply=None)
     provider.state.name = "OPEN"
     provider.close = AsyncMock(side_effect=closed.set)
     monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=provider))
@@ -1716,7 +1715,7 @@ async def test_a_reconnect_bridge_is_not_stacked_on_a_line_already_in_flight(mon
     ]
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
-    new_ws = AsyncMock()
+    new_ws = AsyncMock(reply=None)
     new_ws.state.name = "OPEN"
     monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
     handler._cp_speech_in_flight = 1
@@ -1788,7 +1787,7 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
     old_ws = handler.provider_ws
-    new_ws = AsyncMock()
+    new_ws = AsyncMock(reply=None)
     new_ws.state.name = "OPEN"
     monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
 
@@ -1826,7 +1825,7 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
     handler._cp_mark_turn_answered(handler._cp_caller_turns, None)
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
-    new_ws = AsyncMock()
+    new_ws = AsyncMock(reply=None)
     new_ws.state.name = "OPEN"
     monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
 
@@ -1849,7 +1848,7 @@ async def test_web_reconnect_asks_again_when_the_session_never_answered_and_nobo
     handler._cp_owe_the_caller()
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
-    new_ws = AsyncMock()
+    new_ws = AsyncMock(reply=None)
     new_ws.state.name = "OPEN"
     monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
 
@@ -1876,7 +1875,7 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
         "src.handlers.call_helpers.control_plane.synthesize_timed_line",
         line_synthesizer(SynthesizedSpeech(b"\x00\x00", ())),
     )
-    new_ws = AsyncMock()
+    new_ws = AsyncMock(reply=None)
     new_ws.state.name = "OPEN"
     handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=new_ws))
@@ -1981,30 +1980,41 @@ async def test_web_initialize_session_keeps_the_opening_reply_scoped(monkeypatch
     assert handler.system_message == "BASE PROMPT"
 
 
-async def test_silence_clock_does_not_advance_through_our_own_injected_speech(monkeypatch):
-    handler = make_openai_web_handler()
-    clock = 1000.0
-    monkeypatch.setattr(clock_module.time, "monotonic", lambda: clock)
+async def test_silence_clock_does_not_advance_through_our_own_injected_speech():
+    clock = DrivenClock()
+    clock.advance(1000.0)
+    handler = make_openai_web_handler(clock=clock)
     handler._cp_mark_activity()
     handler._cp_send_audio_chunk = AsyncMock(return_value=True)
-    monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
     rate = 24000
     answer_seconds = 65
-    await handler._cp_play_pcm(
-        SynthesizedSpeech(b"\x00\x00" * (rate * answer_seconds), ()),
+    started = clock.now()
+    checkpoints = (LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD, LIMITS.SILENCE_TIMEOUT, answer_seconds - 1)
+    observed = set()
+
+    async def observe_silence(seconds):
+        assert seconds > 0
+        assert handler._cp_elapsed_silence() <= 0
+        observed.update(point for point in checkpoints if clock.now() - started >= point)
+
+    clock.on_wait = observe_silence
+    pcm = b"\x00\x20" * (rate * answer_seconds)
+    completed = await handler._cp_play_pcm(
+        SynthesizedSpeech(pcm, ()),
         rate,
         "длинный ответ из базы знаний",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
     )
 
-    nudge_at = LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD
-    for elapsed in (nudge_at, LIMITS.SILENCE_TIMEOUT, answer_seconds - 1):
-        clock = 1000.0 + elapsed
-        assert handler._cp_elapsed_silence() <= 0
+    assert completed
+    assert observed == set(checkpoints)
+    assert b"".join(sent.args[0] for sent in handler._cp_send_audio_chunk.await_args_list) == pcm
+    assert clock.now() - started == pytest.approx(answer_seconds)
+    assert clock.playback_until <= clock.now()
 
-    clock = 1000.0 + answer_seconds + TIMEOUTS.IDLE_ECHO_TAIL + 5
+    clock.advance(clock.playback_until + TIMEOUTS.IDLE_ECHO_TAIL + 5 - clock.now())
     assert handler._cp_elapsed_silence() == pytest.approx(5, abs=0.01)
 
 
@@ -2326,7 +2336,7 @@ async def test_web_finalize_settles_a_consented_callback_before_draining(monkeyp
     monkeypatch.setattr(handler, "receive_from_browser", AsyncMock())
     monkeypatch.setattr(handler, "send_to_browser_from_provider", AsyncMock())
     monkeypatch.setattr(handler, "initialize_session", AsyncMock())
-    provider = AsyncMock()
+    provider = AsyncMock(reply=None)
     provider.state.name = "OPEN"
     monkeypatch.setattr(handler.realtime, "open_session", AsyncMock(return_value=provider))
 

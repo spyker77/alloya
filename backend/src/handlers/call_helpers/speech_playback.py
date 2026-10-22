@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from src.infrastructure.speechkit import SpeechWord
+from src.infrastructure.speechkit import SpeechWord, speech_text_through
 
 PCM16_BYTES_PER_SAMPLE = 2
 MAX_RECOVERY_AUDIO_SECONDS = 60
@@ -18,6 +18,7 @@ class SpeechPlayback:
     confirmed_stop_ms: int | None = None
     pcm: bytearray = field(default_factory=bytearray)
     words: tuple[SpeechWord, ...] = ()
+    completed_units: list[tuple[int, str]] = field(default_factory=list)
 
     def sent(self, pcm: bytes, now: float) -> None:
         if self.stopped_ms is not None:
@@ -31,7 +32,7 @@ class SpeechPlayback:
         if self.stopped_ms is not None:
             return self.stopped_ms
         total_ms = self.sent_bytes * 1000 / (self.sample_rate * PCM16_BYTES_PER_SAMPLE)
-        return max(0, round(total_ms - max(0.0, self.queued_until - now) * 1000))
+        return max(0, int(total_ms - max(0.0, self.queued_until - now) * 1000))
 
     def stop(self, now: float) -> None:
         if self.stopped_ms is None:
@@ -45,3 +46,11 @@ class SpeechPlayback:
         if self.stopped_ms is not None:
             return self.stopped_ms
         return self.sent_bytes * 1000 // (self.sample_rate * PCM16_BYTES_PER_SAMPLE)
+
+    def heard_text(self) -> str:
+        limit = self.heard_limit_ms()
+        units = [(end, text) for end, text in self.completed_units if end <= limit]
+        if not units:
+            return speech_text_through(self.words, limit)
+        suffix = tuple(word for word in self.words if word.start_ms >= units[-1][0])
+        return " ".join([*(text for _, text in units), speech_text_through(suffix, limit)]).strip()

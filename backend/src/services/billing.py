@@ -14,7 +14,6 @@ from src.enums.billing import (
     PaymentProviderEnum,
     SubscriptionStatusEnum,
 )
-from src.enums.conversion import ConversionGoalEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.payments.base import WIRE_PROVIDERS
@@ -24,7 +23,6 @@ from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.models.usage_cycle import SubscriptionUsageCycle
 from src.services.call_billing import checkpoint_usage_cycle
-from src.services.conversion import emit_attributed_conversion
 from src.services.dial_errors import BillingNotAllowed
 from src.services.financial_lock import lock_workspace_subscription
 from src.services.ledger import apply_call_charge
@@ -448,21 +446,6 @@ async def settle_call_usage(usage: CallUsage) -> int:
 
         await notify_low_balance_task.kiq(str(usage.workspace_id))
     return actual_debit
-
-
-async def on_payment_credited(workspace_id: UUID, amount_minor: int | None) -> None:
-    try:
-        async with db_context() as db:
-            emitted = await emit_attributed_conversion(
-                db,
-                workspace_id,
-                ConversionGoalEnum.PAID_SUBSCRIPTION,
-                price_minor=amount_minor,
-            )
-            if emitted:
-                await db.commit()
-    except Exception:
-        logger.exception(f"Failed to emit paid conversion for workspace {workspace_id}")
 
 
 @dataclass(frozen=True)
