@@ -6,6 +6,7 @@ const frontendRoot = join(fileURLToPath(import.meta.url), '..', '..');
 const repoRoot = join(frontendRoot, '..');
 const messagesPaths = [
 	join(frontendRoot, 'src/lib/i18n/messages-website.ts'),
+	join(frontendRoot, 'src/lib/i18n/messages-legal.ts'),
 	join(frontendRoot, 'src/lib/i18n/messages-dashboard.ts'),
 	join(frontendRoot, 'src/lib/i18n/messages-shared.ts')
 ];

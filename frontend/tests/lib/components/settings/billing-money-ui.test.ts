@@ -8,40 +8,47 @@ import type {
 	PaymentResponse,
 	PlanChangePreviewResponse,
 	SubscriptionWithPlanResponse
-} from '$lib/api/generated';
-import * as api from '$lib/api/generated';
-import { deriveRunway, formatCostMinor, formatDate, formatDateShort, formatNumber, formatPriceMinor } from '$lib/utils';
-import { RunwayCard } from '$lib/components/ui/runway-card';
-import * as m from '$lib/i18n/messages-dashboard';
-import * as mShared from '$lib/i18n/messages-shared';
-import CurrentPlanCard from '$lib/components/settings/billing/CurrentPlanCard.svelte';
-import BillingTab from '$lib/components/settings/BillingTab.svelte';
-import BillingStatusBanner from '$lib/components/settings/billing/BillingStatusBanner.svelte';
-import PaymentHistoryCard from '$lib/components/settings/billing/PaymentHistoryCard.svelte';
-import ChangePlanDialog from '$lib/components/settings/billing/ChangePlanDialog.svelte';
-import PlanPickerList from '$lib/components/settings/billing/PlanPickerList.svelte';
-import PricingTierCards from '$lib/components/website/PricingTierCards.svelte';
-import PartnerTrackCards from '$lib/components/website/PartnerTrackCards.svelte';
-import PartnerEarningsProjector from '$lib/components/website/PartnerEarningsProjector.svelte';
-import PartnerTab from '$lib/components/settings/PartnerTab.svelte';
-import BalanceCard from '$lib/components/settings/billing/BalanceCard.svelte';
-import TopupDialog from '$lib/components/settings/billing/TopupDialog.svelte';
-import LegalEntityProfileCard from '$lib/components/settings/billing/LegalEntityProfileCard.svelte';
-import PhoneNumbers from '$lib/components/phone-numbers/PhoneNumbers.svelte';
+} from '#lib/api/generated/index.js';
+import * as api from '#lib/api/generated/index.js';
+import {
+	deriveRunway,
+	formatCostMinor,
+	formatDate,
+	formatDateShort,
+	formatNumber,
+	formatPriceMinor
+} from '#lib/utils/index.js';
+import { RunwayCard } from '#lib/components/ui/runway-card/index.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import * as mShared from '#lib/i18n/messages-shared.js';
+import CurrentPlanCard from '#lib/components/settings/billing/CurrentPlanCard.svelte';
+import BillingTab from '#lib/components/settings/BillingTab.svelte';
+import BillingStatusBanner from '#lib/components/settings/billing/BillingStatusBanner.svelte';
+import PaymentHistoryCard from '#lib/components/settings/billing/PaymentHistoryCard.svelte';
+import ChangePlanDialog from '#lib/components/settings/billing/ChangePlanDialog.svelte';
+import PlanPickerList from '#lib/components/settings/billing/PlanPickerList.svelte';
+import PricingTierCards from '#lib/components/website/PricingTierCards.svelte';
+import PartnerTrackCards from '#lib/components/website/PartnerTrackCards.svelte';
+import PartnerEarningsProjector from '#lib/components/website/PartnerEarningsProjector.svelte';
+import PartnerTab from '#lib/components/settings/PartnerTab.svelte';
+import BalanceCard from '#lib/components/settings/billing/BalanceCard.svelte';
+import TopupDialog from '#lib/components/settings/billing/TopupDialog.svelte';
+import LegalEntityProfileCard from '#lib/components/settings/billing/LegalEntityProfileCard.svelte';
+import PhoneNumbers from '#lib/components/phone-numbers/PhoneNumbers.svelte';
 import { createMockPhoneNumber } from '../../../setup';
 import { toast } from 'svelte-sonner';
-import { downloadCsv } from '$lib/utils/csv';
-import { ApiValidationError } from '$lib/api/client';
-import { liveWebSocket } from '$lib/stores/websocket.svelte';
+import { downloadCsv } from '#lib/utils/csv.js';
+import { ApiValidationError } from '#lib/api/client.js';
+import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/dashboard/settings') } }));
 const region = vi.hoisted(() => ({ COUNTRY_CODE: 'RU', DEFAULT_CURRENCY: 'RUB' }));
-vi.mock('$lib/region', () => ({ REGION: region }));
+vi.mock('#lib/region.js', () => ({ REGION: region }));
 const fixtureAuth = vi.hoisted(() => ({ activeRole: 'owner' }));
-vi.mock('$lib/stores/auth.svelte', () => ({ auth: fixtureAuth }));
-vi.mock('$lib/utils/csv', () => ({ downloadCsv: vi.fn() }));
+vi.mock('#lib/stores/auth.svelte.js', () => ({ auth: fixtureAuth }));
+vi.mock('#lib/utils/csv.js', () => ({ downloadCsv: vi.fn() }));
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	listPlans: vi.fn(),
 	previewChangePlan: vi.fn(),

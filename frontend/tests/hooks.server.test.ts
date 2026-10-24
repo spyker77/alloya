@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import { handle } from '../src/hooks.server';
-import { DEFAULT_LOCALE } from '$lib/i18n/runtime';
+import { DEFAULT_LOCALE } from '#lib/i18n/runtime.js';
 
 describe('hooks.server — %lang% transform', () => {
 	async function invoke(htmlChunk: string): Promise<Response> {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 
 	interface Props {
 		title: string;

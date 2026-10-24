@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { PCMPlayer } from '$lib/utils/pcm-player';
+import { PCMPlayer } from '#lib/utils/pcm-player.js';
 
 class FakeSourceNode {
 	buffer: { duration: number } | null = null;

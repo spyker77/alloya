@@ -1,7 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { cn } from '$lib/utils';
-	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '$lib/components/ui/table';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { cn } from '#lib/utils/index.js';
+	import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '#lib/components/ui/table/index.js';
 
 	interface Props {
 		columns?: number;

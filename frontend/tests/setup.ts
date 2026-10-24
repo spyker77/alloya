@@ -1,11 +1,21 @@
 import { afterEach, beforeEach, vi } from 'vitest';
-import type { PhoneNumberResponse, TrialSummaryResponse, UserResponse } from '$lib/api/generated';
+import type { PhoneNumberResponse, TrialSummaryResponse, UserResponse } from '#lib/api/generated/index.js';
 
 // Global module mocks. Apply to every test file by default; override per-test
 // with ``vi.doMock`` (see ``tests/lib/storage.test.ts`` for the SSR pattern).
-vi.mock('$app/environment', () => ({ browser: true }));
+vi.mock('$app/env', () => ({ browser: true }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
-vi.mock('$env/dynamic/public', () => ({ env: {} }));
+vi.mock('$app/env/public', () => ({
+	PUBLIC_EMAIL_DOMAIN: '',
+	PUBLIC_BASE_URL: '',
+	PUBLIC_BRAND_NAME_RU: '',
+	PUBLIC_BRAND_NAME_LATIN: '',
+	PUBLIC_LEGAL_ENTITY_NAME: '',
+	PUBLIC_LEGAL_ENTITY_INN: '',
+	PUBLIC_LEGAL_ENTITY_OGRNIP: '',
+	PUBLIC_REGION: '',
+	PUBLIC_DEFAULT_CURRENCY: ''
+}));
 
 Object.defineProperty(window, 'matchMedia', {
 	writable: true,

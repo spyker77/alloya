@@ -1,11 +1,11 @@
-import { browser } from '$app/environment';
+import { browser } from '$app/env';
 import {
 	listPushSubscriptions,
 	pushPublicKey,
 	removePushSubscription,
 	savePushSubscription,
 	type PushSubscriptionResponse
-} from '$lib/api/generated';
+} from '#lib/api/generated/index.js';
 import {
 	applicationServerKey,
 	platformFor,
@@ -13,8 +13,8 @@ import {
 	readEnvironment,
 	type PushPlatform,
 	type PushState
-} from '$lib/push/platform';
-import { MetrikaGoal, reachGoal } from '$lib/utils/metrika';
+} from '#lib/push/platform.js';
+import { MetrikaGoal, reachGoal } from '#lib/utils/metrika.js';
 
 type InstallPromptEvent = Event & {
 	prompt: () => Promise<void>;
@@ -121,6 +121,7 @@ async function enable(): Promise<PushState> {
 		if (state.permission !== 'granted') return current();
 		const reg = await registration();
 		if (!reg) return current();
+
 		const subscription =
 			(await reg.pushManager.getSubscription()) ??
 			(await reg.pushManager.subscribe({

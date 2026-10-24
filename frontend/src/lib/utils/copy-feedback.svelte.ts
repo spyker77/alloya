@@ -1,8 +1,8 @@
 import { toast } from 'svelte-sonner';
 
-import { COPY_FEEDBACK_DURATION_MS } from '$lib/constants';
-import * as m from '$lib/i18n/messages-shared';
-import { copyText } from '$lib/utils/browser';
+import { COPY_FEEDBACK_DURATION_MS } from '#lib/constants.js';
+import * as m from '#lib/i18n/messages-shared.js';
+import { copyText } from '#lib/utils/browser.js';
 
 export interface CopyFeedback {
 	readonly copiedKey: string | null;

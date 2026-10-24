@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import { applyTeamTemplate, createTeam } from '$lib/api/generated';
-	import type { TeamCreate, TeamTemplateResponse } from '$lib/api/generated';
+	import { applyTeamTemplate, createTeam } from '#lib/api/generated/index.js';
+	import type { TeamCreate, TeamTemplateResponse } from '#lib/api/generated/index.js';
 	import {
 		Building2,
 		Dumbbell,
@@ -19,17 +19,17 @@
 		Users,
 		Wrench
 	} from '@lucide/svelte';
-	import type { IconComponent } from '$lib/types';
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
-	import { TeamForm } from '$lib/components/team-form';
-	import { getErrorMessage } from '$lib/utils';
+	import type { IconComponent } from '#lib/types.js';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import PageHeader from '#lib/components/ui/page-header/page-header.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '#lib/components/ui/card/index.js';
+	import { TeamForm } from '#lib/components/team-form/index.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 	import { onMount } from 'svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { trackUnsaved } from '#lib/stores/unsaved-changes.svelte.js';
 
 	let { data } = $props();
 

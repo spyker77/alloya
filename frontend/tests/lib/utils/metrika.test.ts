@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 
-import { reachGoal, METRIKA_ID, MetrikaGoal } from '$lib/utils/metrika';
+import { reachGoal, METRIKA_ID, MetrikaGoal } from '#lib/utils/metrika.js';
 
 type YmWindow = Window & { ym?: (...args: unknown[]) => void };
 

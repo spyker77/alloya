@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { countUp } from '$lib/utils/count-up.svelte';
+	import { countUp } from '#lib/utils/count-up.svelte.js';
 
 	let { value, format }: { value: number; format: (value: number) => string } = $props();
 	const animated = countUp(() => value);

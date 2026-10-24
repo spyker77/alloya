@@ -1,5 +1,7 @@
-import { browser } from '$app/environment';
-import { getActiveWorkspaceId, getToken, setToken, SessionExpiredError } from '$lib/api/client';
+import { browser } from '$app/env';
+
+import { getActiveWorkspaceId, getToken, setToken, SessionExpiredError } from '#lib/api/client.js';
+
 import {
 	createWorkspace as apiCreateWorkspace,
 	getMyProfile,
@@ -8,10 +10,10 @@ import {
 	logout as apiLogout,
 	register as apiRegister,
 	switchWorkspace as apiSwitchWorkspace
-} from '$lib/api/generated';
-import type { UserResponse } from '$lib/api/generated';
-import { clearAttribution, getRegistrationAttribution } from '$lib/utils/attribution';
-import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
+} from '#lib/api/generated/index.js';
+import type { UserResponse } from '#lib/api/generated/index.js';
+import { clearAttribution, getRegistrationAttribution } from '#lib/utils/attribution.js';
+import { reachGoal, MetrikaGoal } from '#lib/utils/metrika.js';
 
 export type AuthStatus =
 	'loading' | 'authenticated' | 'onboarding' | 'anonymous' | 'signed_out' | 'expired' | 'unreachable';

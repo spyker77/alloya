@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { getLocale } from '$lib/i18n/runtime';
+	import { getLocale } from '#lib/i18n/runtime.js';
 	import { DatePicker } from 'bits-ui';
 	import { CalendarDateTime, getLocalTimeZone, today } from '@internationalized/date';
 	import type { DateValue } from '@internationalized/date';
-	import { cn } from '$lib/utils';
-	import { inputVariants } from '$lib/components/ui/control-variants';
+	import { cn } from '#lib/utils/index.js';
+	import { inputVariants } from '#lib/components/ui/control-variants.js';
 	import { CalendarIcon, ChevronLeft, ChevronRight } from '@lucide/svelte';
 
 	interface Props {

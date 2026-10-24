@@ -1,16 +1,16 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import { Avatar } from '$lib/components/ui/avatar';
-	import { Button } from '$lib/components/ui/button';
-	import { Select } from '$lib/components/ui/select';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { Avatar } from '#lib/components/ui/avatar/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
 	import { ArrowUpRight, Check, UsersRound } from '@lucide/svelte';
-	import type { AssistantResponse } from '$lib/api/generated';
+	import type { AssistantResponse } from '#lib/api/generated/index.js';
 
 	interface Props {
 		name: string;

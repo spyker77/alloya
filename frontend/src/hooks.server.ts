@@ -1,7 +1,7 @@
-import type { Handle } from '@sveltejs/kit';
+import type { Handle } from '@sveltejs/kit/hooks';
 import themeInit from '../static/theme-init.js?raw';
 
-import { DEFAULT_LOCALE } from '$lib/i18n/runtime';
+import { DEFAULT_LOCALE } from '#lib/i18n/runtime.js';
 
 export const handle: Handle = ({ event, resolve }) =>
 	resolve(event, {

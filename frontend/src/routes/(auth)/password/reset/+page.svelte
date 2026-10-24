@@ -1,18 +1,18 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { resetPassword as apiResetPassword } from '$lib/api/generated';
-	import { Button } from '$lib/components/ui/button';
-	import { PasswordInput } from '$lib/components/ui/password-input';
-	import { Label } from '$lib/components/ui/label';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Alert } from '$lib/components/ui/alert';
-	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Logo } from '$lib/components/ui/logo';
+	import { resetPassword as apiResetPassword } from '#lib/api/generated/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PasswordInput } from '#lib/components/ui/password-input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
 	import { CircleCheck, CircleAlert, Check, X } from '@lucide/svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { getErrorMessage } from '$lib/utils';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 
 	let password = $state('');
 	let confirmPassword = $state('');

@@ -1,10 +1,10 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { cn } from '$lib/utils';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Button } from '$lib/components/ui/button';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { cn } from '#lib/utils/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import type { Snippet } from 'svelte';
 
 	interface Props {

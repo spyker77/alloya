@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -6,19 +6,26 @@ const BUILD = join(ROOT, 'build');
 
 const BUDGETS = [
 	{
-		dir: 'server/chunks/chunks',
+		dir: 'server/chunks',
 		match: /^messages-.*\.js$/,
 		maxKB: 700,
-		label: 'server messages chunk (~590 KB today after legal docs; 700 KB budget)'
+		label: 'server messages chunk (700 KB budget)'
 	},
 	{
 		dir: 'client/_app/immutable/chunks',
 		match: /\.js$/,
 		aggregate: true,
 		maxKB: 2500,
-		label: 'client JS total (~1.5 MB today; 2.5 MB budget)'
+		label: 'client JS total (2.5 MB budget)'
 	}
 ];
+
+const ENTRY_BUDGETS = [
+	{ page: 'index', maxGzipKB: 260 },
+	{ page: 'platform', maxGzipKB: 215 },
+	{ page: 'pricing', maxGzipKB: 225 }
+];
+const MAX_ENTRY_MODULES = 80;
 
 let failed = 0;
 for (const budget of BUDGETS) {
@@ -56,6 +63,29 @@ for (const budget of BUDGETS) {
 				console.log(`ok    ${budget.label}: ${f} ${kb} KB`);
 			}
 		}
+	}
+}
+
+for (const { page, maxGzipKB } of ENTRY_BUDGETS) {
+	try {
+		const html = readFileSync(join(BUILD, 'prerendered', `${page}.html`), 'utf8');
+		const paths = new Set(
+			[...html.matchAll(/<link\b[^>]*\brel="modulepreload"[^>]*>/g)]
+				.map(([link]) => new URL(link.match(/\bhref="([^"]+)"/)[1], `https://alloya.invalid/${page}`).pathname)
+				.filter((path) => path.startsWith('/_app/immutable/') && path.endsWith('.js'))
+		);
+		if (paths.size === 0) throw new Error('No preloaded modules; the budget guards nothing');
+		const gzipKB = [...paths].reduce((sum, path) => sum + statSync(join(BUILD, 'client', `${path}.gz`)).size, 0) / 1024;
+		const details = `${page}: ${paths.size}/${MAX_ENTRY_MODULES} modules, ${gzipKB.toFixed(1)}/${maxGzipKB} KB gzip`;
+		if (paths.size > MAX_ENTRY_MODULES || gzipKB > maxGzipKB) {
+			console.error(`FAIL  preloaded JavaScript ${details}`);
+			failed++;
+		} else {
+			console.log(`ok    preloaded JavaScript ${details}`);
+		}
+	} catch (error) {
+		console.error(`FAIL  preloaded JavaScript ${page}: ${error.message}`);
+		failed++;
 	}
 }
 

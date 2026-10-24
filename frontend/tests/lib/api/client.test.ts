@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { extractErrorMessage } from '$lib/api/client';
+import { extractErrorMessage } from '#lib/api/client.js';
 
 describe('extractErrorMessage', () => {
 	describe('custom backend format', () => {

@@ -1,18 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { goto } from '$app/navigation';
-import * as api from '$lib/api/generated';
-import { dashboardRoleMessages, voiceLabel, ampluaLabel } from '$lib/i18n/lookups-dashboard';
-import * as m from '$lib/i18n/messages-dashboard';
+import * as api from '#lib/api/generated/index.js';
+import { dashboardRoleMessages, voiceLabel, ampluaLabel } from '#lib/i18n/lookups-dashboard.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
 import AssistantNew from '../../../../../src/routes/dashboard/assistants/new/+page.svelte';
 import type { WebMCP } from 'webmcp-types';
-import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
-import { RESOURCE_TIMEOUT_MS } from '$lib/utils/resource.svelte';
-import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
+import { unsavedChanges } from '#lib/stores/unsaved-changes.svelte.js';
+import { RESOURCE_TIMEOUT_MS } from '#lib/utils/resource.svelte.js';
+import { reachGoal, MetrikaGoal } from '#lib/utils/metrika.js';
 import { toast } from 'svelte-sonner';
 
 const access = vi.hoisted(() => ({ role: 'owner', hasWorkspace: true }));
-vi.mock('$lib/stores/auth.svelte', () => ({
+vi.mock('#lib/stores/auth.svelte.js', () => ({
 	auth: {
 		get activeRole() {
 			return access.role;
@@ -25,7 +25,7 @@ vi.mock('$lib/stores/auth.svelte', () => ({
 	}
 }));
 
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	listDocuments: vi.fn().mockResolvedValue({ items: [] }),
 	listConnections: vi.fn().mockResolvedValue({ items: [] }),
@@ -37,8 +37,8 @@ vi.mock('$lib/api/generated', async (original) => ({
 	uploadAvatar: vi.fn()
 }));
 
-vi.mock('$lib/utils/metrika', async (original) => ({
-	...(await original<typeof import('$lib/utils/metrika')>()),
+vi.mock('#lib/utils/metrika.js', async (original) => ({
+	...(await original<typeof import('#lib/utils/metrika.js')>()),
 	reachGoal: vi.fn()
 }));
 

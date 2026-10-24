@@ -1,23 +1,23 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import * as api from '$lib/api/generated';
-import type { LiveWhisperResponse } from '$lib/api/generated';
-import WhisperComposer from '$lib/components/calls/whisper-composer.svelte';
-import * as m from '$lib/i18n/messages-dashboard';
+import * as api from '#lib/api/generated/index.js';
+import type { LiveWhisperResponse } from '#lib/api/generated/index.js';
+import WhisperComposer from '#lib/components/calls/whisper-composer.svelte';
+import * as m from '#lib/i18n/messages-dashboard.js';
 
 const { permission, listeners } = vi.hoisted(() => ({
 	permission: { role: 'owner' as string | null },
 	listeners: new Map<string, (event: unknown) => void>()
 }));
-vi.mock('$lib/stores/auth.svelte', () => ({
+vi.mock('#lib/stores/auth.svelte.js', () => ({
 	auth: {
 		get activeRole() {
 			return permission.role;
 		}
 	}
 }));
-vi.mock('$lib/stores/websocket.svelte', () => ({
+vi.mock('#lib/stores/websocket.svelte.js', () => ({
 	liveWebSocket: {
 		on: (type: string, callback: (event: unknown) => void) => {
 			listeners.set(type, callback);
@@ -25,7 +25,7 @@ vi.mock('$lib/stores/websocket.svelte', () => ({
 		}
 	}
 }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	sendWhisper: vi.fn(),
 	getCallWhisperAvailability: vi.fn()

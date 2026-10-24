@@ -1,24 +1,24 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
+	import * as m from '#lib/i18n/messages-dashboard.js';
 	import type {
 		SubscriptionWithPlanResponse,
 		BillingPlanResponse,
 		ScheduledPlanChangeResponse,
 		TrialSummaryResponse
-	} from '$lib/api/generated';
-	import type { Runway } from '$lib/utils';
-	import { Badge } from '$lib/components/ui/badge';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { Spinner } from '$lib/components/ui/spinner';
+	} from '#lib/api/generated/index.js';
+	import type { Runway } from '#lib/utils/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { ArrowLeftRight, ArrowRight, CreditCard, Sparkles } from '@lucide/svelte';
-	import { formatDate, formatDateShort, formatNumber, formatPriceMinor } from '$lib/utils';
-	import { SubscriptionStatus } from '$lib/constants';
+	import { formatDate, formatDateShort, formatNumber, formatPriceMinor } from '#lib/utils/index.js';
+	import { SubscriptionStatus } from '#lib/constants.js';
 	import { paysByWire, planPriceLabel, recoveryActionLabel } from './helpers';
-	import { pricingTierMessages } from '$lib/i18n/lookups-website';
-	import type { PricingTierKey } from '$lib/data/pricing';
+	import { pricingTierMessages } from '#lib/i18n/lookups-website.js';
+	import type { PricingTierKey } from '#lib/data/pricing.js';
 
 	interface Props {
 		subscription: SubscriptionWithPlanResponse | null;

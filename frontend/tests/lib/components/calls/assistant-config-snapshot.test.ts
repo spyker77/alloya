@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import AssistantConfigSnapshot from '$lib/components/calls/assistant-config-snapshot.svelte';
-import * as m from '$lib/i18n/messages-dashboard';
-import type { AssistantConfigSnapshot as Snapshot } from '$lib/api/generated';
+import AssistantConfigSnapshot from '#lib/components/calls/assistant-config-snapshot.svelte';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import type { AssistantConfigSnapshot as Snapshot } from '#lib/api/generated/index.js';
 
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {

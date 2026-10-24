@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 	import {
 		AudioLines,
 		BookOpen,
@@ -13,15 +13,15 @@
 		Users
 	} from '@lucide/svelte';
 
-	import { PLATFORM_FAQ_KEYS, faqItems, faqEntryMessages } from '$lib/i18n/lookups-website';
-	import { buildFaqJsonLd } from '$lib/seo';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import PlatformFeature from '$lib/components/website/PlatformFeature.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
+	import { PLATFORM_FAQ_KEYS, faqItems, faqEntryMessages } from '#lib/i18n/lookups-website.js';
+	import { buildFaqJsonLd } from '#lib/seo.js';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import PlatformFeature from '#lib/components/website/PlatformFeature.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
 
 	const platformFaqItems = faqItems(PLATFORM_FAQ_KEYS);
 	const platformFaqJsonLd = $derived(

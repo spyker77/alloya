@@ -1,14 +1,14 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
-	import { callCostLabel } from '$lib/i18n/lookups-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
+	import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { untrack } from 'svelte';
-	import { removedAssistantIds } from '$lib/stores/optimistic.svelte';
+	import { removedAssistantIds } from '#lib/stores/optimistic.svelte.js';
 	import {
 		cloneAssistant,
 		deleteAssistant,
@@ -16,7 +16,7 @@
 		getCallsAnalytics,
 		listAssistantCalls,
 		updateAssistant
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import type {
 		AssistantResponse as Assistant,
 		AssistantUpdate,
@@ -24,27 +24,34 @@
 		AnalyticsSummary,
 		AnalyticsCallsResponse,
 		BuiltinToolEnum
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
-	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
-	import { CallChart } from '$lib/components/ui/chart';
-	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
-	import { AssistantForm } from '$lib/components/assistant-form';
-	import { AssistantTestCard } from '$lib/components/assistant-test-card';
-	import { LearningJournal } from '$lib/components/assistant-learning';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { Alert } from '$lib/components/ui/alert';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { TabNavigation } from '$lib/components/ui/tab-navigation';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
-	import { SectionHeader } from '$lib/components/ui/section-header';
-	import { AvatarUpload } from '$lib/components/ui/avatar';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { StatCard, StatCardSkeleton } from '#lib/components/ui/stat-card/index.js';
+	import {
+		Table,
+		TableBody,
+		TableCell,
+		TableHeader,
+		TableRow,
+		SortableTableHead
+	} from '#lib/components/ui/table/index.js';
+	import { CallChart } from '#lib/components/ui/chart/index.js';
+	import { SentimentBreakdown } from '#lib/components/ui/sentiment-breakdown/index.js';
+	import { AssistantForm } from '#lib/components/assistant-form/index.js';
+	import { AssistantTestCard } from '#lib/components/assistant-test-card/index.js';
+	import { LearningJournal } from '#lib/components/assistant-learning/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { TabNavigation } from '#lib/components/ui/tab-navigation/index.js';
+	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
+	import { SectionHeader } from '#lib/components/ui/section-header/index.js';
+	import { AvatarUpload } from '#lib/components/ui/avatar/index.js';
 	import {
 		FlaskConical,
 		Copy,
@@ -69,13 +76,13 @@
 		PERIOD_GRANULARITY,
 		type DashboardPeriod,
 		type VoiceType
-	} from '$lib/constants';
+	} from '#lib/constants.js';
 	import {
 		DEFAULT_AMPLUA,
 		defaultAmpluaForVoice,
 		isAmpluaCompatible,
 		type YandexAmpluaType
-	} from '$lib/data/voice-amplua';
+	} from '#lib/data/voice-amplua.js';
 	import {
 		applySortDirection,
 		callCounterparty,
@@ -89,9 +96,9 @@
 		todayLocalISO,
 		toggleSort,
 		type SortDirection
-	} from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
+	} from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { trackUnsaved } from '#lib/stores/unsaved-changes.svelte.js';
 
 	let { data } = $props();
 

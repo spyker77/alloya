@@ -1,18 +1,18 @@
 <script lang="ts">
-	import { scrollBehavior } from '$lib/motion';
-	import * as m from '$lib/i18n/messages-dashboard';
+	import { scrollBehavior } from '#lib/motion.js';
+	import * as m from '#lib/i18n/messages-dashboard.js';
 	import { tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { parseContactsCsv } from '$lib/utils';
-	import { Input } from '$lib/components/ui/input';
-	import { Select } from '$lib/components/ui/select';
-	import { Field } from '$lib/components/ui/field';
-	import { DateTimePicker } from '$lib/components/ui/date-time-picker';
-	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Alert } from '$lib/components/ui/alert';
-	import type { AssistantResponse as Assistant } from '$lib/api/generated';
-	import { validateCron, ScheduleType, type ScheduleTypeType } from '$lib/constants';
+	import { parseContactsCsv } from '#lib/utils/contacts-csv.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
+	import { DateTimePicker } from '#lib/components/ui/date-time-picker/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import type { AssistantResponse as Assistant } from '#lib/api/generated/index.js';
+	import { validateCron, ScheduleType, type ScheduleTypeType } from '#lib/constants.js';
 	import { Upload, FileText, Trash2 } from '@lucide/svelte';
 
 	let {

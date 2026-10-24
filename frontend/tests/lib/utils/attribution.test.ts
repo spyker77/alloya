@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { page } from '$app/state';
 
-import { captureFirstTouch, clearAttribution, getRegistrationAttribution } from '$lib/utils/attribution';
+import { captureFirstTouch, clearAttribution, getRegistrationAttribution } from '#lib/utils/attribution.js';
 
 const STORAGE_KEY = 'alloya_attribution';
 const NOW = new Date('2026-09-08T12:00:00Z');
@@ -20,11 +21,14 @@ afterEach(() => vi.useRealTimers());
 
 describe('captureFirstTouch', () => {
 	it('stores ad params with landing page and timestamp', () => {
-		captureFirstTouch(new URL('https://alloya.ru/solutions/clinics?yclid=123&utm_source=yandex'));
+		const url: typeof page.url = new URL('https://alloya.ru/solutions/clinics?yclid=123&utm_source=yandex');
+		const original = url.href;
+		captureFirstTouch(url);
 		expect(stored().yclid).toBe('123');
 		expect(stored().utm_source).toBe('yandex');
 		expect(stored().landing_page).toBe('/solutions/clinics');
 		expect(stored().captured_at).toBeTruthy();
+		expect(url.href).toBe(original);
 	});
 
 	it('records the first entry without inventing a source when the referrer is missing', () => {

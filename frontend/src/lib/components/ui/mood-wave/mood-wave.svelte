@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { callSentimentLabel } from '$lib/i18n/lookups-dashboard';
-	import { cn } from '$lib/utils';
-	import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { callSentimentLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { cn } from '#lib/utils/index.js';
+	import type { MoodPointResponse as MoodPoint } from '#lib/api/generated/index.js';
 
 	interface Props {
 		points: MoodPoint[];

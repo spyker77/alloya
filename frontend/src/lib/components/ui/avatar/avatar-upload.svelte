@@ -1,9 +1,9 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
+	import * as m from '#lib/i18n/messages-dashboard.js';
 	import { toast } from 'svelte-sonner';
-	import { getErrorMessage } from '$lib/utils';
-	import { deleteAvatar, uploadAvatar } from '$lib/api/generated';
-	import type { AssistantResponse as Assistant } from '$lib/api/generated';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { deleteAvatar, uploadAvatar } from '#lib/api/generated/index.js';
+	import type { AssistantResponse as Assistant } from '#lib/api/generated/index.js';
 	import AvatarEditable from './avatar-editable.svelte';
 
 	type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl';

@@ -1,4 +1,4 @@
-import { PCM16_MAX_VALUE } from '$lib/constants';
+import { PCM16_MAX_VALUE } from '#lib/constants.js';
 
 export interface PCMPlayerOptions {
 	sampleRate: number;

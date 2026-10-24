@@ -1,30 +1,30 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { IntegrationAuthFieldKind, IntegrationAuthType } from '$lib/constants';
-	import { integrationStatusLabel, translateKey } from '$lib/i18n/lookups-dashboard';
-	import { createConnection, deleteConnection, listConnections } from '$lib/api/generated';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { IntegrationAuthFieldKind, IntegrationAuthType } from '#lib/constants.js';
+	import { integrationStatusLabel, translateKey } from '#lib/i18n/lookups-dashboard.js';
+	import { createConnection, deleteConnection, listConnections } from '#lib/api/generated/index.js';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
 		IntegrationProviderSchema as IntegrationProviderInfo,
 		IntegrationStatusEnum as IntegrationStatus
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { McpServers } from '$lib/components/mcp-servers';
-	import { Button } from '$lib/components/ui/button';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { Input } from '$lib/components/ui/input';
-	import { Alert } from '$lib/components/ui/alert';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { McpServers } from '#lib/components/mcp-servers/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { Badge, type BadgeVariant } from '#lib/components/ui/badge/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
 	import { ExternalLink, Plus, Unplug } from '@lucide/svelte';
-	import { getErrorMessage } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 
 	let { data } = $props();
 

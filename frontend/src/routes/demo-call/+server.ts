@@ -1,6 +1,5 @@
-import { json } from '@sveltejs/kit';
-import { env } from '$env/dynamic/private';
-import * as m from '$lib/i18n/messages-shared';
+import { BACKEND_URL, INTERNAL_API_KEY } from '$app/env/private';
+import * as m from '#lib/i18n/messages-shared.js';
 import type { RequestHandler } from './$types';
 
 const E164_REGEX = /^\+[1-9]\d{6,14}$/;
@@ -16,16 +15,16 @@ export const POST: RequestHandler = async ({ request }) => {
 	try {
 		body = await request.json();
 	} catch {
-		return json({ error: m.errors_invalidrequest() }, { status: 400 });
+		return Response.json({ error: m.errors_invalidrequest() }, { status: 400 });
 	}
 
 	const phone = body.phone_number?.trim();
 	if (!phone || !E164_REGEX.test(phone)) {
-		return json({ error: m.errors_invalidphone() }, { status: 400 });
+		return Response.json({ error: m.errors_invalidphone() }, { status: 400 });
 	}
 
-	const backendUrl = env.BACKEND_URL || 'http://backend:8000';
-	const internalKey = env.INTERNAL_API_KEY || '';
+	const backendUrl = BACKEND_URL || 'http://backend:8000';
+	const internalKey = INTERNAL_API_KEY || '';
 
 	try {
 		const response = await fetch(`${backendUrl}/api/calls/demo`, {
@@ -47,12 +46,12 @@ export const POST: RequestHandler = async ({ request }) => {
 
 		if (!response.ok) {
 			const message = data?.error?.message || data?.detail || m.errors_initiatedemocall();
-			return json({ error: message }, { status: response.status });
+			return Response.json({ error: message }, { status: response.status });
 		}
 
-		return json(data);
+		return Response.json(data);
 	} catch (err) {
 		console.error('Demo call proxy error:', err);
-		return json({ error: m.errors_serviceunavailable() }, { status: 503 });
+		return Response.json({ error: m.errors_serviceunavailable() }, { status: 503 });
 	}
 };

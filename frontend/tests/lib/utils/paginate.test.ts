@@ -1,11 +1,33 @@
 import { describe, it, expect, vi } from 'vitest';
-import { collectPaged } from '$lib/utils/paginate';
+import type { page } from '$app/state';
+import { buildListUrl, collectPaged } from '#lib/utils/paginate.js';
 
 type Page<T> = { items: T[]; total: number };
 
 function pageOf<T>(items: T[], total: number): Page<T> {
 	return { items, total };
 }
+
+it('copies the route URL while retaining unrelated query and hash through filter and page changes', () => {
+	const current: typeof page.url = new URL(
+		'https://alloya.example/dashboard/calls?source=push&search=old&page=3&page_size=50#transcript'
+	);
+	const original = current.href;
+	const filtered = new URL(buildListUrl(current, { search: 'новый', status: 'completed' }, 2, 50));
+	expect(filtered.pathname).toBe('/dashboard/calls');
+	expect(Object.fromEntries(filtered.searchParams)).toEqual({
+		source: 'push',
+		search: 'новый',
+		page: '2',
+		page_size: '50',
+		status: 'completed'
+	});
+	expect(filtered.hash).toBe('#transcript');
+	expect(buildListUrl(current, { search: undefined }, 1, 20)).toBe(
+		'https://alloya.example/dashboard/calls?source=push#transcript'
+	);
+	expect(current.href).toBe(original);
+});
 
 describe('collectPaged', () => {
 	it('fetches a single page when items.length >= total', async () => {

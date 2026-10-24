@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { getCountryCallingCode, type CountryCode } from 'libphonenumber-js/min';
-	import { Input } from '$lib/components/ui/input';
-	import type { InputVariantProps } from '$lib/components/ui/control-variants';
-	import type { CountryCodeEnum } from '$lib/api/generated';
-	import { cn } from '$lib/utils';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import type { InputVariantProps } from '#lib/components/ui/control-variants.js';
+	import type { CountryCodeEnum } from '#lib/api/generated/index.js';
+	import { cn } from '#lib/utils/index.js';
 	import { tick, type Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 	import {

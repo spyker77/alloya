@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 
-vi.mock('$lib/motion', () => ({ prefersReducedMotion: { current: true } }));
+vi.mock('#lib/motion.js', () => ({ prefersReducedMotion: { current: true } }));
 
 const { mountCountUp } = await import('./count-up-harness.svelte');
 

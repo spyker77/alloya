@@ -1,6 +1,6 @@
-import type { IconComponent } from '$lib/types';
-import * as m from '$lib/i18n/messages-website';
-import { scenarioNavMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
+import type { IconComponent } from '#lib/types.js';
+import * as m from '#lib/i18n/messages-website.js';
+import { scenarioNavMessages, websiteVerticalMessages } from '#lib/i18n/lookups-website.js';
 import { INDUSTRY_VERTICALS } from './industry-verticals';
 import { SCENARIO_LINKS } from './scenario-links';
 

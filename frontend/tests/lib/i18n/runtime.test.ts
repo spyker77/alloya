@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_LOCALE, getLocale } from '$lib/i18n/runtime';
+import { DEFAULT_LOCALE, getLocale } from '#lib/i18n/runtime.js';
 
 describe('i18n runtime (single-locale)', () => {
 	it('getLocale returns the default locale', () => {

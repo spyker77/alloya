@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { navigating } from '$app/state';
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 </script>
 
 {#if navigating.to}

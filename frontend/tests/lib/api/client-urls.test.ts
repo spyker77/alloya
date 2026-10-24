@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { getListenWebSocketUrl, getLiveWebSocketUrl, getPlaygroundWebSocketUrl, setToken } from '$lib/api/client';
+import { getListenWebSocketUrl, getLiveWebSocketUrl, getPlaygroundWebSocketUrl, setToken } from '#lib/api/client.js';
 
 describe('getApiUrl behavior', () => {
 	it('defaults to same-origin (empty string) when VITE_API_URL is not set', () => {

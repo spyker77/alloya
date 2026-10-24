@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { CodeBlock, type CodeLanguage } from '$lib/components/ui/code-block';
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import { buttonVariants } from '$lib/components/ui/button';
+	import { CodeBlock, type CodeLanguage } from '#lib/components/ui/code-block/index.js';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import { buttonVariants } from '#lib/components/ui/button/index.js';
 	import { Download } from '@lucide/svelte';
 
 	export interface McpSetupStep {

@@ -1,32 +1,32 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { DEFAULT_PAGE_SIZE, buildListUrl } from '$lib/utils/paginate';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { DEFAULT_PAGE_SIZE, buildListUrl } from '#lib/utils/paginate.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { replaceState } from '$app/navigation';
-	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
-	import { optimisticRemove } from '$lib/utils/optimistic';
+	import { goto } from '$app/navigation';
+	import { createFilteredList } from '#lib/utils/filtered-list.svelte.js';
+	import { optimisticRemove } from '#lib/utils/optimistic.js';
 	import {
 		deleteDocument,
 		downloadDocument as apiDownloadDocument,
 		listDocuments,
 		uploadDocument
-	} from '$lib/api/generated';
-	import type { KnowledgeDocumentResponse as KnowledgeDocument } from '$lib/api/generated';
-	import { applySortDirection, downloadBlob } from '$lib/utils';
+	} from '#lib/api/generated/index.js';
+	import type { KnowledgeDocumentResponse as KnowledgeDocument } from '#lib/api/generated/index.js';
+	import { applySortDirection, downloadBlob } from '#lib/utils/index.js';
 	import { toast } from 'svelte-sonner';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { Button } from '$lib/components/ui/button';
-	import { RowActions } from '$lib/components/ui/row-actions';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Pagination } from '$lib/components/ui/pagination';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { SkeletonRows } from '$lib/components/ui/skeleton';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { RowActions } from '#lib/components/ui/row-actions/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { Pagination } from '#lib/components/ui/pagination/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { SkeletonRows } from '#lib/components/ui/skeleton/index.js';
 	import {
 		Table,
 		TableBody,
@@ -35,16 +35,16 @@
 		TableHeader,
 		TableRow,
 		SortableTableHead
-	} from '$lib/components/ui/table';
-	import { formatDate, formatFileSize, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
-	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
-	import { KNOWLEDGE_ACCEPTED_FILES, KNOWLEDGE_MAX_FILE_SIZE, KNOWLEDGE_MAX_UPLOAD_FILES } from '$lib/constants';
+	} from '#lib/components/ui/table/index.js';
+	import { formatDate, formatFileSize, getErrorMessage, toggleSort, type SortDirection } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
+	import { FileDropZone } from '#lib/components/ui/file-drop-zone/index.js';
+	import { KNOWLEDGE_ACCEPTED_FILES, KNOWLEDGE_MAX_FILE_SIZE, KNOWLEDGE_MAX_UPLOAD_FILES } from '#lib/constants.js';
 	import { BookOpen, FileText, Trash2, Download } from '@lucide/svelte';
-	import { KnowledgeDocumentStatus } from '$lib/constants';
-	import { liveWebSocket } from '$lib/stores/websocket.svelte';
+	import { KnowledgeDocumentStatus } from '#lib/constants.js';
+	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
 
 	let { data } = $props();
 
@@ -92,7 +92,7 @@
 		serverTotal: () => data.total,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			replaceState(updateUrl(targetPage), {});
+			goto(updateUrl(targetPage), { shallow: true, replace: true });
 			const response = await listDocuments({
 				query: { page: targetPage, page_size: pageSize },
 				signal,

@@ -125,6 +125,7 @@ async function open(context, state, path) {
 				{ items: state.assistants, total: state.assistants.length, page: 1, page_size: 100, pages: 1 }
 			],
 			['/api/teams/team', state.team],
+			['/api/teams', { items: [state.team], total: 1, page: 1, page_size: 20, pages: 1 }],
 			['/api/teams/templates', { templates: TEMPLATES }]
 		]);
 		if (url.pathname === '/api/teams/team' && state.error)
@@ -247,13 +248,18 @@ try {
 				.locator('button[aria-pressed]')
 				.first()
 				.evaluate((e) => {
+					e.style.setProperty('transition', 'none', 'important');
 					e.style.minWidth = '2000px';
 				});
 			assert.ok((await measure(page)).escaped.length > 0, 'containment positive control must detect an escaped card');
 			await page
 				.locator('button[aria-pressed]')
 				.first()
-				.evaluate((e) => e.style.removeProperty('min-width'));
+				.evaluate((e) => {
+					e.style.removeProperty('min-width');
+					e.getBoundingClientRect();
+					e.style.removeProperty('transition');
+				});
 			assert.deepEqual((await measure(page)).escaped, [], 'containment positive control must restore cleanly');
 			const warningLink = page.getByRole('link', { name: 'Профиль: Анна', exact: true });
 			await page.locator('#team-name').focus();

@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fly } from 'svelte/transition';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mWebsite from '$lib/i18n/messages-website';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mWebsite from '#lib/i18n/messages-website.js';
 	const m = { ...mShared, ...mWebsite };
 
-	import { prefersReducedMotion, motionMs } from '$lib/motion';
-	import { Button } from '$lib/components/ui/button';
+	import { prefersReducedMotion, motionMs } from '#lib/motion.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 
 	const COOKIE_NAME = 'alloya_cookie_notice';
 	const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365;

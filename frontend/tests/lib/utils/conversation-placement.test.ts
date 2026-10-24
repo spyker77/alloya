@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { MessageKind, Speaker, type SpeakerType } from '$lib/constants';
+import { MessageKind, Speaker, type SpeakerType } from '#lib/constants.js';
 import {
 	buildTranscriptRows,
 	insertBySequence,
 	isConversationTurn,
 	mergeTranscriptRow,
 	resolveTurnPlacement
-} from '$lib/utils/conversation';
+} from '#lib/utils/conversation.js';
 
 describe('resolveTurnPlacement', () => {
 	const read = (row: { speaker: string; content: string; kind?: string; sequence?: number }) => row;

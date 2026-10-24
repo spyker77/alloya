@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Badge } from '$lib/components/ui/badge';
-	import { cn } from '$lib/utils';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { cn } from '#lib/utils/index.js';
 	import { type StatusKind, VARIANT_ICONS, statusLabel, statusVariant } from './registry';
 
 	interface Props {

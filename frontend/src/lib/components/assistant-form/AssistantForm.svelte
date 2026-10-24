@@ -1,53 +1,53 @@
 <script lang="ts">
-	import { scrollBehavior } from '$lib/motion';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { scrollBehavior } from '#lib/motion.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { onDestroy, onMount, tick, type Snippet } from 'svelte';
-	import { translateKey } from '$lib/i18n/lookups-dashboard';
-	import { DEFAULT_AMPLUA, type YandexAmpluaType } from '$lib/data/voice-amplua';
+	import { translateKey } from '#lib/i18n/lookups-dashboard.js';
+	import { DEFAULT_AMPLUA, type YandexAmpluaType } from '#lib/data/voice-amplua.js';
 	import {
 		listConnections,
 		listDocuments,
 		listMcpConnections,
 		listProviders,
 		uploadDocument
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
 		IntegrationProviderSchema as IntegrationProviderInfo,
 		KnowledgeDocumentResponse as KnowledgeDocument,
 		McpConnectionResponse as McpConnection
-	} from '$lib/api/generated';
-	import { integrationStatusLabel } from '$lib/i18n/lookups-dashboard';
-	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
+	} from '#lib/api/generated/index.js';
+	import { integrationStatusLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
 	import { toast } from 'svelte-sonner';
-	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
+	import { FileDropZone } from '#lib/components/ui/file-drop-zone/index.js';
 	import {
 		IntegrationStatus,
 		KNOWLEDGE_ACCEPTED_FILES,
 		KNOWLEDGE_MAX_FILE_SIZE,
 		KNOWLEDGE_MAX_UPLOAD_FILES,
 		MAX_TRANSCRIPT_EMAIL_RECIPIENTS
-	} from '$lib/constants';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import { Field } from '$lib/components/ui/field';
-	import { Label } from '$lib/components/ui/label';
-	import { VoiceStudio } from '$lib/components/voice-studio';
-	import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
-	import { Alert } from '$lib/components/ui/alert';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	} from '#lib/constants.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { PhoneInput } from '#lib/components/ui/phone-input/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { VoiceStudio } from '#lib/components/voice-studio/index.js';
+	import { MarkdownEditor } from '#lib/components/ui/markdown-editor/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 
-	import { Switch } from '$lib/components/ui/switch';
-	import { EmailListInput } from '$lib/components/ui/email-list-input';
-	import { DEFAULT_VOICE, type VoiceType } from '$lib/constants';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { EmailListInput } from '#lib/components/ui/email-list-input/index.js';
+	import { DEFAULT_VOICE, type VoiceType } from '#lib/constants.js';
 	import { toggleBuiltinTool } from './helpers';
-	import { isValidE164 } from '$lib/utils';
-	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
+	import { isValidE164 } from '#lib/utils/index.js';
+	import { DisclosureButton } from '#lib/components/ui/disclosure-button/index.js';
 	import { Plus, FileText, Plug, Server } from '@lucide/svelte';
 
 	let {

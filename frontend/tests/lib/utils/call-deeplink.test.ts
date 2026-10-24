@@ -5,7 +5,7 @@ import {
 	findMessageIndexByOffset,
 	CALL_MOMENT_PARAM,
 	isPlainCallNavigation
-} from '$lib/utils/call-deeplink';
+} from '#lib/utils/call-deeplink.js';
 
 it('limits call navigation to uncancelled primary clicks or row activation keys', () => {
 	expect(isPlainCallNavigation(new MouseEvent('click'))).toBe(true);

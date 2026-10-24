@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isCommandPaletteShortcut, isSidebarShortcut, isTypingTarget } from '$lib/utils/shortcuts';
+import { isCommandPaletteShortcut, isSidebarShortcut, isTypingTarget } from '#lib/utils/shortcuts.js';
 
 type Chord = Partial<{
 	key: string;

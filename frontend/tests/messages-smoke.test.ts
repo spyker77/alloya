@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import * as mDashboard from '$lib/i18n/messages-dashboard';
-import * as mShared from '$lib/i18n/messages-shared';
-import * as mWebsite from '$lib/i18n/messages-website';
+import * as mDashboard from '#lib/i18n/messages-dashboard.js';
+import * as mLegal from '#lib/i18n/messages-legal.js';
+import * as mShared from '#lib/i18n/messages-shared.js';
+import * as mWebsite from '#lib/i18n/messages-website.js';
 
-const m = { ...mShared, ...mDashboard, ...mWebsite };
+const m = { ...mShared, ...mDashboard, ...mWebsite, ...mLegal };
 
 const CANARIES = {
 	count: 42, // chosen to hit the ``few`` plural category (2|3|4 + not-teen)
@@ -22,6 +23,11 @@ describe('messages smoke — all exports across buckets callable and return stri
 	it('exports a plausible number of message functions', () => {
 		expect(entries.length).toBeGreaterThan(2000);
 		expect(entries.length).toBeLessThan(3000);
+		expect(Object.keys(mWebsite).filter((key) => key.startsWith('website_legal_'))).toEqual([
+			'website_legal_company_inn_label',
+			'website_legal_company_ogrnip_label'
+		]);
+		expect(Object.keys(mLegal).every((key) => key.startsWith('website_legal_'))).toBe(true);
 	});
 
 	it.each(entries.map(([key, fn]) => [key, fn] as const))(

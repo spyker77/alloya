@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { voiceLabel, legalFormLabel, integrationStatusLabel } from '$lib/i18n/lookups-dashboard';
+import { voiceLabel, legalFormLabel, integrationStatusLabel } from '#lib/i18n/lookups-dashboard.js';
 
 describe('voiceLabel', () => {
 	it.each([

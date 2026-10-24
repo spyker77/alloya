@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import { inputVariants, type InputVariantProps } from '$lib/components/ui/control-variants';
+	import { cn } from '#lib/utils/index.js';
+	import { inputVariants, type InputVariantProps } from '#lib/components/ui/control-variants.js';
 	import type { Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 

@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { getLocale } from '$lib/i18n/runtime';
-	import { pricingTierMessages } from '$lib/i18n/lookups-website';
-	import { formatCostMajor } from '$lib/utils';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { getLocale } from '#lib/i18n/runtime.js';
+	import { pricingTierMessages } from '#lib/i18n/lookups-website.js';
+	import { formatCostMajor } from '#lib/utils/index.js';
 	import {
 		PRICING_TIERS,
 		ROI,
@@ -10,8 +10,8 @@
 		computeMonthlyMinutes,
 		findBestTier,
 		computeEmployeeCost
-	} from '$lib/data/pricing';
-	import Slider from '$lib/components/ui/slider/slider.svelte';
+	} from '#lib/data/pricing.js';
+	import Slider from '#lib/components/ui/slider/slider.svelte';
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 	import AnimatedNumber from './AnimatedNumber.svelte';

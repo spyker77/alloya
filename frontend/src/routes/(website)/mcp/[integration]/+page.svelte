@@ -1,12 +1,12 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { mcpIntegrationMessages } from '$lib/i18n/lookups-website';
-	import { MCP_API_KEY_ENV } from '$lib/data/mcp-integrations';
-	import McpClientPage from '$lib/components/website/McpClientPage.svelte';
-	import McpSetupSteps, { type McpSetupStep } from '$lib/components/website/McpSetupSteps.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { mcpIntegrationMessages } from '#lib/i18n/lookups-website.js';
+	import { MCP_API_KEY_ENV } from '#lib/data/mcp-integrations.js';
+	import McpClientPage from '#lib/components/website/McpClientPage.svelte';
+	import McpSetupSteps, { type McpSetupStep } from '#lib/components/website/McpSetupSteps.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();

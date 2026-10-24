@@ -1,8 +1,8 @@
 import type { RequestHandler } from './$types';
-import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
-import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
-import { FORWARDING_OPERATORS } from '$lib/data/forwarding-operators';
-import { MCP_INTEGRATIONS } from '$lib/data/mcp-integrations';
+import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
+import { INDUSTRY_VERTICALS } from '#lib/data/industry-verticals.js';
+import { FORWARDING_OPERATORS } from '#lib/data/forwarding-operators.js';
+import { MCP_INTEGRATIONS } from '#lib/data/mcp-integrations.js';
 
 export const prerender = true;
 

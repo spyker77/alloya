@@ -24,7 +24,7 @@ describe('a call shows the other party, never the number the workspace answered 
 
 		expect(
 			offenders,
-			'called_number is the workspace own line on an incoming call — callCounterparty($lib/utils/conversation) picks the party the operator wants to see'
+			'called_number is the workspace own line on an incoming call — callCounterparty(#lib/utils/conversation) picks the party the operator wants to see'
 		).toEqual([]);
 	});
 });

@@ -1,4 +1,5 @@
-import type { AuthStatus } from '$lib/stores/auth.svelte';
+import type { page } from '$app/state';
+import type { AuthStatus } from '#lib/stores/auth.svelte.js';
 
 export const MAX_RETURN_DESTINATION_LENGTH = 2048;
 
@@ -21,13 +22,13 @@ export function validateDashboardDestination(value: string | null): string | nul
 	return null;
 }
 
-export function explicitDashboardReturnTo(url: URL): string | null {
+export function explicitDashboardReturnTo(url: typeof page.url): string | null {
 	return url.searchParams.getAll('returnTo').length === 1
 		? validateDashboardDestination(url.searchParams.get('returnTo'))
 		: null;
 }
 
-export function dashboardReturnTo(url: URL): string {
+export function dashboardReturnTo(url: typeof page.url): string {
 	return (
 		(/^\/dashboard(?:\/|$)/.test(url.pathname)
 			? validateDashboardDestination(`${url.pathname}${url.search}${url.hash}`)
@@ -37,7 +38,7 @@ export function dashboardReturnTo(url: URL): string {
 
 export function authRoute(
 	path: '/login' | '/register' | '/onboarding' | '/join',
-	url: URL,
+	url: typeof page.url,
 	parameters: Record<string, string | null>
 ): string {
 	const query = new URLSearchParams();
@@ -49,7 +50,7 @@ export function authRoute(
 	return `${path}${query.size ? `?${query}` : ''}`;
 }
 
-export function authRedirect(status: AuthStatus, url: URL): string | null {
+export function authRedirect(status: AuthStatus, url: typeof page.url): string | null {
 	const invite = url.pathname.startsWith('/dashboard') ? null : url.searchParams.get('invite');
 	if (status === 'signed_out') return '/login';
 	if (status === 'expired') return authRoute('/login', url, { expired: '1', invite });
@@ -58,6 +59,6 @@ export function authRedirect(status: AuthStatus, url: URL): string | null {
 	return null;
 }
 
-export function resumeDashboard(url: URL): void {
+export function resumeDashboard(url: typeof page.url): void {
 	window.location.assign(dashboardReturnTo(url));
 }

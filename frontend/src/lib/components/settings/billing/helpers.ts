@@ -1,8 +1,8 @@
-import { PaymentProviderEnum } from '$lib/api/generated';
-import type { BillingPlanResponse, PaymentResponse } from '$lib/api/generated';
-import { SubscriptionStatus } from '$lib/constants';
-import * as m from '$lib/i18n/messages-dashboard';
-import { formatNumber, formatPriceMinor } from '$lib/utils/format';
+import { PaymentProviderEnum } from '#lib/api/generated/index.js';
+import type { BillingPlanResponse, PaymentResponse } from '#lib/api/generated/index.js';
+import { SubscriptionStatus } from '#lib/constants.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import { formatNumber, formatPriceMinor } from '#lib/utils/format.js';
 
 export function planPriceLabel(plan: BillingPlanResponse): string {
 	return `${formatPriceMinor(plan.monthly_price, plan.currency)}${m.settings_permonth()}`;

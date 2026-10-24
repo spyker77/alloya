@@ -1,16 +1,16 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
-	import { marketplaceInstallCallback } from '$lib/api/generated';
-	import type { IntegrationProviderEnum } from '$lib/api/generated';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Alert } from '$lib/components/ui/alert';
-	import { getErrorMessage } from '$lib/utils';
+	import { marketplaceInstallCallback } from '#lib/api/generated/index.js';
+	import type { IntegrationProviderEnum } from '#lib/api/generated/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 
 	let errorMsg = $state<string>('');
 	let busy = $state<boolean>(true);
@@ -37,7 +37,7 @@
 				throwOnError: true
 			});
 			toast.success(m.integrations_savedsuccess());
-			await goto('/dashboard/integrations', { replaceState: true });
+			await goto('/dashboard/integrations', { replace: true });
 		} catch (err) {
 			errorMsg = getErrorMessage(err, m.integrations_savederror());
 			busy = false;

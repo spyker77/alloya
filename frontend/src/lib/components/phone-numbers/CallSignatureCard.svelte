@@ -1,12 +1,12 @@
 <script lang="ts">
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { CallSignatureStatus } from '$lib/constants';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Button } from '$lib/components/ui/button';
-	import { Badge } from '$lib/components/ui/badge';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { CallSignatureStatus } from '#lib/constants.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Phone } from '@lucide/svelte';
-	import * as m from '$lib/i18n/messages-dashboard';
-	import type { CallSignatureResponse } from '$lib/api/generated';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import type { CallSignatureResponse } from '#lib/api/generated/index.js';
 	import { formatRuPhone, signaturePresentation } from './helpers';
 
 	interface Props {

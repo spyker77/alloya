@@ -1,7 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Button } from '$lib/components/ui/button';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 
 	interface Props {
 		message?: string;

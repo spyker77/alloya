@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { cn } from '$lib/utils';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { cn } from '#lib/utils/index.js';
 
 	interface Props {
 		size?: 'sm' | 'md' | 'lg';

@@ -1,6 +1,6 @@
-import { browser } from '$app/environment';
-import { getWorkspaceTrial } from '$lib/api/generated';
-import type { TrialSummaryResponse } from '$lib/api/generated';
+import { browser } from '$app/env';
+import { getWorkspaceTrial } from '#lib/api/generated/index.js';
+import type { TrialSummaryResponse } from '#lib/api/generated/index.js';
 
 interface TrialState {
 	summary: TrialSummaryResponse | null;

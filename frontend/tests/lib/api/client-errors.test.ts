@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ApiValidationError, extractFieldErrors, fieldErrorFromMessage, toApiError } from '$lib/api/client';
+import { ApiValidationError, extractFieldErrors, fieldErrorFromMessage, toApiError } from '#lib/api/client.js';
 
 describe('extractFieldErrors', () => {
 	it('parses a Pydantic-style error list into a {field: message} map', () => {

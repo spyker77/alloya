@@ -5,17 +5,21 @@
 	"type": "module",
 	"scripts": {
 		"dev": "npm run generate:api && vite dev",
-		"test": "vitest run",
+		"test": "npm run generate:api && npm run test:prepared --",
+		"test:prepared": "vitest run",
 		"format": "prettier --write .",
-		"validate": "npm run lint && npm run format:check && npm run check && npm run test && npm run build && npm run bundle:budget",
-		"build": "npm run generate:api && vite build",
+		"validate": "npm run generate:api && npm run lint:prepared && npm run format:check && npm run check:prepared && npm run test:prepared && npm run build:prepared && npm run bundle:budget",
+		"build": "npm run generate:api && npm run build:prepared --",
+		"build:prepared": "vite build",
 		"preview": "vite preview",
-		"test:watch": "vitest",
-		"test:coverage": "vitest run --coverage",
-		"lint": "npm run generate:api && eslint . && node scripts/detect-orphan-messages.mjs --count && node scripts/detect-missing-translations.mjs --count && node scripts/detect-cyrillic-literals.mjs --count && node scripts/detect-enum-literals.mjs --count && node scripts/detect-untranslated-ui-strings.mjs --count && node scripts/detect-mirror-drift.mjs && node scripts/detect-unguarded-forms.mjs",
+		"test:watch": "npm run generate:api && vitest",
+		"test:coverage": "npm run test -- --coverage",
+		"lint": "npm run generate:api && npm run lint:prepared --",
+		"lint:prepared": "eslint . && node scripts/detect-orphan-messages.mjs --count && node scripts/detect-missing-translations.mjs --count && node scripts/detect-cyrillic-literals.mjs --count && node scripts/detect-enum-literals.mjs --count && node scripts/detect-untranslated-ui-strings.mjs --count && node scripts/detect-mirror-drift.mjs && node scripts/detect-unguarded-forms.mjs",
 		"lint:fix": "eslint . --fix",
 		"format:check": "prettier --check .",
-		"check": "npm run generate:api && svelte-check --tsconfig ./tsconfig.json",
+		"check": "npm run generate:api && npm run check:prepared --",
+		"check:prepared": "tsc --project src/service-worker/tsconfig.json && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "npm run generate:api && svelte-check --tsconfig ./tsconfig.json --watch",
 		"generate:api": "svelte-kit sync && openapi-ts",
 		"bundle:budget": "node scripts/check-bundle-budget.mjs",
@@ -38,8 +42,8 @@
 		"@eslint/js": "10.0.1",
 		"@hey-api/openapi-ts": "0.99.0",
 		"@lucide/svelte": "1.61.0",
-		"@sveltejs/adapter-node": "5.5.7",
-		"@sveltejs/kit": "2.70.3",
+		"@sveltejs/adapter-node": "6.0.0",
+		"@sveltejs/kit": "3.1.0",
 		"@sveltejs/vite-plugin-svelte": "7.3.1",
 		"@tailwindcss/vite": "4.3.3",
 		"@types/node": "24.19.2",
@@ -70,10 +74,10 @@
 		"webmcp-types": "0.1.10"
 	},
 	"overrides": {
+		"runed": "0.38.0",
 		"@hey-api/json-schema-ref-parser": {
 			"js-yaml": "4.3.2"
-		},
-		"cookie": "0.7.2"
+		}
 	},
 	"dependencies": {
 		"@fontsource-variable/jetbrains-mono": "5.3.0",
@@ -86,5 +90,8 @@
 		"ogl": "1.0.11",
 		"qrcode": "1.5.4",
 		"refractor": "5.0.0"
+	},
+	"imports": {
+		"#lib/*": "./src/lib/*"
 	}
 }

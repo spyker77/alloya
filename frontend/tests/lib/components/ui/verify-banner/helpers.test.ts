@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { needsEmailVerification } from '$lib/components/ui/verify-banner/helpers';
+import { needsEmailVerification } from '#lib/components/ui/verify-banner/helpers.js';
 import { createMockUser } from '../../../../setup';
 
 describe('needsEmailVerification', () => {

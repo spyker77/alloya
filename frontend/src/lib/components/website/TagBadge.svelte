@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { IconComponent } from '$lib/types';
-	import { cn } from '$lib/utils';
+	import type { IconComponent } from '#lib/types.js';
+	import { cn } from '#lib/utils/index.js';
 
 	interface Props {
 		icon?: IconComponent;

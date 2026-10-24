@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { notificationOptions, openedFromPush, parsePushMessage, pickClient } from '$lib/push/sw-logic';
+import { notificationOptions, openedFromPush, parsePushMessage, pickClient } from '#lib/push/sw-logic.js';
 
 describe('parsePushMessage', () => {
 	it('keeps the policy-shaped fields and nothing else', () => {

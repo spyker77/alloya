@@ -1,30 +1,37 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { DEFAULT_PAGE_SIZE, buildListUrl } from '$lib/utils/paginate';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { DEFAULT_PAGE_SIZE, buildListUrl } from '#lib/utils/paginate.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { onMount } from 'svelte';
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { replaceState } from '$app/navigation';
-	import { applySortDirection } from '$lib/utils';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import { goto } from '$app/navigation';
+	import { applySortDirection } from '#lib/utils/index.js';
 	import { page } from '$app/state';
-	import { listCampaigns } from '$lib/api/generated';
-	import type { CampaignResponse as Campaign, CampaignStatusEnum } from '$lib/api/generated';
-	import { Button } from '$lib/components/ui/button';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Table, TableBody, TableLinkCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
-	import { Pagination } from '$lib/components/ui/pagination';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { formatDate, parseUTCDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
-	import { CampaignStatus } from '$lib/constants';
-	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
-	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
-	import { FilterBar } from '$lib/components/ui/filter-bar';
-	import { Alert } from '$lib/components/ui/alert';
-	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
+	import { listCampaigns } from '#lib/api/generated/index.js';
+	import type { CampaignResponse as Campaign, CampaignStatusEnum } from '#lib/api/generated/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import {
+		Table,
+		TableBody,
+		TableLinkCell,
+		TableHeader,
+		TableRow,
+		SortableTableHead
+	} from '#lib/components/ui/table/index.js';
+	import { Pagination } from '#lib/components/ui/pagination/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { formatDate, parseUTCDate, getErrorMessage, toggleSort, type SortDirection } from '#lib/utils/index.js';
+	import { CampaignStatus } from '#lib/constants.js';
+	import { EmptyState, NoResults } from '#lib/components/ui/empty-state/index.js';
+	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
+	import { FilterBar } from '#lib/components/ui/filter-bar/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { createFilteredList } from '#lib/utils/filtered-list.svelte.js';
 	import { Plus, Megaphone, ChevronRight } from '@lucide/svelte';
 
 	let { data } = $props();
@@ -65,7 +72,7 @@
 		serverTotal: () => data.totalCampaigns,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			replaceState(updateUrl(targetPage), {});
+			goto(updateUrl(targetPage), { shallow: true, replace: true });
 			const response = await listCampaigns({
 				query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
 				signal,

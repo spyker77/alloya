@@ -1,18 +1,18 @@
 <script lang="ts">
 	import { SendHorizontal } from '@lucide/svelte';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { getCallWhisperAvailability, sendWhisper, type WhisperDeliveryStatusEnum } from '$lib/api/generated';
+	import { getCallWhisperAvailability, sendWhisper, type WhisperDeliveryStatusEnum } from '#lib/api/generated/index.js';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { onDestroy } from 'svelte';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { getErrorMessage } from '$lib/utils';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 
 	let { callId }: { callId: string | null } = $props();
 

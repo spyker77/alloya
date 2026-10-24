@@ -1,34 +1,34 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callCostLabel, callDirectionLabel } from '$lib/i18n/lookups-dashboard';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import { callCostLabel, callDirectionLabel } from '#lib/i18n/lookups-dashboard.js';
 	import { onMount } from 'svelte';
-	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { liveCalls, type LiveCall } from '$lib/stores/live-calls.svelte';
-	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
+	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
+	import { liveCalls, type LiveCall } from '#lib/stores/live-calls.svelte.js';
+	import { AudioListenStore } from '#lib/stores/audio-listen.svelte.js';
 	import { toast } from 'svelte-sonner';
-	import WhisperComposer from '$lib/components/calls/whisper-composer.svelte';
-	import ActionOutcomeRow from '$lib/components/calls/action-outcome.svelte';
-	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { MessageList } from '$lib/components/ui/message-list';
-	import { ChatBubble } from '$lib/components/ui/chat-bubble';
-	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { HandoverDivider } from '$lib/components/ui/handover-divider';
+	import WhisperComposer from '#lib/components/calls/whisper-composer.svelte';
+	import ActionOutcomeRow from '#lib/components/calls/action-outcome.svelte';
+	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '#lib/components/ui/card/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { MessageList } from '#lib/components/ui/message-list/index.js';
+	import { ChatBubble } from '#lib/components/ui/chat-bubble/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import { HandoverDivider } from '#lib/components/ui/handover-divider/index.js';
 	import {
 		formatDuration,
 		isConversationTurn,
 		isDisplayableMessage,
 		buildTranscriptRows,
 		speakerRole
-	} from '$lib/utils';
-	import { CallStatus, CallDirection } from '$lib/constants';
-	import { Alert } from '$lib/components/ui/alert';
+	} from '#lib/utils/index.js';
+	import { CallStatus, CallDirection } from '#lib/constants.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
 	import { ArrowRight, Phone, Send, Inbox, MessageSquare, Headphones } from '@lucide/svelte';
 
 	let explicitCallId = $state<string | null>(null);

@@ -1,6 +1,6 @@
 import { describe, expect, test as base, vi } from 'vitest';
 import type { Mock } from 'vitest';
-import { backoffMs, createAuthFetch } from '$lib/api/client';
+import { backoffMs, createAuthFetch } from '#lib/api/client.js';
 
 interface AuthFetchDeps {
 	getValidToken: Mock;

@@ -1,7 +1,7 @@
 <script lang="ts" generics="T extends string">
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 	import { ChevronUp, ChevronDown, ChevronsUpDown } from '@lucide/svelte';
-	import type { SortDirection } from '$lib/utils';
+	import type { SortDirection } from '#lib/utils/index.js';
 
 	let {
 		column,

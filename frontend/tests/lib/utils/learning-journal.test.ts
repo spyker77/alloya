@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { daysBetween, groupByDay } from '$lib/utils/learning-journal';
+import { daysBetween, groupByDay } from '#lib/utils/learning-journal.js';
 
 describe('groupByDay', () => {
 	it('groups consecutive entries by local calendar day in the order given', () => {

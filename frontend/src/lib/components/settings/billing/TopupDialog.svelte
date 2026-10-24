@@ -1,22 +1,22 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { topupBalance, topupByInvoice, topupBySbp } from '$lib/api/generated';
-	import type { PaymentProviderEnum, SbpPaymentResponse, TopupInvoiceResponse } from '$lib/api/generated';
+	import { topupBalance, topupByInvoice, topupBySbp } from '#lib/api/generated/index.js';
+	import type { PaymentProviderEnum, SbpPaymentResponse, TopupInvoiceResponse } from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
 	import { FileText } from '@lucide/svelte';
-	import { currencySymbol, formatCostMinor, formatPriceMinor, getErrorMessage } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
+	import { currencySymbol, formatCostMinor, formatPriceMinor, getErrorMessage } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
 	import SbpQrPanel from './SbpQrPanel.svelte';
 	import QRCode from 'qrcode';
-	import { REGION } from '$lib/region';
+	import { REGION } from '#lib/region.js';
 	import { moneyInputMinor } from './helpers';
 
 	interface Props {

@@ -1,16 +1,16 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { listPlans } from '$lib/api/generated';
-	import type { BillingPlanResponse } from '$lib/api/generated';
+	import { listPlans } from '#lib/api/generated/index.js';
+	import type { BillingPlanResponse } from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Check } from '@lucide/svelte';
-	import { getErrorMessage } from '$lib/utils';
+	import { getErrorMessage } from '#lib/utils/index.js';
 	import { planPriceLabel } from './helpers';
-	import { pricingTierMessages } from '$lib/i18n/lookups-website';
-	import type { PricingTierKey } from '$lib/data/pricing';
+	import { pricingTierMessages } from '#lib/i18n/lookups-website.js';
+	import type { PricingTierKey } from '#lib/data/pricing.js';
 
 	interface Props {
 		open: boolean;

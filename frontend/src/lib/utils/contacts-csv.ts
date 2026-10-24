@@ -1,6 +1,6 @@
 import { parse } from 'csv-parse/browser/esm/sync';
-import * as m from '$lib/i18n/messages-dashboard';
-import { MAX_CAMPAIGN_CONTACTS } from '$lib/constants';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import { MAX_CAMPAIGN_CONTACTS } from '#lib/constants.js';
 import { blockedDestinationReason } from './destination';
 import { isValidE164 } from './format';
 

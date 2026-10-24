@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
-import TextReveal from '$lib/components/website/TextReveal.svelte';
+import TextReveal from '#lib/components/website/TextReveal.svelte';
 
 it('renders the headline with its reveal active before any intersection event', async () => {
 	vi.stubGlobal(

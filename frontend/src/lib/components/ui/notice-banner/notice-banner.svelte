@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { X } from '@lucide/svelte';
-	import { Alert, type AlertVariant } from '$lib/components/ui/alert';
-	import type { IconComponent } from '$lib/types';
+	import { Alert, type AlertVariant } from '#lib/components/ui/alert/index.js';
+	import type { IconComponent } from '#lib/types.js';
 
 	interface Props {
 		variant?: AlertVariant;

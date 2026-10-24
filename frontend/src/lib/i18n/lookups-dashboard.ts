@@ -1,7 +1,12 @@
-import type { CallStatusEnum, EndCallReasonEnum } from '$lib/api/generated';
-import * as m from '$lib/i18n/messages-dashboard';
-import { formatCostMinor } from '$lib/utils';
-import { PaymentStatus, type PaymentStatusType, SubscriptionStatus, type SubscriptionStatusType } from '$lib/constants';
+import type { CallStatusEnum, EndCallReasonEnum } from '#lib/api/generated/index.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import { formatCostMinor } from '#lib/utils/index.js';
+import {
+	PaymentStatus,
+	type PaymentStatusType,
+	SubscriptionStatus,
+	type SubscriptionStatusType
+} from '#lib/constants.js';
 
 const CAMPAIGN_STATUS = {
 	completed: m.campaigns_status_completed,

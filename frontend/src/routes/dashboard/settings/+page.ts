@@ -1,5 +1,5 @@
 import { redirect } from '@sveltejs/kit';
-import { getCurrentWorkspace } from '$lib/api/generated';
+import { getCurrentWorkspace } from '#lib/api/generated/index.js';
 import type { PageLoad } from './$types';
 
 const MOVED_TABS: Record<string, string> = {

@@ -3,8 +3,8 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { Speaker, type SpeakerType } from '$lib/constants';
-import { isConversationMessage, speakerRole } from '$lib/utils/conversation';
+import { Speaker, type SpeakerType } from '#lib/constants.js';
+import { isConversationMessage, speakerRole } from '#lib/utils/conversation.js';
 
 describe('routes/dashboard/calls/[id]/+page.svelte transcript contract', () => {
 	const pagePath = resolve(__dirname, '../../../../../src/routes/dashboard/calls/[id]/+page.svelte');

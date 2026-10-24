@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { MessageKind, Speaker } from '$lib/constants';
-import { buildTranscriptRows, isDisplayableMessage, type TranscriptRow } from '$lib/utils/conversation';
+import { MessageKind, Speaker } from '#lib/constants.js';
+import { buildTranscriptRows, isDisplayableMessage, type TranscriptRow } from '#lib/utils/conversation.js';
 
 const message = (kind: string) => ({
 	speaker: Speaker.ASSISTANT,

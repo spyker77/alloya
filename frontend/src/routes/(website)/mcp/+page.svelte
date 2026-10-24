@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 
-	import { BRAND } from '$lib/identity';
-	import { buildFaqJsonLd } from '$lib/seo';
-	import { cn } from '$lib/utils';
+	import { BRAND } from '#lib/identity.js';
+	import { buildFaqJsonLd } from '#lib/seo.js';
+	import { cn } from '#lib/utils/index.js';
 	import {
 		PhoneOutgoing,
 		PhoneOff,
@@ -18,19 +18,19 @@
 		ArrowRight,
 		ExternalLink
 	} from '@lucide/svelte';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import McpCallJourney from '$lib/components/website/McpCallJourney.svelte';
-	import McpSetupSteps from '$lib/components/website/McpSetupSteps.svelte';
-	import { TabNavigation } from '$lib/components/ui/tab-navigation';
-	import { MCP_INTEGRATIONS, MCP_CLIENT_CONFIGS, CLAUDE_CALL_APPROVAL } from '$lib/data/mcp-integrations';
-	import { mcpIntegrationMessages } from '$lib/i18n/lookups-website';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import McpCallJourney from '#lib/components/website/McpCallJourney.svelte';
+	import McpSetupSteps from '#lib/components/website/McpSetupSteps.svelte';
+	import { TabNavigation } from '#lib/components/ui/tab-navigation/index.js';
+	import { MCP_INTEGRATIONS, MCP_CLIENT_CONFIGS, CLAUDE_CALL_APPROVAL } from '#lib/data/mcp-integrations.js';
+	import { mcpIntegrationMessages } from '#lib/i18n/lookups-website.js';
 
 	const tools = [
 		{

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { ACCOUNT_ENTRY, ALL_NAV_ENTRIES, CREATE_ACTIONS, NAV_ENTRIES, NAV_GROUPS } from '$lib/data/dashboard-nav';
+import { ACCOUNT_ENTRY, ALL_NAV_ENTRIES, CREATE_ACTIONS, NAV_ENTRIES, NAV_GROUPS } from '#lib/data/dashboard-nav.js';
 
 const ROUTES_DIR = resolve(__dirname, '../../../src/routes/dashboard');
 const PALETTE = readFileSync(
@@ -85,7 +85,7 @@ describe('dashboard navigation completeness', () => {
 	});
 
 	it('builds the sidebar from the shared registry rather than a private copy', () => {
-		expect(LAYOUT).toContain("from '$lib/data/dashboard-nav'");
+		expect(LAYOUT).toContain("from '#lib/data/dashboard-nav.js'");
 		expect(LAYOUT).not.toMatch(/href: '\/dashboard\/[a-z]+'/);
 	});
 

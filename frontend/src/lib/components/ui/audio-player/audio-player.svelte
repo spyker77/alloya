@@ -1,9 +1,9 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
+	import * as m from '#lib/i18n/messages-dashboard.js';
 	import { onMount, tick, untrack } from 'svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { getCallRecording } from '$lib/api/generated';
-	import { AUDIO_SKIP_SECONDS } from '$lib/constants';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { getCallRecording } from '#lib/api/generated/index.js';
+	import { AUDIO_SKIP_SECONDS } from '#lib/constants.js';
 	import { CircleAlert, Rewind, FastForward, Play, Pause } from '@lucide/svelte';
 
 	interface Props {

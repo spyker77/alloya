@@ -1,6 +1,6 @@
-import { env } from '$env/dynamic/public';
+import { PUBLIC_REGION, PUBLIC_DEFAULT_CURRENCY } from '$app/env/public';
 
 export const REGION = {
-	COUNTRY_CODE: env.PUBLIC_REGION || 'RU',
-	DEFAULT_CURRENCY: env.PUBLIC_DEFAULT_CURRENCY || 'RUB'
+	COUNTRY_CODE: PUBLIC_REGION || 'RU',
+	DEFAULT_CURRENCY: PUBLIC_DEFAULT_CURRENCY || 'RUB'
 } as const;

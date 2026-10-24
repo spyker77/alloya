@@ -1,10 +1,16 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import { goto } from '$app/navigation';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { rentalCatalog, rentalRegions, rentalNumbers, rentPhoneNumber, balanceRunway } from '$lib/api/generated';
+	import {
+		rentalCatalog,
+		rentalRegions,
+		rentalNumbers,
+		rentPhoneNumber,
+		balanceRunway
+	} from '#lib/api/generated/index.js';
 	import type {
 		AssistantResponse as Assistant,
 		PhoneNumberResponse as PhoneNumber,
@@ -12,17 +18,17 @@
 		RentalRegionSchema,
 		AvailableNumberResponse,
 		PhoneNumberRentalRequest
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { formatCostMinor, getErrorMessage } from '$lib/utils';
-	import { Alert } from '$lib/components/ui/alert';
-	import { Button } from '$lib/components/ui/button';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
-	import { SearchSelect } from '$lib/components/ui/search-select';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { formatCostMinor, getErrorMessage } from '#lib/utils/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { SearchSelect } from '#lib/components/ui/search-select/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Check, RefreshCw, Radio } from '@lucide/svelte';
 	import { formatRuPhone, formatMinorAsMajor } from './helpers';
 

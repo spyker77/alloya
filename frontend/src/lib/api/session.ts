@@ -1,5 +1,5 @@
-import type { RefreshResponse } from '$lib/api/generated';
-import { storage } from '$lib/utils/storage';
+import type { RefreshResponse } from '#lib/api/generated/index.js';
+import { storage } from '#lib/utils/storage.js';
 import { RETRYABLE_STATUS, DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BASE_MS, sleep, backoffMs } from './retry';
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';

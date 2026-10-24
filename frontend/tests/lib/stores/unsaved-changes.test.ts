@@ -1,15 +1,15 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 beforeAll(async () => {
-	await import('$lib/stores/unsaved-changes.svelte');
+	await import('#lib/stores/unsaved-changes.svelte.js');
 });
 
 describe('unsavedChanges', () => {
-	let unsavedChanges: Awaited<typeof import('$lib/stores/unsaved-changes.svelte')>['unsavedChanges'];
+	let unsavedChanges: Awaited<typeof import('#lib/stores/unsaved-changes.svelte.js')>['unsavedChanges'];
 
 	beforeEach(async () => {
 		vi.resetModules();
-		const module = await import('$lib/stores/unsaved-changes.svelte');
+		const module = await import('#lib/stores/unsaved-changes.svelte.js');
 		unsavedChanges = module.unsavedChanges;
 	});
 

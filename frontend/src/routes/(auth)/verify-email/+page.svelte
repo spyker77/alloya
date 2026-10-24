@@ -1,22 +1,22 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import {
 		previewVerification,
 		verifyEmail as apiVerifyEmail,
 		resendVerification as apiResendVerification
-	} from '$lib/api/generated';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Alert } from '$lib/components/ui/alert';
-	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Logo } from '$lib/components/ui/logo';
+	} from '#lib/api/generated/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
 	import { CircleCheck, CircleAlert, Mail } from '@lucide/svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { getErrorMessage } from '$lib/utils';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { reachGoal, MetrikaGoal } from '#lib/utils/metrika.js';
 
 	let email = $state('');
 	let verified = $state(false);

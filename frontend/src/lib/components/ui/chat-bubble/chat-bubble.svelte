@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import { Equalizer } from '$lib/components/ui/equalizer';
-	import { Tooltip } from '$lib/components/ui/tooltip';
-	import * as m from '$lib/i18n/messages-shared';
+	import { cn } from '#lib/utils/index.js';
+	import { Equalizer } from '#lib/components/ui/equalizer/index.js';
+	import { Tooltip } from '#lib/components/ui/tooltip/index.js';
+	import * as m from '#lib/i18n/messages-shared.js';
 
 	type MessageRole = 'user' | 'assistant' | 'system' | 'caller' | 'tool_call' | 'operator';
 

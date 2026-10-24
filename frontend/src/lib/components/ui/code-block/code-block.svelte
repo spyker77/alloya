@@ -17,8 +17,8 @@
 </script>
 
 <script lang="ts">
-	import { CopyButton } from '$lib/components/ui/copy-button';
-	import { cn } from '$lib/utils';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
+	import { cn } from '#lib/utils/index.js';
 
 	interface Props {
 		code: string;

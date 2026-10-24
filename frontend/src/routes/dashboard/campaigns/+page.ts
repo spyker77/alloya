@@ -1,6 +1,6 @@
-import { listAssistants, listCampaigns } from '$lib/api/generated';
-import type { CampaignStatusEnum } from '$lib/api/generated';
-import { DEFAULT_PAGE_SIZE, collectPaged } from '$lib/utils/paginate';
+import { listAssistants, listCampaigns } from '#lib/api/generated/index.js';
+import type { CampaignStatusEnum } from '#lib/api/generated/index.js';
+import { DEFAULT_PAGE_SIZE, collectPaged } from '#lib/utils/paginate.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ url }) => {

@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount, type ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import * as api from '$lib/api/generated';
-import AssistantForm from '$lib/components/assistant-form/AssistantForm.svelte';
-import * as m from '$lib/i18n/messages-dashboard';
-import * as shared from '$lib/i18n/messages-shared';
-import { integrationStatusLabel } from '$lib/i18n/lookups-dashboard';
+import * as api from '#lib/api/generated/index.js';
+import AssistantForm from '#lib/components/assistant-form/AssistantForm.svelte';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import * as shared from '#lib/i18n/messages-shared.js';
+import { integrationStatusLabel } from '#lib/i18n/lookups-dashboard.js';
 
-vi.mock('$lib/stores/auth.svelte', () => ({ auth: { activeRole: 'viewer' } }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/stores/auth.svelte.js', () => ({ auth: { activeRole: 'viewer' } }));
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	getAssistantCapabilities: vi.fn(),
 	listDocuments: vi.fn().mockResolvedValue({ items: [] }),

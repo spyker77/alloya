@@ -1,7 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 	import { CircleCheck } from '@lucide/svelte';
-	import { PARTNER_TIERS } from '$lib/data/partner-tiers';
+	import { PARTNER_TIERS } from '#lib/data/partner-tiers.js';
 
 	const TIER_COPY = {
 		consultant: {

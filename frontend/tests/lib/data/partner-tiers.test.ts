@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { PARTNER_TIERS, PARTNER_PROJECTOR_RANGE, qualifiedTierKey } from '$lib/data/partner-tiers';
-import { PRICING_TIERS } from '$lib/data/pricing';
-import * as m from '$lib/i18n/messages-website';
+import { PARTNER_TIERS, PARTNER_PROJECTOR_RANGE, qualifiedTierKey } from '#lib/data/partner-tiers.js';
+import { PRICING_TIERS } from '#lib/data/pricing.js';
+import * as mWebsite from '#lib/i18n/messages-website.js';
+import * as mLegal from '#lib/i18n/messages-legal.js';
+
+const m = { ...mWebsite, ...mLegal };
 
 describe('PARTNER_TIERS', () => {
 	it('contains exactly 3 tiers', () => {

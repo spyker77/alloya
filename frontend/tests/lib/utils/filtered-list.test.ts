@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { flushSync } from 'svelte';
 import { mountFilteredList, type FilteredListHarness } from './filtered-list-harness.svelte';
-import { SEARCH_DEBOUNCE_MS } from '$lib/constants';
+import { SEARCH_DEBOUNCE_MS } from '#lib/constants.js';
 
 const settle = async () => {
 	flushSync();

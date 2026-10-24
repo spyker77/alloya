@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { optimisticRemove, optimisticPatchItem } from '$lib/utils/optimistic';
+import { optimisticRemove, optimisticPatchItem } from '#lib/utils/optimistic.js';
 
 function listOf<T>(initial: T[]) {
 	let arr = [...initial];

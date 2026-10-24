@@ -1,4 +1,4 @@
-import type { IconComponent } from '$lib/types';
+import type { IconComponent } from '#lib/types.js';
 
 export type CommandItem = {
 	id: string;

@@ -1,5 +1,5 @@
 import { Bot, PhoneForwarded, PhoneMissed } from '@lucide/svelte';
-import type { IconComponent } from '$lib/types';
+import type { IconComponent } from '#lib/types.js';
 
 export interface ScenarioLink {
 	slug: string;

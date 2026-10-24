@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { Badge } from '$lib/components/ui/badge';
-	import * as m from '$lib/i18n/messages-dashboard';
-	import type { PhoneNumberStatusEnum } from '$lib/api/generated';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import type { PhoneNumberStatusEnum } from '#lib/api/generated/index.js';
 	import { statusPresentation } from './helpers';
 
 	interface Props {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 	import {
 		AudioLines,
 		Brain,
@@ -26,21 +26,21 @@
 		formatLatency,
 		toggleSort,
 		type SortDirection
-	} from '$lib/utils';
+	} from '#lib/utils/index.js';
 	import {
 		TURN_TAKING_BENCHMARK,
 		type BenchmarkCondition,
 		type BenchmarkOutcome
-	} from '$lib/data/turn-taking-benchmark';
-	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
-	import { SortableTableHead } from '$lib/components/ui/table';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import TagBadge from '$lib/components/website/TagBadge.svelte';
-	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
+	} from '#lib/data/turn-taking-benchmark.js';
+	import { DisclosureButton } from '#lib/components/ui/disclosure-button/index.js';
+	import { SortableTableHead } from '#lib/components/ui/table/index.js';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import TagBadge from '#lib/components/website/TagBadge.svelte';
+	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
 
 	const benchmark = TURN_TAKING_BENCHMARK;
 	let expanded = $state(false);

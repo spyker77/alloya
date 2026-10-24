@@ -6,7 +6,7 @@ const { storageGet, storageSet } = vi.hoisted(() => ({
 	storageSet: vi.fn()
 }));
 
-vi.mock('$lib/utils/storage', () => ({
+vi.mock('#lib/utils/storage.js', () => ({
 	storage: { get: storageGet, set: storageSet, remove: vi.fn() }
 }));
 
@@ -52,12 +52,12 @@ afterEach(() => {
 });
 
 beforeAll(async () => {
-	await import('$lib/stores/theme.svelte');
+	await import('#lib/stores/theme.svelte.js');
 });
 
 async function loadTheme(initialDarkClass = false) {
 	if (initialDarkClass) document.documentElement.classList.add('dark');
-	const mod = await import('$lib/stores/theme.svelte');
+	const mod = await import('#lib/stores/theme.svelte.js');
 	return mod.theme;
 }
 

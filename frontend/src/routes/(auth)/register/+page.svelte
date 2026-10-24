@@ -1,24 +1,24 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { EmailInput } from '$lib/components/ui/email-input';
-	import { Input } from '$lib/components/ui/input';
-	import { PasswordInput } from '$lib/components/ui/password-input';
-	import { Label } from '$lib/components/ui/label';
-	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Alert } from '$lib/components/ui/alert';
-	import HoneypotField from '$lib/components/HoneypotField.svelte';
-	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Logo } from '$lib/components/ui/logo';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { EmailInput } from '#lib/components/ui/email-input/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { PasswordInput } from '#lib/components/ui/password-input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { CheckboxRow } from '#lib/components/ui/checkbox-row/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import HoneypotField from '#lib/components/HoneypotField.svelte';
+	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
 	import { UserPlus, Check, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { getErrorMessage } from '$lib/utils';
-	import { authRoute, resumeDashboard } from '$lib/utils/auth-navigation';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { authRoute, resumeDashboard } from '#lib/utils/auth-navigation.js';
 
 	let name = $state('');
 	let email = $state('');
@@ -53,7 +53,7 @@
 				renderedAtMs
 			});
 			if (auth.state.hasWorkspace) resumeDashboard(page.url);
-			else await goto(authRoute('/onboarding', page.url, {}), { replaceState: true });
+			else await goto(authRoute('/onboarding', page.url, {}), { replace: true });
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
 	);

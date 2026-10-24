@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Marked } from 'marked';
 	import DOMPurify from 'isomorphic-dompurify';
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 
 	let { value, class: className }: { value: string; class?: string } = $props();
 	const marked = new Marked({ breaks: true, gfm: true });

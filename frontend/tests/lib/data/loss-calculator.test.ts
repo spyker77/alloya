@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
-import { LOSS, MISSED_CALLS_CALCULATOR, computeMonthlyLoss, paybackClients } from '$lib/data/loss-calculator';
-import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+import { LOSS, MISSED_CALLS_CALCULATOR, computeMonthlyLoss, paybackClients } from '#lib/data/loss-calculator.js';
+import { INDUSTRY_VERTICALS } from '#lib/data/industry-verticals.js';
 
 const calculators = [...INDUSTRY_VERTICALS, { slug: 'missed-calls', lossCalc: MISSED_CALLS_CALCULATOR }];
 

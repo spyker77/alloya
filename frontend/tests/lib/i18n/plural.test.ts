@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { plural, type RussianPluralForms } from '$lib/i18n/plural';
+import { plural, type RussianPluralForms } from '#lib/i18n/plural.js';
 
 const CALLS: RussianPluralForms = {
 	one: '{n} звонок',

@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { MarkdownContent } from '$lib/components/ui/markdown-content';
-	import { cn } from '$lib/utils';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { MarkdownContent } from '#lib/components/ui/markdown-content/index.js';
+	import { cn } from '#lib/utils/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
 	import { Pencil, Eye } from '@lucide/svelte';
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 
 	let {
 		value = $bindable(''),

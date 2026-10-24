@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Tabs } from 'bits-ui';
-	import { cn } from '$lib/utils';
-	import { revealHorizontally } from '$lib/utils/scroll';
-	import type { IconComponent } from '$lib/types';
+	import { cn } from '#lib/utils/index.js';
+	import { revealHorizontally } from '#lib/utils/scroll.js';
+	import type { IconComponent } from '#lib/types.js';
 
 	interface Tab {
 		id: string;

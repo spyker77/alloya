@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { formatCostMajor, formatNumber } from '$lib/utils';
-	import { LOSS, computeMonthlyLoss, paybackClients, type VerticalLossConfig } from '$lib/data/loss-calculator';
-	import Slider from '$lib/components/ui/slider/slider.svelte';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { formatCostMajor, formatNumber } from '#lib/utils/index.js';
+	import { LOSS, computeMonthlyLoss, paybackClients, type VerticalLossConfig } from '#lib/data/loss-calculator.js';
+	import Slider from '#lib/components/ui/slider/slider.svelte';
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 	import AnimatedNumber from './AnimatedNumber.svelte';

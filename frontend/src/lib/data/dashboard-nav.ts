@@ -12,9 +12,9 @@ import {
 	Users
 } from '@lucide/svelte';
 
-import * as mDashboard from '$lib/i18n/messages-dashboard';
-import * as mShared from '$lib/i18n/messages-shared';
-import type { IconComponent } from '$lib/types';
+import * as mDashboard from '#lib/i18n/messages-dashboard.js';
+import * as mShared from '#lib/i18n/messages-shared.js';
+import type { IconComponent } from '#lib/types.js';
 
 const m = { ...mShared, ...mDashboard };
 

@@ -1,24 +1,24 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { faqItems } from '$lib/i18n/lookups-website';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { faqItems } from '#lib/i18n/lookups-website.js';
 	import { page } from '$app/state';
 
-	import { buildFaqJsonLd } from '$lib/seo';
+	import { buildFaqJsonLd } from '#lib/seo.js';
 	import { Bot, Gift, MessageCircleQuestionMark, RefreshCw, Server, Shield, Sparkles, Volume2 } from '@lucide/svelte';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import HeroSection from '$lib/components/website/HeroSection.svelte';
-	import HeroHeading from '$lib/components/website/HeroHeading.svelte';
-	import TagBadge from '$lib/components/website/TagBadge.svelte';
-	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
-	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
-	import ComparisonSection from '$lib/components/website/ComparisonSection.svelte';
-	import TrustBar from '$lib/components/website/TrustBar.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import HeroSection from '#lib/components/website/HeroSection.svelte';
+	import HeroHeading from '#lib/components/website/HeroHeading.svelte';
+	import TagBadge from '#lib/components/website/TagBadge.svelte';
+	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
+	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
+	import ComparisonSection from '#lib/components/website/ComparisonSection.svelte';
+	import TrustBar from '#lib/components/website/TrustBar.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
 
 	const FAQ_KEYS = ['scripts', 'aidetection', 'mistakes', 'transfer'] as const;
 

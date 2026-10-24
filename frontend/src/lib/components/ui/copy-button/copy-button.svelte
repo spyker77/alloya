@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { Check, Copy } from '@lucide/svelte';
-	import { Button, type ButtonSize, type ButtonVariant } from '$lib/components/ui/button';
-	import * as m from '$lib/i18n/messages-shared';
-	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
+	import { Button, type ButtonSize, type ButtonVariant } from '#lib/components/ui/button/index.js';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { createCopyFeedback } from '#lib/utils/copy-feedback.svelte.js';
 
 	interface Props {
 		text: string;

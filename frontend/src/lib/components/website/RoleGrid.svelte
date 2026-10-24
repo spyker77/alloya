@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
+	import { websiteRoleMessages } from '#lib/i18n/lookups-website.js';
 
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 	import TileCard from './TileCard.svelte';
-	import type { AssistantRole } from '$lib/data/assistant-roles';
+	import type { AssistantRole } from '#lib/data/assistant-roles.js';
 
 	interface Props {
 		roles: AssistantRole[];

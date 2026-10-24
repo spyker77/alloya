@@ -4,7 +4,7 @@ import {
 	compatibleAmpluaFor,
 	defaultAmpluaForVoice,
 	isAmpluaCompatible
-} from '$lib/data/voice-amplua';
+} from '#lib/data/voice-amplua.js';
 
 describe('voice-amplua', () => {
 	it('defaultAmpluaForVoice returns neutral for voices that support it', () => {

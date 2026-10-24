@@ -1,4 +1,4 @@
-import * as m from '$lib/i18n/messages-website';
+import * as m from '#lib/i18n/messages-website.js';
 
 export interface BenchmarkOutcome {
 	hits: number;

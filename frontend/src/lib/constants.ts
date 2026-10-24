@@ -4,7 +4,7 @@ import type {
 	ScheduleTypeEnum,
 	SpeakerEnum,
 	SubscriptionStatusEnum
-} from '$lib/api/generated';
+} from '#lib/api/generated/index.js';
 
 import {
 	AgentRoleEnum as AgentRole,
@@ -36,7 +36,7 @@ import {
 	SpeakerEnum as Speaker,
 	SubscriptionStatusEnum as SubscriptionStatus,
 	WorkspaceRoleEnum as WorkspaceRole
-} from '$lib/api/generated';
+} from '#lib/api/generated/index.js';
 
 export {
 	AgentRole,
@@ -186,7 +186,7 @@ export const KNOWLEDGE_MAX_UPLOAD_FILES = 20;
 export const KNOWLEDGE_MAX_FILE_SIZE = 20 * 1024 * 1024;
 export const KNOWLEDGE_ACCEPTED_FILES = '.pdf,.docx,.xlsx,.txt,.md';
 
-export { MessageKindEnum as MessageKind } from '$lib/api/generated';
+export { MessageKindEnum as MessageKind } from '#lib/api/generated/index.js';
 
 export const SELF_SERVE_CALL_PURPOSES = [CallPurpose.INFORMING, CallPurpose.SERVICE] as const;
 export type SelfServeCallPurpose = (typeof SELF_SERVE_CALL_PURPOSES)[number];

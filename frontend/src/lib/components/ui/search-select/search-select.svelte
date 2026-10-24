@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { Popover, Command } from 'bits-ui';
-	import { cn } from '$lib/utils';
-	import { inputVariants } from '$lib/components/ui/control-variants';
+	import { cn } from '#lib/utils/index.js';
+	import { inputVariants } from '#lib/components/ui/control-variants.js';
 	import { Check, ChevronsUpDown, Search } from '@lucide/svelte';
 
 	interface Option {

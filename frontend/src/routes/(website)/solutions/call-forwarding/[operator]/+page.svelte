@@ -1,22 +1,22 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { faqItems, forwardingOperatorMessages } from '$lib/i18n/lookups-website';
+	import * as m from '#lib/i18n/messages-website.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { faqItems, forwardingOperatorMessages } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
-	import { buildFaqJsonLd, buildHowToJsonLd } from '$lib/seo';
-	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
+	import { buildFaqJsonLd, buildHowToJsonLd } from '#lib/seo.js';
+	import { createCopyFeedback } from '#lib/utils/copy-feedback.svelte.js';
 	import { Check, Copy, Hash, PhoneCall } from '@lucide/svelte';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import OperatorGrid from '$lib/components/website/OperatorGrid.svelte';
-	import { FORWARDING_CODES, FORWARDING_OPERATORS } from '$lib/data/forwarding-operators';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import OperatorGrid from '#lib/components/website/OperatorGrid.svelte';
+	import { FORWARDING_CODES, FORWARDING_OPERATORS } from '#lib/data/forwarding-operators.js';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();

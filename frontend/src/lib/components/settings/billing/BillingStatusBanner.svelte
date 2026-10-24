@@ -1,12 +1,12 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
-	import type { BillingOverviewResponse } from '$lib/api/generated';
-	import { NoticeBanner } from '$lib/components/ui/notice-banner';
-	import { Button } from '$lib/components/ui/button';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import type { BillingOverviewResponse } from '#lib/api/generated/index.js';
+	import { NoticeBanner } from '#lib/components/ui/notice-banner/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { TriangleAlert, CircleAlert } from '@lucide/svelte';
-	import { formatDateShort, type Runway } from '$lib/utils';
-	import { SubscriptionStatus } from '$lib/constants';
-	import { translateKey } from '$lib/i18n/lookups-dashboard';
+	import { formatDateShort, type Runway } from '#lib/utils/index.js';
+	import { SubscriptionStatus } from '#lib/constants.js';
+	import { translateKey } from '#lib/i18n/lookups-dashboard.js';
 	import { recoveryActionLabel } from './helpers';
 
 	interface Props {

@@ -4,10 +4,10 @@ import {
 	listAssistants,
 	listCalls,
 	listPhoneNumbers
-} from '$lib/api/generated';
-import { PERIOD_DAYS, PERIOD_GRANULARITY, type DashboardPeriod } from '$lib/constants';
-import { todayLocalISO } from '$lib/utils';
-import { collectPaged } from '$lib/utils/paginate';
+} from '#lib/api/generated/index.js';
+import { PERIOD_DAYS, PERIOD_GRANULARITY, type DashboardPeriod } from '#lib/constants.js';
+import { todayLocalISO } from '#lib/utils/index.js';
+import { collectPaged } from '#lib/utils/paginate.js';
 
 import type { PageLoad } from './$types';
 

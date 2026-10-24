@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { integrationStatusLabel, translateKey, voiceLabel } from '$lib/i18n/lookups-dashboard';
+import { integrationStatusLabel, translateKey, voiceLabel } from '#lib/i18n/lookups-dashboard.js';
 
 describe('voiceLabel', () => {
 	it('renders Yandex voices in Cyrillic', () => {

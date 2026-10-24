@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount, type Component } from 'svelte';
 import { toast } from 'svelte-sonner';
-import * as api from '$lib/api/generated';
-import type { ApiKeyResponse, InviteResponse } from '$lib/api/generated';
-import TeamTab from '$lib/components/settings/TeamTab.svelte';
-import ApiKeysTab from '$lib/components/settings/ApiKeysTab.svelte';
-import { copyText } from '$lib/utils/browser';
-import * as m from '$lib/i18n/messages-dashboard';
-import * as shared from '$lib/i18n/messages-shared';
+import * as api from '#lib/api/generated/index.js';
+import type { ApiKeyResponse, InviteResponse } from '#lib/api/generated/index.js';
+import TeamTab from '#lib/components/settings/TeamTab.svelte';
+import ApiKeysTab from '#lib/components/settings/ApiKeysTab.svelte';
+import { copyText } from '#lib/utils/browser.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import * as shared from '#lib/i18n/messages-shared.js';
 
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('$lib/utils/browser', async (original) => ({
-	...(await original<typeof import('$lib/utils/browser')>()),
+vi.mock('#lib/utils/browser.js', async (original) => ({
+	...(await original<typeof import('#lib/utils/browser.js')>()),
 	copyText: vi.fn()
 }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	listWorkspaceMembers: vi.fn(),
 	listInvites: vi.fn(),

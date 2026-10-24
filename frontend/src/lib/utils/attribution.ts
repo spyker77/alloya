@@ -1,4 +1,5 @@
-import type { WorkspaceAttribution } from '$lib/api/generated';
+import type { page } from '$app/state';
+import type { WorkspaceAttribution } from '#lib/api/generated/index.js';
 
 const STORAGE_KEY = 'alloya_attribution';
 const PARAM_LIMITS = {
@@ -76,7 +77,7 @@ function readFreshTouch(): StoredAttribution | null {
 	}
 }
 
-export function captureFirstTouch(url: URL): void {
+export function captureFirstTouch(url: typeof page.url): void {
 	if (typeof window === 'undefined') return;
 	try {
 		const params: StoredAttribution = {};

@@ -3,8 +3,8 @@ import { join, relative, resolve } from 'node:path';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { createConsentGate } from '$lib/utils/consent-gate.svelte';
-import { RESOURCE_TIMEOUT_MS, createResource } from '$lib/utils/resource.svelte';
+import { createConsentGate } from '#lib/utils/consent-gate.svelte.js';
+import { RESOURCE_TIMEOUT_MS, createResource } from '#lib/utils/resource.svelte.js';
 
 const SRC = resolve(__dirname, '../../../src');
 const DIALING_SDK_CALLS = ['startCampaign', 'rerunCampaign'];

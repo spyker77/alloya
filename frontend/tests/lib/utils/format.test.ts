@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 
-import { formatFileSize, toGraphemes } from '$lib/utils';
+import { formatFileSize, toGraphemes } from '#lib/utils/index.js';
 
 describe('formatFileSize', () => {
 	it.each([

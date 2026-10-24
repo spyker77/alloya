@@ -1,38 +1,42 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { dashboardRoleMessages } from '$lib/i18n/lookups-dashboard';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import { dashboardRoleMessages } from '#lib/i18n/lookups-dashboard.js';
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { createAssistant, uploadAvatar } from '$lib/api/generated';
-	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
-	import type { AssistantCreate, RoleDefinitionResponse as RoleDefinition, BuiltinToolEnum } from '$lib/api/generated';
+	import { createAssistant, uploadAvatar } from '#lib/api/generated/index.js';
+	import { reachGoal, MetrikaGoal } from '#lib/utils/metrika.js';
+	import type {
+		AssistantCreate,
+		RoleDefinitionResponse as RoleDefinition,
+		BuiltinToolEnum
+	} from '#lib/api/generated/index.js';
 
 	import { toast } from 'svelte-sonner';
 	import { Check } from '@lucide/svelte';
-	import { getRoleByBackendKey } from '$lib/data/assistant-roles';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { AvatarStageField } from '$lib/components/ui/avatar';
-	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
-	import { AssistantForm } from '$lib/components/assistant-form';
-	import { AgentRole, DEFAULT_VOICE, FirstMessageMode, coerceVoice } from '$lib/constants';
+	import { getRoleByBackendKey } from '#lib/data/assistant-roles.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { AvatarStageField } from '#lib/components/ui/avatar/index.js';
+	import PageHeader from '#lib/components/ui/page-header/page-header.svelte';
+	import { AssistantForm } from '#lib/components/assistant-form/index.js';
+	import { AgentRole, DEFAULT_VOICE, FirstMessageMode, coerceVoice } from '#lib/constants.js';
 	import {
 		DEFAULT_AMPLUA,
 		defaultAmpluaForVoice,
 		isAmpluaCompatible,
 		type YandexAmpluaType
-	} from '$lib/data/voice-amplua';
-	import { getErrorMessage } from '$lib/utils';
-	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { registerAssistantDraftTools, type AssistantDraft } from '$lib/components/assistant-form/webmcp';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { WorkspaceRoleEnum } from '$lib/api/generated';
+	} from '#lib/data/voice-amplua.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { trackUnsaved } from '#lib/stores/unsaved-changes.svelte.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { registerAssistantDraftTools, type AssistantDraft } from '#lib/components/assistant-form/webmcp.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { WorkspaceRoleEnum } from '#lib/api/generated/index.js';
 
 	let { data } = $props();
 

@@ -1,10 +1,10 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { pricingTierMessages } from '$lib/i18n/lookups-website';
-	import { cn, formatNumber, formatPriceMajor } from '$lib/utils';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { pricingTierMessages } from '#lib/i18n/lookups-website.js';
+	import { cn, formatNumber, formatPriceMajor } from '#lib/utils/index.js';
 	import { CircleCheck } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
-	import type { PricingTierKey } from '$lib/data/pricing';
+	import type { PricingTierKey } from '#lib/data/pricing.js';
 
 	interface Props {
 		tierKey: PricingTierKey;

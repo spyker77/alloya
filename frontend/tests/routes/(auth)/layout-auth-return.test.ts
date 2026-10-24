@@ -6,8 +6,8 @@ import Login from '../../../src/routes/(auth)/login/+page.svelte';
 import Onboarding from '../../../src/routes/(auth)/onboarding/+page.svelte';
 import Join from '../../../src/routes/(auth)/join/+page.svelte';
 import Register from '../../../src/routes/(auth)/register/+page.svelte';
-import { dashboardReturnTo, resumeDashboard } from '$lib/utils/auth-navigation';
-import * as m from '$lib/i18n/messages-shared';
+import { dashboardReturnTo, resumeDashboard } from '#lib/utils/auth-navigation.js';
+import * as m from '#lib/i18n/messages-shared.js';
 import { createMockUser } from '../../setup';
 
 const { state, pageUrl, login, joinWorkspace, createWorkspace, switchWorkspace, logout } = await vi.hoisted(
@@ -38,7 +38,7 @@ vi.mock('$app/state', () => ({
 		}
 	}
 }));
-vi.mock('$lib/stores/auth.svelte', () => ({
+vi.mock('#lib/stores/auth.svelte.js', () => ({
 	auth: {
 		get state() {
 			return { ...state.current, isLoading: state.current.status === 'loading' };
@@ -53,11 +53,11 @@ vi.mock('$lib/stores/auth.svelte', () => ({
 		}
 	}
 }));
-vi.mock('$lib/utils/auth-navigation', async (original) => ({
-	...(await original<typeof import('$lib/utils/auth-navigation')>()),
+vi.mock('#lib/utils/auth-navigation.js', async (original) => ({
+	...(await original<typeof import('#lib/utils/auth-navigation.js')>()),
 	resumeDashboard: vi.fn()
 }));
-vi.mock('$lib/components/ui/voice-orb/VoiceOrb.svelte', () => ({ default: () => ({}) }));
+vi.mock('#lib/components/ui/voice-orb/VoiceOrb.svelte', () => ({ default: () => ({}) }));
 
 const DESTINATION = '/dashboard/calls/12345678-1234-4123-8123-123456789012?t=12#transcript';
 const mounted: Record<string, unknown>[] = [];
@@ -323,7 +323,7 @@ it('failed workspace selection stays retryable, and chooser logout clears the ha
 	expect(resumeDashboard).not.toHaveBeenCalled();
 	[...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === m.nav_logout())!.click();
 	await settle();
-	expect(goto).toHaveBeenLastCalledWith('/login', { replaceState: true });
+	expect(goto).toHaveBeenLastCalledWith('/login', { replace: true });
 	expect(target.querySelector('form')).not.toBeNull();
 });
 

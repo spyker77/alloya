@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { getLiveCalls, type ActionOutcome } from '$lib/api/generated';
+import { getLiveCalls, type ActionOutcome } from '#lib/api/generated/index.js';
 import {
 	CallDirection,
 	CallStatus,
@@ -8,9 +8,9 @@ import {
 	MessageKind,
 	type SpeakerType,
 	type CallStatusType
-} from '$lib/constants';
-import * as m from '$lib/i18n/messages-shared';
-import { callCounterparty, mergeTranscriptRow, parseUTCDate } from '$lib/utils';
+} from '#lib/constants.js';
+import * as m from '#lib/i18n/messages-shared.js';
+import { callCounterparty, mergeTranscriptRow, parseUTCDate } from '#lib/utils/index.js';
 import { liveWebSocket, type WebSocketEvent } from './websocket.svelte';
 
 export interface LiveTranscriptMessage {

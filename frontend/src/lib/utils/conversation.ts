@@ -7,9 +7,9 @@ import {
 	WS_CLOSE_CALL_NOT_ACTIVE,
 	WS_CLOSE_NOT_FOUND,
 	type SpeakerType
-} from '$lib/constants';
-import type { ActionOutcome, MoodPointResponse as MoodPoint } from '$lib/api/generated';
-import { parseUTCDate } from '$lib/utils/format';
+} from '#lib/constants.js';
+import type { ActionOutcome, MoodPointResponse as MoodPoint } from '#lib/api/generated/index.js';
+import { parseUTCDate } from '#lib/utils/format.js';
 
 type CallNumbers = { direction: string; called_number: string; outgoing_number?: string | null };
 

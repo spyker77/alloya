@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { AudioPlayer } from '$lib/components/ui/audio-player';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { AudioPlayer } from '#lib/components/ui/audio-player/index.js';
 	import { Music } from '@lucide/svelte';
 	import { recordingState } from './state';
 	import type { Snippet } from 'svelte';

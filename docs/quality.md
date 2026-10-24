@@ -9,7 +9,7 @@ Run from the repository root and retain the complete verdict, including ERROR an
 | Scope | Gates |
 | --- | --- |
 | Backend code | `make backend-fix` → `make backend-lint` → `make backend-test` |
-| Frontend | `make frontend-ci` for a clean install; `make frontend-generate`, `make frontend-lint`, `make frontend-check`, `make frontend-test`, `make frontend-build` |
+| Frontend | `make frontend-ci` for a clean install; `make frontend-lint frontend-check frontend-test frontend-build` generates the API SDK once and runs all frontend gates; each target also works independently |
 | API contract | `make generate-api`, `make frontend-generate`, then `make check-api` and affected frontend gates |
 | Cross-cutting voice/media | `make e2e-matrix`; focused targets for isolated iteration |
 | Iterating on backend code | `make backend-test-changed`: the mirror tests of every changed `src`/`scripts` module plus every changed test module on the warm stack (`backend/scripts/mirror_tests.py`); never a substitute for the gate |

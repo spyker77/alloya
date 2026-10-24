@@ -1,9 +1,9 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import * as m from '$lib/i18n/messages-shared';
-	import { Button, type ButtonVariant } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Dialog } from '$lib/components/ui/dialog';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { Button, type ButtonVariant } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
 
 	interface Props {
 		open: boolean;

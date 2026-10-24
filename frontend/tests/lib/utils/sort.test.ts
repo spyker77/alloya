@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { applySortDirection, compareNullableNumbers } from '$lib/utils/sort';
+import { applySortDirection, compareNullableNumbers } from '#lib/utils/sort.js';
 
 describe('applySortDirection', () => {
 	it('keeps the comparison ascending and mirrors it descending', () => {

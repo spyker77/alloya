@@ -1,7 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { cn, formatCostMajor } from '$lib/utils';
-	import Slider from '$lib/components/ui/slider/slider.svelte';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { cn, formatCostMajor } from '#lib/utils/index.js';
+	import Slider from '#lib/components/ui/slider/slider.svelte';
 	import AnimatedNumber from './AnimatedNumber.svelte';
 	import {
 		PARTNER_TIERS,
@@ -9,7 +9,7 @@
 		qualifiedTierKey,
 		STARTER_BONUS_PCT,
 		STARTER_BONUS_MONTHS
-	} from '$lib/data/partner-tiers';
+	} from '#lib/data/partner-tiers.js';
 
 	const TIER_NAMES = {
 		consultant: m.website_partners_track_consultant_name,

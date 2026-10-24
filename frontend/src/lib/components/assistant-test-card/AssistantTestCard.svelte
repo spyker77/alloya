@@ -1,18 +1,18 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { closeSocket, openSocket } from '$lib/utils/socket';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { closeSocket, openSocket } from '#lib/utils/socket.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { getPlaygroundWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';
-	import { queueTestCall } from '$lib/api/generated';
-	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
-	import type { PlaygroundMessage } from '$lib/api/ws-types';
+	import { getPlaygroundWebSocketUrl, getToken, tryRefresh } from '#lib/api/client.js';
+	import { queueTestCall } from '#lib/api/generated/index.js';
+	import { reachGoal, MetrikaGoal } from '#lib/utils/metrika.js';
+	import type { PlaygroundMessage } from '#lib/api/ws-types.js';
 	import { toast } from 'svelte-sonner';
-	import { AUDIO_OUTPUT_SAMPLE_RATE, WS_CLOSE_AUTH_FAILED } from '$lib/constants';
-	import { PCMPlayer, type PlaybackPosition } from '$lib/utils/pcm-player';
+	import { AUDIO_OUTPUT_SAMPLE_RATE, WS_CLOSE_AUTH_FAILED } from '#lib/constants.js';
+	import { PCMPlayer, type PlaybackPosition } from '#lib/utils/pcm-player.js';
 	import {
 		getErrorMessage,
 		groupPositions,
@@ -20,16 +20,16 @@
 		resolveEndState,
 		type CallEndState,
 		mergeTranscriptRow
-	} from '$lib/utils';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Button } from '$lib/components/ui/button';
-	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import { Label } from '$lib/components/ui/label';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
-	import { MessageList } from '$lib/components/ui/message-list';
-	import { ChatBubble } from '$lib/components/ui/chat-bubble';
-	import { Alert } from '$lib/components/ui/alert';
+	} from '#lib/utils/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PhoneInput } from '#lib/components/ui/phone-input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
+	import { MessageList } from '#lib/components/ui/message-list/index.js';
+	import { ChatBubble } from '#lib/components/ui/chat-bubble/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
 	import { Phone, Mic, Globe, CircleAlert, CircleCheck, ArrowRightLeft } from '@lucide/svelte';
 
 	interface Props {

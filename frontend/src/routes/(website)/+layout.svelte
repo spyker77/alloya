@@ -2,26 +2,26 @@
 	import { onMount } from 'svelte';
 	import { onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mWebsite from '$lib/i18n/messages-website';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mWebsite from '#lib/i18n/messages-website.js';
 	const m = { ...mShared, ...mWebsite };
 
-	import { auth } from '$lib/stores/auth.svelte';
-	import { theme } from '$lib/stores/theme.svelte';
-	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
-	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
-	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
-	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { theme } from '#lib/stores/theme.svelte.js';
+	import { websiteRoleMessages } from '#lib/i18n/lookups-website.js';
+	import { SOLUTIONS_NAV_GROUPS } from '#lib/data/solutions-nav.js';
+	import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
+	import { BottomTabBar } from '#lib/components/ui/bottom-tab-bar/index.js';
 	import { House, Layers, Cpu, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from '@lucide/svelte';
-	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
-	import { LEGAL } from '$lib/legal';
-	import { BRAND, CONTACTS } from '$lib/identity';
-	import WebsiteHeader from '$lib/components/website/WebsiteHeader.svelte';
-	import WebsiteFooter from '$lib/components/website/WebsiteFooter.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import CookieNotice from '$lib/components/website/CookieNotice.svelte';
-	import YandexMetrika from '$lib/components/website/YandexMetrika.svelte';
-	import { transitionNavigation } from '$lib/utils/view-transition';
+	import { ThemeIcon, ThemeLabel } from '#lib/components/ui/theme/index.js';
+	import { LEGAL } from '#lib/legal.js';
+	import { BRAND, CONTACTS } from '#lib/identity.js';
+	import WebsiteHeader from '#lib/components/website/WebsiteHeader.svelte';
+	import WebsiteFooter from '#lib/components/website/WebsiteFooter.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import CookieNotice from '#lib/components/website/CookieNotice.svelte';
+	import YandexMetrika from '#lib/components/website/YandexMetrika.svelte';
+	import { transitionNavigation } from '#lib/utils/view-transition.js';
 
 	let { children } = $props();
 

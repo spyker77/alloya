@@ -1,7 +1,7 @@
-import { env } from '$env/dynamic/public';
+import { PUBLIC_LEGAL_ENTITY_NAME, PUBLIC_LEGAL_ENTITY_INN, PUBLIC_LEGAL_ENTITY_OGRNIP } from '$app/env/public';
 
 export const LEGAL = {
-	ENTITY_NAME: env.PUBLIC_LEGAL_ENTITY_NAME || 'аллоя',
-	INN: env.PUBLIC_LEGAL_ENTITY_INN || 'уточняется',
-	OGRNIP: env.PUBLIC_LEGAL_ENTITY_OGRNIP || 'уточняется'
+	ENTITY_NAME: PUBLIC_LEGAL_ENTITY_NAME || 'аллоя',
+	INN: PUBLIC_LEGAL_ENTITY_INN || 'уточняется',
+	OGRNIP: PUBLIC_LEGAL_ENTITY_OGRNIP || 'уточняется'
 } as const;

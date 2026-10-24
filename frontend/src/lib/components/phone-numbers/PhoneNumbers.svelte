@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { PhoneNumberSource, PhoneNumberStatus } from '$lib/constants';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { PhoneNumberSource, PhoneNumberStatus } from '#lib/constants.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import {
 		deletePhoneNumber,
@@ -13,28 +13,28 @@
 		rotateSipPassword,
 		testPhoneNumber,
 		updatePhoneNumber
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import type {
 		PhoneNumberResponse as PhoneNumber,
 		PhoneNumberUpdate,
 		AssistantResponse as Assistant,
 		CallSignatureResponse
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import CallSignatureCard from './CallSignatureCard.svelte';
-	import { collectPaged } from '$lib/utils/paginate';
-	import { liveWebSocket } from '$lib/stores/websocket.svelte';
+	import { collectPaged } from '#lib/utils/paginate.js';
+	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
 	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { RowActions } from '$lib/components/ui/row-actions';
-	import { Button } from '$lib/components/ui/button';
-	import { CopyButton } from '$lib/components/ui/copy-button';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { StatCard } from '$lib/components/ui/stat-card';
-	import { SkeletonRows } from '$lib/components/ui/skeleton';
+	import { RowActions } from '#lib/components/ui/row-actions/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { StatCard } from '#lib/components/ui/stat-card/index.js';
+	import { SkeletonRows } from '#lib/components/ui/skeleton/index.js';
 	import {
 		SortableTableHead,
 		Table,
@@ -43,9 +43,9 @@
 		TableHead,
 		TableHeader,
 		TableRow
-	} from '$lib/components/ui/table';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { SectionEmpty } from '$lib/components/ui/empty-state';
+	} from '#lib/components/ui/table/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
 	import {
 		CircleCheck,
 		Hash,
@@ -67,10 +67,10 @@
 		getErrorMessage,
 		toggleSort,
 		type SortDirection
-	} from '$lib/utils';
-	import { REGION } from '$lib/region';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { LoadError } from '$lib/components/ui/load-error';
+	} from '#lib/utils/index.js';
+	import { REGION } from '#lib/region.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import AddNumberWizard from './AddNumberWizard.svelte';
 	import ForwardingInstructionsDialog from './ForwardingInstructionsDialog.svelte';
 	import PhoneStatusBadge from './PhoneStatusBadge.svelte';

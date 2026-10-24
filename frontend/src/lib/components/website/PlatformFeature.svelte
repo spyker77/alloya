@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import type { IconComponent } from '$lib/types';
+	import { cn } from '#lib/utils/index.js';
+	import type { IconComponent } from '#lib/types.js';
 	import { CircleCheck } from '@lucide/svelte';
 	import TagBadge from './TagBadge.svelte';
 

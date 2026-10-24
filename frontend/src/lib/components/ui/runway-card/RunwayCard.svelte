@@ -1,14 +1,14 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import type { Runway } from '$lib/utils';
-	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Button } from '$lib/components/ui/button';
+	import type { Runway } from '#lib/utils/index.js';
+	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { Gauge, Hourglass, Wallet } from '@lucide/svelte';
-	import { formatCostMinor, formatNumber } from '$lib/utils';
-	import { translateKey } from '$lib/i18n/lookups-dashboard';
-	import { REGION } from '$lib/region';
+	import { formatCostMinor, formatNumber } from '#lib/utils/index.js';
+	import { translateKey } from '#lib/i18n/lookups-dashboard.js';
+	import { REGION } from '#lib/region.js';
 
 	interface Props {
 		runway: Runway | null;

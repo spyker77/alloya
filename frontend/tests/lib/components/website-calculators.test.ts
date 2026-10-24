@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount, type Component } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import PartnerEarningsProjector from '$lib/components/website/PartnerEarningsProjector.svelte';
-import RoiCalculator from '$lib/components/website/RoiCalculator.svelte';
-import VerticalLossCalculator from '$lib/components/website/VerticalLossCalculator.svelte';
-import Slider from '$lib/components/ui/slider/slider.svelte';
-import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
-import { MISSED_CALLS_CALCULATOR } from '$lib/data/loss-calculator';
-import { formatCostMajor, formatNumber } from '$lib/utils';
-import * as m from '$lib/i18n/messages-website';
+import PartnerEarningsProjector from '#lib/components/website/PartnerEarningsProjector.svelte';
+import RoiCalculator from '#lib/components/website/RoiCalculator.svelte';
+import VerticalLossCalculator from '#lib/components/website/VerticalLossCalculator.svelte';
+import Slider from '#lib/components/ui/slider/slider.svelte';
+import { INDUSTRY_VERTICALS } from '#lib/data/industry-verticals.js';
+import { MISSED_CALLS_CALCULATOR } from '#lib/data/loss-calculator.js';
+import { formatCostMajor, formatNumber } from '#lib/utils/index.js';
+import * as m from '#lib/i18n/messages-website.js';
 
-vi.mock('$lib/motion', () => ({ prefersReducedMotion: { current: true } }));
+vi.mock('#lib/motion.js', () => ({ prefersReducedMotion: { current: true } }));
 
 const mounted: ReturnType<typeof mount>[] = [];
 

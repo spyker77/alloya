@@ -1,24 +1,24 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
-	import { cloneTeam, deleteTeam, updateTeam } from '$lib/api/generated';
-	import type { TeamUpdate } from '$lib/api/generated';
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Alert } from '$lib/components/ui/alert';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { TeamForm } from '$lib/components/team-form';
-	import { AssistantTestCard } from '$lib/components/assistant-test-card';
+	import { cloneTeam, deleteTeam, updateTeam } from '#lib/api/generated/index.js';
+	import type { TeamUpdate } from '#lib/api/generated/index.js';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import PageHeader from '#lib/components/ui/page-header/page-header.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { TeamForm } from '#lib/components/team-form/index.js';
+	import { AssistantTestCard } from '#lib/components/assistant-test-card/index.js';
 	import { Copy, FlaskConical } from '@lucide/svelte';
-	import { getErrorMessage } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { trackUnsaved } from '#lib/stores/unsaved-changes.svelte.js';
 
 	let { data } = $props();
 	// svelte-ignore state_referenced_locally

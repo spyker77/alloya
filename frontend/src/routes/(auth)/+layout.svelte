@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { Card } from '$lib/components/ui/card';
-	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
-	import { auth } from '$lib/stores/auth.svelte';
+	import { Card } from '#lib/components/ui/card/index.js';
+	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
+	import { auth } from '#lib/stores/auth.svelte.js';
 
 	let { children } = $props();
 </script>

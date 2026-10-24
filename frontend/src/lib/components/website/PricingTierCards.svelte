@@ -1,11 +1,11 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mWebsite from '$lib/i18n/messages-website';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mWebsite from '#lib/i18n/messages-website.js';
 	const m = { ...mShared, ...mWebsite };
 
-	import { PRICING_TIERS } from '$lib/data/pricing';
-	import { REGION } from '$lib/region';
-	import { Button } from '$lib/components/ui/button';
+	import { PRICING_TIERS } from '#lib/data/pricing.js';
+	import { REGION } from '#lib/region.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import TierCard from './TierCard.svelte';
 </script>
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { callCostLabel } from '$lib/i18n/lookups-dashboard';
+import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 import {
 	activateOnKey,
 	cn,
@@ -32,8 +32,8 @@ import {
 	computeMessageOffset,
 	computeAllOffsets,
 	findActiveMessageIndex
-} from '$lib/utils';
-import { MessageKind, Speaker } from '$lib/constants';
+} from '#lib/utils/index.js';
+import { MessageKind, Speaker } from '#lib/constants.js';
 
 describe('cn', () => {
 	it('merges class names', () => {

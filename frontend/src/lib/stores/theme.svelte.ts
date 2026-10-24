@@ -1,5 +1,5 @@
-import { browser } from '$app/environment';
-import { storage } from '$lib/utils/storage';
+import { browser } from '$app/env';
+import { storage } from '#lib/utils/storage.js';
 
 export type Theme = 'light' | 'dark' | 'system';
 

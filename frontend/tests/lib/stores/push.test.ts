@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readEnvironment } from '$lib/push/platform';
+import { readEnvironment } from '#lib/push/platform.js';
 
 const { mockPublicKey, mockList, mockSave, mockRemove, mockGoal } = vi.hoisted(() => ({
 	mockPublicKey: vi.fn(),
@@ -9,14 +9,14 @@ const { mockPublicKey, mockList, mockSave, mockRemove, mockGoal } = vi.hoisted((
 	mockGoal: vi.fn()
 }));
 
-vi.mock('$app/environment', () => ({ browser: true }));
-vi.mock('$lib/api/generated', () => ({
+vi.mock('$app/env', () => ({ browser: true }));
+vi.mock('#lib/api/generated/index.js', () => ({
 	pushPublicKey: mockPublicKey,
 	listPushSubscriptions: mockList,
 	savePushSubscription: mockSave,
 	removePushSubscription: mockRemove
 }));
-vi.mock('$lib/utils/metrika', () => ({
+vi.mock('#lib/utils/metrika.js', () => ({
 	MetrikaGoal: { AppInstalled: 'app_installed', PushEnabled: 'push_enabled', PushOpened: 'push_opened' },
 	reachGoal: mockGoal
 }));
@@ -95,7 +95,7 @@ describe('push store', () => {
 	});
 
 	async function load() {
-		return (await import('$lib/stores/push.svelte')).push;
+		return (await import('#lib/stores/push.svelte.js')).push;
 	}
 
 	it('enables on this device: asks permission, subscribes, uploads and reports the goal', async () => {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { applicationServerKey, deviceParts, platformFor, pushStateFor, type PushEnvironment } from '$lib/push/platform';
+import {
+	applicationServerKey,
+	deviceParts,
+	platformFor,
+	pushStateFor,
+	type PushEnvironment
+} from '#lib/push/platform.js';
 
 const capable: PushEnvironment = {
 	hasServiceWorker: true,

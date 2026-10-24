@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 	import { avatarBlendPct, avatarInitial } from './helpers';
 
 	type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl';

@@ -1,16 +1,16 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 	import { page } from '$app/state';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Alert } from '$lib/components/ui/alert';
-	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Logo } from '$lib/components/ui/logo';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
 	import { Info } from '@lucide/svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { getErrorMessage } from '$lib/utils';
-	import { authRoute, dashboardReturnTo, resumeDashboard } from '$lib/utils/auth-navigation';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { authRoute, dashboardReturnTo, resumeDashboard } from '#lib/utils/auth-navigation.js';
 	import { onDestroy } from 'svelte';
 
 	let success = $state('');

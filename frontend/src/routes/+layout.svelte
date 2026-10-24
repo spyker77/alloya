@@ -2,11 +2,11 @@
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { captureFirstTouch } from '$lib/utils/attribution';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { push } from '$lib/stores/push.svelte';
-	import { MetrikaGoal, reachGoal } from '$lib/utils/metrika';
-	import { theme } from '$lib/stores/theme.svelte';
+	import { captureFirstTouch } from '#lib/utils/attribution.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { push } from '#lib/stores/push.svelte.js';
+	import { MetrikaGoal, reachGoal } from '#lib/utils/metrika.js';
+	import { theme } from '#lib/stores/theme.svelte.js';
 	import { Toaster } from 'svelte-sonner';
 
 	let { children } = $props();

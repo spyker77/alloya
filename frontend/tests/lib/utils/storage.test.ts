@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Mock $app/environment before importing storage
-vi.mock('$app/environment', () => ({
+// Mock $app/env before importing storage
+vi.mock('$app/env', () => ({
 	browser: true
 }));
 
@@ -29,7 +29,7 @@ describe('storage', () => {
 
 		// Re-import to get fresh module
 		vi.resetModules();
-		const module = await import('$lib/utils/storage');
+		const module = await import('#lib/utils/storage.js');
 		storage = module.storage;
 	});
 
@@ -114,11 +114,11 @@ describe('storage SSR mode', () => {
 	});
 
 	it('returns defaults during SSR (browser = false)', async () => {
-		vi.doMock('$app/environment', () => ({
+		vi.doMock('$app/env', () => ({
 			browser: false
 		}));
 
-		const module = await import('$lib/utils/storage');
+		const module = await import('#lib/utils/storage.js');
 		const ssrStorage = module.storage;
 
 		expect(ssrStorage.get('theme')).toBe('system');
@@ -127,11 +127,11 @@ describe('storage SSR mode', () => {
 	});
 
 	it('no-ops set() during SSR', async () => {
-		vi.doMock('$app/environment', () => ({
+		vi.doMock('$app/env', () => ({
 			browser: false
 		}));
 
-		const module = await import('$lib/utils/storage');
+		const module = await import('#lib/utils/storage.js');
 		const ssrStorage = module.storage;
 
 		// Should not throw even without localStorage

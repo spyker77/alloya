@@ -1,4 +1,4 @@
-import { createFilteredList, type FilteredList, type FilteredListResult } from '$lib/utils/filtered-list.svelte';
+import { createFilteredList, type FilteredList, type FilteredListResult } from '#lib/utils/filtered-list.svelte.js';
 
 export interface FilteredListHarness {
 	readonly list: FilteredList;

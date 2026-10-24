@@ -1,14 +1,14 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { aboutValueMessages } from '$lib/i18n/lookups-website';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { aboutValueMessages } from '#lib/i18n/lookups-website.js';
 	import { MapPin, Shield, Heart, Zap, ShieldCheck } from '@lucide/svelte';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
-	import FounderCard from '$lib/components/website/FounderCard.svelte';
-	import { CONTACTS } from '$lib/identity';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import FounderCard from '#lib/components/website/FounderCard.svelte';
+	import { CONTACTS } from '#lib/identity.js';
 	const values = [
 		{ key: 'humanity', icon: Heart },
 		{ key: 'simplicity', icon: Zap },

@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockUser } from '../../setup';
-import { SessionExpiredError } from '$lib/api/client';
-import { captureFirstTouch, getRegistrationAttribution } from '$lib/utils/attribution';
+import { SessionExpiredError } from '#lib/api/client.js';
+import { captureFirstTouch, getRegistrationAttribution } from '#lib/utils/attribution.js';
 
 const {
 	mockGetToken,
@@ -27,8 +27,8 @@ const {
 	mockSwitchWorkspace: vi.fn()
 }));
 
-vi.mock('$lib/api/client', async () => {
-	const actual = await vi.importActual<typeof import('$lib/api/client')>('$lib/api/client');
+vi.mock('#lib/api/client.js', async () => {
+	const actual = await vi.importActual<typeof import('#lib/api/client.js')>('#lib/api/client.js');
 	return {
 		...actual,
 		getToken: mockGetToken,
@@ -37,7 +37,7 @@ vi.mock('$lib/api/client', async () => {
 	};
 });
 
-vi.mock('$lib/api/generated', () => ({
+vi.mock('#lib/api/generated/index.js', () => ({
 	login: mockLogin,
 	register: mockRegister,
 	logout: mockLogout,
@@ -56,11 +56,11 @@ const mockUser = createMockUser({
 const workspaceId = mockUser.memberships[0].workspace.id;
 
 beforeAll(async () => {
-	await import('$lib/stores/auth.svelte');
+	await import('#lib/stores/auth.svelte.js');
 });
 
 describe('auth store', () => {
-	let auth: Awaited<typeof import('$lib/stores/auth.svelte')>['auth'];
+	let auth: Awaited<typeof import('#lib/stores/auth.svelte.js')>['auth'];
 
 	beforeEach(async () => {
 		localStorage.clear();
@@ -83,7 +83,7 @@ describe('auth store', () => {
 		});
 		mockLogout.mockResolvedValue(undefined);
 
-		const module = await import('$lib/stores/auth.svelte');
+		const module = await import('#lib/stores/auth.svelte.js');
 		auth = module.auth;
 	});
 

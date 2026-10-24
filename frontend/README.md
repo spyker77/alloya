@@ -4,7 +4,7 @@ SvelteKit frontend for the Alloya platform.
 
 ## Tech stack
 
-- **SvelteKit 2** + **Svelte 5** (runes: `$state`, `$derived`, `$props`, `$effect`)
+- **SvelteKit 3** + **Svelte 5** (runes: `$state`, `$derived`, `$props`, `$effect`), Node adapter 6
 - **Tailwind CSS v4**
 - **TypeScript**
 - **bits-ui v2** for headless UI primitives
@@ -25,13 +25,23 @@ npm run validate   # full pre-push gate: lint + types + tests + build + bundle b
 
 Frontend runs at `http://localhost` via Caddy reverse proxy when using `make up`.
 
+`vite.config.ts` owns SvelteKit configuration; Vitest reuses it. Library imports use the package's native `#lib/*` mapping with explicit `.js` or `.svelte` extensions. `src/env.ts:variables` declares the public/private environment boundary. The push worker has its own TypeScript project, checked by `npm run check`.
+
+The Docker build accepts `PUBLIC_BASE_URL` (default `https://alloya.ru`); Compose builds for `http://localhost`. SvelteKit's `paths.origin` fixes both prerender URLs and runtime origin/CSRF checks, so a different public origin requires a matching rebuild, not only a runtime environment change. Vite development derives the request origin. Keep CSRF enabled and the theme CSP unchanged.
+
+The serving image updates Alpine packages and removes bundled npm/npx after installing production dependencies; it starts directly with `node build`. Development commands still use npm locally or in the builder stage. Scan the final image as well as lockfiles: base-image packages and bundled tooling are outside the application's dependency lock.
+
+`runed` is overridden to 0.38.0 because older transitive releases pull in SvelteKit 2; 0.38 migrates its optional Kit helpers to Kit 3. Keep the override until bits-ui and svelte-toolbelt accept that release. bits-ui stays at 2.19.5: newer releases failed the existing first-tap timestamp interaction controls.
+
 ### What happens automatically
 
 | Trigger                 | Runs                                                                                                                 |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| **pre-commit**          | `frontend-lint` + `frontend-check` + `frontend-test` (≈20 s)                                                         |
+| **pre-commit**          | `frontend-lint` + `frontend-check` + `frontend-test`                                                                 |
 | **CI (GitHub Actions)** | `lint-frontend` job runs `frontend-lint` + `frontend-check`; `test-frontend` runs `frontend-test` + `frontend-build` |
-| **npm run validate**    | Everything above **plus** `build` + bundle-size budget check (≈30 s — for manual pre-push)                           |
+| **npm run validate**    | Lint, formatting, types, tests, build and bundle-size budget                                                         |
+
+`validate` generates the API SDK once before its gates. Standalone `lint`, `check`, `test` and `build` still generate it themselves, including forwarded arguments such as `npm test -- tests/lib/utils/contacts-csv.test.ts`. Their `:prepared` counterparts are internal composition commands: use them only after generation, not as clean-checkout entry points. Pre-commit and each CI job combine Make targets so the shared `frontend-generate` prerequisite runs once; coverage remains enabled in `make frontend-test`.
 
 You almost never need to invoke the sub-commands directly. If you want to:
 
@@ -42,7 +52,7 @@ You almost never need to invoke the sub-commands directly. If you want to:
 
 ### Makefile equivalents (for full-stack workflow)
 
-Every `npm run X` has a `make frontend-X` alias at the repo root for parity with backend commands (`make up`, `make logs`, etc.). Use whichever feels natural.
+Use `make frontend-lint frontend-check frontend-test frontend-build` at the repo root for the complete frontend gate with one API generation. Each target also works independently; separate Make invocations intentionally regenerate rather than relying on a persistent cache or freshness stamp.
 
 ### Diagnostic tools (rarely needed)
 
@@ -53,7 +63,11 @@ Every `npm run X` has a `make frontend-X` alias at the repo root for parity with
 
 For loading changes, compare repeated cold mobile runs of the same production build, including hydration readiness, not only Lighthouse's simulated LCP. Keep rejected variants and failed measurements visible. Essential hero text must reveal from server-rendered HTML without waiting for JavaScript; retain reduced-motion behavior. Whole-catalog import rewrites, fewer module preloads and CSS inlining do not automatically improve loading—measure them before adoption.
 
-`static/theme-init.js` is the single pre-paint theme source. `hooks.server.ts:handle` inlines its exact bytes into the document template after `%sveltekit.head%` (including the prerendered CSP meta tag) and before the body, including dashboard routes with `ssr = false`; `svelte.config.js` derives the CSP hash from the same file. Verify saved/system preferences before hydration on both prerendered and dynamic routes, and prove modified script bytes remain blocked. Do not add `unsafe-inline` to allow this script.
+Legal document copy is imported by its three routes, not the shared website catalog. The build groups reused Lucide icons and their shared runtime dependencies to reduce small module requests; application routes and state retain automatic splitting. `bundle:budget` also bounds preloaded JavaScript requests and gzip bytes for Home, Platform and Pricing. These are build-size guards, not latency guarantees: compare HTTP/1 and HTTP/2 separately and verify controls as well as paint.
+
+Keep feature-only parsers out of the shared utility barrel: `CampaignForm.svelte` imports its CSV parser directly. Settings tabs are presentation state: `src/routes/dashboard/settings/+page.svelte:commitTabSwitch` uses shallow navigation and reads `page.shallow.url` when present, preserving focus and scroll without reloading workspace data. Deep links, legacy-tab redirects and payment-return cleanup still use normal route loading; tab-owned requests and unsaved-edit confirmation remain in their existing owners.
+
+`static/theme-init.js` is the single pre-paint theme source. `hooks.server.ts:handle` inlines its exact bytes into the document template after `%sveltekit.head%` (including the prerendered CSP meta tag) and before the body, including dashboard routes with `ssr = false`; `vite.config.ts` derives the CSP hash from the same file. Verify saved/system preferences before hydration on both prerendered and dynamic routes, and prove modified script bytes remain blocked. Do not add `unsafe-inline` to allow this script.
 
 ### Adaptive layout QA
 
@@ -78,7 +92,7 @@ call site at all, and a key referenced ONLY from `tests/` — a test that keeps 
 
 ### i18n convention (please enforce in code review)
 
-**No user-visible string literals in production code** — use `m.*()` from `$lib/i18n/messages` or an existing localized constant. This includes:
+**No user-visible string literals in production code** — use `m.*()` from `#lib/i18n/messages` or an existing localized constant. This includes:
 
 - Fallback messages inside error helpers (`extractErrorMessage`, `getErrorMessage`, resource hooks)
 - Toast arguments (`toast.error(...)`, `toast.success(...)`, …)

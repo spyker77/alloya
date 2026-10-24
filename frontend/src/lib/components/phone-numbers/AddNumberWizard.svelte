@@ -1,10 +1,10 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import type { AssistantResponse as Assistant, PhoneNumberResponse as PhoneNumber } from '$lib/api/generated';
-	import type { IconComponent } from '$lib/types';
-	import { Dialog } from '$lib/components/ui/dialog';
+	import type { AssistantResponse as Assistant, PhoneNumberResponse as PhoneNumber } from '#lib/api/generated/index.js';
+	import type { IconComponent } from '#lib/types.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
 	import { ArrowRight, ChevronLeft, Radio, PhoneForwarded, Cable } from '@lucide/svelte';
 	import RentalDialog from './RentalDialog.svelte';
 	import ByocForwardingDialog from './ByocForwardingDialog.svelte';

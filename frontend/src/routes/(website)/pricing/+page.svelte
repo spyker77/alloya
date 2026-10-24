@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 
 	import {
 		AudioLines,
@@ -15,22 +15,22 @@
 		Landmark,
 		Zap
 	} from '@lucide/svelte';
-	import { PRICING_FAQ_KEYS, faqEntryMessages, pricingTierMessages } from '$lib/i18n/lookups-website';
-	import { PRICING_TIERS } from '$lib/data/pricing';
-	import { REGION } from '$lib/region';
-	import { BRAND } from '$lib/identity';
-	import { buildFaqJsonLd } from '$lib/seo';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import PricingTierCards from '$lib/components/website/PricingTierCards.svelte';
-	import RoiCalculator from '$lib/components/website/RoiCalculator.svelte';
-	import ScrollSteps from '$lib/components/website/ScrollSteps.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
+	import { PRICING_FAQ_KEYS, faqEntryMessages, pricingTierMessages } from '#lib/i18n/lookups-website.js';
+	import { PRICING_TIERS } from '#lib/data/pricing.js';
+	import { REGION } from '#lib/region.js';
+	import { BRAND } from '#lib/identity.js';
+	import { buildFaqJsonLd } from '#lib/seo.js';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import PricingTierCards from '#lib/components/website/PricingTierCards.svelte';
+	import RoiCalculator from '#lib/components/website/RoiCalculator.svelte';
+	import ScrollSteps from '#lib/components/website/ScrollSteps.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
 
 	const faqJsonLd = $derived(
 		buildFaqJsonLd(

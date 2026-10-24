@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import WebsiteHeader from '$lib/components/website/WebsiteHeader.svelte';
+import WebsiteHeader from '#lib/components/website/WebsiteHeader.svelte';
 
 const pageState = vi.hoisted(() => ({ url: new URL('http://localhost/') }));
 vi.mock('$app/state', () => ({ page: pageState }));
-vi.mock('$lib/stores/auth.svelte', () => ({ auth: { state: { isAuthenticated: false } } }));
-vi.mock('$lib/stores/theme.svelte', () => ({ theme: { resolved: 'light', toggle: vi.fn() } }));
+vi.mock('#lib/stores/auth.svelte.js', () => ({ auth: { state: { isAuthenticated: false } } }));
+vi.mock('#lib/stores/theme.svelte.js', () => ({ theme: { resolved: 'light', toggle: vi.fn() } }));
 
 let component: ReturnType<typeof mount>;
 let resize: ResizeObserverCallback;

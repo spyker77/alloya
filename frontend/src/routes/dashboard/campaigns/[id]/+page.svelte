@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
-	import { callCostLabel } from '$lib/i18n/lookups-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
+	import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
@@ -19,28 +19,35 @@
 		startCampaign as apiStartCampaign,
 		stopCampaign as apiStopCampaign,
 		updateCampaign
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import type {
 		CampaignResponse as Campaign,
 		CampaignStatsResponse as CampaignStats,
 		CallSummaryResponse as Call
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 
 	import { toast } from 'svelte-sonner';
 	import { Play, Pause, Square, Copy, RefreshCw, Megaphone, Phone, Users, CircleCheck, CircleX } from '@lucide/svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { StatCard } from '$lib/components/ui/stat-card';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
-	import { Pagination } from '$lib/components/ui/pagination';
-	import { EmptyState } from '$lib/components/ui/empty-state';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
-	import { CampaignForm } from '$lib/components/campaign-form';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { CheckboxRow } from '#lib/components/ui/checkbox-row/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { StatCard } from '#lib/components/ui/stat-card/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import {
+		Table,
+		TableBody,
+		TableCell,
+		TableHeader,
+		TableRow,
+		SortableTableHead
+	} from '#lib/components/ui/table/index.js';
+	import { Pagination } from '#lib/components/ui/pagination/index.js';
+	import { EmptyState } from '#lib/components/ui/empty-state/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
+	import { CampaignForm } from '#lib/components/campaign-form/index.js';
 	import {
 		applySortDirection,
 		callCounterparty,
@@ -50,9 +57,9 @@
 		getErrorMessage,
 		toggleSort,
 		type SortDirection
-	} from '$lib/utils';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { TabNavigation } from '$lib/components/ui/tab-navigation';
+	} from '#lib/utils/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { TabNavigation } from '#lib/components/ui/tab-navigation/index.js';
 	import {
 		CallPurpose,
 		CampaignStatus,
@@ -60,12 +67,12 @@
 		ScheduleType,
 		type ScheduleTypeType,
 		type SelfServeCallPurpose
-	} from '$lib/constants';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
-	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { createConsentGate } from '$lib/utils/consent-gate.svelte';
-	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
+	} from '#lib/constants.js';
+	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
+	import { createFilteredList } from '#lib/utils/filtered-list.svelte.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { createConsentGate } from '#lib/utils/consent-gate.svelte.js';
+	import { trackUnsaved } from '#lib/stores/unsaved-changes.svelte.js';
 
 	type Tab = 'config' | 'calls';
 

@@ -1,20 +1,20 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { balanceRunway, setSpendCap } from '$lib/api/generated';
-	import type { BalanceRunwayResponse, SubscriptionWithPlanResponse } from '$lib/api/generated';
+	import { balanceRunway, setSpendCap } from '#lib/api/generated/index.js';
+	import type { BalanceRunwayResponse, SubscriptionWithPlanResponse } from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { SwitchRow } from '$lib/components/ui/switch-row';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { SwitchRow } from '#lib/components/ui/switch-row/index.js';
 	import { CreditCard } from '@lucide/svelte';
-	import { currencySymbol, formatCostMinor, getErrorMessage, minorToMajor } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
-	import { REGION } from '$lib/region';
+	import { currencySymbol, formatCostMinor, getErrorMessage, minorToMajor } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { unsavedChanges } from '#lib/stores/unsaved-changes.svelte.js';
+	import { REGION } from '#lib/region.js';
 	import { moneyInputMinor } from './helpers';
 
 	function minorToMajorString(minor: number | null | undefined): string {

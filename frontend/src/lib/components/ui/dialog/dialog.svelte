@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 	import { Dialog } from 'bits-ui';
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import { cn } from '$lib/utils';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import { cn } from '#lib/utils/index.js';
 	import { ChevronLeft, X } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 

@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { Button } from '$lib/components/ui/button';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { ChevronsLeft, ChevronLeft, ChevronRight, ChevronsRight } from '@lucide/svelte';
 
 	interface Props {

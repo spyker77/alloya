@@ -1,5 +1,5 @@
-import type { AnalyticsCallsItem, MoodPointResponse } from '$lib/api/generated';
-import type { Runway } from '$lib/utils/runway';
+import type { AnalyticsCallsItem, MoodPointResponse } from '#lib/api/generated/index.js';
+import type { Runway } from '#lib/utils/runway.js';
 
 export const CHART_DAYS: AnalyticsCallsItem[] = Array.from({ length: 14 }, (_, i) => {
 	const calls = [3, 5, 8, 6, 12, 9, 4, 7, 11, 14, 10, 6, 9, 13][i];

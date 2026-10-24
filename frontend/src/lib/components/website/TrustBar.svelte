@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { IconComponent } from '$lib/types';
+	import type { IconComponent } from '#lib/types.js';
 	import Section from './Section.svelte';
 
 	interface TrustItem {

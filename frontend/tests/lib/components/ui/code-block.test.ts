@@ -2,12 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import { toast } from 'svelte-sonner';
-import { CodeBlock, type CodeLanguage } from '$lib/components/ui/code-block';
-import { CopyButton } from '$lib/components/ui/copy-button';
-import { MCP_API_KEY_ENV, MCP_CLIENT_CONFIGS, MCP_INTEGRATIONS } from '$lib/data/mcp-integrations';
-import { COPY_FEEDBACK_DURATION_MS } from '$lib/constants';
-import * as m from '$lib/i18n/messages-shared';
-import * as browser from '$lib/utils/browser';
+import { CodeBlock, type CodeLanguage } from '#lib/components/ui/code-block/index.js';
+import { CopyButton } from '#lib/components/ui/copy-button/index.js';
+import { MCP_API_KEY_ENV, MCP_CLIENT_CONFIGS, MCP_INTEGRATIONS } from '#lib/data/mcp-integrations.js';
+import { COPY_FEEDBACK_DURATION_MS } from '#lib/constants.js';
+import * as m from '#lib/i18n/messages-shared.js';
+import * as browser from '#lib/utils/browser.js';
 
 const mounted: ReturnType<typeof mount>[] = [];
 

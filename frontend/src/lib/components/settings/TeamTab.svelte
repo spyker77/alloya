@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { workspaceRoleLabel } from '$lib/i18n/lookups-dashboard';
-	import { optimisticPatchItem } from '$lib/utils/optimistic';
+	import { workspaceRoleLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { optimisticPatchItem } from '#lib/utils/optimistic.js';
 	import {
 		createInvite,
 		deleteInvite,
@@ -12,22 +12,22 @@
 		listWorkspaceMembers,
 		removeMember,
 		updateMemberRole
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import type {
 		WorkspaceMemberResponse as WorkspaceMember,
 		InviteResponse as WorkspaceInvite,
 		WorkspaceRoleEnum as WorkspaceRole
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { EmailInput } from '$lib/components/ui/email-input';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
-	import { Badge } from '$lib/components/ui/badge';
-	import { RowActions } from '$lib/components/ui/row-actions';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { EmailInput } from '#lib/components/ui/email-input/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { RowActions } from '#lib/components/ui/row-actions/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import {
 		SortableTableHead,
 		Table,
@@ -36,16 +36,16 @@
 		TableHead,
 		TableHeader,
 		TableRow
-	} from '$lib/components/ui/table';
-	import { SkeletonTable } from '$lib/components/ui/skeleton';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
-	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { applySortDirection, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
-	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { LoadError } from '$lib/components/ui/load-error';
+	} from '#lib/components/ui/table/index.js';
+	import { SkeletonTable } from '#lib/components/ui/skeleton/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import { applySortDirection, formatDate, getErrorMessage, toggleSort, type SortDirection } from '#lib/utils/index.js';
+	import { createCopyFeedback } from '#lib/utils/copy-feedback.svelte.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { Users, UserPlus, Plus, Check, Copy, Trash2 } from '@lucide/svelte';
 
 	let {

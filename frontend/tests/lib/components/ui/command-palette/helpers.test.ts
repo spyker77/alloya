@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { resolveLabel, type CommandItem } from '$lib/components/ui/command-palette/helpers';
+import { resolveLabel, type CommandItem } from '#lib/components/ui/command-palette/helpers.js';
 
 function makeItem(overrides: Partial<CommandItem> = {}): CommandItem {
 	return {

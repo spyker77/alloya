@@ -1,5 +1,5 @@
-import { getCampaign, getCampaignStats, listAssistants, listCampaignCalls } from '$lib/api/generated';
-import { collectPaged } from '$lib/utils/paginate';
+import { getCampaign, getCampaignStats, listAssistants, listCampaignCalls } from '#lib/api/generated/index.js';
+import { collectPaged } from '#lib/utils/paginate.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ params }) => {

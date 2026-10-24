@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getActiveWorkspaceId } from '$lib/api/session';
+import { getActiveWorkspaceId } from '#lib/api/session.js';
 
 function tokenWith(payload: Record<string, unknown>): string {
 	const encoded = btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');

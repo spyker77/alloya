@@ -26,7 +26,7 @@ const aliasOf = new Map([...constants.matchAll(/(\w+Enum) as (\w+)/g)].map(([, n
 const offenders = [];
 for (const path of sources(srcRoot)) {
 	const text = readFileSync(path, 'utf8');
-	const imported = [...text.matchAll(/import \{([^}]*)\} from '\$lib\/constants';/g)]
+	const imported = [...text.matchAll(/import \{([^}]*)\} from '#lib\/constants\.js';/g)]
 		.flatMap((m) => m[1].split(','))
 		.map((n) => n.trim())
 		.filter((n) => aliasOf.has(n));

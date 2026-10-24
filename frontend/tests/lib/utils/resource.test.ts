@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createResource, RESOURCE_PENDING_MS } from '$lib/utils/resource.svelte';
-import * as m from '$lib/i18n/messages-shared';
+import { createResource, RESOURCE_PENDING_MS } from '#lib/utils/resource.svelte.js';
+import * as m from '#lib/i18n/messages-shared.js';
 
 describe('createResource', () => {
 	it('starts with empty data, no error, not loading', () => {

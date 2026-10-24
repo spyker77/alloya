@@ -1,10 +1,5 @@
-/// <reference types="@sveltejs/kit" />
-/// <reference no-default-lib="true"/>
-/// <reference lib="esnext" />
-/// <reference lib="webworker" />
-import { notificationOptions, openedFromPush, parsePushMessage, pickClient } from '$lib/push/sw-logic';
-
-const sw = self as unknown as ServiceWorkerGlobalScope;
+import { self as sw } from '$app/service-worker';
+import { notificationOptions, openedFromPush, parsePushMessage, pickClient } from '#lib/push/sw-logic.js';
 
 sw.addEventListener('install', () => {
 	sw.skipWaiting();

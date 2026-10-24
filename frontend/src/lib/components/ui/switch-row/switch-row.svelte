@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { Switch } from '$lib/components/ui/switch';
-	import { cn } from '$lib/utils';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { cn } from '#lib/utils/index.js';
 
 	let id = $props.id();
 

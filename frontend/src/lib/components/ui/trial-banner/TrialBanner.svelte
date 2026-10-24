@@ -1,10 +1,10 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { trial } from '$lib/stores/trial.svelte';
-	import { NoticeBanner } from '$lib/components/ui/notice-banner';
-	import { Button } from '$lib/components/ui/button';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { trial } from '#lib/stores/trial.svelte.js';
+	import { NoticeBanner } from '#lib/components/ui/notice-banner/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { TriangleAlert, CircleAlert } from '@lucide/svelte';
-	import { storage } from '$lib/utils/storage';
+	import { storage } from '#lib/utils/storage.js';
 
 	const NUDGE_THRESHOLD = 0.8;
 

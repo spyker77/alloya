@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import * as mDashboard from '$lib/i18n/messages-dashboard';
-import * as mShared from '$lib/i18n/messages-shared';
+import * as mDashboard from '#lib/i18n/messages-dashboard.js';
+import * as mShared from '#lib/i18n/messages-shared.js';
 
 const m = { ...mShared, ...mDashboard };
 

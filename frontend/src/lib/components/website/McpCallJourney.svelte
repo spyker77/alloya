@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
-	import { CopyButton } from '$lib/components/ui/copy-button';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 </script>
 
 <Section>

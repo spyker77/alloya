@@ -1,6 +1,6 @@
 import { Tween } from 'svelte/motion';
 import { cubicOut } from 'svelte/easing';
-import { prefersReducedMotion } from '$lib/motion';
+import { prefersReducedMotion } from '#lib/motion.js';
 
 const DURATION = 220;
 

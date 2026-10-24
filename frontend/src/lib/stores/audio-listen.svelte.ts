@@ -1,15 +1,15 @@
-import { browser } from '$app/environment';
-import { closeSocket, openSocket } from '$lib/utils/socket';
-import { getListenWebSocketUrl, getToken } from '$lib/api/client';
+import { browser } from '$app/env';
+import { closeSocket, openSocket } from '#lib/utils/socket.js';
+import { getListenWebSocketUrl, getToken } from '#lib/api/client.js';
 import {
 	LIVE_CALL_SAMPLE_RATE,
 	LIVE_STREAM_UNAVAILABLE_CODE,
 	WS_CLOSE_AUTH_FAILED,
 	WS_CLOSE_INTERNAL_ERROR
-} from '$lib/constants';
-import * as m from '$lib/i18n/messages-dashboard';
-import * as ms from '$lib/i18n/messages-shared';
-import { PCMPlayer } from '$lib/utils/pcm-player';
+} from '#lib/constants.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import * as ms from '#lib/i18n/messages-shared.js';
+import { PCMPlayer } from '#lib/utils/pcm-player.js';
 
 type ListenStatus = 'disconnected' | 'connecting' | 'connected';
 

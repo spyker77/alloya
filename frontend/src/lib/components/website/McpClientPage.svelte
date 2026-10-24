@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 	import type { Snippet } from 'svelte';
 
 	import { ExternalLink } from '@lucide/svelte';

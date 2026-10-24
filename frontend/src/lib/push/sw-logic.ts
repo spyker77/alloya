@@ -1,4 +1,4 @@
-import * as m from '$lib/i18n/messages-shared';
+import * as m from '#lib/i18n/messages-shared.js';
 
 export type PushMessage = {
 	event: string;
@@ -53,6 +53,6 @@ export function openedFromPush(url: string): string {
 	return `${target.pathname}${target.search}`;
 }
 
-export function pickClient<T extends { url: string }>(clients: T[], origin: string): T | null {
+export function pickClient<T extends { url: string }>(clients: readonly T[], origin: string): T | null {
 	return clients.find((client) => client.url.startsWith(origin)) ?? null;
 }

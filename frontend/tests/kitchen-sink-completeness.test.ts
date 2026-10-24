@@ -43,14 +43,16 @@ describe('kitchen sink completeness', () => {
 		.map((entry) => entry.name);
 
 	it('shows every ui component or names the reason it is absent', () => {
-		const missing = components.filter((name) => !SINK.includes(`$lib/components/ui/${name}'`) && !(name in EXCLUDED));
+		const missing = components.filter(
+			(name) => !SINK.includes(`#lib/components/ui/${name}/index.js'`) && !(name in EXCLUDED)
+		);
 
 		expect(missing).toEqual([]);
 	});
 
 	it('keeps no stale exclusions', () => {
 		const stale = Object.keys(EXCLUDED).filter(
-			(name) => SINK.includes(`$lib/components/ui/${name}'`) || !components.includes(name)
+			(name) => SINK.includes(`#lib/components/ui/${name}/index.js'`) || !components.includes(name)
 		);
 
 		expect(stale).toEqual([]);

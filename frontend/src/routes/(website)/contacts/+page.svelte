@@ -1,23 +1,23 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 
 	import { Mail, Building2, Hash, BadgeCheck, Send, CircleCheck } from '@lucide/svelte';
-	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import HoneypotField from '$lib/components/HoneypotField.svelte';
-	import { EmailInput } from '$lib/components/ui/email-input';
-	import { Input } from '$lib/components/ui/input';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
-	import { ApiValidationError } from '$lib/api/client';
-	import { submitContactForm } from '$lib/api/generated';
-	import { CONTACTS } from '$lib/identity';
-	import { LEGAL } from '$lib/legal';
+	import TelegramIcon from '#lib/components/icons/TelegramIcon.svelte';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import HoneypotField from '#lib/components/HoneypotField.svelte';
+	import { EmailInput } from '#lib/components/ui/email-input/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { CheckboxRow } from '#lib/components/ui/checkbox-row/index.js';
+	import { ApiValidationError } from '#lib/api/client.js';
+	import { submitContactForm } from '#lib/api/generated/index.js';
+	import { CONTACTS } from '#lib/identity.js';
+	import { LEGAL } from '#lib/legal.js';
 
 	const MESSAGE_MAX = 5000;
 

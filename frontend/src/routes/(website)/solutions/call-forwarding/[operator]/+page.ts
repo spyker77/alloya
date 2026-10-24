@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { FORWARDING_OPERATORS, getOperatorBySlug } from '$lib/data/forwarding-operators';
+import { FORWARDING_OPERATORS, getOperatorBySlug } from '#lib/data/forwarding-operators.js';
 import type { EntryGenerator, PageLoad } from './$types';
 
 export const entries: EntryGenerator = () => FORWARDING_OPERATORS.map((operator) => ({ operator: operator.slug }));

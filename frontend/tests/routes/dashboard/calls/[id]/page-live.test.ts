@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import type { AssistantConfigSnapshot, CallResponse, MessageResponse, UserResponse } from '$lib/api/generated';
-import * as api from '$lib/api/generated';
+import type { AssistantConfigSnapshot, CallResponse, MessageResponse, UserResponse } from '#lib/api/generated/index.js';
+import * as api from '#lib/api/generated/index.js';
 import CallDetail from '../../../../../src/routes/dashboard/calls/[id]/+page.svelte';
-import * as m from '$lib/i18n/messages-dashboard';
-import * as mShared from '$lib/i18n/messages-shared';
-import { callStatusLabel } from '$lib/i18n/lookups-dashboard';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import * as mShared from '#lib/i18n/messages-shared.js';
+import { callStatusLabel } from '#lib/i18n/lookups-dashboard.js';
 import { AudioPlayerFake } from '../../../../lib/components/ui/audio-player-fake';
 import { createMockUser } from '../../../../setup';
 
@@ -31,8 +31,8 @@ vi.mock('$app/state', () => ({
 vi.mock('wavesurfer.js', async () => ({
 	default: (await import('../../../../lib/components/ui/audio-player-fake')).AudioPlayerFake
 }));
-vi.mock('$lib/stores/auth.svelte', () => ({ auth: mockAuth }));
-vi.mock('$lib/stores/websocket.svelte', () => ({
+vi.mock('#lib/stores/auth.svelte.js', () => ({ auth: mockAuth }));
+vi.mock('#lib/stores/websocket.svelte.js', () => ({
 	liveWebSocket: {
 		status: 'connected',
 		on: (type: string, callback: (event: unknown) => void) => {
@@ -42,7 +42,7 @@ vi.mock('$lib/stores/websocket.svelte', () => ({
 		send: vi.fn().mockReturnValue(false)
 	}
 }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	getCall: vi.fn(),
 	getAssistant: vi.fn(),

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import { variants, type VariantProps } from '$lib/components/ui/variants';
+	import { variants, type VariantProps } from '#lib/components/ui/variants.js';
 
 	export const alertVariants = variants({
 		base: 'text-foreground/80 rounded-xl p-3 text-sm',
@@ -21,9 +21,9 @@
 </script>
 
 <script lang="ts">
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 	import type { Snippet } from 'svelte';
-	import type { IconComponent } from '$lib/types';
+	import type { IconComponent } from '#lib/types.js';
 
 	interface Props {
 		class?: string;

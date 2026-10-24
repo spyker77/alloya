@@ -1,6 +1,6 @@
 import type { WebMCP } from 'webmcp-types';
-import type { AgentRoleEnum, RoleDefinitionResponse } from '$lib/api/generated';
-import { AgentRoleEnum as Role, FirstMessageModeEnum } from '$lib/api/generated';
+import type { AgentRoleEnum, RoleDefinitionResponse } from '#lib/api/generated/index.js';
+import { AgentRoleEnum as Role, FirstMessageModeEnum } from '#lib/api/generated/index.js';
 
 export const MAX_DRAFT_INSTRUCTIONS = 32_000;
 export const MAX_DRAFT_GREETING = 2_000;

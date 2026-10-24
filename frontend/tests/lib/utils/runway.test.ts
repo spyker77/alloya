@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import type { BillingPlanResponse, SubscriptionWithPlanResponse, TrialSummaryResponse } from '$lib/api/generated';
-import { deriveRunway, LOW_BALANCE_THRESHOLD_MINOR } from '$lib/utils';
-import { SubscriptionStatus } from '$lib/constants';
+import type {
+	BillingPlanResponse,
+	SubscriptionWithPlanResponse,
+	TrialSummaryResponse
+} from '#lib/api/generated/index.js';
+import { deriveRunway, LOW_BALANCE_THRESHOLD_MINOR } from '#lib/utils/index.js';
+import { SubscriptionStatus } from '#lib/constants.js';
 
 function makePlan(overrides: Partial<BillingPlanResponse> = {}): BillingPlanResponse {
 	return {

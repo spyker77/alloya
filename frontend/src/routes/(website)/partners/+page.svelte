@@ -1,23 +1,23 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 
 	import { page } from '$app/state';
 	import { Banknote, FileText, Handshake } from '@lucide/svelte';
-	import { LEGAL } from '$lib/legal';
-	import { BRAND, CONTACTS } from '$lib/identity';
-	import { buildFaqJsonLd } from '$lib/seo';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import PartnerTrackCards from '$lib/components/website/PartnerTrackCards.svelte';
-	import PartnerEarningsProjector from '$lib/components/website/PartnerEarningsProjector.svelte';
-	import ScrollSteps from '$lib/components/website/ScrollSteps.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { PARTNER_TIERS } from '$lib/data/partner-tiers';
+	import { LEGAL } from '#lib/legal.js';
+	import { BRAND, CONTACTS } from '#lib/identity.js';
+	import { buildFaqJsonLd } from '#lib/seo.js';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import PartnerTrackCards from '#lib/components/website/PartnerTrackCards.svelte';
+	import PartnerEarningsProjector from '#lib/components/website/PartnerEarningsProjector.svelte';
+	import ScrollSteps from '#lib/components/website/ScrollSteps.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PARTNER_TIERS } from '#lib/data/partner-tiers.js';
 
 	const steps = [
 		{

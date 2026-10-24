@@ -1,14 +1,14 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { closeSocket, openSocket } from '$lib/utils/socket';
-	import * as mWebsite from '$lib/i18n/messages-website';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { closeSocket, openSocket } from '#lib/utils/socket.js';
+	import * as mWebsite from '#lib/i18n/messages-website.js';
 	const m = { ...mShared, ...mWebsite };
-	import { getLocale } from '$lib/i18n/runtime';
+	import { getLocale } from '#lib/i18n/runtime.js';
 	import { onDestroy, onMount } from 'svelte';
-	import { browser } from '$app/environment';
-	import { cn, isValidE164, mergeTranscriptRow } from '$lib/utils';
-	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
-	import { demoCallOrb } from '$lib/stores/demo-call-orb.svelte';
+	import { browser } from '$app/env';
+	import { cn, isValidE164, mergeTranscriptRow } from '#lib/utils/index.js';
+	import { reachGoal, MetrikaGoal } from '#lib/utils/metrika.js';
+	import { demoCallOrb } from '#lib/stores/demo-call-orb.svelte.js';
 	import DemoCallForm from './DemoCallForm.svelte';
 	import {
 		CallStatus,
@@ -24,14 +24,12 @@
 		WS_CLOSE_NOT_FOUND,
 		WS_CLOSE_INTERNAL_ERROR,
 		type CallStatusType
-	} from '$lib/constants';
+	} from '#lib/constants.js';
 	import { type DemoCallState, type DemoTranscriptMessage } from './DemoCallDialog.svelte';
 	import type { Component } from 'svelte';
 
-	type DemoMessage = DemoTranscriptMessage & {
-		sequence: number;
-		updated_at?: string | null;
-	};
+	type DemoMessage = DemoTranscriptMessage & { sequence: number; updated_at?: string | null };
+
 	type DemoWireMessage = Omit<DemoMessage, 'content'> & { message: string; kind: string };
 
 	let DemoCallDialog: Component<{
@@ -120,6 +118,7 @@
 				message.speaker !== Speaker.OPERATOR)
 		)
 			return null;
+
 		return {
 			speaker: message.speaker,
 			content: message.message,

@@ -10,7 +10,7 @@ import {
 	statusPresentation,
 	validateE164,
 	validateSipUri
-} from '$lib/components/phone-numbers/helpers';
+} from '#lib/components/phone-numbers/helpers.js';
 import { createMockPhoneNumber as phoneFixture } from '../../setup';
 
 // -- statusPresentation -------------------------------------------------- //

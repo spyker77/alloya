@@ -1,12 +1,12 @@
 <script lang="ts">
-	import * as mWebsite from '$lib/i18n/messages-website';
-	import * as mShared from '$lib/i18n/messages-shared';
+	import * as mWebsite from '#lib/i18n/messages-website.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
 	const m = { ...mShared, ...mWebsite };
-	import { Button } from '$lib/components/ui/button';
-	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import HoneypotField from '$lib/components/HoneypotField.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PhoneInput } from '#lib/components/ui/phone-input/index.js';
+	import HoneypotField from '#lib/components/HoneypotField.svelte';
 	import { Phone } from '@lucide/svelte';
-	import { isValidE164 } from '$lib/utils';
+	import { isValidE164 } from '#lib/utils/index.js';
 
 	let {
 		instanceId,

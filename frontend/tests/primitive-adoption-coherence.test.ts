@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const SRC = resolve(__dirname, '../src');
-const CARD_IMPORT = /from '\$lib\/components\/ui\/card'/;
+const CARD_IMPORT = /from '#lib\/components\/ui\/card\/index\.js'/;
 const BARE_HEADING = /<h[1-4][\s>]/;
 const CARD_TITLE = /<CardTitle[\s>]/;
 const ALLOWED: Record<string, string> = {

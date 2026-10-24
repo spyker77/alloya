@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { Checkbox } from '$lib/components/ui/checkbox';
-	import { cn } from '$lib/utils';
+	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
+	import { cn } from '#lib/utils/index.js';
 
 	let id = $props.id();
 

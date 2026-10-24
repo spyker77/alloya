@@ -1,12 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import McpClient from '../../../../../src/routes/(website)/mcp/[integration]/+page.svelte';
-import { MCP_API_KEY_ENV, MCP_INTEGRATIONS, getIntegrationBySlug } from '$lib/data/mcp-integrations';
-import * as website from '$lib/i18n/messages-website';
-import { mcpIntegrationMessages } from '$lib/i18n/lookups-website';
-import * as shared from '$lib/i18n/messages-shared';
-import * as browser from '$lib/utils/browser';
-import * as dashboard from '$lib/i18n/messages-dashboard';
+import { MCP_API_KEY_ENV, MCP_INTEGRATIONS, getIntegrationBySlug } from '#lib/data/mcp-integrations.js';
+import * as website from '#lib/i18n/messages-website.js';
+import { mcpIntegrationMessages } from '#lib/i18n/lookups-website.js';
+import * as shared from '#lib/i18n/messages-shared.js';
+import * as browser from '#lib/utils/browser.js';
+import * as dashboard from '#lib/i18n/messages-dashboard.js';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('https://alloya.ru/mcp') } }));
 

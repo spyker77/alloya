@@ -1,7 +1,7 @@
-import { env } from '$env/dynamic/public';
+import { PUBLIC_EMAIL_DOMAIN, PUBLIC_BASE_URL, PUBLIC_BRAND_NAME_RU, PUBLIC_BRAND_NAME_LATIN } from '$app/env/public';
 
-const DOMAIN = env.PUBLIC_EMAIL_DOMAIN || 'alloya.ru';
-const BASE_URL = env.PUBLIC_BASE_URL || 'https://alloya.ru';
+const DOMAIN = PUBLIC_EMAIL_DOMAIN || 'alloya.ru';
+const BASE_URL = PUBLIC_BASE_URL || 'https://alloya.ru';
 
 export const CONTACTS = {
 	SUPPORT_EMAIL: `support@${DOMAIN}`,
@@ -16,8 +16,8 @@ export const CONTACTS = {
 } as const;
 
 export const BRAND = {
-	NAME_RU: env.PUBLIC_BRAND_NAME_RU || 'аллоя',
-	NAME_LATIN: env.PUBLIC_BRAND_NAME_LATIN || 'alloya',
+	NAME_RU: PUBLIC_BRAND_NAME_RU || 'аллоя',
+	NAME_LATIN: PUBLIC_BRAND_NAME_LATIN || 'alloya',
 	DOMAIN,
 	URL: BASE_URL
 } as const;

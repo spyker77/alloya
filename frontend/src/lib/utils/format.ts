@@ -1,6 +1,6 @@
-import { type ChartGranularity } from '$lib/constants';
-import { plural } from '$lib/i18n/plural';
-import { getLocale } from '$lib/i18n/runtime';
+import { type ChartGranularity } from '#lib/constants.js';
+import { plural } from '#lib/i18n/plural.js';
+import { getLocale } from '#lib/i18n/runtime.js';
 
 export function minorToMajor(amount: number): number {
 	return amount / 100;

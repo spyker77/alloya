@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { STATUS_VARIANTS, VARIANT_ICONS, statusVariant, type StatusKind } from '$lib/components/ui/status-badge';
-import { CallStatus, CampaignStatus, KnowledgeDocumentStatus, PaymentStatus, SubscriptionStatus } from '$lib/constants';
+import {
+	STATUS_VARIANTS,
+	VARIANT_ICONS,
+	statusVariant,
+	type StatusKind
+} from '#lib/components/ui/status-badge/index.js';
+import {
+	CallStatus,
+	CampaignStatus,
+	KnowledgeDocumentStatus,
+	PaymentStatus,
+	SubscriptionStatus
+} from '#lib/constants.js';
 
 const ENUMS: Record<StatusKind, Record<string, string>> = {
 	call: CallStatus,

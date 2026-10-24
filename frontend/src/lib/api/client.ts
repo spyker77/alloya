@@ -1,5 +1,5 @@
-import { browser } from '$app/environment';
-import * as m from '$lib/i18n/messages-shared';
+import { browser } from '$app/env';
+import * as m from '#lib/i18n/messages-shared.js';
 import { client } from './generated/client.gen';
 import { getValidToken, refresh } from './session';
 import {
@@ -107,7 +107,6 @@ export function toApiError(error: unknown, statusCode: number): Error {
 		const errorObj = error as Record<string, unknown>;
 		const nested =
 			errorObj.error && typeof errorObj.error === 'object' ? (errorObj.error as Record<string, unknown>) : null;
-
 		let fieldErrors: Record<string, string> = {};
 		if (nested && Array.isArray(nested.details)) {
 			fieldErrors = extractFieldErrors(nested.details);

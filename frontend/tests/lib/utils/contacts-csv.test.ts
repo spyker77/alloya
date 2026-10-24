@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import * as m from '$lib/i18n/messages-dashboard';
-import { MAX_CAMPAIGN_CONTACTS } from '$lib/constants';
-import { parseContactsCsv } from '$lib/utils/contacts-csv';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import { MAX_CAMPAIGN_CONTACTS } from '#lib/constants.js';
+import { parseContactsCsv } from '#lib/utils/contacts-csv.js';
 
 const ok = (text: string) => {
 	const result = parseContactsCsv(text);

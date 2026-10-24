@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { SOLUTIONS_NAV_ENTRIES, SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
+import { SOLUTIONS_NAV_ENTRIES, SOLUTIONS_NAV_GROUPS } from '#lib/data/solutions-nav.js';
 
 const WEBSITE_DIR = resolve(__dirname, '../../../src/routes/(website)');
 const HEADER = readFileSync(resolve(__dirname, '../../../src/lib/components/website/WebsiteHeader.svelte'), 'utf8');

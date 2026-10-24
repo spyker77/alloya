@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { PRICING_FAQ_KEYS, faqItems } from '$lib/i18n/lookups-website';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { PRICING_FAQ_KEYS, faqItems } from '#lib/i18n/lookups-website.js';
 	import { Accordion } from 'bits-ui';
 	import { ChevronDown } from '@lucide/svelte';
 	import Section from './Section.svelte';

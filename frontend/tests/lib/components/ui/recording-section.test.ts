@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { recordingState } from '$lib/components/ui/recording-section';
+import { recordingState } from '#lib/components/ui/recording-section/index.js';
 
 describe('recording section state', () => {
 	it('plays the audio whenever a recording was saved', () => {

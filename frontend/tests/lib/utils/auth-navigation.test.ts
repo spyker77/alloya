@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { authRedirect, authRoute, dashboardReturnTo, validateDashboardDestination } from '$lib/utils/auth-navigation';
+import type { page } from '$app/state';
+import {
+	authRedirect,
+	authRoute,
+	dashboardReturnTo,
+	validateDashboardDestination
+} from '#lib/utils/auth-navigation.js';
 
 const DESTINATION = '/dashboard/calls/12345678-1234-4123-8123-123456789012?t=12&source=push#transcript';
 
@@ -50,13 +56,15 @@ describe('dashboard return destination', () => {
 		expect(validateDashboardDestination(path)).toBeNull();
 	});
 	it('round-trips the local destination across invitation and onboarding handoffs without nested auth URLs', () => {
-		const source = new URL(DESTINATION, 'https://alloya.example');
+		const source: typeof page.url = new URL(DESTINATION, 'https://alloya.example');
+		const original = source.href;
 		for (const route of ['/login', '/register', '/join', '/onboarding'] as const) {
-			const target = new URL(authRoute(route, source, { invite: 'code&not=a-query' }), source);
+			const target = new URL(authRoute(route, source, { invite: 'code&not=a-query' }), source.href);
 			expect(target.searchParams.get('invite')).toBe('code&not=a-query');
 			expect(dashboardReturnTo(target)).toBe(DESTINATION);
 			expect(authRoute('/login', target, {})).toBe(authRoute('/login', source, {}));
 		}
+		expect(source.href).toBe(original);
 	});
 	it('ignores duplicate return parameters and does not copy other auth query data', () => {
 		const url = new URL('https://alloya.example/login?returnTo=/dashboard/calls&returnTo=//evil.example&token=secret');

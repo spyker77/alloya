@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { parseSnippet } from '$lib/utils/snippet';
+	import { parseSnippet } from '#lib/utils/snippet.js';
 
 	let { text }: { text: string } = $props();
 

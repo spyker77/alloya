@@ -1,13 +1,13 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 	import { page } from '$app/state';
-	import { invalidateAll } from '$app/navigation';
-	import { Button } from '$lib/components/ui/button';
+	import { refreshAll } from '$app/navigation';
+	import { Button } from '#lib/components/ui/button/index.js';
 	let isRetrying = $state(false);
 
 	async function retry() {
 		isRetrying = true;
-		await invalidateAll();
+		await refreshAll();
 		isRetrying = false;
 	}
 </script>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 	import { ArrowRight, CircleAlert, CircleCheck, CircleX } from '@lucide/svelte';
 	import SectionHeading from './SectionHeading.svelte';
 	import Section from './Section.svelte';

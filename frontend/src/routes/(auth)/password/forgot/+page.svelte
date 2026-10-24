@@ -1,16 +1,16 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { forgotPassword as apiForgotPassword } from '$lib/api/generated';
-	import { Button } from '$lib/components/ui/button';
-	import { EmailInput } from '$lib/components/ui/email-input';
-	import { Label } from '$lib/components/ui/label';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Alert } from '$lib/components/ui/alert';
-	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Logo } from '$lib/components/ui/logo';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { forgotPassword as apiForgotPassword } from '#lib/api/generated/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { EmailInput } from '#lib/components/ui/email-input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
 	import { Mail } from '@lucide/svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { getErrorMessage } from '$lib/utils';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 
 	let email = $state('');
 	let emailSent = $state(false);

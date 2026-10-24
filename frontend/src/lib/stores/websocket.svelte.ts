@@ -1,14 +1,14 @@
-import { browser } from '$app/environment';
-import { closeSocket, openSocket } from '$lib/utils/socket';
-import { getLiveWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';
-import * as m from '$lib/i18n/messages-shared';
+import { browser } from '$app/env';
+import { closeSocket, openSocket } from '#lib/utils/socket.js';
+import { getLiveWebSocketUrl, getToken, tryRefresh } from '#lib/api/client.js';
+import * as m from '#lib/i18n/messages-shared.js';
 import {
 	MAX_RECONNECT_ATTEMPTS,
 	BASE_RECONNECT_DELAY_MS,
 	MAX_RECONNECT_DELAY_MS,
 	WS_HEARTBEAT_INTERVAL_MS,
 	WS_CLOSE_AUTH_FAILED
-} from '$lib/constants';
+} from '#lib/constants.js';
 import type {
 	LiveActiveCallsEvent,
 	LiveCallEndedEvent,
@@ -21,7 +21,7 @@ import type {
 	LivePongEvent,
 	LiveTranscriptUpdateEvent,
 	LiveWhisperAvailabilityEvent
-} from '$lib/api/generated';
+} from '#lib/api/generated/index.js';
 
 export type WebSocketEvent =
 	| LiveCallStartedEvent

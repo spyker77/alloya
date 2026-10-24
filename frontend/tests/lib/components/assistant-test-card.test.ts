@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import AssistantTestCard from '$lib/components/assistant-test-card/AssistantTestCard.svelte';
-import * as m from '$lib/i18n/messages-dashboard';
-import { openSocket } from '$lib/utils/socket';
+import AssistantTestCard from '#lib/components/assistant-test-card/AssistantTestCard.svelte';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import { openSocket } from '#lib/utils/socket.js';
 
-vi.mock('$lib/utils/socket', () => ({ openSocket: vi.fn(), closeSocket: vi.fn() }));
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/utils/socket.js', () => ({ openSocket: vi.fn(), closeSocket: vi.fn() }));
+vi.mock('#lib/api/client.js', () => ({
 	getPlaygroundWebSocketUrl: () => 'ws://localhost/playground',
 	getToken: () => 'test',
 	tryRefresh: vi.fn()
 }));
-vi.mock('$lib/utils/metrika', () => ({ reachGoal: vi.fn(), MetrikaGoal: { TestCallStarted: 'test' } }));
+vi.mock('#lib/utils/metrika.js', () => ({ reachGoal: vi.fn(), MetrikaGoal: { TestCallStarted: 'test' } }));
 
 class Source {
 	buffer: { duration: number } | null = null;

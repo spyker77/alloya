@@ -1,13 +1,19 @@
-import { CallStatus, CampaignStatus, KnowledgeDocumentStatus, PaymentStatus, SubscriptionStatus } from '$lib/constants';
+import {
+	CallStatus,
+	CampaignStatus,
+	KnowledgeDocumentStatus,
+	PaymentStatus,
+	SubscriptionStatus
+} from '#lib/constants.js';
 import { Circle, CircleCheck, CircleDashed, CircleX, TriangleAlert } from '@lucide/svelte';
-import type { IconComponent } from '$lib/types';
-import * as m from '$lib/i18n/messages-dashboard';
+import type { IconComponent } from '#lib/types.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
 import {
 	callStatusLabel,
 	campaignStatusLabel,
 	paymentStatusLabel,
 	subscriptionStatusLabel
-} from '$lib/i18n/lookups-dashboard';
+} from '#lib/i18n/lookups-dashboard.js';
 
 export type StatusVariant = 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error';
 

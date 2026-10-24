@@ -1,19 +1,19 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mWebsite from '$lib/i18n/messages-website';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mWebsite from '#lib/i18n/messages-website.js';
 	const m = { ...mShared, ...mWebsite };
-	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
+	import { websiteRoleMessages } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
 	import { CircleCheck } from '@lucide/svelte';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import RoleGrid from '$lib/components/website/RoleGrid.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import PageHero from '$lib/components/website/PageHero.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import RoleGrid from '#lib/components/website/RoleGrid.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import PageHero from '#lib/components/website/PageHero.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import { ASSISTANT_ROLES, getRoleBySlug } from '#lib/data/assistant-roles.js';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();

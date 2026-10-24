@@ -1,5 +1,5 @@
-import { getAnalyticsSummary, listAssistants } from '$lib/api/generated';
-import { collectPaged } from '$lib/utils/paginate';
+import { getAnalyticsSummary, listAssistants } from '#lib/api/generated/index.js';
+import { collectPaged } from '#lib/utils/paginate.js';
 import type { LayoutLoad } from './$types';
 
 export const load = (async ({ route, depends }) => {

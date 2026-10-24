@@ -1,40 +1,42 @@
 <script lang="ts">
-	import { beforeNavigate, goto, invalidateAll, onNavigate } from '$app/navigation';
+	import { beforeNavigate, goto, refreshAll, onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, untrack } from 'svelte';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { getToken } from '$lib/api/session';
-	import { theme } from '$lib/stores/theme.svelte';
-	import { trial } from '$lib/stores/trial.svelte';
-	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { liveCalls } from '$lib/stores/live-calls.svelte';
-	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
-	import { storage } from '$lib/utils/storage';
-	import { authRedirect } from '$lib/utils/auth-navigation';
-	import { transitionNavigation } from '$lib/utils/view-transition';
-	import { cn, isMac, isSidebarShortcut } from '$lib/utils';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { getToken } from '#lib/api/session.js';
+	import { theme } from '#lib/stores/theme.svelte.js';
+	import { trial } from '#lib/stores/trial.svelte.js';
+	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
+	import { liveCalls } from '#lib/stores/live-calls.svelte.js';
+	import { unsavedChanges } from '#lib/stores/unsaved-changes.svelte.js';
+	import { storage } from '#lib/utils/storage.js';
+	import { authRedirect } from '#lib/utils/auth-navigation.js';
+	import { transitionNavigation } from '#lib/utils/view-transition.js';
+	import { cn, isMac, isSidebarShortcut } from '#lib/utils/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Button } from '$lib/components/ui/button';
-	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { BottomTabBar } from '#lib/components/ui/bottom-tab-bar/index.js';
 	import { CircleUser, Search, WifiOff } from '@lucide/svelte';
-	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
-	import { Logo } from '$lib/components/ui/logo';
-	import { CommandPalette, openCommandPalette } from '$lib/components/ui/command-palette';
-	import { NavigationProgress } from '$lib/components/ui/navigation-progress';
-	import { TrialBanner } from '$lib/components/ui/trial-banner';
-	import { VerifyBanner } from '$lib/components/ui/verify-banner';
-	import { ACCOUNT_ENTRY, NAV_ENTRIES, NAV_GROUPS, type NavEntry } from '$lib/data/dashboard-nav';
+	import { ThemeIcon, ThemeLabel } from '#lib/components/ui/theme/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
+	import { CommandPalette, openCommandPalette } from '#lib/components/ui/command-palette/index.js';
+	import { NavigationProgress } from '#lib/components/ui/navigation-progress/index.js';
+	import { TrialBanner } from '#lib/components/ui/trial-banner/index.js';
+	import { VerifyBanner } from '#lib/components/ui/verify-banner/index.js';
+	import { ACCOUNT_ENTRY, NAV_ENTRIES, NAV_GROUPS, type NavEntry } from '#lib/data/dashboard-nav.js';
 
 	let { children } = $props();
 	let showUnsavedDialog = $state(false);
 	let pendingNavigation: (() => void) | null = null;
 
 	beforeNavigate((navigation) => {
+		if (navigation.shallow && navigation.type === 'goto') return;
+
 		if (unsavedChanges.hasAny && !showUnsavedDialog && navigation.to?.url) {
 			navigation.cancel();
 			const url = navigation.to.url;
@@ -112,13 +114,13 @@
 	}
 
 	$effect(() => {
-		const target = authRedirect(auth.state.status, page.url);
-		if (target) void goto(target, { replaceState: true });
+		const target = authRedirect(auth.state.status, page.shallow?.url ?? page.url);
+		if (target) void goto(target, { replace: true });
 	});
 
 	async function reconnect() {
 		await auth.retryInit();
-		if (auth.state.hasWorkspace) await invalidateAll();
+		if (auth.state.hasWorkspace) await refreshAll();
 	}
 
 	function toggleTheme() {
@@ -208,6 +210,7 @@
 		{#each items as item (item.href)}
 			{@const isActive =
 				page.url.pathname === item.href || (item.href !== '/dashboard' && page.url.pathname.startsWith(item.href))}
+
 			<a
 				href={item.href}
 				title={isSidebarCollapsed ? item.label() : undefined}
@@ -281,8 +284,9 @@
 								stroke-linecap="round"
 								stroke-linejoin="round"
 							>
-								<rect x="3" y="3" width="18" height="18" rx="2" />
-								<rect x="3" y="3" width="6" height="18" rx="2" fill="currentColor" />
+								<rect x="3" y="3" width="18" height="18" rx="2"></rect>
+
+								<rect x="3" y="3" width="6" height="18" rx="2" fill="currentColor"></rect>
 							</svg>
 						{:else}
 							<svg
@@ -295,8 +299,8 @@
 								stroke-linecap="round"
 								stroke-linejoin="round"
 							>
-								<rect x="3" y="3" width="18" height="18" rx="2" />
-								<line x1="9" y1="3" x2="9" y2="21" />
+								<rect x="3" y="3" width="18" height="18" rx="2"></rect>
+								<line x1="9" y1="3" x2="9" y2="21"></line>
 							</svg>
 						{/if}
 					</button>
@@ -319,9 +323,9 @@
 						title={m.commandpalette_hint()}
 					>
 						<Search class="h-5 w-5 shrink-0" />
-						<span class={cn(SIDEBAR_LABEL_CLASS, 'flex-1 text-left')}>
-							{m.commandpalette_hint()}
-						</span>
+
+						<span class={cn(SIDEBAR_LABEL_CLASS, 'flex-1 text-left')}>{m.commandpalette_hint()}</span>
+
 						<span
 							aria-hidden="true"
 							class="ml-auto flex shrink-0 items-center gap-0.5 group-data-[collapsed=true]/sidebar:hidden"

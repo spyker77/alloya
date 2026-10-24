@@ -1,23 +1,23 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { WorkspaceRole } from '$lib/constants';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { WorkspaceRole } from '#lib/constants.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 
 	async function handleLogout() {
 		await auth.logout();
 	}
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { type WorkspaceResponse as WorkspaceType } from '$lib/api/generated';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { TabNavigation } from '$lib/components/ui/tab-navigation';
-	import { Alert } from '$lib/components/ui/alert';
+	import { type WorkspaceResponse as WorkspaceType } from '#lib/api/generated/index.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { unsavedChanges } from '#lib/stores/unsaved-changes.svelte.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { TabNavigation } from '#lib/components/ui/tab-navigation/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
 	import { LogOut, User, Users, CreditCard, KeyRound, ShieldCheck, Bell, Handshake } from '@lucide/svelte';
 	import {
 		AccountTab,
@@ -27,15 +27,16 @@
 		ComplianceTab,
 		NotificationsTab,
 		PartnerTab
-	} from '$lib/components/settings';
+	} from '#lib/components/settings/index.js';
 
 	let { data } = $props();
 
 	type Tab = 'account' | 'team' | 'billing' | 'apikeys' | 'compliance' | 'notifications' | 'partner';
 	const VALID_TABS: Tab[] = ['account', 'notifications', 'team', 'partner', 'billing', 'apikeys', 'compliance'];
+	const currentUrl = $derived(page.shallow?.url ?? page.url);
 
 	function getInitialTab(): Tab {
-		const param = page.url.searchParams.get('tab');
+		const param = currentUrl.searchParams.get('tab');
 		if (param && VALID_TABS.includes(param as Tab)) {
 			return param as Tab;
 		}
@@ -52,14 +53,14 @@
 		if (!topup && !checkout) return;
 		returnedFromPayment = true;
 
-		const url = new URL(page.url);
+		const url = new URL(page.url.href);
 		url.searchParams.delete('topup');
 		url.searchParams.delete('checkout');
-		void goto(`${url.pathname}${url.search}`, { replaceState: true, noScroll: true, keepFocus: true });
+		void goto(`${url.pathname}${url.search}`, { replace: true, reset: false });
 	});
 
 	$effect(() => {
-		const param = page.url.searchParams.get('tab');
+		const param = currentUrl.searchParams.get('tab');
 		const requested: Tab = param && VALID_TABS.includes(param as Tab) ? (param as Tab) : 'account';
 		const target = requested === 'billing' && currentUser && !isOwner ? 'account' : requested;
 		activeTab = target;
@@ -77,13 +78,13 @@
 
 	function commitTabSwitch(tab: Tab) {
 		activeTab = tab;
-		const url = new URL(page.url);
+		const url = new URL(currentUrl.href);
 		if (tab === 'account') {
 			url.searchParams.delete('tab');
 		} else {
 			url.searchParams.set('tab', tab);
 		}
-		void goto(url.toString(), { replaceState: true, noScroll: true, keepFocus: true });
+		void goto(url.toString(), { replace: true, reset: false, shallow: true });
 	}
 
 	let showUnsavedDialog = $state(false);

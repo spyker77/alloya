@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import NotificationsTab from '$lib/components/settings/NotificationsTab.svelte';
+import NotificationsTab from '#lib/components/settings/NotificationsTab.svelte';
 
 const api = vi.hoisted(() => ({
 	listChannelCatalog: vi.fn(),
@@ -8,9 +8,9 @@ const api = vi.hoisted(() => ({
 	startEnrollment: vi.fn(),
 	disableChannel: vi.fn()
 }));
-vi.mock('$lib/api/generated', async (original) => ({ ...(await original<object>()), ...api }));
-vi.mock('$lib/stores/auth.svelte', () => ({ auth: { state: { user: { email: 'test@example.com' } } } }));
-vi.mock('$lib/stores/push.svelte', () => ({
+vi.mock('#lib/api/generated/index.js', async (original) => ({ ...(await original<object>()), ...api }));
+vi.mock('#lib/stores/auth.svelte.js', () => ({ auth: { state: { user: { email: 'test@example.com' } } } }));
+vi.mock('#lib/stores/push.svelte.js', () => ({
 	push: { loadForSettings: vi.fn(), current: 'unsupported', state: { configured: false, devices: [] } }
 }));
 

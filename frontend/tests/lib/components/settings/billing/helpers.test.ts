@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { moneyInputMinor, paysByWire, recoveryActionLabel } from '$lib/components/settings/billing/helpers';
-import { SubscriptionStatus } from '$lib/constants';
-import { PaymentProviderEnum } from '$lib/api/generated';
+import { moneyInputMinor, paysByWire, recoveryActionLabel } from '#lib/components/settings/billing/helpers.js';
+import { SubscriptionStatus } from '#lib/constants.js';
+import { PaymentProviderEnum } from '#lib/api/generated/index.js';
 
 describe('paysByWire', () => {
 	it('recognises both wire rails, mirroring the backend WIRE_PROVIDERS tuple', () => {

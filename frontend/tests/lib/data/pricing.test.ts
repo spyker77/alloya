@@ -7,7 +7,7 @@ import {
 	computeTierCost,
 	findBestTier,
 	computeEmployeeCost
-} from '$lib/data/pricing';
+} from '#lib/data/pricing.js';
 
 // ─── Tier Data Integrity ──────────────────────────────────────────────
 

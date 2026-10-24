@@ -64,7 +64,7 @@ lint: backend-lint check-api frontend-lint frontend-check  ## Lint backend + fro
 
 fix: backend-fix frontend-format  ## Auto-fix backend + frontend
 
-test: backend-test frontend-generate frontend-test  ## Test backend + frontend
+test: backend-test frontend-test  ## Test backend + frontend
 
 build:  ## Build all docker compose images (dev stack)
 	$(dc) build
@@ -366,15 +366,15 @@ frontend-relock:  ## Regenerate package-lock.json inside a clean Node container
 frontend-dev:  ## Vite dev server
 	cd frontend && npm run dev
 
-frontend-build:  ## Production frontend build + bundle budgets
-	cd frontend && npm run build
+frontend-build: frontend-generate  ## Production frontend build + bundle budgets
+	cd frontend && npm run build:prepared
 	cd frontend && npm run bundle:budget
 
-frontend-check:  ## svelte-check (TS + Svelte diagnostics)
-	cd frontend && npm run check
+frontend-check: frontend-generate  ## svelte-check (TS + Svelte diagnostics)
+	cd frontend && npm run check:prepared
 
-frontend-lint:  ## eslint + prettier --check
-	cd frontend && npm run lint && npm run format:check
+frontend-lint: frontend-generate  ## eslint + prettier --check
+	cd frontend && npm run lint:prepared && npm run format:check
 
 frontend-format:  ## prettier --write
 	cd frontend && npm run format
@@ -382,8 +382,8 @@ frontend-format:  ## prettier --write
 verify-sync:  ## Prove transcript↔audio sync against a real recording (needs the dev stack up)
 	cd frontend && npm run verify-sync
 
-frontend-test:  ## vitest with coverage
-	cd frontend && npm run test:coverage
+frontend-test: frontend-generate  ## vitest with coverage
+	cd frontend && npm run test:prepared -- --coverage
 
 frontend-tech-debt:  ## Detect duplicated code (jscpd)
 	cd frontend && npm run detect-duplicates

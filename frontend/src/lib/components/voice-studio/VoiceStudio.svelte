@@ -1,24 +1,24 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { listVoices } from '$lib/api/generated';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { LoadError } from '$lib/components/ui/load-error';
+	import { listVoices } from '#lib/api/generated/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { Check, Pencil, Play } from '@lucide/svelte';
-	import { VoiceOrb } from '$lib/components/ui/voice-orb';
-	import { Equalizer } from '$lib/components/ui/equalizer';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import { FEMININE_VOICES, MASCULINE_VOICES, type VoiceType } from '$lib/constants';
+	import { VoiceOrb } from '#lib/components/ui/voice-orb/index.js';
+	import { Equalizer } from '#lib/components/ui/equalizer/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { FEMININE_VOICES, MASCULINE_VOICES, type VoiceType } from '#lib/constants.js';
 	import {
 		compatibleAmpluaFor,
 		defaultAmpluaForVoice,
 		isAmpluaCompatible,
 		type YandexAmpluaType
-	} from '$lib/data/voice-amplua';
-	import { ampluaLabel, voiceLabel } from '$lib/i18n/lookups-dashboard';
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { cn } from '$lib/utils';
-	import { VoicePreview, voiceKey } from '$lib/utils/voice-preview.svelte';
+	} from '#lib/data/voice-amplua.js';
+	import { ampluaLabel, voiceLabel } from '#lib/i18n/lookups-dashboard.js';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { cn } from '#lib/utils/index.js';
+	import { VoicePreview, voiceKey } from '#lib/utils/voice-preview.svelte.js';
 
 	interface Props {
 		voice: VoiceType;

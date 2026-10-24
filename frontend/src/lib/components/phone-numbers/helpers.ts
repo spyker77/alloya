@@ -1,16 +1,16 @@
-import { PhoneNumberSource, PhoneNumberStatus } from '$lib/constants';
+import { PhoneNumberSource, PhoneNumberStatus } from '#lib/constants.js';
 import type {
 	PhoneNumberStatusEnum,
 	PhoneNumberSourceEnum,
 	PhoneNumberResponse,
 	CallSignatureStatusEnum
-} from '$lib/api/generated';
-import type { BadgeVariant } from '$lib/components/ui/badge';
-import type { IconComponent } from '$lib/types';
+} from '#lib/api/generated/index.js';
+import type { BadgeVariant } from '#lib/components/ui/badge/index.js';
+import type { IconComponent } from '#lib/types.js';
 import { LoaderCircle, ShieldCheck } from '@lucide/svelte';
-import { VARIANT_ICONS } from '$lib/components/ui/status-badge';
-import { isValidE164, formatNumber } from '$lib/utils';
-import * as m from '$lib/i18n/messages-dashboard';
+import { VARIANT_ICONS } from '#lib/components/ui/status-badge/index.js';
+import { isValidE164, formatNumber } from '#lib/utils/index.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
 
 const SIP_URI_PATTERN = /^sips?:[A-Za-z0-9._-]+(:\d{1,5})?$/;
 

@@ -1,4 +1,4 @@
-import { DEVICE_BROWSERS, DEVICE_PLATFORMS } from '$lib/data/device-names';
+import { DEVICE_BROWSERS, DEVICE_PLATFORMS } from '#lib/data/device-names.js';
 
 export type PushPlatform = 'unsupported' | 'ios-browser' | 'ready';
 

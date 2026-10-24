@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { blockedDestinationReason } from '$lib/utils/destination';
+import { blockedDestinationReason } from '#lib/utils/destination.js';
 
 describe('blockedDestinationReason', () => {
 	it('allows Russian numbers', () => {

@@ -11,7 +11,8 @@ function per key.
 | `runtime.ts`            | `Locale` type, `DEFAULT_LOCALE`, `getLocale()`, URL helpers (pass-through).           |
 | `messages-shared.ts`    | Keys used by BOTH the dashboard and the website (auth, errors, common actions).       |
 | `messages-dashboard.ts` | Dashboard-only `m.*()` functions, alphabetically sorted.                              |
-| `messages-website.ts`   | Marketing-site and legal-text `m.*()` functions.                                      |
+| `messages-website.ts`   | Marketing-site `m.*()` functions, including legal navigation and company labels.      |
+| `messages-legal.ts`     | Privacy, terms and partner-agreement copy, kept out of ordinary public entry graphs.  |
 | `plural.ts`             | `plural(count, forms)` + strict `RussianPluralForms` type (all four required).        |
 | `lookups-dashboard.ts`  | Enum → message lookups for dashboard surfaces (subscription status, pricing tier, …). |
 | `lookups-website.ts`    | Enum → message lookups used by the marketing site.                                    |
@@ -21,7 +22,7 @@ function per key.
 Call sites import the catalogue namespace as `m`:
 
 ```ts
-import * as m from '$lib/i18n/messages';
+import * as m from '#lib/i18n/messages-dashboard.js';
 
 m.settings_currentplan(); // → "Текущий план"
 m.settings_renews_on({ date: '12 мая' }); // → "Продлевается 12 мая"
@@ -29,7 +30,7 @@ m.settings_renews_on({ date: '12 мая' }); // → "Продлевается 12
 
 ## Adding a new message
 
-Pick the file for the surface (`messages-shared.ts` if both use it), find the alphabetical neighbourhood and add:
+Pick the file for the surface (`messages-shared.ts` if both use it, `messages-legal.ts` for legal-page copy), find the alphabetical neighbourhood and add:
 
 ```ts
 // Static string:
@@ -95,6 +96,8 @@ lost the integrations translations during a refactor and only noticed weeks
 later). The `detect-missing-translations.mjs` script — wired into
 `npm run lint` — scans `backend/src/**/*.py` for `_i18n_key="..."` literals
 and fails if any aren't exported from the `messages-*.ts` files.
+
+The privacy page owns its section mapping; shared website lookups must not import or re-export the legal catalogue. The orphan and backend-key guards list all four catalogues explicitly.
 
 When you add a new integration / channel / etc. on the backend, run
 `npm run detect-missing-translations` from `frontend/` to get the list of

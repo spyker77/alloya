@@ -1,22 +1,22 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { eraseDataByPhone, exportDataByPhone } from '$lib/api/generated';
+	import { eraseDataByPhone, exportDataByPhone } from '#lib/api/generated/index.js';
 	import type {
 		ExportResponse as ComplianceExportResponse,
 		ErasureResponse as ComplianceErasureResponse
-	} from '$lib/api/generated';
-	import { downloadJson, formatDateISO, getErrorMessage, isValidE164 } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
+	} from '#lib/api/generated/index.js';
+	import { downloadJson, formatDateISO, getErrorMessage, isValidE164 } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import { Field } from '$lib/components/ui/field';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Alert } from '$lib/components/ui/alert';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { PhoneInput } from '#lib/components/ui/phone-input/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
 	import { Download, Trash2 } from '@lucide/svelte';
 
 	let phoneNumber = $state('');

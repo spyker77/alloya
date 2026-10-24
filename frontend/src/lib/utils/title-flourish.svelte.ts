@@ -1,5 +1,5 @@
-import { prefersReducedMotion } from '$lib/motion';
-import { toGraphemes } from '$lib/utils/format';
+import { prefersReducedMotion } from '#lib/motion.js';
+import { toGraphemes } from '#lib/utils/format.js';
 
 const HOLD_MS = 3500;
 const BACKSPACE_MS = 100;

@@ -1,25 +1,25 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { DEFAULT_PAGE_SIZE, buildListUrl } from '$lib/utils/paginate';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { DEFAULT_PAGE_SIZE, buildListUrl } from '#lib/utils/paginate.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { onMount } from 'svelte';
-	import { replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { listTeams } from '$lib/api/generated';
-	import type { TeamResponse } from '$lib/api/generated';
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Avatar } from '$lib/components/ui/avatar';
-	import { FilterBar } from '$lib/components/ui/filter-bar';
-	import { Pagination } from '$lib/components/ui/pagination';
-	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
-	import { getErrorMessage } from '$lib/utils';
+	import { listTeams } from '#lib/api/generated/index.js';
+	import type { TeamResponse } from '#lib/api/generated/index.js';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import PageHeader from '#lib/components/ui/page-header/page-header.svelte';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { Avatar } from '#lib/components/ui/avatar/index.js';
+	import { FilterBar } from '#lib/components/ui/filter-bar/index.js';
+	import { Pagination } from '#lib/components/ui/pagination/index.js';
+	import { EmptyState, NoResults } from '#lib/components/ui/empty-state/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { createFilteredList } from '#lib/utils/filtered-list.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 	import { Plus, UsersRound } from '@lucide/svelte';
 
 	let { data } = $props();
@@ -43,7 +43,7 @@
 		serverTotal: () => data.total,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			replaceState(updateUrl(targetPage), {});
+			goto(updateUrl(targetPage), { shallow: true, replace: true });
 			const response = await listTeams({
 				query: { page: targetPage, page_size: pageSize, search: searchQuery || undefined },
 				signal,

@@ -1,4 +1,4 @@
-import { listConnections, listMcpConnections, listProviders } from '$lib/api/generated';
+import { listConnections, listMcpConnections, listProviders } from '#lib/api/generated/index.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async () => {

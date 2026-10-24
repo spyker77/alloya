@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// prefersReducedMotion reads window.matchMedia (undefined in jsdom); mock $lib/motion with a mutable flag.
+// prefersReducedMotion reads window.matchMedia (undefined in jsdom); mock #lib/motion with a mutable flag.
 const { motionState } = vi.hoisted(() => ({ motionState: { current: false } }));
-vi.mock('$lib/motion', () => ({ prefersReducedMotion: motionState, motionMs: () => 0 }));
+vi.mock('#lib/motion.js', () => ({ prefersReducedMotion: motionState, motionMs: () => 0 }));
 
-import { TitleFlourish } from '$lib/utils/title-flourish.svelte';
+import { TitleFlourish } from '#lib/utils/title-flourish.svelte.js';
 
 // Mirror the module timings so the tests advance the machine in exact phase steps.
 const HOLD = 3500;

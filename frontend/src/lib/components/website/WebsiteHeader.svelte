@@ -1,21 +1,21 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mWebsite from '$lib/i18n/messages-website';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mWebsite from '#lib/i18n/messages-website.js';
 	const m = { ...mShared, ...mWebsite };
-	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
+	import { websiteRoleMessages } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { theme } from '$lib/stores/theme.svelte';
-	import { cn } from '$lib/utils';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { theme } from '#lib/stores/theme.svelte.js';
+	import { cn } from '#lib/utils/index.js';
 	import { onMount } from 'svelte';
 	import { NavigationMenu } from 'bits-ui';
 	import { ChevronDown } from '@lucide/svelte';
-	import { ThemeIcon } from '$lib/components/ui/theme';
-	import { Logo } from '$lib/components/ui/logo';
-	import { Button } from '$lib/components/ui/button';
-	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
-	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
+	import { ThemeIcon } from '#lib/components/ui/theme/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
+	import { SOLUTIONS_NAV_GROUPS } from '#lib/data/solutions-nav.js';
 
 	let openMenu = $state('');
 	let scrollY = $state(0);

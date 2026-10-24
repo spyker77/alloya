@@ -1,11 +1,11 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { callSentimentLabel } from '$lib/i18n/lookups-dashboard';
-	import { Sentiment } from '$lib/constants';
-	import { MoodWave } from '$lib/components/ui/mood-wave';
-	import { Badge } from '$lib/components/ui/badge';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { callSentimentLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { Sentiment } from '#lib/constants.js';
+	import { MoodWave } from '#lib/components/ui/mood-wave/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Activity, Smile, Frown, Meh } from '@lucide/svelte';
-	import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
+	import type { MoodPointResponse as MoodPoint } from '#lib/api/generated/index.js';
 
 	interface Props {
 		points: MoodPoint[];

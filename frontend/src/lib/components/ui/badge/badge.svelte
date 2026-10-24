@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import { variants, type VariantProps } from '$lib/components/ui/variants';
+	import { variants, type VariantProps } from '#lib/components/ui/variants.js';
 
 	export const badgeVariants = variants({
 		base: 'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2',
@@ -23,7 +23,7 @@
 </script>
 
 <script lang="ts">
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 
 	let {
 		class: className,

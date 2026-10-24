@@ -1,35 +1,40 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import HighlightedSnippet from '$lib/components/calls/highlighted-snippet.svelte';
-	import { callCostLabel, callDirectionLabel, callSentimentLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import HighlightedSnippet from '#lib/components/calls/highlighted-snippet.svelte';
+	import {
+		callCostLabel,
+		callDirectionLabel,
+		callSentimentLabel,
+		callStatusLabel
+	} from '#lib/i18n/lookups-dashboard.js';
 	import { onMount, untrack } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import type { Snapshot } from './$types';
 	import { page } from '$app/state';
-	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '$lib/api/generated';
+	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '#lib/api/generated/index.js';
 	import type {
 		CallSummaryResponse as Call,
 		CallStatusEnum,
 		CallDirectionEnum,
 		SentimentEnum
-	} from '$lib/api/generated';
-	import { buildListUrl, collectPaged } from '$lib/utils/paginate';
+	} from '#lib/api/generated/index.js';
+	import { buildListUrl, collectPaged } from '#lib/utils/paginate.js';
 	import { toast } from 'svelte-sonner';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { Button } from '$lib/components/ui/button';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Badge } from '$lib/components/ui/badge';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { Avatar } from '$lib/components/ui/avatar';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { PhoneInput } from '#lib/components/ui/phone-input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { Avatar } from '#lib/components/ui/avatar/index.js';
 	import {
 		Table,
 		TableBody,
@@ -39,12 +44,12 @@
 		TableHeader,
 		TableRow,
 		SortableTableHead
-	} from '$lib/components/ui/table';
-	import { Pagination } from '$lib/components/ui/pagination';
-	import { StatCard } from '$lib/components/ui/stat-card';
-	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
-	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
-	import { FilterBar } from '$lib/components/ui/filter-bar';
+	} from '#lib/components/ui/table/index.js';
+	import { Pagination } from '#lib/components/ui/pagination/index.js';
+	import { StatCard } from '#lib/components/ui/stat-card/index.js';
+	import { EmptyState, NoResults } from '#lib/components/ui/empty-state/index.js';
+	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
+	import { FilterBar } from '#lib/components/ui/filter-bar/index.js';
 	import {
 		Download,
 		Phone,
@@ -76,11 +81,11 @@
 		parseUTCDate,
 		toggleSort,
 		type SortDirection
-	} from '$lib/utils';
-	import { STATUS_PRIORITY, CallStatus, CallDirection, Sentiment } from '$lib/constants';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
-	import { callDetailHref, isPlainCallNavigation } from '$lib/utils/call-deeplink';
+	} from '#lib/utils/index.js';
+	import { STATUS_PRIORITY, CallStatus, CallDirection, Sentiment } from '#lib/constants.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { createFilteredList } from '#lib/utils/filtered-list.svelte.js';
+	import { callDetailHref, isPlainCallNavigation } from '#lib/utils/call-deeplink.js';
 
 	let { data } = $props();
 
@@ -184,9 +189,8 @@
 			filterNavigation = navigation;
 			try {
 				await goto(navigation.url, {
-					replaceState: true,
-					noScroll: true,
-					keepFocus: true,
+					replace: true,
+					reset: false,
 					state: page.state,
 					invalidate: ['alloya:calls']
 				});

@@ -1,22 +1,22 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { Command, Dialog } from 'bits-ui';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
-	import { listAssistants, listCalls } from '$lib/api/generated';
-	import { collectPaged } from '$lib/utils/paginate';
-	import { callCounterparty } from '$lib/utils';
-	import { theme } from '$lib/stores/theme.svelte';
-	import { auth } from '$lib/stores/auth.svelte';
+	import { listAssistants, listCalls } from '#lib/api/generated/index.js';
+	import { collectPaged } from '#lib/utils/paginate.js';
+	import { callCounterparty } from '#lib/utils/index.js';
+	import { theme } from '#lib/stores/theme.svelte.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
 	import { Search, Users, Phone, LogOut, ArrowRight } from '@lucide/svelte';
-	import { ThemeIcon } from '$lib/components/ui/theme';
+	import { ThemeIcon } from '#lib/components/ui/theme/index.js';
 
 	import { resolveLabel, type CommandItem } from './helpers';
-	import { isCommandPaletteShortcut } from '$lib/utils/shortcuts';
-	import { ALL_NAV_ENTRIES, CREATE_ACTIONS } from '$lib/data/dashboard-nav';
+	import { isCommandPaletteShortcut } from '#lib/utils/shortcuts.js';
+	import { ALL_NAV_ENTRIES, CREATE_ACTIONS } from '#lib/data/dashboard-nav.js';
 
 	let open = $state(false);
 	let search = $state('');

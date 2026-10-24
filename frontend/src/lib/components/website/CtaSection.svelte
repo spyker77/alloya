@@ -1,9 +1,9 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 	import type { Snippet } from 'svelte';
-	import { cn } from '$lib/utils';
-	import { Button } from '$lib/components/ui/button';
-	import { ActionGroup } from '$lib/components/ui/action-group';
+	import { cn } from '#lib/utils/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import Section from './Section.svelte';
 
 	interface Props {

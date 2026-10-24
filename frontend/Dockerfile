@@ -2,15 +2,15 @@ FROM node:24.21.0-alpine AS builder
 
 WORKDIR /app
 
-ARG VITE_API_URL=""
-ENV VITE_API_URL=$VITE_API_URL
-ARG APP_VERSION=0.0.0-dev
-
 COPY package.json package-lock.json ./
 
 RUN npm ci
 
 COPY . .
+
+ARG VITE_API_URL=""
+ARG PUBLIC_BASE_URL=https://alloya.ru
+ARG APP_VERSION=0.0.0-dev
 
 RUN npm run build
 
@@ -23,7 +23,10 @@ ENV NODE_ENV=production
 COPY --from=builder --chown=node:node /app/build ./build
 COPY --from=builder --chown=node:node /app/package.json /app/package-lock.json ./
 
-RUN npm ci --omit=dev && chown -R node:node /app
+RUN apk upgrade --no-cache \
+    && npm ci --omit=dev \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+    && chown -R node:node /app
 
 USER node
 

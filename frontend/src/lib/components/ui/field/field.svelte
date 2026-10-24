@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import { Label } from '$lib/components/ui/label';
+	import { cn } from '#lib/utils/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
 	import type { Snippet } from 'svelte';
 
 	type ControlProps = {

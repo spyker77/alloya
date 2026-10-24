@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import type { BillingPlanResponse } from '$lib/api/generated';
-import { planPriceLabel } from '$lib/components/settings/billing/helpers';
-import { formatPriceMinor } from '$lib/utils';
+import type { BillingPlanResponse } from '#lib/api/generated/index.js';
+import { planPriceLabel } from '#lib/components/settings/billing/helpers.js';
+import { formatPriceMinor } from '#lib/utils/index.js';
 
 const plain = (value: string) => value.replace(/\s/g, ' ');
 

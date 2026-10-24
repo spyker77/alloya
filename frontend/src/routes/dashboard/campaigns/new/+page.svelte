@@ -1,22 +1,22 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
-	import { createCampaign } from '$lib/api/generated';
+	import { createCampaign } from '#lib/api/generated/index.js';
 
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { CampaignForm } from '$lib/components/campaign-form';
-	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
-	import { ScheduleType, type ScheduleTypeType } from '$lib/constants';
-	import { getErrorMessage } from '$lib/utils';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { CampaignForm } from '#lib/components/campaign-form/index.js';
+	import PageHeader from '#lib/components/ui/page-header/page-header.svelte';
+	import { ScheduleType, type ScheduleTypeType } from '#lib/constants.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 	import { onMount } from 'svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { trackUnsaved } from '#lib/stores/unsaved-changes.svelte.js';
 
 	let { data } = $props();
 

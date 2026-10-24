@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import * as m from '$lib/i18n/messages-shared';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { getErrorMessage } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { Alert } from '$lib/components/ui/alert';
-	import { Button } from '$lib/components/ui/button';
-	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
-	import { Logo } from '$lib/components/ui/logo';
-	import { authRedirect, resumeDashboard } from '$lib/utils/auth-navigation';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
+	import { authRedirect, resumeDashboard } from '#lib/utils/auth-navigation.js';
 
 	let workspaceName = $state('');
 	let inviteCode = $state(page.url.searchParams.get('invite') ?? '');
@@ -35,7 +35,7 @@
 		if (auth.state.hasWorkspace) resumeDashboard(page.url);
 		else if (auth.state.status !== 'onboarding') {
 			const target = authRedirect(auth.state.status, page.url);
-			if (target) void goto(target, { replaceState: true });
+			if (target) void goto(target, { replace: true });
 		}
 	});
 

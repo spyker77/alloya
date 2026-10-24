@@ -1,10 +1,10 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { formatChartLabel, formatChartTooltip } from '$lib/utils';
-	import type { ChartGranularity } from '$lib/constants';
-	import type { AnalyticsCallsItem } from '$lib/api/generated';
+	import { formatChartLabel, formatChartTooltip } from '#lib/utils/index.js';
+	import type { ChartGranularity } from '#lib/constants.js';
+	import type { AnalyticsCallsItem } from '#lib/api/generated/index.js';
 
 	interface Props {
 		data: AnalyticsCallsItem[];

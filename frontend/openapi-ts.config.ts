@@ -21,13 +21,13 @@ export default defineConfig({
 	},
 	plugins: [
 		// Interceptors (auth refresh, Pydantic 422 parsing) are attached
-		// to the generated ``client`` imperatively from ``$lib/api/client.ts``.
+		// to the generated ``client`` imperatively from ``#lib/api/client.ts``.
 		'@hey-api/client-fetch',
 		{ name: '@hey-api/typescript', enums: 'javascript' },
 		{
 			name: '@hey-api/sdk',
 			// Return payload directly — the client throws on non-2xx (see
-			// ``$lib/api/client.ts``), so callers never inspect the wrapper.
+			// ``#lib/api/client.ts``), so callers never inspect the wrapper.
 			responseStyle: 'data'
 		}
 	]

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import { variants, type VariantProps } from '$lib/components/ui/variants';
+	import { variants, type VariantProps } from '#lib/components/ui/variants.js';
 	import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
 
 	export const buttonVariants = variants({
@@ -42,8 +42,8 @@
 </script>
 
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import { cn } from '#lib/utils/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
 	let {
 		class: className,

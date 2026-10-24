@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Tooltip } from '$lib/components/ui/tooltip';
-	import { cn } from '$lib/utils';
-	import type { IconComponent } from '$lib/types';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Tooltip } from '#lib/components/ui/tooltip/index.js';
+	import { cn } from '#lib/utils/index.js';
+	import type { IconComponent } from '#lib/types.js';
 
 	export interface RowAction {
 		label: string;

@@ -1,46 +1,46 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { callCostLabel, callEndReasonLabel } from '$lib/i18n/lookups-dashboard';
-	import { callCounterparty, callOwnNumber } from '$lib/utils/conversation';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import { callCostLabel, callEndReasonLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { callCounterparty, callOwnNumber } from '#lib/utils/conversation.js';
 	import { page } from '$app/state';
 	import { tick, untrack } from 'svelte';
-	import { scrollBehavior } from '$lib/motion';
+	import { scrollBehavior } from '#lib/motion.js';
 	import type { Snapshot } from './$types';
-	import { findMessageIndexByOffset, CALL_MOMENT_PARAM, isPlainCallNavigation } from '$lib/utils/call-deeplink';
-	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall } from '$lib/api/generated';
+	import { findMessageIndexByOffset, CALL_MOMENT_PARAM, isPlainCallNavigation } from '#lib/utils/call-deeplink.js';
+	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall } from '#lib/api/generated/index.js';
 	import type {
 		AssistantResponse as Assistant,
 		CallResponse,
 		MessageResponse,
 		MoodPointResponse as MoodPoint
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { authRoute } from '$lib/utils/auth-navigation';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import WhisperComposer from '$lib/components/calls/whisper-composer.svelte';
-	import ActionOutcomeRow from '$lib/components/calls/action-outcome.svelte';
-	import AssistantConfigSnapshot from '$lib/components/calls/assistant-config-snapshot.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { CopyButton } from '$lib/components/ui/copy-button';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { MoodSection } from '$lib/components/ui/mood-section';
-	import { SummarySection } from '$lib/components/ui/summary-section';
-	import { RecordingSection, recordingState } from '$lib/components/ui/recording-section';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { MessageList } from '$lib/components/ui/message-list';
-	import { Alert } from '$lib/components/ui/alert';
-	import { ChatBubble } from '$lib/components/ui/chat-bubble';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Avatar } from '$lib/components/ui/avatar';
-	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { HandoverDivider } from '$lib/components/ui/handover-divider';
+	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { authRoute } from '#lib/utils/auth-navigation.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import WhisperComposer from '#lib/components/calls/whisper-composer.svelte';
+	import ActionOutcomeRow from '#lib/components/calls/action-outcome.svelte';
+	import AssistantConfigSnapshot from '#lib/components/calls/assistant-config-snapshot.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { MoodSection } from '#lib/components/ui/mood-section/index.js';
+	import { SummarySection } from '#lib/components/ui/summary-section/index.js';
+	import { RecordingSection, recordingState } from '#lib/components/ui/recording-section/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { MessageList } from '#lib/components/ui/message-list/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { ChatBubble } from '#lib/components/ui/chat-bubble/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Avatar } from '#lib/components/ui/avatar/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import { HandoverDivider } from '#lib/components/ui/handover-divider/index.js';
 	import {
 		downloadBlob,
 		getErrorMessage,
@@ -60,7 +60,7 @@
 		type MessageOffset,
 		speakerRole,
 		mergeTranscriptRow
-	} from '$lib/utils';
+	} from '#lib/utils/index.js';
 	import {
 		CallDirection,
 		CallStatus,
@@ -70,7 +70,7 @@
 		Speaker,
 		type CallStatusType,
 		type SpeakerType
-	} from '$lib/constants';
+	} from '#lib/constants.js';
 	import {
 		ArrowRight,
 		ChevronRight,
@@ -86,7 +86,7 @@
 		MessageSquare,
 		Headphones
 	} from '@lucide/svelte';
-	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
+	import { AudioListenStore } from '#lib/stores/audio-listen.svelte.js';
 
 	type CallMessage = Omit<MessageResponse, 'updated_at'> & { updated_at: string | null };
 	type Call = Omit<CallResponse, 'messages'> & { messages: CallMessage[] };
@@ -319,7 +319,7 @@
 
 		function handleEvent(type: string, evt: unknown) {
 			if (type === 'call_started') {
-				const e = evt as Extract<import('$lib/stores/websocket.svelte').WebSocketEvent, { type: 'call_started' }>;
+				const e = evt as Extract<import('#lib/stores/websocket.svelte.js').WebSocketEvent, { type: 'call_started' }>;
 				if (e.call_id === callId && call && !CALL_TERMINAL_STATUS[call.status]) {
 					call = { ...call, status: CallStatus.PROCESSING as CallStatusType };
 					syncLiveState();
@@ -330,12 +330,15 @@
 					}
 				}
 			} else if (type === 'transcript_update') {
-				const e = evt as Extract<import('$lib/stores/websocket.svelte').WebSocketEvent, { type: 'transcript_update' }>;
+				const e = evt as Extract<
+					import('#lib/stores/websocket.svelte.js').WebSocketEvent,
+					{ type: 'transcript_update' }
+				>;
 				if (e.call_id === callId) {
 					appendTranscript(e.message);
 				}
 			} else if (type === 'call_ended') {
-				const e = evt as Extract<import('$lib/stores/websocket.svelte').WebSocketEvent, { type: 'call_ended' }>;
+				const e = evt as Extract<import('#lib/stores/websocket.svelte.js').WebSocketEvent, { type: 'call_ended' }>;
 				if (e.call_id === callId && call) {
 					call = {
 						...call,
@@ -361,7 +364,10 @@
 					refresh.then((fresh) => acceptSnapshot(fresh, endRefresh === refresh)).catch(() => {});
 				}
 			} else if (type === 'call_status_update') {
-				const e = evt as Extract<import('$lib/stores/websocket.svelte').WebSocketEvent, { type: 'call_status_update' }>;
+				const e = evt as Extract<
+					import('#lib/stores/websocket.svelte.js').WebSocketEvent,
+					{ type: 'call_status_update' }
+				>;
 				if (e.call_id === callId && e.data.billed_cost !== undefined && e.data.billed_cost !== null) {
 					liveCost = e.data.billed_cost;
 				}

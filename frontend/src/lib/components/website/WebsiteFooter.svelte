@@ -1,11 +1,11 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { websiteRoleMessages } from '#lib/i18n/lookups-website.js';
 
-	import { cn } from '$lib/utils';
-	import { Logo } from '$lib/components/ui/logo';
-	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
-	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
+	import { cn } from '#lib/utils/index.js';
+	import { Logo } from '#lib/components/ui/logo/index.js';
+	import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
+	import { SOLUTIONS_NAV_GROUPS } from '#lib/data/solutions-nav.js';
 </script>
 
 <footer class="border-border bg-surface-0 border-t">

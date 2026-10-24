@@ -3,10 +3,10 @@ import { resolve, dirname } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { pageFindings, reportResults, sitemapPages } from '../scripts/audit-site.mjs';
 import { GET } from '../src/routes/sitemap.xml/+server';
-import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
-import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
-import { FORWARDING_OPERATORS } from '$lib/data/forwarding-operators';
-import { MCP_INTEGRATIONS } from '$lib/data/mcp-integrations';
+import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
+import { INDUSTRY_VERTICALS } from '#lib/data/industry-verticals.js';
+import { FORWARDING_OPERATORS } from '#lib/data/forwarding-operators.js';
+import { MCP_INTEGRATIONS } from '#lib/data/mcp-integrations.js';
 
 const ORIGIN = 'https://alloya.ru';
 const CLEAN = {

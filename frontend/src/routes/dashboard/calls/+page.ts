@@ -1,8 +1,8 @@
-import { listCalls } from '$lib/api/generated';
-import type { CallDirectionEnum, CallListResponse, CallStatusEnum, SentimentEnum } from '$lib/api/generated';
-import * as m from '$lib/i18n/messages-shared';
-import { getErrorMessage } from '$lib/utils';
-import { DEFAULT_PAGE_SIZE } from '$lib/utils/paginate';
+import { listCalls } from '#lib/api/generated/index.js';
+import type { CallDirectionEnum, CallListResponse, CallStatusEnum, SentimentEnum } from '#lib/api/generated/index.js';
+import * as m from '#lib/i18n/messages-shared.js';
+import { getErrorMessage } from '#lib/utils/index.js';
+import { DEFAULT_PAGE_SIZE } from '#lib/utils/paginate.js';
 import type { PageLoad } from './$types';
 
 export const load = (async ({ url, depends }) => {

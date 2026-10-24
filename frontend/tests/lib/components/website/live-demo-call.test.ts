@@ -1,27 +1,29 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
-import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
-import { openSocket } from '$lib/utils/socket';
-import { getToken, setToken } from '$lib/api/session';
-import * as m from '$lib/i18n/messages-website';
-import * as shared from '$lib/i18n/messages-shared';
-import { getLocale } from '$lib/i18n/runtime';
-import { METRIKA_ID } from '$lib/utils/metrika';
+import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
+import { openSocket } from '#lib/utils/socket.js';
+import { getToken, setToken } from '#lib/api/session.js';
+import * as m from '#lib/i18n/messages-website.js';
+import * as shared from '#lib/i18n/messages-shared.js';
+import { getLocale } from '#lib/i18n/runtime.js';
+import { METRIKA_ID } from '#lib/utils/metrika.js';
 import {
 	WS_CLOSE_AUTH_FAILED,
 	WS_CLOSE_NOT_FOUND,
 	LIVE_STREAM_UNAVAILABLE_CODE,
 	MAX_RECONNECT_ATTEMPTS,
 	MAX_RECONNECT_DELAY_MS
-} from '$lib/constants';
+} from '#lib/constants.js';
 
-vi.mock('$lib/utils/socket', async (original) => ({
-	...(await original<typeof import('$lib/utils/socket')>()),
+vi.mock('#lib/utils/socket.js', async (original) => ({
+	...(await original<typeof import('#lib/utils/socket.js')>()),
 	openSocket: vi.fn()
 }));
-vi.mock('$lib/stores/demo-call-orb.svelte', () => ({ demoCallOrb: { start: vi.fn(), stop: vi.fn(), speak: vi.fn() } }));
-vi.mock('$lib/motion', async (original) => ({
-	...(await original<typeof import('$lib/motion')>()),
+vi.mock('#lib/stores/demo-call-orb.svelte.js', () => ({
+	demoCallOrb: { start: vi.fn(), stop: vi.fn(), speak: vi.fn() }
+}));
+vi.mock('#lib/motion.js', async (original) => ({
+	...(await original<typeof import('#lib/motion.js')>()),
 	prefersReducedMotion: { current: true }
 }));
 

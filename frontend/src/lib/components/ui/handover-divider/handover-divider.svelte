@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import type { HandoverVariant } from '$lib/utils/conversation';
+	import type { HandoverVariant } from '#lib/utils/conversation.js';
 	import { PhoneForwarded, PhoneMissed, Users } from '@lucide/svelte';
 
 	let {

@@ -1,19 +1,19 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { requestSbpPayment } from '$lib/api/generated';
-	import type { SbpPaymentResponse } from '$lib/api/generated';
+	import { requestSbpPayment } from '#lib/api/generated/index.js';
+	import type { SbpPaymentResponse } from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { getErrorMessage } from '$lib/utils';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 	import PlanPickerList from './PlanPickerList.svelte';
 	import SbpQrPanel from './SbpQrPanel.svelte';
 	import QRCode from 'qrcode';
-	import { REGION } from '$lib/region';
+	import { REGION } from '#lib/region.js';
 
 	interface Props {
 		open: boolean;

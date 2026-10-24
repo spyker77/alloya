@@ -1,4 +1,4 @@
-import type { CodeLanguage } from '$lib/components/ui/code-block';
+import type { CodeLanguage } from '#lib/components/ui/code-block/index.js';
 
 export interface McpIntegration {
 	slug: string;

@@ -7,7 +7,7 @@ import {
 	formatNational,
 	positionAtDigitCount,
 	stripPrefixes
-} from '$lib/components/ui/phone-input/phone-input-helpers';
+} from '#lib/components/ui/phone-input/phone-input-helpers.js';
 
 describe('stripPrefixes (RU)', () => {
 	it.each([

@@ -39,25 +39,11 @@ repos:
 
   - repo: local
     hooks:
-      - id: frontend-lint
-        name: Frontend lint + format
-        entry: make frontend-lint
+      - id: frontend-checks
+        name: Frontend lint, types + tests
+        entry: make frontend-lint frontend-check frontend-test
         language: system
-        files: ^frontend/src/.*\.(js|ts|svelte|css|json|html)$
-        pass_filenames: false
-
-      - id: frontend-check
-        name: Frontend svelte-check
-        entry: make frontend-check
-        language: system
-        files: ^frontend/src/.*\.(ts|svelte)$
-        pass_filenames: false
-
-      - id: frontend-test
-        name: Frontend tests
-        entry: make frontend-test
-        language: system
-        files: ^frontend/(src|tests)/.*\.(js|ts|svelte)$
+        files: ^frontend/(src/.*\.(js|ts|svelte|css|json|html)|tests/.*\.(js|ts|svelte))$
         pass_filenames: false
 
       # Keeps ``frontend/openapi.json`` + the generated hey-api SDK in

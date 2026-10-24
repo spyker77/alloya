@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { Renderer, Vec3 } from 'ogl';
-	import { cn } from '$lib/utils';
-	import { prefersReducedMotion } from '$lib/motion';
+	import { cn } from '#lib/utils/index.js';
+	import { prefersReducedMotion } from '#lib/motion.js';
 
 	interface Props {
 		class?: string;

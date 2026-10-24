@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { CallDirection, MessageKind, Speaker } from '$lib/constants';
+import { CallDirection, MessageKind, Speaker } from '#lib/constants.js';
 
 import {
 	buildTranscriptRows,
@@ -15,7 +15,7 @@ import {
 	resolveEndState,
 	speakerRole,
 	stripLegacyWhisperTag
-} from '$lib/utils/conversation';
+} from '#lib/utils/conversation.js';
 
 describe('resolveEndState', () => {
 	it('treats the assistant hanging up (clean close, no user click) as ended, not a drop', () => {

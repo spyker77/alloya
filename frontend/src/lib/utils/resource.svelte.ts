@@ -1,6 +1,6 @@
 import { toast } from 'svelte-sonner';
-import { getErrorMessage } from '$lib/utils';
-import * as m from '$lib/i18n/messages-shared';
+import { getErrorMessage } from '#lib/utils/index.js';
+import * as m from '#lib/i18n/messages-shared.js';
 
 export const RESOURCE_TIMEOUT_MS = 60_000;
 export const RESOURCE_PENDING_MS = 400;

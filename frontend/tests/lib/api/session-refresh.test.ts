@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 beforeAll(async () => {
-	await import('$lib/api/client');
+	await import('#lib/api/client.js');
 });
 
 describe('session token refresh', () => {
@@ -16,7 +16,7 @@ describe('session token refresh', () => {
 
 	it('stores the token and returns true on success', async () => {
 		vi.stubGlobal('fetch', vi.fn().mockResolvedValue(refreshResponse(200, { access_token: 'fresh' })));
-		const { tryRefresh, getToken } = await import('$lib/api/client');
+		const { tryRefresh, getToken } = await import('#lib/api/client.js');
 
 		await expect(tryRefresh()).resolves.toBe(true);
 		expect(getToken()).toBe('fresh');
@@ -25,7 +25,7 @@ describe('session token refresh', () => {
 	it('clears the token on a 401 (invalid/expired/revoked refresh) and does not retry', async () => {
 		const fetchMock = vi.fn().mockResolvedValue(refreshResponse(401));
 		vi.stubGlobal('fetch', fetchMock);
-		const { tryRefresh, getToken, setToken } = await import('$lib/api/client');
+		const { tryRefresh, getToken, setToken } = await import('#lib/api/client.js');
 		setToken('stale');
 
 		await expect(tryRefresh()).resolves.toBe(false);
@@ -40,7 +40,7 @@ describe('session token refresh', () => {
 			.mockResolvedValueOnce(refreshResponse(502))
 			.mockResolvedValueOnce(refreshResponse(200, { access_token: 'fresh' }));
 		vi.stubGlobal('fetch', fetchMock);
-		const { tryRefresh } = await import('$lib/api/client');
+		const { tryRefresh } = await import('#lib/api/client.js');
 
 		vi.useFakeTimers();
 		const p = tryRefresh();
@@ -53,7 +53,7 @@ describe('session token refresh', () => {
 	it('does NOT clear the token when a gateway 5xx is exhausted (a server hiccup is not a logout)', async () => {
 		const fetchMock = vi.fn().mockResolvedValue(refreshResponse(503));
 		vi.stubGlobal('fetch', fetchMock);
-		const { tryRefresh, getToken, setToken } = await import('$lib/api/client');
+		const { tryRefresh, getToken, setToken } = await import('#lib/api/client.js');
 		setToken('keep-me');
 
 		vi.useFakeTimers();
@@ -71,7 +71,7 @@ describe('session token refresh', () => {
 			.mockRejectedValueOnce(new TypeError('Failed to fetch'))
 			.mockResolvedValueOnce(refreshResponse(200, { access_token: 'fresh' }));
 		vi.stubGlobal('fetch', fetchMock);
-		const { tryRefresh } = await import('$lib/api/client');
+		const { tryRefresh } = await import('#lib/api/client.js');
 
 		vi.useFakeTimers();
 		const p = tryRefresh();
@@ -84,7 +84,7 @@ describe('session token refresh', () => {
 	it('keeps the token on a persistent network failure', async () => {
 		const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
 		vi.stubGlobal('fetch', fetchMock);
-		const { tryRefresh, getToken, setToken } = await import('$lib/api/client');
+		const { tryRefresh, getToken, setToken } = await import('#lib/api/client.js');
 		setToken('keep-me');
 
 		vi.useFakeTimers();
@@ -99,7 +99,7 @@ describe('session token refresh', () => {
 	it('single-flight: concurrent callers share ONE network refresh', async () => {
 		const fetchMock = vi.fn().mockResolvedValue(refreshResponse(200, { access_token: 'fresh' }));
 		vi.stubGlobal('fetch', fetchMock);
-		const { tryRefresh } = await import('$lib/api/client');
+		const { tryRefresh } = await import('#lib/api/client.js');
 
 		const results = await Promise.all([tryRefresh(), tryRefresh(), tryRefresh()]);
 
@@ -115,7 +115,7 @@ describe('session token refresh', () => {
 		it('returns a non-expired token without refreshing', async () => {
 			const fetchMock = vi.fn();
 			vi.stubGlobal('fetch', fetchMock);
-			const { getValidToken, setToken } = await import('$lib/api/client');
+			const { getValidToken, setToken } = await import('#lib/api/client.js');
 			const token = jwt({ exp: future() });
 			setToken(token);
 
@@ -126,7 +126,7 @@ describe('session token refresh', () => {
 		it('returns null without refreshing when there is no token', async () => {
 			const fetchMock = vi.fn();
 			vi.stubGlobal('fetch', fetchMock);
-			const { getValidToken, setToken } = await import('$lib/api/client');
+			const { getValidToken, setToken } = await import('#lib/api/client.js');
 			setToken(null);
 
 			await expect(getValidToken()).resolves.toBeNull();
@@ -136,7 +136,7 @@ describe('session token refresh', () => {
 		it('refreshes an expired token and returns the fresh one', async () => {
 			const fetchMock = vi.fn().mockResolvedValue(refreshResponse(200, { access_token: 'fresh' }));
 			vi.stubGlobal('fetch', fetchMock);
-			const { getValidToken, setToken } = await import('$lib/api/client');
+			const { getValidToken, setToken } = await import('#lib/api/client.js');
 			setToken(jwt({ exp: past() }));
 
 			await expect(getValidToken()).resolves.toBe('fresh');
@@ -146,7 +146,7 @@ describe('session token refresh', () => {
 		it('single-flight: concurrent expired reads share ONE refresh (no 401 storm)', async () => {
 			const fetchMock = vi.fn().mockResolvedValue(refreshResponse(200, { access_token: 'fresh' }));
 			vi.stubGlobal('fetch', fetchMock);
-			const { getValidToken, setToken } = await import('$lib/api/client');
+			const { getValidToken, setToken } = await import('#lib/api/client.js');
 			setToken(jwt({ exp: past() }));
 
 			const results = await Promise.all([getValidToken(), getValidToken(), getValidToken()]);

@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { goto } from '$app/navigation';
-	import { setToken } from '$lib/api/client';
+	import { setToken } from '#lib/api/client.js';
 	import {
 		deleteMyAccount,
 		exportMyData,
@@ -13,20 +13,27 @@
 		updateMyProfile,
 		updateWorkspace,
 		type WorkspaceResponse as WorkspaceType
-	} from '$lib/api/generated';
-	import { auth } from '$lib/stores/auth.svelte';
+	} from '#lib/api/generated/index.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { SwitchRow } from '$lib/components/ui/switch-row';
-	import { EmailInput } from '$lib/components/ui/email-input';
-	import { Input } from '$lib/components/ui/input';
-	import { PasswordInput } from '$lib/components/ui/password-input';
-	import { Field } from '$lib/components/ui/field';
-	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Alert } from '$lib/components/ui/alert';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { SwitchRow } from '#lib/components/ui/switch-row/index.js';
+	import { EmailInput } from '#lib/components/ui/email-input/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { PasswordInput } from '#lib/components/ui/password-input/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
+	import {
+		Card,
+		CardContent,
+		CardDescription,
+		CardFooter,
+		CardHeader,
+		CardTitle
+	} from '#lib/components/ui/card/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
 	import { Download } from '@lucide/svelte';
-	import { downloadJson, formatDateISO, getErrorMessage } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
+	import { downloadJson, formatDateISO, getErrorMessage } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
 
 	let {
 		currentUser,

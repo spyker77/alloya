@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import { goto, invalidate, replaceState } from '$app/navigation';
+import { goto, invalidate } from '$app/navigation';
 import { page } from '$app/state';
-import * as api from '$lib/api/generated';
-import type { CallSummaryResponse } from '$lib/api/generated';
-import * as m from '$lib/i18n/messages-shared';
-import * as mDashboard from '$lib/i18n/messages-dashboard';
+import * as api from '#lib/api/generated/index.js';
+import type { CallSummaryResponse } from '#lib/api/generated/index.js';
+import * as m from '#lib/i18n/messages-shared.js';
+import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 import Calls from '../../../../src/routes/dashboard/calls/+page.svelte';
 import { load } from '../../../../src/routes/dashboard/calls/+page';
 import { load as loadMetadata } from '../../../../src/routes/dashboard/calls/+layout';
 
 const mockPage = vi.hoisted(() => ({ url: new URL('http://localhost/dashboard/calls'), state: {} }));
 vi.mock('$app/state', () => ({ page: mockPage }));
-vi.mock('$app/navigation', () => ({ goto: vi.fn(), invalidate: vi.fn(), replaceState: vi.fn() }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), invalidate: vi.fn() }));
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	listCalls: vi.fn(),
 	listAssistants: vi.fn(),
@@ -60,8 +60,11 @@ type CallsData = Awaited<ReturnType<typeof load>> & CallsMetadata;
 let metadata: CallsMetadata;
 let routeData: ReturnType<typeof writable<CallsData>>;
 const depends: Parameters<typeof load>[0]['depends'] = vi.fn();
-async function loaded(url: URL) {
-	return { ...metadata, ...(await load({ url, depends } as Parameters<typeof load>[0])) };
+async function loaded(url: typeof page.url) {
+	return {
+		...metadata,
+		...(await load({ url, depends } as Parameters<typeof load>[0]))
+	};
 }
 async function loadedMetadata(id: '/dashboard/calls' | '/dashboard/calls/[id]') {
 	return await loadMetadata({ route: { id }, depends } as Parameters<typeof loadMetadata>[0]);
@@ -88,6 +91,7 @@ beforeEach(() => {
 	mockPage.url = new URL(
 		'http://localhost/dashboard/calls?sentiment=negative&page=2&page_size=50&assistant_id=assistant'
 	);
+	mockPage.state = {};
 	target = document.createElement('div');
 	document.body.append(target);
 	vi.mocked(api.listCalls).mockImplementation(async (options) => ({
@@ -103,12 +107,15 @@ beforeEach(() => {
 		routeData.update((data) => ({ ...data, ...metadata }));
 		flushSync();
 	});
-	vi.mocked(replaceState).mockImplementation((url) => {
-		mockPage.url = new URL(url, page.url);
-	});
-	vi.mocked(goto).mockImplementation(async (destination) => {
-		const url = new URL(destination, page.url);
+	vi.mocked(goto).mockImplementation(async (destination, options) => {
+		const url = new URL(destination, page.url.href);
 		if (url.pathname !== '/dashboard/calls') return;
+		mockPage.state = options?.state ?? {};
+		if (options?.shallow) {
+			mockPage.url = url;
+			flushSync();
+			return;
+		}
 		const next = await loaded(url);
 		mockPage.url = url;
 		routeData.set(next);
@@ -205,13 +212,11 @@ it('refreshes metadata and rows once after each call mutation', async () => {
 			page: 1,
 			page_size: 20
 		}));
+
 		vi.mocked(api.getAnalyticsSummary).mockImplementation(
-			async () =>
-				({
-					total_calls: 1,
-					completed_calls: finished ? 1 : 0
-				}) as api.GetAnalyticsSummaryResponse
+			async () => ({ total_calls: 1, completed_calls: finished ? 1 : 0 }) as api.GetAnalyticsSummaryResponse
 		);
+
 		const action = status === 'processing' ? api.hangupCall : api.cancelCall;
 		vi.mocked(action).mockImplementationOnce(async () => {
 			finished = true;
@@ -229,9 +234,9 @@ it('refreshes metadata and rows once after each call mutation', async () => {
 		expect(button).toBeDefined();
 		button.click();
 		await vi.waitFor(() => expect(target.querySelector('tbody tr')?.textContent).toContain(finalLabel));
-		expect(vi.mocked(goto).mock.calls.every(([href]) => new URL(href, page.url).pathname === '/dashboard/calls')).toBe(
-			true
-		);
+		expect(
+			vi.mocked(goto).mock.calls.every(([href]) => new URL(href, page.url.href).pathname === '/dashboard/calls')
+		).toBe(true);
 		expect(action).toHaveBeenLastCalledWith({ path: { call_id: call.id }, throwOnError: true });
 		expect(invalidate).toHaveBeenLastCalledWith('alloya:calls-metadata');
 		expect(api.listCalls).toHaveBeenCalledTimes(rowCount + 1);
@@ -335,7 +340,12 @@ it('restores local sort through the route snapshot without overriding URL filter
 it('keeps filtered rows and input in route-owned data for history remount instead of a private shallow fetch', async () => {
 	mockPage.url = new URL('http://localhost/dashboard/calls');
 	vi.mocked(api.listCalls).mockImplementation(async (options) => ({
-		items: [{ ...call, id: options!.query!.search ? 'matched' : 'unfiltered' }],
+		items: [
+			{
+				...call,
+				id: options!.query!.search ? 'matched' : 'unfiltered'
+			}
+		],
 		total: options!.query!.search ? 9 : 94,
 		page: 1,
 		page_size: 20
@@ -362,11 +372,10 @@ it('keeps filtered rows and input in route-owned data for history remount instea
 	expect(target.querySelector('a[href="/dashboard/calls/unfiltered?t=1000"]')).toBeNull();
 	expect(target.querySelector('[aria-sort="ascending"]')?.textContent).toContain('Создан');
 	expect(depends).toHaveBeenCalledWith('alloya:calls');
-	expect(replaceState).not.toHaveBeenCalled();
+	expect(vi.mocked(goto).mock.calls.every(([, options]) => !options?.shallow)).toBe(true);
 	expect(goto).toHaveBeenCalledWith('http://localhost/dashboard/calls?search=79990020001', {
-		replaceState: true,
-		noScroll: true,
-		keepFocus: true,
+		replace: true,
+		reset: false,
 		state: {},
 		invalidate: ['alloya:calls']
 	});
@@ -377,7 +386,7 @@ it('does not erase a newer search draft when an earlier native filter navigation
 	await show();
 	let release!: () => void;
 	vi.mocked(goto).mockImplementationOnce(async (destination) => {
-		const url = new URL(destination, page.url);
+		const url = new URL(destination, page.url.href);
 		const data = await loaded(url);
 		await new Promise<void>((resolve) => {
 			release = resolve;

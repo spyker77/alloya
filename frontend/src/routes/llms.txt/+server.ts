@@ -1,8 +1,8 @@
 import type { RequestHandler } from './$types';
-import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
-import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
-import { LEGAL } from '$lib/legal';
-import { BRAND } from '$lib/identity';
+import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
+import { INDUSTRY_VERTICALS } from '#lib/data/industry-verticals.js';
+import { LEGAL } from '#lib/legal.js';
+import { BRAND } from '#lib/identity.js';
 
 export const prerender = true;
 

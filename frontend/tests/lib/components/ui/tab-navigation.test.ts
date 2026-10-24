@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import TabNavigation from '$lib/components/ui/tab-navigation/tab-navigation.svelte';
-import SegmentedControl from '$lib/components/ui/segmented-control/segmented-control.svelte';
+import TabNavigation from '#lib/components/ui/tab-navigation/tab-navigation.svelte';
+import SegmentedControl from '#lib/components/ui/segmented-control/segmented-control.svelte';
 
 type Props = ComponentProps<typeof TabNavigation>;
 

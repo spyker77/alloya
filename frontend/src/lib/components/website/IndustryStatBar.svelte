@@ -1,7 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { cn } from '$lib/utils';
-	import type { SourceLink } from '$lib/data/industry-verticals';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { cn } from '#lib/utils/index.js';
+	import type { SourceLink } from '#lib/data/industry-verticals.js';
 
 	interface StatItem {
 		value: string;

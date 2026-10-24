@@ -1,37 +1,44 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { LegalEntityProfileStatus, WorkspaceRole } from '$lib/constants';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { LegalEntityProfileStatus, WorkspaceRole } from '#lib/constants.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { ApiValidationError } from '$lib/api/client';
-	import { getLegalEntityProfile, legalEntityLookup, upsertLegalEntityProfile } from '$lib/api/generated';
+	import { ApiValidationError } from '#lib/api/client.js';
+	import { getLegalEntityProfile, legalEntityLookup, upsertLegalEntityProfile } from '#lib/api/generated/index.js';
 	import type {
 		CountryCodeEnum,
 		LegalEntityProfileResponse as LegalEntityProfile,
 		LegalEntityProfileUpsertRequest as LegalEntityProfileUpsert,
 		LegalFormEnum as LegalForm
-	} from '$lib/api/generated';
-	import { auth } from '$lib/stores/auth.svelte';
+	} from '#lib/api/generated/index.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
 	import { toast } from 'svelte-sonner';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import {
+		Card,
+		CardContent,
+		CardDescription,
+		CardFooter,
+		CardHeader,
+		CardTitle
+	} from '#lib/components/ui/card/index.js';
 	import RequestInvoiceDialog from './RequestInvoiceDialog.svelte';
 	import SbpPaymentDialog from './SbpPaymentDialog.svelte';
 	import { Download, FileText, Zap } from '@lucide/svelte';
-	import { EmailInput } from '$lib/components/ui/email-input';
-	import { Input } from '$lib/components/ui/input';
-	import { PhoneInput } from '$lib/components/ui/phone-input';
-	import { Field } from '$lib/components/ui/field';
-	import { Select } from '$lib/components/ui/select';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Textarea } from '$lib/components/ui/textarea';
-	import { cn, getErrorMessage } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { REGION } from '$lib/region';
-	import { LEGAL_FORMS_BY_COUNTRY, isIndividualLegalForm } from '$lib/data/legal-forms';
-	import { legalFormLabel } from '$lib/i18n/lookups-dashboard';
+	import { EmailInput } from '#lib/components/ui/email-input/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { PhoneInput } from '#lib/components/ui/phone-input/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { cn, getErrorMessage } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { REGION } from '#lib/region.js';
+	import { LEGAL_FORMS_BY_COUNTRY, isIndividualLegalForm } from '#lib/data/legal-forms.js';
+	import { legalFormLabel } from '#lib/i18n/lookups-dashboard.js';
 
 	interface Props {
 		canSubscribe: boolean;

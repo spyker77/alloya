@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { cn } from '$lib/utils';
-	import { Button } from '$lib/components/ui/button';
-	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { cn } from '#lib/utils/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import TelegramIcon from '#lib/components/icons/TelegramIcon.svelte';
 
 	interface Props {
 		name: string;

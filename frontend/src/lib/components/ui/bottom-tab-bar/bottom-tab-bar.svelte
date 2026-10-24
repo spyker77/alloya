@@ -1,13 +1,13 @@
 <script lang="ts">
-	import { scrollBehavior } from '$lib/motion';
+	import { scrollBehavior } from '#lib/motion.js';
 	import { scrollHints } from './helpers';
 	import { page } from '$app/state';
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 	import { onMount, untrack, type Component } from 'svelte';
 	import { fly } from 'svelte/transition';
-	import { prefersReducedMotion, motionMs } from '$lib/motion';
-	import * as m from '$lib/i18n/messages-shared';
-	import type { IconComponent } from '$lib/types';
+	import { prefersReducedMotion, motionMs } from '#lib/motion.js';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import type { IconComponent } from '#lib/types.js';
 
 	interface ChildItem {
 		href?: string;

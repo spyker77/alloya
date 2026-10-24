@@ -1,23 +1,27 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { McpAuthType, McpTransport } from '$lib/constants';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { McpAuthType, McpTransport } from '#lib/constants.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import {
 		createMcpConnection,
 		deleteMcpConnection,
 		listMcpConnections,
 		updateMcpConnection
-	} from '$lib/api/generated';
-	import type { McpAuthTypeEnum, McpConnectionResponse as McpConnection, McpTransportEnum } from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
+	import type {
+		McpAuthTypeEnum,
+		McpConnectionResponse as McpConnection,
+		McpTransportEnum
+	} from '#lib/api/generated/index.js';
 	import { untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { Input } from '$lib/components/ui/input';
-	import { Select } from '$lib/components/ui/select';
-	import { Field } from '$lib/components/ui/field';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import {
 		SortableTableHead,
 		Table,
@@ -26,16 +30,16 @@
 		TableHead,
 		TableHeader,
 		TableRow
-	} from '$lib/components/ui/table';
-	import { SkeletonTable } from '$lib/components/ui/skeleton';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { RowActions } from '$lib/components/ui/row-actions';
-	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
-	import { Alert } from '$lib/components/ui/alert';
-	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { applySortDirection, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { LoadError } from '$lib/components/ui/load-error';
+	} from '#lib/components/ui/table/index.js';
+	import { SkeletonTable } from '#lib/components/ui/skeleton/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { RowActions } from '#lib/components/ui/row-actions/index.js';
+	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import { applySortDirection, getErrorMessage, toggleSort, type SortDirection } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { Server, Pencil, Trash2 } from '@lucide/svelte';
 
 	interface Props {

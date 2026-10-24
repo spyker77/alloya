@@ -1,9 +1,9 @@
 <script lang="ts">
-	import type { AssistantConfigSnapshot } from '$lib/api/generated';
-	import { MarkdownContent } from '$lib/components/ui/markdown-content';
-	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { voiceLabel, ampluaLabel } from '$lib/i18n/lookups-dashboard';
+	import type { AssistantConfigSnapshot } from '#lib/api/generated/index.js';
+	import { MarkdownContent } from '#lib/components/ui/markdown-content/index.js';
+	import { DisclosureButton } from '#lib/components/ui/disclosure-button/index.js';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { voiceLabel, ampluaLabel } from '#lib/i18n/lookups-dashboard.js';
 	let { config }: { config: AssistantConfigSnapshot } = $props();
 	const settingsId = $props.id();
 	let settingsOpen = $state(false);

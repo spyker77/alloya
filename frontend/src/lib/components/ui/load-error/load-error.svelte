@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { Button } from '$lib/components/ui/button';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { TriangleAlert } from '@lucide/svelte';
-	import type { IconComponent } from '$lib/types';
+	import type { IconComponent } from '#lib/types.js';
 
 	interface Props {
 		onRetry: () => void;

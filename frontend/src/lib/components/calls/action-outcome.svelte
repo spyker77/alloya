@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { ActionOutcome, IntegrationOutcomeStatusEnum } from '$lib/api/generated';
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { Badge } from '$lib/components/ui/badge';
-	import type { BadgeVariant } from '$lib/components/ui/badge/badge.svelte';
+	import type { ActionOutcome, IntegrationOutcomeStatusEnum } from '#lib/api/generated/index.js';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import type { BadgeVariant } from '#lib/components/ui/badge/badge.svelte';
 	let { outcome }: { outcome: ActionOutcome | null } = $props();
 	const TONES = {
 		read: 'success',

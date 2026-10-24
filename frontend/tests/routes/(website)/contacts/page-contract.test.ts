@@ -3,16 +3,16 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { CONTACTS, BRAND } from '$lib/identity';
-import { LEGAL } from '$lib/legal';
+import { CONTACTS, BRAND } from '#lib/identity.js';
+import { LEGAL } from '#lib/legal.js';
 
 describe('routes/(website)/contacts/+page.svelte contract', () => {
 	const pagePath = resolve(__dirname, '../../../../src/routes/(website)/contacts/+page.svelte');
 	const source = readFileSync(pagePath, 'utf8');
 
 	it('imports the canonical identity + legal constants', () => {
-		expect(source).toContain("from '$lib/identity'");
-		expect(source).toContain("from '$lib/legal'");
+		expect(source).toContain("from '#lib/identity.js'");
+		expect(source).toContain("from '#lib/legal.js'");
 	});
 
 	it('renders contact addresses from CONTACTS, not literals', () => {

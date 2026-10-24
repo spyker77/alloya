@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Slider } from 'bits-ui';
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 
 	interface Props {
 		value?: number;

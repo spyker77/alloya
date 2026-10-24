@@ -1,5 +1,5 @@
-import { getAssistantLeaderboard, getAssistantsAnalytics, listAssistants } from '$lib/api/generated';
-import { DEFAULT_PAGE_SIZE } from '$lib/utils/paginate';
+import { getAssistantLeaderboard, getAssistantsAnalytics, listAssistants } from '#lib/api/generated/index.js';
+import { DEFAULT_PAGE_SIZE } from '#lib/utils/paginate.js';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ url }) => {

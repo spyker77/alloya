@@ -1,30 +1,30 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { NotificationChannelKind, NotificationChannelStatus, NotificationEnrollment } from '$lib/constants';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { NotificationChannelKind, NotificationChannelStatus, NotificationEnrollment } from '#lib/constants.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { translateKey } from '$lib/i18n/lookups-dashboard';
-	import { formatDateShort } from '$lib/utils';
-	import { disableChannel, listChannelCatalog, listMyBindings, startEnrollment } from '$lib/api/generated';
+	import { translateKey } from '#lib/i18n/lookups-dashboard.js';
+	import { formatDateShort } from '#lib/utils/index.js';
+	import { disableChannel, listChannelCatalog, listMyBindings, startEnrollment } from '#lib/api/generated/index.js';
 	import type {
 		NotificationBindingResponse as NotificationBinding,
 		NotificationChannelCatalogEntry,
 		EnrollmentStartResponse as NotificationEnrollmentStartResponse
-	} from '$lib/api/generated';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { isChannelComingSoon } from '$lib/data/notification-channel-status';
+	} from '#lib/api/generated/index.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { isChannelComingSoon } from '#lib/data/notification-channel-status.js';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { SkeletonRows } from '$lib/components/ui/skeleton';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { SkeletonRows } from '#lib/components/ui/skeleton/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Badge, type BadgeVariant } from '#lib/components/ui/badge/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import { Mail, Send, MessageCircle, ExternalLink, BellRing } from '@lucide/svelte';
-	import { push } from '$lib/stores/push.svelte';
-	import { deviceParts } from '$lib/push/platform';
+	import { push } from '#lib/stores/push.svelte.js';
+	import { deviceParts } from '#lib/push/platform.js';
 
 	const initialLoad = createResource(
 		async (signal) => {

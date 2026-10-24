@@ -1,7 +1,7 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 
-	import { Button } from '$lib/components/ui/button';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import {
 		Brain,
 		UsersRound,
@@ -13,21 +13,21 @@
 		Sparkles,
 		Gift
 	} from '@lucide/svelte';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
-	import ComparisonSection from '$lib/components/website/ComparisonSection.svelte';
-	import LifecycleSection from '$lib/components/website/LifecycleSection.svelte';
-	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
-	import { demoCallOrb } from '$lib/stores/demo-call-orb.svelte';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import ComparisonSection from '#lib/components/website/ComparisonSection.svelte';
+	import LifecycleSection from '#lib/components/website/LifecycleSection.svelte';
+	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
+	import { demoCallOrb } from '#lib/stores/demo-call-orb.svelte.js';
 
-	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import TrustBar from '$lib/components/website/TrustBar.svelte';
-	import HeroSection from '$lib/components/website/HeroSection.svelte';
-	import TagBadge from '$lib/components/website/TagBadge.svelte';
-	import TextReveal from '$lib/components/website/TextReveal.svelte';
+	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import TrustBar from '#lib/components/website/TrustBar.svelte';
+	import HeroSection from '#lib/components/website/HeroSection.svelte';
+	import TagBadge from '#lib/components/website/TagBadge.svelte';
+	import TextReveal from '#lib/components/website/TextReveal.svelte';
 </script>
 
 <PageMeta title={m.website_meta_hometitle()} description={m.website_meta_homedescription()} />

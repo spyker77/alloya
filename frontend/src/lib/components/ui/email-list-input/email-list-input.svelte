@@ -1,10 +1,10 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { Button } from '$lib/components/ui/button';
-	import { EmailInput } from '$lib/components/ui/email-input';
-	import { Field } from '$lib/components/ui/field';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { EmailInput } from '#lib/components/ui/email-input/index.js';
+	import { Field } from '#lib/components/ui/field/index.js';
 	import { Plus, X } from '@lucide/svelte';
 
 	interface Props {

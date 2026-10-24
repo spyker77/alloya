@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
-import TableLinkCell from '$lib/components/ui/table/table-link-cell.svelte';
+import TableLinkCell from '#lib/components/ui/table/table-link-cell.svelte';
 
 const mounted: Record<string, unknown>[] = [];
 

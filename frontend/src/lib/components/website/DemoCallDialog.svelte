@@ -1,8 +1,8 @@
 <script lang="ts" module>
-	import { motionMs, prefersReducedMotion } from '$lib/motion';
-	import { Speaker } from '$lib/constants';
-	import type { SpeakerType } from '$lib/constants';
-	import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
+	import { motionMs, prefersReducedMotion } from '#lib/motion.js';
+	import { Speaker } from '#lib/constants.js';
+	import type { SpeakerType } from '#lib/constants.js';
+	import type { MoodPointResponse as MoodPoint } from '#lib/api/generated/index.js';
 
 	export type DemoCallStep = 'idle' | 'ringing' | 'connected' | 'ended' | 'error';
 
@@ -27,19 +27,19 @@
 </script>
 
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mWebsite from '$lib/i18n/messages-website';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mWebsite from '#lib/i18n/messages-website.js';
 	const m = { ...mShared, ...mWebsite };
-	import { Button } from '$lib/components/ui/button';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { MessageList } from '$lib/components/ui/message-list';
-	import { ChatBubble } from '$lib/components/ui/chat-bubble';
-	import { MoodSection } from '$lib/components/ui/mood-section';
-	import { SummarySection } from '$lib/components/ui/summary-section';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { MessageList } from '#lib/components/ui/message-list/index.js';
+	import { ChatBubble } from '#lib/components/ui/chat-bubble/index.js';
+	import { MoodSection } from '#lib/components/ui/mood-section/index.js';
+	import { SummarySection } from '#lib/components/ui/summary-section/index.js';
 	import { PhoneCall, CircleAlert, MessageSquare, X } from '@lucide/svelte';
 	import { fade } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
-	import { buildMoodSyncData, formatMessageTime, groupPositions, speakerRole } from '$lib/utils';
+	import { buildMoodSyncData, formatMessageTime, groupPositions, speakerRole } from '#lib/utils/index.js';
 
 	interface Props {
 		callState: DemoCallState;

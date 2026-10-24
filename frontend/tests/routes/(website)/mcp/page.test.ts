@@ -1,10 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Mcp from '../../../../src/routes/(website)/mcp/+page.svelte';
-import { CLAUDE_CALL_APPROVAL, MCP_CLIENT_CONFIGS } from '$lib/data/mcp-integrations';
-import * as website from '$lib/i18n/messages-website';
-import * as shared from '$lib/i18n/messages-shared';
-import * as browser from '$lib/utils/browser';
+import { CLAUDE_CALL_APPROVAL, MCP_CLIENT_CONFIGS } from '#lib/data/mcp-integrations.js';
+import * as website from '#lib/i18n/messages-website.js';
+import * as shared from '#lib/i18n/messages-shared.js';
+import * as browser from '#lib/utils/browser.js';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('https://alloya.ru/mcp') } }));
 

@@ -1,13 +1,13 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { resendVerification as apiResendVerification } from '$lib/api/generated';
-	import { NoticeBanner } from '$lib/components/ui/notice-banner';
-	import { Button } from '$lib/components/ui/button';
-	import { Spinner } from '$lib/components/ui/spinner';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { resendVerification as apiResendVerification } from '#lib/api/generated/index.js';
+	import { NoticeBanner } from '#lib/components/ui/notice-banner/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Mail } from '@lucide/svelte';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { getErrorMessage } from '$lib/utils';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
 	import { needsEmailVerification } from './helpers';
 
 	const email = $derived(auth.state.user?.email ?? '');

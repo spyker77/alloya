@@ -1,11 +1,11 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { Button } from '$lib/components/ui/button';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { Smartphone } from '@lucide/svelte';
-	import { formatCostMinor } from '$lib/utils';
-	import { CopyButton } from '$lib/components/ui/copy-button';
+	import { formatCostMinor } from '#lib/utils/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 
 	interface Props {
 		amount: number;

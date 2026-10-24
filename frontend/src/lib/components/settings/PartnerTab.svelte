@@ -1,18 +1,18 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { page } from '$app/state';
-	import { getPartnerStats } from '$lib/api/generated';
-	import type { PartnerAccrued, PartnerStatementOut } from '$lib/api/generated';
-	import { applySortDirection, toggleSort, type SortDirection } from '$lib/utils';
-	import { CopyButton } from '$lib/components/ui/copy-button';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
-	import { Button } from '$lib/components/ui/button';
-	import { RowActions } from '$lib/components/ui/row-actions';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Input } from '$lib/components/ui/input';
+	import { getPartnerStats } from '#lib/api/generated/index.js';
+	import type { PartnerAccrued, PartnerStatementOut } from '#lib/api/generated/index.js';
+	import { applySortDirection, toggleSort, type SortDirection } from '#lib/utils/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { StatCard, StatCardSkeleton } from '#lib/components/ui/stat-card/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { RowActions } from '#lib/components/ui/row-actions/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
 	import {
 		SortableTableHead,
 		Table,
@@ -21,16 +21,16 @@
 		TableHead,
 		TableHeader,
 		TableRow
-	} from '$lib/components/ui/table';
-	import { formatCostMinor, parseUTCDate } from '$lib/utils/format';
-	import { downloadCsv } from '$lib/utils/csv';
-	import { getLocale } from '$lib/i18n/runtime';
-	import { plural } from '$lib/i18n/plural';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
-	import { STARTER_BONUS_PCT } from '$lib/data/partner-tiers';
+	} from '#lib/components/ui/table/index.js';
+	import { formatCostMinor, parseUTCDate } from '#lib/utils/format.js';
+	import { downloadCsv } from '#lib/utils/csv.js';
+	import { getLocale } from '#lib/i18n/runtime.js';
+	import { plural } from '#lib/i18n/plural.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
+	import { STARTER_BONUS_PCT } from '#lib/data/partner-tiers.js';
 	import { Award, Download, Receipt, TrendingUp, Users } from '@lucide/svelte';
 
 	const load = createResource(() => getPartnerStats({ throwOnError: true }), {

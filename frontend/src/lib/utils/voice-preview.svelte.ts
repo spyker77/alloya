@@ -1,8 +1,8 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { voiceSample } from '$lib/api/generated';
-import type { VoiceType } from '$lib/constants';
-import type { YandexAmpluaType } from '$lib/data/voice-amplua';
-import { AmplitudeMeter } from '$lib/utils/amplitude-meter.svelte';
+import { voiceSample } from '#lib/api/generated/index.js';
+import type { VoiceType } from '#lib/constants.js';
+import type { YandexAmpluaType } from '#lib/data/voice-amplua.js';
+import { AmplitudeMeter } from '#lib/utils/amplitude-meter.svelte.js';
 
 export const voiceKey = (voice: string, amplua: string, text?: string): string => `${voice}:${amplua}:${text ?? ''}`;
 

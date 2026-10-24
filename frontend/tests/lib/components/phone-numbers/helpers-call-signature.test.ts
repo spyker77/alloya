@@ -3,8 +3,8 @@ import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
-import { originatingRentedNumber, signaturePresentation } from '$lib/components/phone-numbers/helpers';
-import * as m from '$lib/i18n/messages-dashboard';
+import { originatingRentedNumber, signaturePresentation } from '#lib/components/phone-numbers/helpers.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
 
 describe('signaturePresentation', () => {
 	it('reads an active signature as reassurance, not as a pending job', () => {

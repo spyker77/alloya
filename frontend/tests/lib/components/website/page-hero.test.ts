@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import PageHero from '$lib/components/website/PageHero.svelte';
+import PageHero from '#lib/components/website/PageHero.svelte';
 
 let component: ReturnType<typeof mount>;
 

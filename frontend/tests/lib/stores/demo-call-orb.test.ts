@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DemoCallOrb, ORB_DECAY_SECONDS, ORB_UTTERANCE_LEVEL, orbEnvelope } from '$lib/stores/demo-call-orb.svelte';
+import { DemoCallOrb, ORB_DECAY_SECONDS, ORB_UTTERANCE_LEVEL, orbEnvelope } from '#lib/stores/demo-call-orb.svelte.js';
 
 const T0 = 1_000_000;
 

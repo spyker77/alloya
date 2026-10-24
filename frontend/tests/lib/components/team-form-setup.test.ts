@@ -2,21 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount, type Component } from 'svelte';
 import { goto } from '$app/navigation';
 import { toast } from 'svelte-sonner';
-import * as api from '$lib/api/generated';
-import type { AssistantResponse, KnowledgeDocumentResponse, TeamResponse } from '$lib/api/generated';
-import { TeamForm } from '$lib/components/team-form';
-import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
-import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+import * as api from '#lib/api/generated/index.js';
+import type { AssistantResponse, KnowledgeDocumentResponse, TeamResponse } from '#lib/api/generated/index.js';
+import { TeamForm } from '#lib/components/team-form/index.js';
+import { MarkdownEditor } from '#lib/components/ui/markdown-editor/index.js';
+import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 import TeamEdit from '../../../src/routes/dashboard/teams/[id]/+page.svelte';
 import TeamNew from '../../../src/routes/dashboard/teams/new/+page.svelte';
-import * as m from '$lib/i18n/messages-dashboard';
-import * as shared from '$lib/i18n/messages-shared';
-import { openSocket, closeSocket } from '$lib/utils/socket';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import * as shared from '#lib/i18n/messages-shared.js';
+import { openSocket, closeSocket } from '#lib/utils/socket.js';
 
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('$lib/utils/socket', () => ({ openSocket: vi.fn(), closeSocket: vi.fn() }));
-vi.mock('$lib/utils/metrika', () => ({ reachGoal: vi.fn(), MetrikaGoal: { TestCallStarted: 'test' } }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/utils/socket.js', () => ({ openSocket: vi.fn(), closeSocket: vi.fn() }));
+vi.mock('#lib/utils/metrika.js', () => ({ reachGoal: vi.fn(), MetrikaGoal: { TestCallStarted: 'test' } }));
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	updateTeam: vi.fn(),
 	createTeam: vi.fn(),

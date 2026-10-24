@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseSnippet } from '$lib/utils/snippet';
+import { parseSnippet } from '#lib/utils/snippet.js';
 
 describe('parseSnippet', () => {
 	it('splits a ts_headline result into plain and highlighted segments', () => {

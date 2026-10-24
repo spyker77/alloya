@@ -6,7 +6,9 @@ import { describe, expect, it } from 'vitest';
 const SRC = resolve(__dirname, '../src');
 const CLIPBOARD_OWNER = 'browser.ts';
 const FEEDBACK_OWNER = 'copy-feedback.svelte.ts';
-const WEBSITE_MESSAGES = readFileSync(resolve(__dirname, '../src/lib/i18n/messages-website.ts'), 'utf8');
+const WEBSITE_MESSAGES = ['messages-website.ts', 'messages-legal.ts']
+	.map((name) => readFileSync(resolve(__dirname, '../src/lib/i18n', name), 'utf8'))
+	.join('\n');
 const KNOWLEDGE_API = readFileSync(resolve(__dirname, '../../backend/src/api/knowledge.py'), 'utf8');
 
 function sourceFiles(dir: string): string[] {

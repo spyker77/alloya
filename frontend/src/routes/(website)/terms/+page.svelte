@@ -1,11 +1,11 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-legal.js';
 	import { page } from '$app/state';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import LegalDocument from '$lib/components/website/LegalDocument.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import { LEGAL } from '$lib/legal';
-	import { BRAND } from '$lib/identity';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import LegalDocument from '#lib/components/website/LegalDocument.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import { LEGAL } from '#lib/legal.js';
+	import { BRAND } from '#lib/identity.js';
 
 	const termsJsonLd = $derived({
 		'@context': 'https://schema.org',

@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import CtaSection from '$lib/components/website/CtaSection.svelte';
-import * as m from '$lib/i18n/messages-website';
+import CtaSection from '#lib/components/website/CtaSection.svelte';
+import * as m from '#lib/i18n/messages-website.js';
 
 let component: ReturnType<typeof mount>;
 

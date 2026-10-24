@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, tick, unmount } from 'svelte';
 import Layout from '../../src/routes/+layout.svelte';
-import { clearAttribution, getRegistrationAttribution } from '$lib/utils/attribution';
+import { clearAttribution, getRegistrationAttribution } from '#lib/utils/attribution.js';
 
 const { currentPage } = await vi.hoisted(async () => {
 	const { fromStore, writable } = await import('svelte/store');
@@ -18,9 +18,9 @@ vi.mock('$app/state', () => ({
 		}
 	}
 }));
-vi.mock('$lib/stores/auth.svelte', () => ({ auth: { init: vi.fn() } }));
-vi.mock('$lib/stores/push.svelte', () => ({ push: { init: vi.fn() } }));
-vi.mock('$lib/stores/theme.svelte', () => ({ theme: { init: vi.fn(), resolved: 'light' } }));
+vi.mock('#lib/stores/auth.svelte.js', () => ({ auth: { init: vi.fn() } }));
+vi.mock('#lib/stores/push.svelte.js', () => ({ push: { init: vi.fn() } }));
+vi.mock('#lib/stores/theme.svelte.js', () => ({ theme: { init: vi.fn(), resolved: 'light' } }));
 vi.mock('svelte-sonner', () => ({ Toaster: () => ({}) }));
 
 let component: ReturnType<typeof mount> | undefined;

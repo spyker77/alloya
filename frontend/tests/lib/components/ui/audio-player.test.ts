@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import AudioPlayer from '$lib/components/ui/audio-player/audio-player.svelte';
-import * as api from '$lib/api/generated';
-import * as m from '$lib/i18n/messages-dashboard';
+import AudioPlayer from '#lib/components/ui/audio-player/audio-player.svelte';
+import * as api from '#lib/api/generated/index.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
 import { AudioPlayerFake } from './audio-player-fake';
 
 vi.mock('wavesurfer.js', async () => ({ default: (await import('./audio-player-fake')).AudioPlayerFake }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	getCallRecording: vi.fn()
 }));

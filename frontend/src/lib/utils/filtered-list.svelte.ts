@@ -1,5 +1,5 @@
-import { SEARCH_DEBOUNCE_MS } from '$lib/constants';
-import { createResource } from '$lib/utils/resource.svelte';
+import { SEARCH_DEBOUNCE_MS } from '#lib/constants.js';
+import { createResource } from '#lib/utils/resource.svelte.js';
 
 export interface FilteredListResult {
 	total: number;

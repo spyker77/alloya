@@ -1,4 +1,4 @@
-import { parseUTCDate } from '$lib/utils/format';
+import { parseUTCDate } from '#lib/utils/format.js';
 
 export type DayGroup<T> = { key: string; date: Date; items: T[] };
 

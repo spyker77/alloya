@@ -1,32 +1,32 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import { websiteRoleMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
+	import * as m from '#lib/i18n/messages-website.js';
+	import { websiteRoleMessages, websiteVerticalMessages } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 	import { ArrowRight, CircleCheck, Shield, Server, Sparkles, Gift } from '@lucide/svelte';
-	import { LEGAL } from '$lib/legal';
-	import { BRAND } from '$lib/identity';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import IndustryStatBar from '$lib/components/website/IndustryStatBar.svelte';
-	import VerticalLossCalculator from '$lib/components/website/VerticalLossCalculator.svelte';
-	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
+	import { LEGAL } from '#lib/legal.js';
+	import { BRAND } from '#lib/identity.js';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import IndustryStatBar from '#lib/components/website/IndustryStatBar.svelte';
+	import VerticalLossCalculator from '#lib/components/website/VerticalLossCalculator.svelte';
+	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
 
-	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import TrustBar from '$lib/components/website/TrustBar.svelte';
-	import RoleGrid from '$lib/components/website/RoleGrid.svelte';
-	import TagBadge from '$lib/components/website/TagBadge.svelte';
-	import HeroSection from '$lib/components/website/HeroSection.svelte';
-	import HeroHeading from '$lib/components/website/HeroHeading.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import { faqItems } from '$lib/i18n/lookups-website';
-	import { buildFaqJsonLd } from '$lib/seo';
-	import { ASSISTANT_ROLES, getRoleBySlug } from '$lib/data/assistant-roles';
-	import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import TrustBar from '#lib/components/website/TrustBar.svelte';
+	import RoleGrid from '#lib/components/website/RoleGrid.svelte';
+	import TagBadge from '#lib/components/website/TagBadge.svelte';
+	import HeroSection from '#lib/components/website/HeroSection.svelte';
+	import HeroHeading from '#lib/components/website/HeroHeading.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
+	import { faqItems } from '#lib/i18n/lookups-website.js';
+	import { buildFaqJsonLd } from '#lib/seo.js';
+	import { ASSISTANT_ROLES, getRoleBySlug } from '#lib/data/assistant-roles.js';
+	import { INDUSTRY_VERTICALS } from '#lib/data/industry-verticals.js';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();

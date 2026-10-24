@@ -1,16 +1,16 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { requestInvoice } from '$lib/api/generated';
-	import type { LegalEntityProfileResponse } from '$lib/api/generated';
+	import { requestInvoice } from '#lib/api/generated/index.js';
+	import type { LegalEntityProfileResponse } from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { Button } from '$lib/components/ui/button';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { getErrorMessage } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { getErrorMessage } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
 	import PlanPickerList from './PlanPickerList.svelte';
 
 	interface Props {

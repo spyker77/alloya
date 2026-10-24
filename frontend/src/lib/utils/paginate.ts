@@ -1,12 +1,14 @@
+import type { page } from '$app/state';
+
 export const DEFAULT_PAGE_SIZE = 20;
 
 export function buildListUrl(
-	current: URL,
+	current: typeof page.url,
 	filters: Record<string, string | undefined>,
 	targetPage: number,
 	pageSize: number
 ): string {
-	const url = new URL(current);
+	const url = new URL(current.href);
 	const applied: Record<string, string | undefined> = {
 		...filters,
 		page: targetPage > 1 ? String(targetPage) : undefined,

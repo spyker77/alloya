@@ -6,7 +6,7 @@ import {
 	coerceVoice,
 	DEFAULT_VOICE,
 	VOICES
-} from '$lib/constants';
+} from '#lib/constants.js';
 
 describe('CallStatus enum', () => {
 	it.each([

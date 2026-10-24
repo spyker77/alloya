@@ -5,22 +5,22 @@ const { mockGetWorkspaceTrial } = vi.hoisted(() => ({
 	mockGetWorkspaceTrial: vi.fn()
 }));
 
-vi.mock('$lib/api/generated', () => ({
+vi.mock('#lib/api/generated/index.js', () => ({
 	getWorkspaceTrial: mockGetWorkspaceTrial
 }));
 
 beforeAll(async () => {
-	await import('$lib/stores/trial.svelte');
+	await import('#lib/stores/trial.svelte.js');
 });
 
 describe('trial store', () => {
-	let trial: Awaited<typeof import('$lib/stores/trial.svelte')>['trial'];
+	let trial: Awaited<typeof import('#lib/stores/trial.svelte.js')>['trial'];
 
 	beforeEach(async () => {
 		vi.resetModules();
 		vi.useFakeTimers();
 
-		const module = await import('$lib/stores/trial.svelte');
+		const module = await import('#lib/stores/trial.svelte.js');
 		trial = module.trial;
 	});
 

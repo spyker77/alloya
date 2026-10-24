@@ -1,15 +1,22 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
-	import type { PaymentResponse } from '$lib/api/generated';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { SortableTableHead, Table, TableBody, TableCell, TableHeader, TableRow } from '$lib/components/ui/table';
-	import { SkeletonTable } from '$lib/components/ui/skeleton';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import type { PaymentResponse } from '#lib/api/generated/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import {
+		SortableTableHead,
+		Table,
+		TableBody,
+		TableCell,
+		TableHeader,
+		TableRow
+	} from '#lib/components/ui/table/index.js';
+	import { SkeletonTable } from '#lib/components/ui/skeleton/index.js';
 	import { CreditCard } from '@lucide/svelte';
-	import { applySortDirection, formatCostMinor, formatDate, toggleSort, type SortDirection } from '$lib/utils';
+	import { applySortDirection, formatCostMinor, formatDate, toggleSort, type SortDirection } from '#lib/utils/index.js';
 	import { paymentAmount, paymentPurpose } from './helpers';
 
 	interface Props {

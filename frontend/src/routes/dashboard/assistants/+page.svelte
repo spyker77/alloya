@@ -1,40 +1,47 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { DEFAULT_PAGE_SIZE, buildListUrl } from '$lib/utils/paginate';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { DEFAULT_PAGE_SIZE, buildListUrl } from '#lib/utils/paginate.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { voiceLabel } from '$lib/i18n/lookups-dashboard';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import { voiceLabel } from '#lib/i18n/lookups-dashboard.js';
 	import { onMount } from 'svelte';
-	import { replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { getAssistantsAnalytics, listAssistants } from '$lib/api/generated';
+	import { getAssistantsAnalytics, listAssistants } from '#lib/api/generated/index.js';
 	import type {
 		AssistantResponse as Assistant,
 		AnalyticsAssistantsResponse,
 		AnalyticsAssistantItem,
 		AssistantLeaderboardEntry
-	} from '$lib/api/generated';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { Button } from '$lib/components/ui/button';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Avatar } from '$lib/components/ui/avatar';
-	import { Table, TableBody, TableLinkCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
-	import { Pagination } from '$lib/components/ui/pagination';
-	import { StatCard } from '$lib/components/ui/stat-card';
+	} from '#lib/api/generated/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Avatar } from '#lib/components/ui/avatar/index.js';
+	import {
+		Table,
+		TableBody,
+		TableLinkCell,
+		TableHeader,
+		TableRow,
+		SortableTableHead
+	} from '#lib/components/ui/table/index.js';
+	import { Pagination } from '#lib/components/ui/pagination/index.js';
+	import { StatCard } from '#lib/components/ui/stat-card/index.js';
 	function splitLeadingNumber(formatted: string): [string, string] {
 		const match = formatted.match(/^(\d[\d\s]*)\s+(\D.*)$/);
 		return match ? [match[1], match[2]] : [formatted, ''];
 	}
 
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { EmptyState, NoResults } from '$lib/components/ui/empty-state';
-	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
-	import { FilterBar } from '$lib/components/ui/filter-bar';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { EmptyState, NoResults } from '#lib/components/ui/empty-state/index.js';
+	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
+	import { FilterBar } from '#lib/components/ui/filter-bar/index.js';
 	import {
 		applySortDirection,
 		formatCostMinor,
@@ -43,10 +50,10 @@
 		parseUTCDate,
 		toggleSort,
 		type SortDirection
-	} from '$lib/utils';
-	import { VOICES } from '$lib/constants';
-	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
-	import { removedAssistantIds } from '$lib/stores/optimistic.svelte';
+	} from '#lib/utils/index.js';
+	import { VOICES } from '#lib/constants.js';
+	import { createFilteredList } from '#lib/utils/filtered-list.svelte.js';
+	import { removedAssistantIds } from '#lib/stores/optimistic.svelte.js';
 	import {
 		Plus,
 		Trophy,
@@ -66,8 +73,10 @@
 	let leaderboard = $derived.by(() => {
 		const lb = data.leaderboard;
 		if (!lb) return lb;
+
 		const keep = (e: AssistantLeaderboardEntry | null | undefined): AssistantLeaderboardEntry | null =>
 			e && removedAssistantIds.has(e.assistant_id) ? null : (e ?? null);
+
 		return {
 			...lb,
 			top_performer: keep(lb.top_performer),
@@ -157,7 +166,7 @@
 		serverTotal: () => data.totalAssistants,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			replaceState(updateUrl(targetPage), {});
+			goto(updateUrl(targetPage), { shallow: true, replace: true });
 
 			const [response, analytics] = await Promise.all([
 				listAssistants({
@@ -304,7 +313,7 @@
 					{#if leaderboard?.needs_attention}
 						{leaderboard.needs_attention.formatted_value}
 					{:else}
-						&#10003;
+						✓
 					{/if}
 				{/snippet}
 				{#snippet subtitle()}
@@ -498,20 +507,24 @@
 													</div>
 												</div>
 											</TableLinkCell>
-											<TableLinkCell {href}>
-												<Badge variant="secondary">{voiceLabel(assistant.voice)}</Badge>
-											</TableLinkCell>
-											<TableLinkCell {href}>
-												<span class="text-sm">{getStats(assistant.id)?.total_calls ?? 0}</span>
-											</TableLinkCell>
+
+											<TableLinkCell {href}
+												><Badge variant="secondary">{voiceLabel(assistant.voice)}</Badge></TableLinkCell
+											>
+											<TableLinkCell {href}
+												><span class="text-sm">{getStats(assistant.id)?.total_calls ?? 0}</span></TableLinkCell
+											>
+
 											<TableLinkCell {href}>
 												<span class="text-sm"
 													>{formatCostMinor(getStats(assistant.id)?.total_cost, getStats(assistant.id)?.currency)}</span
 												>
 											</TableLinkCell>
-											<TableLinkCell {href}>
-												<span class="text-muted-foreground text-sm">{formatDate(assistant.created_at)}</span>
-											</TableLinkCell>
+
+											<TableLinkCell {href}
+												><span class="text-muted-foreground text-sm">{formatDate(assistant.created_at)}</span
+												></TableLinkCell
+											>
 										</TableRow>
 									{/each}
 								</TableBody>

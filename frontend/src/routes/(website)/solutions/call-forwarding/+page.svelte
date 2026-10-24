@@ -1,27 +1,27 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { faqItems } from '$lib/i18n/lookups-website';
+	import * as m from '#lib/i18n/messages-website.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { faqItems } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
-	import { buildFaqJsonLd, buildHowToJsonLd } from '$lib/seo';
-	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
+	import { buildFaqJsonLd, buildHowToJsonLd } from '#lib/seo.js';
+	import { createCopyFeedback } from '#lib/utils/copy-feedback.svelte.js';
 	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Shield, Sparkles } from '@lucide/svelte';
-	import PageMeta from '$lib/components/website/PageMeta.svelte';
-	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import Section from '$lib/components/website/Section.svelte';
-	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
-	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
-	import HeroSection from '$lib/components/website/HeroSection.svelte';
-	import HeroHeading from '$lib/components/website/HeroHeading.svelte';
-	import TagBadge from '$lib/components/website/TagBadge.svelte';
-	import FaqSection from '$lib/components/website/FaqSection.svelte';
-	import CtaSection from '$lib/components/website/CtaSection.svelte';
-	import TrustBar from '$lib/components/website/TrustBar.svelte';
-	import OperatorGrid from '$lib/components/website/OperatorGrid.svelte';
-	import LiveDemoCall from '$lib/components/website/LiveDemoCall.svelte';
-	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
-	import { FORWARDING_CODES, FORWARDING_OPERATORS } from '$lib/data/forwarding-operators';
+	import PageMeta from '#lib/components/website/PageMeta.svelte';
+	import JsonLd from '#lib/components/website/JsonLd.svelte';
+	import Section from '#lib/components/website/Section.svelte';
+	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
+	import HeroSection from '#lib/components/website/HeroSection.svelte';
+	import HeroHeading from '#lib/components/website/HeroHeading.svelte';
+	import TagBadge from '#lib/components/website/TagBadge.svelte';
+	import FaqSection from '#lib/components/website/FaqSection.svelte';
+	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import TrustBar from '#lib/components/website/TrustBar.svelte';
+	import OperatorGrid from '#lib/components/website/OperatorGrid.svelte';
+	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
+	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
+	import { FORWARDING_CODES, FORWARDING_OPERATORS } from '#lib/data/forwarding-operators.js';
 
 	const copyFeedback = createCopyFeedback();
 

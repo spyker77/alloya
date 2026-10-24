@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { afterNavigate } from '$app/navigation';
-	import { METRIKA_ID as id } from '$lib/utils/metrika';
+	import { METRIKA_ID as id } from '#lib/utils/metrika.js';
 
 	const enabled = () => location.hostname === 'alloya.ru';
 
@@ -24,6 +24,7 @@
 	});
 
 	afterNavigate((nav) => {
+		if (nav.shallow && nav.type === 'goto') return;
 		if (!enabled() || nav.type === 'enter') return;
 		const ym = (window as any).ym;
 		if (typeof ym === 'function') ym(id, 'hit', location.href);

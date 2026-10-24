@@ -1,8 +1,8 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { cn } from '$lib/utils';
-	import { Button } from '$lib/components/ui/button';
-	import { ActionGroup, type ActionLayout } from '$lib/components/ui/action-group';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { cn } from '#lib/utils/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ActionGroup, type ActionLayout } from '#lib/components/ui/action-group/index.js';
 	import { ChevronLeft } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 

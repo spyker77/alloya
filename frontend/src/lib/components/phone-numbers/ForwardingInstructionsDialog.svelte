@@ -1,15 +1,15 @@
 <script lang="ts">
-	import { ActionGroup } from '$lib/components/ui/action-group';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import type { PhoneNumberResponse as PhoneNumber } from '$lib/api/generated';
-	import { Alert } from '$lib/components/ui/alert';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import { Dialog } from '$lib/components/ui/dialog';
+	import type { PhoneNumberResponse as PhoneNumber } from '#lib/api/generated/index.js';
+	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
 	import { Check, Copy } from '@lucide/svelte';
-	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
+	import { createCopyFeedback } from '#lib/utils/copy-feedback.svelte.js';
 	import { FORWARDING_CANCEL_CODE, FORWARDING_MODES, forwardingDialCode, type ForwardingMode } from './forwarding';
 
 	interface Props {

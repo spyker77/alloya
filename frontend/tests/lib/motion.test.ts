@@ -3,7 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 const reduced = { current: false };
 vi.mock('svelte/motion', () => ({ prefersReducedMotion: reduced }));
 
-const { scrollBehavior } = await import('$lib/motion');
+const { scrollBehavior } = await import('#lib/motion.js');
 
 describe('scrollBehavior', () => {
 	beforeEach(() => {

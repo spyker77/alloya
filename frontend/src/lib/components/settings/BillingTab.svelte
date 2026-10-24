@@ -1,6 +1,6 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import {
 		cancelScheduledPlanChange,
@@ -8,18 +8,18 @@
 		checkPaymentStatus,
 		getBillingOverview,
 		resumeSubscription
-	} from '$lib/api/generated';
+	} from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
 	import { onMount } from 'svelte';
-	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { Button } from '$lib/components/ui/button';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { LoadError } from '$lib/components/ui/load-error';
-	import { deriveRunway, formatDateShort, getErrorMessage } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { REGION } from '$lib/region';
+	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
+	import { deriveRunway, formatDateShort, getErrorMessage } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { REGION } from '#lib/region.js';
 	import BalanceCard from './billing/BalanceCard.svelte';
 	import BillingStatusBanner from './billing/BillingStatusBanner.svelte';
 	import { paysByWire } from './billing/helpers';

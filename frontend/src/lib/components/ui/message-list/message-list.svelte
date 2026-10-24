@@ -8,10 +8,10 @@
 </script>
 
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
-	import { cn } from '$lib/utils';
-	import { SCROLL_AT_BOTTOM_THRESHOLD_PX } from '$lib/constants';
-	import { scrollBehavior } from '$lib/motion';
+	import * as m from '#lib/i18n/messages-shared.js';
+	import { cn } from '#lib/utils/index.js';
+	import { SCROLL_AT_BOTTOM_THRESHOLD_PX } from '#lib/constants.js';
+	import { scrollBehavior } from '#lib/motion.js';
 	import { ArrowDown } from '@lucide/svelte';
 
 	let { class: className, messages = [], children, ...restProps }: MessageListProps = $props();

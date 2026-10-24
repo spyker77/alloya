@@ -1,15 +1,15 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-shared';
+	import * as m from '#lib/i18n/messages-shared.js';
 	import { page } from '$app/state';
-	import { invalidateAll } from '$app/navigation';
-	import { Button } from '$lib/components/ui/button';
-	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
+	import { refreshAll } from '$app/navigation';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
 
 	let isRetrying = $state(false);
 
 	async function retry() {
 		isRetrying = true;
-		await invalidateAll();
+		await refreshAll();
 		isRetrying = false;
 	}
 </script>

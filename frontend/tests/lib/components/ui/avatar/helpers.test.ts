@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { AVATAR_MAX_BYTES, avatarBlendPct, avatarInitial, validateAvatarFile } from '$lib/components/ui/avatar/helpers';
+import {
+	AVATAR_MAX_BYTES,
+	avatarBlendPct,
+	avatarInitial,
+	validateAvatarFile
+} from '#lib/components/ui/avatar/helpers.js';
 
 describe('avatarInitial', () => {
 	it('takes the first letter, uppercased', () => {

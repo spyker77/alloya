@@ -1,9 +1,9 @@
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { ActionGroup } from '$lib/components/ui/action-group';
+	import { cn } from '#lib/utils/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import type { Snippet } from 'svelte';
-	import type { IconComponent } from '$lib/types';
+	import type { IconComponent } from '#lib/types.js';
 
 	interface Props {
 		icon: IconComponent;

@@ -10,18 +10,18 @@ const { mockGetToken, mockTryRefresh, mockGetLiveCalls } = vi.hoisted(() => ({
 	mockGetLiveCalls: vi.fn()
 }));
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	getLiveWebSocketUrl: () => 'ws://test/api/live/ws',
 	getToken: mockGetToken,
 	tryRefresh: mockTryRefresh
 }));
 
-vi.mock('$lib/api/generated', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/api/generated')>()),
+vi.mock('#lib/api/generated/index.js', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/api/generated/index.js')>()),
 	getLiveCalls: mockGetLiveCalls
 }));
 
-vi.mock('$lib/i18n/messages-shared', () => ({
+vi.mock('#lib/i18n/messages-shared.js', () => ({
 	common_unknown: () => 'unknown',
 	errors_networkconnect: () => 'network-connect',
 	errors_networkreconnect: () => 'network-reconnect',
@@ -95,8 +95,8 @@ afterEach(() => {
 });
 
 async function replay(frames: TapedFrame[]) {
-	const { liveWebSocket } = await import('$lib/stores/websocket.svelte');
-	const { liveCalls } = await import('$lib/stores/live-calls.svelte');
+	const { liveWebSocket } = await import('#lib/stores/websocket.svelte.js');
+	const { liveCalls } = await import('#lib/stores/live-calls.svelte.js');
 	liveWebSocket.connect();
 	liveCalls.start();
 	await vi.advanceTimersByTimeAsync(0);

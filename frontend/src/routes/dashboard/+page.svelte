@@ -1,25 +1,25 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
-	import { callCostLabel } from '$lib/i18n/lookups-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
+	import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { getAnalyticsSummary, getBillingOverview, getCallsAnalytics } from '$lib/api/generated';
+	import { getAnalyticsSummary, getBillingOverview, getCallsAnalytics } from '#lib/api/generated/index.js';
 	import type {
 		AnalyticsCallsResponse,
 		AnalyticsSummary,
 		PhoneNumberResponse,
 		PhoneNumberStatusEnum
-	} from '$lib/api/generated';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { StatusBadge } from '$lib/components/ui/status-badge';
-	import { Button } from '$lib/components/ui/button';
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { CallChart } from '$lib/components/ui/chart';
-	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
-	import { StatCard } from '$lib/components/ui/stat-card';
-	import { RunwayCard } from '$lib/components/ui/runway-card';
+	} from '#lib/api/generated/index.js';
+	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import { CallChart } from '#lib/components/ui/chart/index.js';
+	import { SentimentBreakdown } from '#lib/components/ui/sentiment-breakdown/index.js';
+	import { StatCard } from '#lib/components/ui/stat-card/index.js';
+	import { RunwayCard } from '#lib/components/ui/runway-card/index.js';
 	import {
 		callCounterparty,
 		deriveRunway,
@@ -28,10 +28,10 @@
 		formatDurationLong,
 		formatNumber,
 		todayLocalISO
-	} from '$lib/utils';
-	import { auth } from '$lib/stores/auth.svelte';
-	import { trial } from '$lib/stores/trial.svelte';
-	import { plural } from '$lib/i18n/plural';
+	} from '#lib/utils/index.js';
+	import { auth } from '#lib/stores/auth.svelte.js';
+	import { trial } from '#lib/stores/trial.svelte.js';
+	import { plural } from '#lib/i18n/plural.js';
 	import {
 		CallDirection,
 		PERIOD_DAYS,
@@ -39,12 +39,12 @@
 		PhoneNumberStatus,
 		WorkspaceRole,
 		type DashboardPeriod
-	} from '$lib/constants';
-	import { NoticeBanner } from '$lib/components/ui/notice-banner';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { TitleFlourish } from '$lib/utils/title-flourish.svelte';
-	import { liveWebSocket } from '$lib/stores/websocket.svelte';
+	} from '#lib/constants.js';
+	import { NoticeBanner } from '#lib/components/ui/notice-banner/index.js';
+	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { TitleFlourish } from '#lib/utils/title-flourish.svelte.js';
+	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
 	import { ArrowRight, Phone, CircleCheck, Clock, Users, Send, Inbox, TriangleAlert } from '@lucide/svelte';
 
 	let { data } = $props();

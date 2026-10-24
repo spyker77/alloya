@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import { inputVariants } from '$lib/components/ui/control-variants';
+	import { cn } from '#lib/utils/index.js';
+	import { inputVariants } from '#lib/components/ui/control-variants.js';
 	import type { HTMLTextareaAttributes } from 'svelte/elements';
 
 	type Props = Omit<HTMLTextareaAttributes, 'value'> & {

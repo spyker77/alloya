@@ -6,13 +6,13 @@ const { mockGetToken, mockTryRefresh } = vi.hoisted(() => ({
 	mockTryRefresh: vi.fn()
 }));
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	getLiveWebSocketUrl: () => 'ws://test/api/live/ws',
 	getToken: mockGetToken,
 	tryRefresh: mockTryRefresh
 }));
 
-vi.mock('$lib/i18n/messages-shared', () => ({
+vi.mock('#lib/i18n/messages-shared.js', () => ({
 	errors_networkconnect: () => 'network-connect',
 	errors_networkreconnect: () => 'network-reconnect',
 	errors_connectionerror: () => 'connection-error',
@@ -71,12 +71,12 @@ afterEach(() => {
 });
 
 async function loadStore() {
-	const mod = await import('$lib/stores/websocket.svelte');
+	const mod = await import('#lib/stores/websocket.svelte.js');
 	return mod.liveWebSocket;
 }
 
 beforeAll(async () => {
-	await import('$lib/stores/websocket.svelte');
+	await import('#lib/stores/websocket.svelte.js');
 });
 
 describe('WebSocketStore', () => {

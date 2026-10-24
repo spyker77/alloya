@@ -1,28 +1,28 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import { AssistantGuidelineStatus } from '$lib/constants';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import { AssistantGuidelineStatus } from '#lib/constants.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { tick, untrack } from 'svelte';
-	import { listAssistantGuidelines, updateAssistantGuideline } from '$lib/api/generated';
+	import { listAssistantGuidelines, updateAssistantGuideline } from '#lib/api/generated/index.js';
 	import type {
 		AssistantGuidelineResponse,
 		AssistantGuidelineStatusCounts,
 		AssistantGuidelineStatusEnum
-	} from '$lib/api/generated';
-	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import { EmptyState } from '$lib/components/ui/empty-state';
-	import { Pagination } from '$lib/components/ui/pagination';
-	import { SegmentedControl } from '$lib/components/ui/segmented-control';
-	import { Select } from '$lib/components/ui/select';
-	import { SectionHeader } from '$lib/components/ui/section-header';
-	import { ChatBubble } from '$lib/components/ui/chat-bubble';
+	} from '#lib/api/generated/index.js';
+	import { Card, CardContent } from '#lib/components/ui/card/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { EmptyState } from '#lib/components/ui/empty-state/index.js';
+	import { Pagination } from '#lib/components/ui/pagination/index.js';
+	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import { SectionHeader } from '#lib/components/ui/section-header/index.js';
+	import { ChatBubble } from '#lib/components/ui/chat-bubble/index.js';
 	import { ArrowRight, ChevronDown, History, RotateCcw, Undo2 } from '@lucide/svelte';
-	import { formatDateShort, formatTime, getErrorMessage, groupPositions, speakerRole } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { daysBetween, groupByDay } from '$lib/utils/learning-journal';
+	import { formatDateShort, formatTime, getErrorMessage, groupPositions, speakerRole } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { daysBetween, groupByDay } from '#lib/utils/learning-journal.js';
 
 	let {
 		assistantId,

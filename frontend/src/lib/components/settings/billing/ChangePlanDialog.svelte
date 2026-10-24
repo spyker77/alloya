@@ -1,23 +1,27 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { changePlan, listPlans, previewChangePlan, subscribe } from '$lib/api/generated';
-	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
+	import { changePlan, listPlans, previewChangePlan, subscribe } from '#lib/api/generated/index.js';
+	import { reachGoal, MetrikaGoal } from '#lib/utils/metrika.js';
 	import { untrack } from 'svelte';
-	import type { BillingPlanResponse, PaymentProviderEnum, ScheduledPlanChangeResponse } from '$lib/api/generated';
+	import type {
+		BillingPlanResponse,
+		PaymentProviderEnum,
+		ScheduledPlanChangeResponse
+	} from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import { Dialog } from '$lib/components/ui/dialog';
-	import { Spinner } from '$lib/components/ui/spinner';
-	import { formatCostMinor, formatDateShort, getErrorMessage, minorToMajor } from '$lib/utils';
-	import { createResource } from '$lib/utils/resource.svelte';
-	import { PlanChangeDirection, SubscriptionStatus } from '$lib/constants';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { formatCostMinor, formatDateShort, getErrorMessage, minorToMajor } from '#lib/utils/index.js';
+	import { createResource } from '#lib/utils/resource.svelte.js';
+	import { PlanChangeDirection, SubscriptionStatus } from '#lib/constants.js';
 	import { planPriceLabel, planTermsLabel } from './helpers';
-	import { pricingTierMessages } from '$lib/i18n/lookups-website';
-	import type { PricingTierKey } from '$lib/data/pricing';
-	import TierCard from '$lib/components/website/TierCard.svelte';
+	import { pricingTierMessages } from '#lib/i18n/lookups-website.js';
+	import type { PricingTierKey } from '#lib/data/pricing.js';
+	import TierCard from '#lib/components/website/TierCard.svelte';
 
 	interface Props {
 		open: boolean;

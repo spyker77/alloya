@@ -1,13 +1,13 @@
 <script lang="ts">
-	import * as mShared from '$lib/i18n/messages-shared';
-	import * as mDashboard from '$lib/i18n/messages-dashboard';
+	import * as mShared from '#lib/i18n/messages-shared.js';
+	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 
 	const m = { ...mShared, ...mDashboard };
 
-	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { PageHeader } from '$lib/components/ui/page-header';
-	import { Button } from '$lib/components/ui/button';
-	import { PhoneNumbers } from '$lib/components/phone-numbers';
+	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
+	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { PhoneNumbers } from '#lib/components/phone-numbers/index.js';
 	import { Plus } from '@lucide/svelte';
 
 	let { data } = $props();

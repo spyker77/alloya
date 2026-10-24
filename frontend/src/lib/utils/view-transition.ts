@@ -1,9 +1,14 @@
-interface NavigationTransition {
-	complete: Promise<void>;
-}
+import type { OnNavigate } from '$app/navigation';
 
-export function transitionNavigation(navigation: NavigationTransition): Promise<void> | undefined {
-	if (typeof document === 'undefined' || !document.startViewTransition) return;
+export function transitionNavigation(
+	navigation: Pick<OnNavigate, 'complete' | 'shallow' | 'type'>
+): Promise<void> | undefined {
+	if (
+		(navigation.shallow && navigation.type === 'goto') ||
+		typeof document === 'undefined' ||
+		!document.startViewTransition
+	)
+		return;
 
 	let releaseNavigation!: () => void;
 	const navigationStarted = new Promise<void>((resolve) => (releaseNavigation = resolve));
@@ -19,7 +24,11 @@ export function transitionNavigation(navigation: NavigationTransition): Promise<
 	try {
 		const transition = document.startViewTransition(async () => {
 			releaseNavigation();
-			await navigation.complete;
+			try {
+				await navigation.complete;
+			} catch {
+				transition.skipTransition();
+			}
 		});
 		void transition.ready.catch(observe);
 		void transition.updateCallbackDone.catch(observe);

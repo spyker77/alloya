@@ -67,15 +67,24 @@ async function watch(page, javaScriptEnabled) {
 	const requests = new Map();
 	const consoles = [];
 	let phase = { name: 'initial', allowed: {} };
+	let documentLoader;
 	function record(id) {
 		if (!requests.has(id)) requests.set(id, {});
 		return requests.get(id);
 	}
-	cdp.on('Network.requestWillBeSent', ({ requestId, request, type }) => {
+	cdp.on('Network.requestWillBeSent', ({ requestId, request, type, loaderId }) => {
+		if (type === 'Document') documentLoader = loaderId;
 		const item = record(requestId);
 		const url = new URL(request.url);
 		const api = url.origin === new URL(fixture.base_url).origin && ['Fetch', 'XHR'].includes(type);
-		Object.assign(item, { url: request.url, path: url.pathname, method: request.method, phase: phase.name, type });
+		Object.assign(item, {
+			url: request.url,
+			path: url.pathname,
+			method: request.method,
+			phase: phase.name,
+			type,
+			loaderId
+		});
 		item.kind = api && (!url.search || request.method === 'GET') && phase.allowed[`${request.method} ${url.pathname}`];
 		item.disabledScript =
 			!javaScriptEnabled &&
@@ -147,6 +156,29 @@ async function watch(page, javaScriptEnabled) {
 		phase(name, allowed) {
 			phase = { name, allowed };
 			progress(name);
+		},
+		async expire() {
+			const candidates = [];
+			for (const [requestId, item] of requests) {
+				if (
+					item.loaderId !== documentLoader ||
+					item.type !== 'Script' ||
+					!item.path.startsWith('/_app/immutable/chunks/')
+				)
+					continue;
+				const { body, base64Encoded } = await inspect(cdp.send('Network.getResponseBody', { requestId }));
+				const source = base64Encoded ? Buffer.from(body, 'base64').toString() : body;
+				if (/\bretryInit\s*:/.test(source) && /\bexpire\s*:/.test(source)) candidates.push(item.url);
+			}
+			assert.equal(candidates.length, 1, 'Find the served auth owner, not a separate test store');
+			await page.evaluate(async (url) => {
+				const owners = Object.values(await import(url)).filter(
+					(value) => value?.state?.status === 'authenticated' && typeof value.expire === 'function'
+				);
+				if (owners.length !== 1) throw new Error('Expected one authenticated served auth store');
+				owners[0].expire();
+				if (owners[0].state.status !== 'expired') throw new Error('Auth store did not expire');
+			}, candidates[0]);
 		},
 		async loggedOut() {
 			await assertAnonymous(page);
@@ -363,6 +395,42 @@ try {
 	await mobilePage.getByRole('button', { name: invitedWorkspace.name, exact: true }).click();
 	await assertDestination(mobilePage, callDestination);
 	assert.equal(workspaceId(await mobilePage.evaluate(() => localStorage.getItem('token'))), invitedWorkspaceId);
+	mobileWatch.phase('shallow-settings-tab', {});
+	const settingsEntry = '/dashboard/settings?source=identity-e2e#members';
+	const settingsDestination = '/dashboard/settings?source=identity-e2e&tab=team#members';
+	await mobilePage.goto(`${fixture.base_url}${settingsEntry}`);
+	await mobilePage.getByRole('tab', { name: 'Профиль', exact: true, selected: true }).waitFor();
+	let workspaceReloads = 0;
+	const countWorkspaceLoads = (request) => {
+		if (new URL(request.url()).pathname === '/api/workspace') workspaceReloads++;
+	};
+	mobilePage.on('request', countWorkspaceLoads);
+	const historyLength = await mobilePage.evaluate(() => history.length);
+	await mobilePage.getByRole('tab', { name: 'Участники', exact: true }).click();
+	await assertDestination(mobilePage, settingsDestination);
+	await mobilePage.getByRole('tab', { name: 'Участники', exact: true, selected: true }).waitFor();
+	await mobilePage.getByText(fixture.email, { exact: true }).filter({ visible: true }).waitFor();
+	assert.equal(await mobilePage.evaluate(() => history.length), historyLength);
+	assert.equal(workspaceReloads, 0, 'Tab switching must not rerun the settings route loader');
+	mobilePage.off('request', countWorkspaceLoads);
+	mobileWatch.phase('shallow-settings-expiry', {});
+	await mobileContext.clearCookies({ name: 'refresh_token' });
+	await mobileWatch.expire();
+	await mobilePage.getByLabel('Электронная почта', { exact: true }).waitFor();
+	const expiredUrl = new URL(mobilePage.url());
+	assert.equal(expiredUrl.pathname, '/login');
+	assert.equal(expiredUrl.searchParams.get('expired'), '1');
+	assert.equal(expiredUrl.searchParams.get('returnTo'), settingsDestination);
+	await mobilePage.getByText('Сессия истекла. Войдите снова.', { exact: true }).waitFor();
+	await assertAnonymous(mobilePage);
+	mobileWatch.phase('shallow-settings-return', {});
+	await submitLogin(mobilePage, fixture.email);
+	await mobilePage.getByRole('heading', { name: 'Выберите рабочее пространство', exact: true }).waitFor();
+	await mobilePage.getByRole('button', { name: invitedWorkspace.name, exact: true }).click();
+	await assertDestination(mobilePage, settingsDestination);
+	await mobilePage.getByRole('tab', { name: 'Участники', exact: true, selected: true }).waitFor();
+	await mobilePage.getByText(fixture.email, { exact: true }).filter({ visible: true }).waitFor();
+	assert.equal(workspaceId(await mobilePage.evaluate(() => localStorage.getItem('token'))), invitedWorkspaceId);
 	mobileWatch.phase('explicit-logout', { 'POST /api/auth/logout': 'logout' });
 	await mobilePage.goto(`${fixture.base_url}/dashboard/settings`);
 	await mobilePage.getByRole('button', { name: 'Выйти', exact: true }).click();
@@ -423,7 +491,7 @@ try {
 
 	assert.deepEqual(errors, []);
 	console.log(
-		'PASS  invitations, mobile call deep link + workspace choice, logout, hostile return controls, zero-membership onboarding'
+		'PASS  invitations, mobile call deep link + workspace choice, shallow settings expiry + return, logout, hostile return controls, zero-membership onboarding'
 	);
 	passed = true;
 } finally {

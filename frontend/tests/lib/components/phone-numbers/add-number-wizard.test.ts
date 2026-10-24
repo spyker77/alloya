@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import * as api from '$lib/api/generated';
-import AddNumberWizard from '$lib/components/phone-numbers/AddNumberWizard.svelte';
-import * as m from '$lib/i18n/messages-dashboard';
-import * as shared from '$lib/i18n/messages-shared';
+import * as api from '#lib/api/generated/index.js';
+import AddNumberWizard from '#lib/components/phone-numbers/AddNumberWizard.svelte';
+import * as m from '#lib/i18n/messages-dashboard.js';
+import * as shared from '#lib/i18n/messages-shared.js';
 
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('$lib/api/generated', async (original) => ({
+vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	rentalCatalog: vi.fn(),
 	rentalRegions: vi.fn(),

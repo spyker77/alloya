@@ -1,4 +1,4 @@
-import type { CountryCodeEnum, LegalFormEnum } from '$lib/api/generated';
+import type { CountryCodeEnum, LegalFormEnum } from '#lib/api/generated/index.js';
 
 export const LEGAL_FORMS_BY_COUNTRY: Record<CountryCodeEnum, LegalFormEnum[]> = {
 	RU: ['ru_llc', 'ru_ip', 'ru_jsc', 'ru_nonprofit'],

@@ -1,9 +1,9 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-dashboard';
-	import { cn } from '$lib/utils';
-	import { Label } from '$lib/components/ui/label';
-	import { Select } from '$lib/components/ui/select';
-	import type { SortDirection } from '$lib/utils';
+	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { cn } from '#lib/utils/index.js';
+	import { Label } from '#lib/components/ui/label/index.js';
+	import { Select } from '#lib/components/ui/select/index.js';
+	import type { SortDirection } from '#lib/utils/index.js';
 
 	interface SortOption {
 		column: string;

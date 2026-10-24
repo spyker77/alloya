@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isAccepted, validateFiles } from '$lib/components/ui/file-drop-zone/file-drop-zone-helpers';
+import { isAccepted, validateFiles } from '#lib/components/ui/file-drop-zone/file-drop-zone-helpers.js';
 
 function file(name: string, type: string, size = 0): File {
 	return new File([new Uint8Array(size)], name, { type });

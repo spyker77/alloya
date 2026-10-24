@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { PageHeader } from '$lib/components/ui/page-header';
+import { PageHeader } from '#lib/components/ui/page-header/index.js';
 
 let component: ReturnType<typeof mount> | undefined;
 afterEach(async () => {

@@ -1,5 +1,5 @@
-import type { SubscriptionWithPlanResponse, TrialSummaryResponse } from '$lib/api/generated';
-import { SubscriptionStatus } from '$lib/constants';
+import type { SubscriptionWithPlanResponse, TrialSummaryResponse } from '#lib/api/generated/index.js';
+import { SubscriptionStatus } from '#lib/constants.js';
 
 export const LOW_BALANCE_THRESHOLD_MINOR = 50_000;
 

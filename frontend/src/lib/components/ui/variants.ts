@@ -1,4 +1,4 @@
-import { cn } from '$lib/utils';
+import { cn } from '#lib/utils/index.js';
 
 type VariantOptions = Record<string, string>;
 

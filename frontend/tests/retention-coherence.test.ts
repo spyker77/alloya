@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 const BACKEND = readFileSync(resolve(__dirname, '../../backend/src/services/retention.py'), 'utf8');
 const COMPLIANCE = readFileSync(resolve(__dirname, '../../COMPLIANCE.md'), 'utf8');
 const FORMAL_POLICY = readFileSync(resolve(__dirname, '../../legal/personal-data-processing-policy.md'), 'utf8');
-const WEBSITE_POLICY = readFileSync(resolve(__dirname, '../src/lib/i18n/messages-website.ts'), 'utf8');
+const WEBSITE_POLICY = readFileSync(resolve(__dirname, '../src/lib/i18n/messages-legal.ts'), 'utf8');
 
 function exportBlock(name: string, nextName: string): string {
 	const start = WEBSITE_POLICY.indexOf(`export const ${name}`);

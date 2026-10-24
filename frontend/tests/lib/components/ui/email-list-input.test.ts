@@ -1,8 +1,8 @@
 import { afterEach, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import { EmailListInput } from '$lib/components/ui/email-list-input';
-import * as m from '$lib/i18n/messages-dashboard';
+import { EmailListInput } from '#lib/components/ui/email-list-input/index.js';
+import * as m from '#lib/i18n/messages-dashboard.js';
 
 const mounted: ReturnType<typeof mount>[] = [];
 

@@ -1,4 +1,4 @@
-import { countUp } from '$lib/utils/count-up.svelte';
+import { countUp } from '#lib/utils/count-up.svelte.js';
 
 export interface CountUpHarness {
 	readonly value: number;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
-import { PCMPlayer } from '$lib/utils/pcm-player';
+import { PCMPlayer } from '#lib/utils/pcm-player.js';
 
 interface FakeBuffer {
 	duration: number;

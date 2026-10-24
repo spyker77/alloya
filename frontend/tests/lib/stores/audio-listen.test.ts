@@ -12,12 +12,12 @@ const { mockGetToken, mockGetListenWebSocketUrl, playMock, destroyMock, volumeSe
 	})
 );
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('#lib/api/client.js', () => ({
 	getToken: mockGetToken,
 	getListenWebSocketUrl: mockGetListenWebSocketUrl
 }));
 
-vi.mock('$lib/utils/pcm-player', () => {
+vi.mock('#lib/utils/pcm-player.js', () => {
 	class FakePCMPlayer {
 		play = playMock;
 		destroy = destroyMock;
@@ -32,7 +32,7 @@ vi.mock('$lib/utils/pcm-player', () => {
 	return { PCMPlayer: FakePCMPlayer };
 });
 
-import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
+import { AudioListenStore } from '#lib/stores/audio-listen.svelte.js';
 
 interface FakeSocket {
 	url: string;

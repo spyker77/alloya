@@ -8,7 +8,9 @@ const EMAIL_DIR = resolve(__dirname, '../../backend/src/templates/email');
 const SURFACES: Record<string, string> = {
 	dashboard: readFileSync(resolve(__dirname, '../src/lib/i18n/messages-dashboard.ts'), 'utf8'),
 	shared: readFileSync(resolve(__dirname, '../src/lib/i18n/messages-shared.ts'), 'utf8'),
-	website: readFileSync(resolve(__dirname, '../src/lib/i18n/messages-website.ts'), 'utf8')
+	website: ['messages-website.ts', 'messages-legal.ts']
+		.map((name) => readFileSync(resolve(__dirname, '../src/lib/i18n', name), 'utf8'))
+		.join('\n')
 };
 for (const name of readdirSync(EMAIL_DIR)) {
 	SURFACES['email:' + name] = readFileSync(resolve(EMAIL_DIR, name), 'utf8');

@@ -1,4 +1,4 @@
-import * as m from '$lib/i18n/messages-website';
+import * as m from '#lib/i18n/messages-website.js';
 
 const WEBSITE_ROLE = {
 	appointment: {
@@ -262,73 +262,6 @@ export function faqItems(keys: readonly FaqKey[]) {
 		const e = faqEntryMessages(key);
 		return { q: () => e?.q() ?? '', a: () => e?.a() ?? '' };
 	});
-}
-
-const PRIVACY_SECTION = {
-	aitransparency: {
-		title: m.website_legal_privacy_aitransparency_title,
-		content: m.website_legal_privacy_aitransparency_content
-	},
-	biometric: {
-		title: m.website_legal_privacy_biometric_title,
-		content: m.website_legal_privacy_biometric_content
-	},
-	changes: {
-		title: m.website_legal_privacy_changes_title,
-		content: m.website_legal_privacy_changes_content
-	},
-	contactforms: {
-		title: m.website_legal_privacy_contactforms_title,
-		content: m.website_legal_privacy_contactforms_content
-	},
-	cookies: {
-		title: m.website_legal_privacy_cookies_title,
-		content: m.website_legal_privacy_cookies_content
-	},
-	datasecurity: {
-		title: m.website_legal_privacy_datasecurity_title,
-		content: m.website_legal_privacy_datasecurity_content
-	},
-	datasharing: {
-		title: m.website_legal_privacy_datasharing_title,
-		content: m.website_legal_privacy_datasharing_content
-	},
-	democalls: {
-		title: m.website_legal_privacy_democalls_title,
-		content: m.website_legal_privacy_democalls_content
-	},
-	hosting: {
-		title: m.website_legal_privacy_hosting_title,
-		content: m.website_legal_privacy_hosting_content
-	},
-	operator: {
-		title: m.website_legal_privacy_operator_title,
-		content: m.website_legal_privacy_operator_content
-	},
-	personaldata: {
-		title: m.website_legal_privacy_personaldata_title,
-		content: m.website_legal_privacy_personaldata_content
-	},
-	registry: {
-		title: m.website_legal_privacy_registry_title,
-		content: m.website_legal_privacy_registry_content
-	},
-	retention: {
-		title: m.website_legal_privacy_retention_title,
-		content: m.website_legal_privacy_retention_content
-	},
-	rights: {
-		title: m.website_legal_privacy_rights_title,
-		content: m.website_legal_privacy_rights_content
-	},
-	serverlogs: {
-		title: m.website_legal_privacy_serverlogs_title,
-		content: m.website_legal_privacy_serverlogs_content
-	}
-} as const;
-
-export function privacySectionMessages(section: string) {
-	return PRIVACY_SECTION[section as keyof typeof PRIVACY_SECTION];
 }
 
 const ABOUT_VALUE = {

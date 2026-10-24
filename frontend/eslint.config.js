@@ -42,12 +42,12 @@ export default defineConfig(
 				{
 					patterns: [
 						{
-							group: ['$lib/paraglide/*', '$lib/paraglide'],
-							message: 'Import from $lib/i18n/ instead — paraglide was removed.'
+							group: ['#lib/paraglide/*', '#lib/paraglide'],
+							message: 'Import from #lib/i18n/ instead — paraglide was removed.'
 						},
 						{
 							group: ['@inlang/*'],
-							message: 'Inlang/paraglide was removed; use $lib/i18n/ helpers.'
+							message: 'Inlang/paraglide was removed; use #lib/i18n/ helpers.'
 						}
 					]
 				}

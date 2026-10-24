@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { cn } from '$lib/utils';
-	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { cn } from '#lib/utils/index.js';
+	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import type { Snippet } from 'svelte';
-	import type { IconComponent } from '$lib/types';
+	import type { IconComponent } from '#lib/types.js';
 	import { STAT_CARD_TITLE_BOX } from './index';
 
 	interface Props {

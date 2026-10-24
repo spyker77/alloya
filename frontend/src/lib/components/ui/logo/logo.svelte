@@ -1,7 +1,7 @@
 <script lang="ts">
 	import AloeHandsetIcon from './AloeHandsetIcon.svelte';
 	import Wordmark from './Wordmark.svelte';
-	import { cn } from '$lib/utils';
+	import { cn } from '#lib/utils/index.js';
 
 	interface Props {
 		href?: string;

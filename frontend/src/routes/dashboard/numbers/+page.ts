@@ -1,5 +1,5 @@
-import { callSignature, listAssistants, listPhoneNumbers } from '$lib/api/generated';
-import { collectPaged } from '$lib/utils/paginate';
+import { callSignature, listAssistants, listPhoneNumbers } from '#lib/api/generated/index.js';
+import { collectPaged } from '#lib/utils/paginate.js';
 
 import type { PageLoad } from './$types';
 

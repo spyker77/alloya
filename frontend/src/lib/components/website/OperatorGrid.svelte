@@ -1,9 +1,9 @@
 <script lang="ts">
-	import * as m from '$lib/i18n/messages-website';
+	import * as m from '#lib/i18n/messages-website.js';
 
 	import { Ellipsis } from '@lucide/svelte';
 	import TileCard from './TileCard.svelte';
-	import type { ForwardingOperator } from '$lib/data/forwarding-operators';
+	import type { ForwardingOperator } from '#lib/data/forwarding-operators.js';
 
 	interface Props {
 		operators: ForwardingOperator[];

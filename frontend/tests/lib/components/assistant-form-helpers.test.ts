@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toggleBuiltinTool } from '$lib/components/assistant-form/helpers';
+import { toggleBuiltinTool } from '#lib/components/assistant-form/helpers.js';
 
 describe('toggleBuiltinTool', () => {
 	it('adds tool when not present', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { scrollHints } from '$lib/components/ui/bottom-tab-bar/helpers';
+import { scrollHints } from '#lib/components/ui/bottom-tab-bar/helpers.js';
 
 describe('scrollHints', () => {
 	it('points right when the bar has only just started', () => {
