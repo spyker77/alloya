@@ -464,6 +464,7 @@ def test_every_locking_recheck_refreshes_from_the_database():
 
 WALL_CLOCK_WAITS = {
     ("clock.py", "wait"),
+    ("cascade.py", "synthesize"),
     ("handover_transcript.py", "_pump"),
     ("livekit_bridge.py", "playout_watch"),
     ("livekit_dispatcher.py", "keep_dispatch_rule_reconciled"),

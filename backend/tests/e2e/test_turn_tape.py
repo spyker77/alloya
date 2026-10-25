@@ -1,4 +1,7 @@
+import asyncio
+import random
 from contextlib import asynccontextmanager, nullcontext
+from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -7,6 +10,7 @@ import pytest
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
 from src.models import Message
+from tests.e2e import speaking_participant as participant
 from tests.e2e import test_carrier_leg as carrier
 from tests.e2e import turn_tape
 from tests.e2e.audio import (
@@ -42,6 +46,92 @@ def _audio_frames(start: float, seconds: float, tone: int) -> list[tuple[float, 
         (start + index * FRAME_MS / 1000, pcm[offset : offset + size])
         for index, offset in enumerate(range(0, len(pcm), size))
     ]
+
+
+def test_recording_tone_measurement_tolerates_small_drift_without_accepting_missing_or_brief_audio():
+    silence = b"\x00" * SAMPLE_RATE * 2
+    for hz in (1778, 1777, 1776, 1775, 1779):
+        pcm = participant.tone_pcm(2.0, hz)
+        assert participant.tone_energy_ratio(pcm, 1777) > 0.10, hz
+
+    for pcm in (
+        b"",
+        silence * 2,
+        participant.tone_pcm(2.0, 120),
+        participant.tone_pcm(2.0, 1800),
+        random.Random(0).randbytes(SAMPLE_RATE * 4),
+        participant.tone_pcm(0.9, 1778),
+    ):
+        assert participant.tone_energy_ratio(pcm, 1777) < 0.10
+
+    for hz in (1777, 1778):
+        for seconds in (0.01, 0.02, 0.05, 0.09):
+            burst = participant.tone_pcm(seconds, hz)
+            for offset in (0.0, 0.49, 0.98):
+                prefix = silence[: round(offset * SAMPLE_RATE) * 2]
+                pcm = (prefix + burst).ljust(len(silence) * 2, b"\x00")
+                assert participant.tone_energy_ratio(pcm, 1777) < 0.10, (hz, seconds, offset)
+
+
+async def test_caller_pacing_preserves_quiet_audio_and_echo_without_catching_up_after_stalls(monkeypatch):
+    step = FRAME_MS / 1000
+    samples = SAMPLE_RATE * FRAME_MS // 1000
+    quiet = [value.to_bytes(2, "little", signed=True) * samples for value in (16, 32, 48, 64, 80, 96)]
+    echo = [value.to_bytes(2, "little", signed=True) * samples for value in (8, 24)]
+
+    async def exercise(phase, queued_before_stall):
+        clock = SimpleNamespace(now=100.0)
+        captured = []
+        echo_at = []
+
+        async def capture(frame):
+            captured.append((clock.now, bytes(frame.data)))
+            clock.now += 0.005
+            if len(captured) == 3 and phase == "capture":
+                clock.now += 0.4
+            if len(captured) == 12:
+                raise asyncio.CancelledError()
+
+        async def advance(seconds):
+            clock.now += seconds
+            if len(captured) in (1, 2) and queued_before_stall:
+                line.hear(echo[len(captured) - 1])
+                echo_at.append(clock.now + 0.04)
+            if len(captured) == 3:
+                if phase == "sleep":
+                    clock.now += 0.4
+                if not queued_before_stall:
+                    line.enqueue(b"".join(quiet))
+            if len(captured) in (3, 4) and not queued_before_stall:
+                line.hear(echo[len(captured) - 3])
+                echo_at.append(clock.now + 0.04)
+
+        line = participant.CallerLine(SimpleNamespace(capture_frame=capture), 0.5, 40)
+        if queued_before_stall:
+            line.enqueue(b"".join(quiet))
+        with monkeypatch.context() as patch:
+            patch.setattr(participant, "time", SimpleNamespace(monotonic=lambda: clock.now))
+            patch.setattr(participant, "asyncio", SimpleNamespace(sleep=advance))
+            with pytest.raises(asyncio.CancelledError):
+                await line.pace()
+
+        intervals = [right[0] - left[0] for left, right in pairwise(captured)]
+        assert min(intervals) >= step - 1e-9, (phase, queued_before_stall, intervals)
+        if phase == "none":
+            assert intervals == pytest.approx([step] * len(intervals))
+        expected = ([] if queued_before_stall else [participant.SILENT_FRAME] * 3) + quiet
+        expected.extend([participant.SILENT_FRAME] * (len(captured) - len(expected)))
+        echo_index = -1
+        for due, frame in zip(echo_at, echo, strict=True):
+            echo_index = next(i for i, (at, _) in enumerate(captured) if i > echo_index and at >= due)
+            expected[echo_index] = mix(expected[echo_index], attenuate(frame, 0.5))
+        assert [pcm for _, pcm in captured] == expected
+        assert line.echoed_frames == 2 and line.pending_frames() == 0
+        await line.drained()
+
+    for phase in ("none", "sleep", "capture"):
+        for queued_before_stall in (False, True):
+            await exercise(phase, queued_before_stall)
 
 
 @pytest.mark.parametrize("codec", [False, True], ids=["uniform", "codec-envelope"])

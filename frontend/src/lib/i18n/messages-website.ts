@@ -669,10 +669,10 @@ export const website_technology_method_sample = (p: { perCondition: string }): s
 	`16 вопросов о салоне, шесть синтезированных голосов в двух темпах и записи шума. ${p.perCondition} на условие — выбранные сочетания, не все возможные.`;
 export const website_technology_method_line_title = (): string => 'Как звонили';
 export const website_technology_method_line = (): string =>
-	'Текущая версия: распознавание, генерация ответа и синтез речи. Локальный SIP-стенд, звук 8 кГц. Не сеть мобильного оператора.';
+	'Распознавание, генерация ответа и синтез речи. Локальный SIP-стенд, звук 8 кГц. Не сеть мобильного оператора.';
 export const website_technology_method_scoring_title = (): string => 'Как оценивали';
 export const website_technology_method_scoring = (p: { calls: number; unknown: number }): string =>
-	`Все ${p.calls} звонков проведены один раз, без замены неудачных попыток. Оценка автоматическая. В таблице учитываем полноту и достоверность ответов, в общем итоге — ещё задержку и ход разговора. Когда звонящий молчит, ожидаем тишину. В ${p.unknown} звонках оценка ответов неполная.`;
+	`Все ${p.calls} звонков проведены один раз, без замены неудачных попыток. Оценка автоматическая. В таблице учитываем полноту и достоверность ответов, в общем итоге — ещё задержку и ход разговора. Когда звонящий молчит, ожидаем тишину.${p.unknown ? ` В ${p.unknown} звонках оценка ответов неполная.` : ''}`;
 export const website_technology_method_scope_title = (): string => 'Чего замер не доказывает';
 export const website_technology_method_scope = (): string =>
 	'Полнота ответа не означает отсутствие повторов. Качество перебиваний этим замером не подтверждено; естественность голоса не оценивали.';
@@ -712,7 +712,7 @@ export const website_technology_timing_coverage = (p: {
 	missing: number;
 	unassessed: number;
 }): string =>
-	`Время рассчитано для ${p.observed} вопросов — только по полным и достоверным ответам. Все вопросы записаны. Не вошли в расчёт: ${p.unassessed} без оценки, ${p.missing - p.unassessed} без зачтённого ответа.`;
+	`Время рассчитано для ${p.observed} вопросов — только по полным и достоверным ответам. ${p.unassessed ? `Без оценки остались ${p.unassessed}, без зачтённого ответа — ${p.missing - p.unassessed}.` : `Все вопросы оценены; без зачтённого ответа — ${p.missing}.`}`;
 export const website_technology_timing_onset = (): string => 'Начало содержательного ответа';
 export const website_technology_timing_completion = (): string => 'Завершение ответной фразы';
 export const website_technology_timing_values = (p: { median: string; p90: string }): string =>

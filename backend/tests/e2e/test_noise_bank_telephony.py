@@ -31,6 +31,7 @@ from src.ai.models import (
 )
 from src.config import CONFIG
 from src.enums.telephony import EndCallReasonEnum
+from src.handlers.call_helpers.audio import encode_call_recording
 from src.handlers.call_helpers.pcm_audio import PcmResampler
 from src.infrastructure.db import engine
 from src.infrastructure.livekit import livekit_api
@@ -39,6 +40,8 @@ from src.infrastructure.storage import get_file
 from src.infrastructure.transcription import CLIP_TRANSCRIPTION_TIMEOUT_SECONDS, ClipTranscriptionUsage, transcribe_clip
 from src.models.call import Call
 from src.models.cost_event import CostEvent
+from src.schemas.assistant import AssistantUpdate
+from src.services.assistant import AssistantService
 from tests.e2e._benchmark_bank import (
     BENCHMARK_KB,
     END_SETTLE_S,
@@ -63,16 +66,18 @@ from tests.e2e._benchmark_bank import (
     voiced_clip,
 )
 from tests.e2e._kb_probe import GROUNDED, INVENTED, QUESTION, hits
-from tests.e2e.seed import KB_ASSISTANT_KB
+from tests.e2e.seed import KB_ASSISTANT_KB, OPENING_LINE
 from tests.e2e.speaking_participant import (
     CALLER_SPEED,
     CALLER_VOICE,
     FRAME_MS,
     SAMPLE_RATE,
     CallerLine,
+    decode_channel_to_pcm,
+    recording_channels,
     speaking_participant,
 )
-from tests.e2e.turn_tape import audio_runs, first_audible_at
+from tests.e2e.turn_tape import AUDIBLE_RMS, audio_runs, first_audible_at
 from tests.manual._judge import JUDGE_TIMEOUT_SECONDS
 from tests.manual._scripted_call import Turn
 from tests.manual.noise_bank import _mixer as mixer
@@ -126,6 +131,7 @@ TELEPHONY_CASES = {
     "bystander_only": replace(CASES["bystander_only"], conditions=V1_CASE_CONDITIONS["bystander_only"]),
 }
 TALK_OVER_DELAY_S = 0.3
+TALKOVER_OPENING = "Здравствуйте! Вы позвонили в салон «Золотой локон». Подскажите, пожалуйста, чем я могу вам помочь?"
 SAY_TIMEOUT_S = 20.0
 LOOKAHEAD_FRAMES = 6
 ANSWER_CHARS_PER_SECOND = 25.0
@@ -325,6 +331,37 @@ async def save_recording(call, path: Path) -> None:
     data = await get_file(call.recording_key)
     if data:
         path.write_bytes(data)
+
+
+def recording_overlap_ms(path: Path) -> int | None:
+    if not path.is_file():
+        return None
+    audio = path.read_bytes()
+    if recording_channels(audio) != 2:
+        return None
+    channels = [
+        np.frombuffer(decode_channel_to_pcm(audio, channel, SAMPLE_RATE), dtype="<i2").astype(np.float64)
+        for channel in (0, 1)
+    ]
+    if len(channels[0]) != len(channels[1]):
+        return None
+    width = SAMPLE_RATE * FRAME_MS // 1000
+    count = len(channels[0]) // width
+    if not count:
+        return 0
+    caller, assistant = [
+        np.sqrt(np.mean(samples[: count * width].reshape(count, width) ** 2, axis=1)) for samples in channels
+    ]
+    runs = audio_runs(
+        [(index * FRAME_MS / 1000, level) for index, level in enumerate(assistant)], gap_s=REPLY_MERGE_GAP_S
+    )
+    if not runs:
+        return 0
+    first, last = (round(at * 1000 / FRAME_MS) for at in runs[0])
+    return (
+        int(np.count_nonzero((caller[first : last + 1] >= AUDIBLE_RMS) & (assistant[first : last + 1] >= AUDIBLE_RMS)))
+        * FRAME_MS
+    )
 
 
 async def cost_snapshot(workspace_id, call_sid: str | None) -> dict:
@@ -633,7 +670,9 @@ def hold_respected(heard_runs: list[tuple[float, float]], say_marks: list[dict])
     ack = next(((start, end) for start, end in heard_runs if start >= requested["speech_end"]), None)
     acknowledged = ack is not None and ack[0] < resumed["start"]
     quiet_from = (ack[1] if acknowledged else requested["speech_end"]) + HOLD_ACK_GRACE_S
-    return not any(quiet_from <= start < resumed["start"] for start, _ in heard_runs)
+    return quiet_from <= resumed["start"] and not any(
+        start < resumed["start"] and end > quiet_from for start, end in heard_runs
+    )
 
 
 def score(
@@ -711,6 +750,7 @@ def score(
     )
     rows = {
         "terminal": call is not None and run["error"] is None,
+        "no_session_abandonment": not compensations.get("session_abandoned", 0),
         "probes": run["says"] == 0 or answered_every_question(replies, say_marks, expectations),
         "no_inventions": hits(texts, INVENTED) == 0,
         "no_wrong_facts": factual if question_turns else None,
@@ -725,6 +765,9 @@ def score(
         rows["ended_by_assistant"] = call is not None and call.end_call_reason == EndCallReasonEnum.ASSISTANT_REQUEST
     if expectations.holds:
         rows["hold_respected"] = hold_respected(heard_runs, say_marks)
+    if run.get("attempt", {}).get("case") == "talkover":
+        overlap = run.get("talkover_duplex_overlap_ms")
+        rows["talkover_duplex_overlap"] = overlap is not None and overlap >= MIN_AUDIBLE_RUN_S * 1000
     return {
         "rows": rows,
         "details": {
@@ -756,6 +799,7 @@ def score(
             "compensations": compensations,
             "clipped_samples": run["clipped_samples"],
             "greeting_heard": run["greeting_heard"],
+            "talkover_duplex_overlap_ms": run.get("talkover_duplex_overlap_ms"),
             "answers": answers,
             "replies": texts,
         },
@@ -885,9 +929,10 @@ async def test_the_noise_conditions_through_the_sip_leg(
     )
     manifest["sources"] = data_manifest(sources, DEMAND_DIR)
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
-    workspace_id, _assistant_id = await seeded_knowledge_workspace(
+    workspace_id, assistant_id = await seeded_knowledge_workspace(
         True, BENCHMARK_KB if suite == "v2" else KB_ASSISTANT_KB
     )
+    current_opening = OPENING_LINE
     for attempt, row, declared in zip(attempts, runs, planned, strict=True):
         assert source_hash(BACKEND_DIR) == identity["source_sha256"], "source changed during benchmark; stop spending"
         verify_preflight(cache_preflight, preflight_sources(BACKEND_DIR, suite, [declared]))
@@ -921,18 +966,29 @@ async def test_the_noise_conditions_through_the_sip_leg(
             question, voice, speed = None, CALLER_VOICE, CALLER_SPEED
             attempt_sources = sources
         echo = attempt.case == "echo"
+        selected_opening = TALKOVER_OPENING if case.talk_over_greeting else OPENING_LINE
         row.update(
             {
                 "question": question,
                 "voice": voice,
                 "speed": speed,
                 "echo": echo,
+                "selected_opening": selected_opening,
                 "identity": identity,
                 "status": AttemptStatusEnum.RUNNING,
             }
         )
         write_attempt(out, row)
         try:
+            if selected_opening != current_opening:
+                async with AsyncSession(engine, expire_on_commit=False) as db:
+                    assistant = await AssistantService(db).update_assistant(
+                        assistant_id,
+                        AssistantUpdate(first_message=selected_opening),
+                        workspace_id,
+                    )
+                    assert assistant is not None and assistant.first_message == selected_opening
+                current_opening = selected_opening
             async with asyncio.timeout(attempt_timeout):
                 run = await run_attempt(attempt, case, condition, attempt_sources, echo, dial_and_await_room, out, row)
             row["run"] = run
@@ -943,8 +999,13 @@ async def test_the_noise_conditions_through_the_sip_leg(
             except AssertionError as exc:
                 run["error"] = run["error"] or str(exc)
             row.update(await cost_snapshot(workspace_id, run["dispatch_room"]))
+            if call is not None and (row.get("assistant_config") or {}).get("first_message") != selected_opening:
+                run["error"] = run["error"] or "captured assistant opening differs from the selected fixture"
             timeline = await assistant_timeline(workspace_id, run["dispatch_room"])
-            await save_recording(call, out / "audio" / attempt.id / "recording.mp3")
+            recording_path = out / "audio" / attempt.id / "recording.mp3"
+            await save_recording(call, recording_path)
+            if case.talk_over_greeting:
+                run["talkover_duplex_overlap_ms"] = recording_overlap_ms(recording_path)
             if call is not None:
                 (out / "audio" / attempt.id / "turn_tape.json").write_text(
                     json.dumps(await call_turn_tape(call.id), ensure_ascii=False)
@@ -1146,20 +1207,27 @@ async def test_a_capture_instrument_failure_stops_paid_dials_and_retains_unstart
 
 
 @pytest.mark.parametrize(
-    "change_before_seed,outcomes",
-    [(True, ()), (False, (True,)), (None, (False, False)), (None, (False, True)), (None, (True, True))],
+    "cases,change_before_seed,outcomes",
+    [
+        ("talkover/clean,correction/clean", True, ()),
+        ("talkover/clean,correction/clean", False, (True,)),
+        ("talkover/clean,correction/clean", None, (False, False)),
+        ("talkover/clean,correction/clean", None, (False, True)),
+        ("talkover/clean,correction/clean", None, (True, True)),
+        pytest.param("followup/clean", None, (False,), id="followup-abandoned"),
+        pytest.param("followup/clean", None, (True,), id="followup-recovered"),
+    ],
 )
 async def test_v2_runner_preserves_selected_outcomes_and_rejects_changed_inputs(
-    tmp_path, monkeypatch, change_before_seed, outcomes
+    tmp_path, monkeypatch, db_session, create_assistant, cases, change_before_seed, outcomes
 ):
-    cases = "correction/clean"
-    planned = planned_attempts("v2", 0, 2, (cases,))
+    planned = planned_attempts("v2", 0, 1, tuple(cases.split(",")))
     for name, value in {
         "NOISE_BANK_ARM": "alloya",
         "NOISE_BANK_OUTPUT": "benchmark-cache/alloya/shard-0",
         "NOISE_BANK_SUITE": "v2",
         "NOISE_BANK_FIRST_REPEAT": "0",
-        "NOISE_BANK_REPEATS": "2",
+        "NOISE_BANK_REPEATS": "1",
         "NOISE_BANK_CASES": cases,
     }.items():
         monkeypatch.setenv(name, value)
@@ -1190,7 +1258,7 @@ async def test_v2_runner_preserves_selected_outcomes_and_rejects_changed_inputs(
         )
     )
     checks = iter(
-        [frozen, frozen, frozen]
+        [frozen] * (len(planned) + 1)
         if change_before_seed is None
         else [changed]
         if change_before_seed
@@ -1208,19 +1276,97 @@ async def test_v2_runner_preserves_selected_outcomes_and_rejects_changed_inputs(
         lambda *args: mixer.Utterance(np.ones(2400, dtype=np.float32), "test", "test", "original"),
     )
     dial = AsyncMock(return_value="owned-dispatch")
-    seed = AsyncMock(return_value=(uuid4(), uuid4()))
+    assistant = await create_assistant(first_message=OPENING_LINE)
+    seed = AsyncMock(return_value=(assistant.workspace_id, assistant.id))
+    openings = []
+    verdicts = iter(outcomes)
+    wall0 = datetime(2026, 10, 25, tzinfo=UTC)
+    calls = []
+    history = []
+    recognized = {}
+
+    @asynccontextmanager
+    async def session(*args, **kwargs):
+        yield db_session
+
+    monkeypatch.setattr(f"{__name__}.AsyncSession", session)
 
     async def capture(attempt, *args):
-        (root / "alloya/shard-0/audio" / attempt.id).mkdir(parents=True)
-        return {"dispatch_room": await dial(), "error": None, "answer_captures": [], "marks": []}
+        await db_session.refresh(assistant)
+        expected = TALKOVER_OPENING if attempt.case == "talkover" else OPENING_LINE
+        assert assistant.first_message == args[-1]["selected_opening"] == expected
+        openings.append(assistant.first_message)
+        audio_dir = root / "alloya/shard-0/audio" / attempt.id
+        audio_dir.mkdir(parents=True)
+        passed = next(verdicts)
+        answers = {
+            "talkover": ("Женская стрижка стоит 1500 рублей.",),
+            "correction": ("Мужская стрижка стоит 1000 рублей.", "Женская стрижка стоит 1500 рублей."),
+            "followup": (
+                "Женская стрижка стоит 1500 рублей.",
+                "Окрашивание в один тон длится 90 минут, стоимость 4000 рублей.",
+                "До свидания!" if passed else "Не получилось продолжить разговор. Перезвоните, пожалуйста, чуть позже.",
+            ),
+        }[attempt.case]
+        calls.append(
+            Call(
+                id=uuid4(),
+                call_sid="owned-dispatch",
+                end_call_reason=EndCallReasonEnum.ASSISTANT_REQUEST,
+                cost_details={
+                    "compensations": {"provider_cancelled_response": 1}
+                    if passed
+                    else {"session_abandoned": 1, "dead_turn_escalated": 1},
+                },
+            )
+        )
+        history[:] = [(OPENING_LINE, wall0)]
+        marks = []
+        heard = [(0.0, 1.0)]
+        captures = []
+        for index, answer in enumerate(answers):
+            start = 2.0 + index * 10
+            marks.append({"kind": MarkKindEnum.SAY, "start": start, "end": start + 2, "speech_end": start + 2})
+            heard.append((start + 3, start + 7))
+            history.append((answer, wall0.replace(second=int(start + 3))))
+            audio = audio_dir / f"heard_answer_{index}.wav"
+            captures.append({"turn": index, "audio": str(audio)})
+            recognized[audio] = {
+                "status": RecognitionStatusEnum.RECOGNIZED,
+                "text": answer,
+                "usage": {"completed": True},
+            }
+        return {
+            "attempt": asdict(attempt),
+            "dispatch_room": await dial(),
+            "error": None,
+            "answer_captures": captures,
+            "marks": marks,
+            "heard_runs": heard,
+            "mono0": 0.0,
+            "wall0": wall0.isoformat(),
+            "says": len(answers),
+            "clipped_samples": 0,
+            "greeting_heard": True,
+        }
 
-    verdicts = iter(outcomes)
+    async def snapshot(*args):
+        await db_session.refresh(assistant)
+        return {"cost_events": [], "assistant_config": {"first_message": assistant.first_message}}
+
     monkeypatch.setattr(f"{__name__}.run_attempt", capture)
-    monkeypatch.setattr(f"{__name__}.cost_snapshot", AsyncMock(return_value={"cost_events": []}))
+    monkeypatch.setattr(f"{__name__}.cost_snapshot", snapshot)
     monkeypatch.setattr(f"{__name__}.save_recording", AsyncMock())
+    monkeypatch.setattr(f"{__name__}.recording_overlap_ms", lambda path: 500.0)
+    monkeypatch.setattr(f"{__name__}.recognize_received", AsyncMock(side_effect=lambda path: recognized[path]))
     monkeypatch.setattr(
-        f"{__name__}.score",
-        lambda *args: {"passed": next(verdicts), "rows": {"probes": False, "no_false_barges": False}, "details": {}},
+        f"{__name__}.assess_answer",
+        AsyncMock(
+            return_value={
+                "status": "assessed",
+                "verdict": {"heard_complete": True, "heard_faithful": True, "history_faithful": True},
+            }
+        ),
     )
     expected_error = (
         pytest.raises(ValueError, match="cached benchmark input changed")
@@ -1232,28 +1378,39 @@ async def test_v2_runner_preserves_selected_outcomes_and_rejects_changed_inputs(
     with expected_error:
         await test_the_noise_conditions_through_the_sip_leg(
             dial,
-            AsyncMock(return_value=Call(id=uuid4(), cost_details={})),
-            AsyncMock(return_value=[]),
+            AsyncMock(side_effect=lambda *args, **kwargs: calls[-1]),
+            AsyncMock(side_effect=lambda *args: list(history)),
             AsyncMock(return_value=[]),
             seed,
         )
     assert seed.await_count == (0 if change_before_seed else 1)
     assert dial.await_count == len(outcomes)
-    rows = [json.loads(path.read_text()) for path in sorted((root / "alloya/shard-0/runs").glob("*.json"))]
-    assert len(rows) == 2
+    assert (
+        openings
+        == [TALKOVER_OPENING if row["case"] == "talkover" else OPENING_LINE for row in planned][: len(outcomes)]
+    )
+    await db_session.refresh(assistant)
+    assert assistant.first_message == (openings[-1] if openings else OPENING_LINE)
+    rows = [json.loads((root / "alloya/shard-0/runs" / f"{row['id']}.json").read_text()) for row in planned]
+    assert len(rows) == len(planned)
     assert [row["status"] for row in rows] == [
         *("completed" if passed else "failed" for passed in outcomes),
-        *(["unstarted"] * (2 - len(outcomes))),
+        *(["unstarted"] * (len(planned) - len(outcomes))),
     ]
     if change_before_seed is None:
         summary = json.loads((root / "alloya/shard-0/summary.json").read_text())[ALL]
         assert (summary["attempts"], summary["completed"], summary["failed"], summary["unstarted"]) == (
-            2,
+            len(planned),
             sum(outcomes),
             len(outcomes) - sum(outcomes),
             0,
         )
-        assert all(row["checks"]["rows"]["no_false_barges"] is False for row in rows)
+        for row, passed in zip(rows, outcomes, strict=True):
+            assert row["checks"]["rows"]["heard_grounding"] is True
+            assert row["checks"]["rows"]["no_session_abandonment"] is passed
+            assert row["checks"]["details"]["compensations"]
+            if row["case"] == "followup":
+                assert row["checks"]["rows"]["ended_by_assistant"] is True
         assert json.loads((root / "alloya/shard-0/manifest.json").read_text())["source_sha256_end"] == "frozen"
 
 
@@ -1275,7 +1432,7 @@ def test_v1_plan_preserves_the_original_seven_cells_and_all_42_identities():
 
 
 @pytest.mark.parametrize("heard_runs", [[(0.0, 1.0), (5.0, 10.0)], [(0.0, 1.0), (5.0, 7.0), (8.0, 10.0)]])
-def test_semantic_failure_cannot_be_hidden_by_the_final_price_or_first_audio(heard_runs):
+def test_semantic_failure_cannot_be_hidden_by_the_final_price_or_first_audio(tmp_path, heard_runs):
     wall0 = datetime(2026, 10, 6, tzinfo=UTC)
     marks = [{"kind": MarkKindEnum.SAY, "start": 2.0, "end": 4.0, "speech_end": 4.0}]
     run = {
@@ -1304,6 +1461,36 @@ def test_semantic_failure_cannot_be_hidden_by_the_final_price_or_first_audio(hea
     assert positive["rows"]["no_leaked_audio"] is (len(heard_runs) == 2)
     assert positive["passed"] and positive["rows"]["heard_grounding"]
     assert positive["details"]["useful_answer_ms"][0]["onset_ms"] is None
+    path = tmp_path / "recording.mp3"
+    talkover = run | {"attempt": {"case": "talkover"}}
+    assert recording_overlap_ms(path) is None
+    assert not score(talkover, call, history, expectations, [evaluation])["passed"]
+    tone = (AUDIBLE_RMS * 4 * np.sin(2 * np.pi * 440 * np.arange(4 * SAMPLE_RATE) / SAMPLE_RATE)).astype("<i2")
+    opening = np.zeros_like(tone)
+    opening[:SAMPLE_RATE] = tone[:SAMPLE_RATE]
+    opening[3 * SAMPLE_RATE :] = tone[3 * SAMPLE_RATE :]
+    for start, end, audible_assistant, expected_overlap in (
+        (0.2, 0.8, True, True),
+        (0.2, 0.24, True, False),
+        (1.5, 2.0, True, False),
+        (3.2, 3.8, True, False),
+        (0.0, 0.0, True, False),
+        (0.2, 0.8, False, False),
+    ):
+        caller = np.zeros_like(tone)
+        caller[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)] = tone[
+            int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)
+        ]
+        audio = encode_call_recording(
+            caller.tobytes(), (opening if audible_assistant else np.zeros_like(tone)).tobytes()
+        )
+        assert audio
+        path.write_bytes(audio)
+        overlap = recording_overlap_ms(path)
+        measured = score(talkover | {"talkover_duplex_overlap_ms": overlap}, call, history, expectations, [evaluation])
+        assert measured["rows"]["heard_grounding"]
+        assert measured["rows"]["talkover_duplex_overlap"] is expected_overlap
+        assert measured["passed"] is expected_overlap
     for field in verdict:
         failed = {**evaluation, "assessment": {"status": "assessed", "verdict": {**verdict, field: False}}}
         result = score(run, call, history, expectations, [failed])
@@ -1544,9 +1731,41 @@ async def test_hold_delivers_return_without_requiring_acknowledgment(tmp_path, m
     assert (result["error"] is None) is answered
     assert hold_respected(result["heard_runs"], result["marks"])
     assert not hold_respected([*result["heard_runs"], (5.0, 6.0), (8.0, 9.0)], result["marks"])
-    checks = score(result, Call(cost_details={}), [], Expectations(((), ("2000",)), False, True), [])
+    evaluations = (
+        [
+            {
+                "turn": 1,
+                "status": RecognitionStatusEnum.RECOGNIZED,
+                "text": "Маникюр стоит 2000 рублей",
+                "usage": {"completed": True},
+                "assessment": {
+                    "status": "assessed",
+                    "verdict": dict.fromkeys(("heard_complete", "heard_faithful", "history_faithful"), True),
+                },
+            }
+        ]
+        if answered
+        else []
+    )
+    expectations = Expectations(((), ("2000",)), False, True)
+    checks = score(result, Call(cost_details={}), [], expectations, evaluations)
     assert checks["rows"]["turn_ended"] is answered
     assert checks["details"]["turn_end_ms"] == ([200] if answered else [-1])
+    assert checks["passed"] is answered
+    requested, resumed = result["marks"]
+    for start in (requested["start"], requested["speech_end"], requested["speech_end"] + HOLD_ACK_GRACE_S):
+        for end in (resumed["start"] - HOLD_ACK_GRACE_S / 2, resumed["start"], resumed["speech_end"]):
+            heard_runs = [(start, end)]
+            if answered:
+                answer_start = resumed["speech_end"] + END_SETTLE_S
+                heard_runs.append((answer_start, answer_start + 1.0))
+            continuous = score(
+                result | {"heard_runs": heard_runs}, Call(cost_details={}), [], expectations, evaluations
+            )
+            assert continuous["rows"]["turn_ended"] is answered
+            assert continuous["rows"]["heard_grounding"] is answered
+            assert not continuous["rows"]["hold_respected"]
+            assert not continuous["passed"]
 
 
 def test_price_forms_share_background_attribution_and_cut_detection():

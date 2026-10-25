@@ -157,30 +157,43 @@ async def _drive(line: NoisyLine, seconds: float) -> None:
     await line.stop()
 
 
-async def test_the_line_paces_bed_frames_and_mixes_speech_and_overlays_in_order():
-    call = FakeCall()
-    bed = mixer.Bed(np.full(mixer.RATE, 0.01, dtype=np.float32), 0)
-    line = NoisyLine(call, bed)
-    speech = np.full(3 * mixer.FRAME_SAMPLES, 0.2, dtype=np.float32)
-    await line.start()
-    try:
-        await asyncio.sleep(0.1)
-        overlay = line.overlay(np.full(2 * mixer.FRAME_SAMPLES, 0.05, dtype=np.float32), "bystander", 0.08)
-        mark = await line.say(speech, "caller", 0.1)
-    finally:
-        await line.stop()
+async def test_the_line_mixes_frames_in_order_and_tracks_speech_end_through_stalls():
+    speech = np.zeros(4 * mixer.FRAME_SAMPLES, dtype=np.float32)
+    speech[: mixer.RATE // 10] = 0.2
+    bystander = np.zeros_like(speech)
+    bystander[: 2 * mixer.FRAME_SAMPLES] = 0.05
 
-    assert mark.kind is MarkKindEnum.SAY and overlay.kind is MarkKindEnum.OVERLAY
-    assert mark.start is not None and mark.end is not None and mark.end > mark.start
-    assert abs(mark.speech_end - (mark.start + 0.1)) < 1e-6
-    assert overlay.end is not None
-    assert line.frames_sent == len(call.frames)
-    assert 5 <= line.frames_sent <= 9
-    levels = [mixer.pcm_to_float(frame).max() for frame in call.frames]
-    assert all(level > 0 for level in levels)
-    assert max(levels) == pytest.approx(mixer.LINE_GAIN * (0.01 + 0.2 + 0.05), abs=0.002)
-    assert line.clipped_samples == 0
-    assert [m.label for m in line.marks] == ["bystander", "caller"]
+    for clocks, speech_ends, overlay_ends in (
+        ((10.0, 10.04, 10.08, 10.12), (10.1, 10.1, 10.1, 10.1), (10.08, 10.08, 10.08, 10.08)),
+        ((10.0, 10.44, 10.88, 11.92), (10.1, 10.5, 10.9, 10.9), (10.08, 10.48, 10.48, 10.48)),
+    ):
+        bed = mixer.Bed(np.full(mixer.RATE, 0.01, dtype=np.float32), 0)
+        line = NoisyLine(FakeCall(), bed)
+        overlay = line.overlay(bystander, "bystander", mixer.speech_end_seconds(bystander))
+        saying = asyncio.create_task(line.say(speech, "caller", mixer.speech_end_seconds(speech)))
+        try:
+            await asyncio.sleep(0)
+            mark = line.marks[-1]
+            frames = []
+            for now, speech_end, overlay_end in zip(clocks, speech_ends, overlay_ends, strict=True):
+                frames.append(line.compose(now))
+                assert mark.start == overlay.start == 10.0
+                assert mark.speech_end == pytest.approx(speech_end)
+                assert overlay.speech_end == pytest.approx(overlay_end)
+            assert await saying is mark
+        finally:
+            saying.cancel()
+            await asyncio.gather(saying, return_exceptions=True)
+
+        assert mark.kind is MarkKindEnum.SAY and overlay.kind is MarkKindEnum.OVERLAY
+        assert mark.end == overlay.end == pytest.approx(clocks[-1] + 0.04)
+        np.testing.assert_allclose(np.concatenate(frames), mixer.LINE_GAIN * (0.01 + speech + bystander))
+        assert line.clipped_samples == 0
+        assert [m.label for m in line.marks] == ["bystander", "caller"]
+        np.testing.assert_allclose(line.compose(20.0), mixer.LINE_GAIN * 0.01)
+        assert mark.start == overlay.start == 10.0
+        assert mark.speech_end == pytest.approx(speech_ends[-1])
+        assert overlay.speech_end == pytest.approx(overlay_ends[-1])
 
 
 async def test_the_line_counts_clipped_samples_and_stops_with_the_call():

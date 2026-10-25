@@ -55,7 +55,14 @@ from src.handlers.call_helpers.response_lifecycle import (
     ReplyRequestOrigin,
 )
 from src.handlers.call_helpers.session import wire_tools
-from src.infrastructure.speechkit import SpeechSynthesisError, StreamingSynthesisUsage, stream_speech
+from src.infrastructure.speechkit import (
+    TTS_MAX_ATTEMPTS,
+    TTS_RETRY_DELAY_SECONDS,
+    SpeechSynthesisError,
+    StreamingSynthesisUsage,
+    is_retryable_synthesis_error,
+    stream_speech,
+)
 from src.infrastructure.transcription import RecognitionModeEnum, get_speech_transcriber
 from src.infrastructure.yandex import get_yandex_vector_store_client, yandex_model_uri
 from src.utils.time_utils import current_business_time
@@ -1104,8 +1111,6 @@ class CascadeSession:
         previous = reply.text
         delta = " " + text if previous else text
         reply.text = previous + delta
-        usage = StreamingSynthesisUsage()
-        reply.synthesis.append(usage)
         text_event = {
             "type": "response.output_text.delta",
             "response_id": reply.identity,
@@ -1119,43 +1124,62 @@ class CascadeSession:
         first_chunk = True
         frame = None
         try:
-            async with (
-                contextlib.aclosing(text_stream()) as fragments,
-                contextlib.aclosing(
-                    stream_speech(
-                        fragments,
-                        reply.configuration["voice"],
-                        reply.configuration["amplua"],
-                        CASCADE_RATE,
-                        CASCADE_REPLY_TIMEOUT,
-                        usage,
-                    )
-                ) as speech,
-            ):
-                async for pcm in speech:
+            for attempt in range(TTS_MAX_ATTEMPTS):
+                if not self.current(reply):
+                    raise StaleReply()
+                usage = StreamingSynthesisUsage()
+                reply.synthesis.append(usage)
+                try:
+                    async with (
+                        contextlib.aclosing(text_stream()) as fragments,
+                        contextlib.aclosing(
+                            stream_speech(
+                                fragments,
+                                reply.configuration["voice"],
+                                reply.configuration["amplua"],
+                                CASCADE_RATE,
+                                CASCADE_REPLY_TIMEOUT,
+                                usage,
+                            )
+                        ) as speech,
+                    ):
+                        async for pcm in speech:
+                            if not self.current(reply):
+                                raise StaleReply()
+                            audio_event = {
+                                "type": "response.audio.delta",
+                                "response_id": reply.identity,
+                                "item_id": reply.item_id,
+                                "delta": base64.b64encode(pcm).decode(),
+                            }
+                            if first_chunk:
+                                frame = FirstAudio(audio_event, reply, arguments)
+                                consumed = asyncio.Event()
+                                await self.events.put((frame, consumed))
+                                try:
+                                    await consumed.wait()
+                                finally:
+                                    if not consumed.is_set():
+                                        frame.error = StaleReply()
+                                if frame.error is not None:
+                                    raise frame.error
+                                first_chunk = False
+                                await self.emit(text_event, False)
+                                continue
+                            await self.emit(audio_event, False)
+                except SpeechSynthesisError as exc:
                     if not self.current(reply):
-                        raise StaleReply()
-                    audio_event = {
-                        "type": "response.audio.delta",
-                        "response_id": reply.identity,
-                        "item_id": reply.item_id,
-                        "delta": base64.b64encode(pcm).decode(),
-                    }
-                    if first_chunk:
-                        frame = FirstAudio(audio_event, reply, arguments)
-                        consumed = asyncio.Event()
-                        await self.events.put((frame, consumed))
-                        try:
-                            await consumed.wait()
-                        finally:
-                            if not consumed.is_set():
-                                frame.error = StaleReply()
-                        if frame.error is not None:
-                            raise frame.error
-                        first_chunk = False
-                        await self.emit(text_event, False)
-                        continue
-                    await self.emit(audio_event, False)
+                        raise StaleReply() from exc
+                    if (
+                        usage.received_bytes
+                        or frame is not None
+                        or not is_retryable_synthesis_error(exc)
+                        or attempt + 1 == TTS_MAX_ATTEMPTS
+                    ):
+                        raise
+                    await asyncio.sleep(TTS_RETRY_DELAY_SECONDS)
+                else:
+                    break
             if not self.current(reply):
                 raise StaleReply()
             if usage.completed and usage.received_bytes:

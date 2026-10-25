@@ -101,6 +101,10 @@ async def test_clip_recognition_keeps_only_final_words_and_finishes_the_stream(s
         recognizer.requests[0].session_options.recognition_model.audio_processing_type
         == stt_pb2.RecognitionModelOptions.FULL_DATA
     )
+    assert (
+        recognizer.requests[0].session_options.recognition_model.text_normalization.text_normalization
+        == stt_pb2.TextNormalizationOptions.TEXT_NORMALIZATION_DISABLED
+    )
     assert recognizer.closed.is_set()
     assert 0 < recognizer.deadline <= transcription.CLIP_TRANSCRIPTION_TIMEOUT_SECONDS + 0.1
 
@@ -390,7 +394,7 @@ async def test_the_stream_is_opened_as_russian_mono_pcm_at_the_given_rate(monkey
                     ),
                 ),
                 text_normalization=stt_pb2.TextNormalizationOptions(
-                    text_normalization=stt_pb2.TextNormalizationOptions.TEXT_NORMALIZATION_ENABLED,
+                    text_normalization=stt_pb2.TextNormalizationOptions.TEXT_NORMALIZATION_DISABLED,
                 ),
                 language_restriction=stt_pb2.LanguageRestrictionOptions(
                     restriction_type=stt_pb2.LanguageRestrictionOptions.WHITELIST,

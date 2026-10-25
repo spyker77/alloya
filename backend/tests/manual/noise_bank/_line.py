@@ -9,7 +9,7 @@ import numpy as np
 import websockets
 
 from tests.manual._web_call import audio_frame
-from tests.manual.noise_bank._mixer import FRAME_MS, FRAME_SAMPLES, LINE_GAIN, Bed, float_to_pcm
+from tests.manual.noise_bank._mixer import FRAME_MS, FRAME_SAMPLES, LINE_GAIN, RATE, Bed, float_to_pcm
 
 
 class MarkKindEnum(StrEnum):
@@ -80,7 +80,9 @@ class NoisyLine:
     def _take(self, playing: Playing, now: float) -> np.ndarray:
         if playing.mark.start is None:
             playing.mark.start = now
-            playing.mark.speech_end = now + playing.speech_end_offset
+        speech_remaining = playing.speech_end_offset - playing.cursor / RATE
+        if playing.mark.speech_end is None or speech_remaining > 0:
+            playing.mark.speech_end = now + speech_remaining
         chunk = playing.samples[playing.cursor : playing.cursor + FRAME_SAMPLES]
         playing.cursor += FRAME_SAMPLES
         if playing.cursor >= len(playing.samples):

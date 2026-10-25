@@ -370,26 +370,40 @@ async def test_delayed_live_publication_cannot_hold_or_rewind_a_newer_sql_revisi
         delivered.append(event.message)
 
     monkeypatch.setattr("src.handlers.call.publish_workspace_event", publish)
-    first = asyncio.create_task(speak(handler, SpeakerEnum.CALLER, "первая правка", True))
+    first = asyncio.create_task(
+        handler._cp_commit_caller_turn("первая правка", TurnPlacementEnum.OPEN_TURN, None, True)
+    )
+    drain = None
     try:
         await asyncio.wait_for(entered.wait(), 5)
+        await asyncio.wait_for(asyncio.shield(first), 5)
+        async with db_context() as db:
+            stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalar_one()
+        assert stored.content == "первая правка"
         assert await asyncio.wait_for(speak(handler, SpeakerEnum.CALLER, "последняя правка", True), 5)
         async with db_context() as db:
             stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalar_one()
         assert stored.content == handler.state.messages[0].content == "последняя правка"
         revision = stored.updated_at
         assert delivered[0].updated_at == handler.state.messages[0].updated_at == revision
+        drain = asyncio.create_task(handler._cp_flush_history())
+        await asyncio.sleep(0)
+        assert not drain.done()
         release.set()
-        assert await asyncio.wait_for(first, 5)
+        await asyncio.wait_for(drain, 5)
         assert [event.message for event in delivered] == ["последняя правка", "первая правка"]
         assert delivered[1].updated_at < revision
         assert handler.state.messages[0].content == "последняя правка"
         assert handler.state.messages[0].updated_at == revision
+        assert not handler._cp_history_tasks
     finally:
         release.set()
         if not first.done():
             first.cancel()
         await asyncio.gather(first, return_exceptions=True)
+        if drain is not None:
+            await drain
+        await handler._cp_flush_history()
 
 
 async def test_older_sql_write_reproduces_rollback_without_handler_serialization(committed_handler, monkeypatch):

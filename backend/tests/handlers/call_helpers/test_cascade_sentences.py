@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import grpc
 import orjson
 import pytest
 from openai.types.chat import ChatCompletionChunk
@@ -17,7 +18,7 @@ from src.handlers.call_helpers.conversation_context import ConversationParticipa
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
-from src.infrastructure.speechkit import SpeechWord
+from src.infrastructure.speechkit import SpeechSynthesisError, SpeechWord
 from tests.handlers._parity import LEGS
 
 HEADER = '{"intent":"question","actions":[],"action":"stay","callback":null,"sentences":['
@@ -198,16 +199,31 @@ async def test_finished_sentence_history_survives_metadata_cancellation_without_
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize("retry_sentence", [None, FIRST, SECOND], ids=["healthy", "retry-first", "retry-second"])
 async def test_complete_sentences_reach_transport_before_generation_eof_and_bill_each_request(
     monkeypatch,
     quiet_handler,
     make_leg,
+    retry_sentence,
 ):
     async with _running(monkeypatch, quiet_handler, make_leg) as run:
+
+        async def synthesize(fragments, voice, role, rate, timeout, usage):
+            async for text in fragments:
+                run.synthesized.append(text)
+                usage.submitted_characters += len(text)
+                if text == retry_sentence and run.synthesized.count(text) == 1:
+                    raise SpeechSynthesisError() from grpc.aio.AioRpcError(grpc.StatusCode.UNAVAILABLE, (), ())
+                pcm = b"\x01\x00" * 480
+                usage.received_bytes += len(pcm)
+                yield pcm
+            usage.completed = True
+
+        monkeypatch.setattr(cascade, "stream_speech", synthesize)
         run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
         await run.audio.wait()
         assert run.leg.audio_bytes()
-        assert run.synthesized == [FIRST]
+        assert run.synthesized == [FIRST] * (2 if retry_sentence == FIRST else 1)
         assert not run.done.is_set() and not run.stream.closed
         run.stream.content("," + orjson.dumps(SECOND).decode() + '],"basis":"Ответ по условиям"}', "stop")
         run.stream.finish()
@@ -215,14 +231,16 @@ async def test_complete_sentences_reach_transport_before_generation_eof_and_bill
         reply = run.session.reply
         assert reply.text == FIRST + " " + SECOND
         assert reply.completion_status is CompletionStatusEnum.COMPLETED
-        assert run.synthesized == [FIRST, SECOND]
+        expected = [sentence for sentence in (FIRST, SECOND) for _ in range(2 if sentence == retry_sentence else 1)]
+        assert run.synthesized == expected
         assert len(run.requests) == 1
         assert "tools" not in run.requests[0]
         assert run.requests[0]["reasoning_effort"] == "none"
         synthesis = [cost for cost in run.costs if cost[0] is CostCategoryEnum.SPEECH_SYNTHESIS]
-        assert [cost[2] for cost in synthesis] == [{Unit.SYNTHESIS_REQUEST: 1}, {Unit.SYNTHESIS_REQUEST: 1}]
-        assert [cost[3]["submitted_characters"] for cost in synthesis] == [len(FIRST), len(SECOND)]
-        assert all(cost[4] for cost in synthesis)
+        assert [cost[2] for cost in synthesis] == [{Unit.SYNTHESIS_REQUEST: 1}] * len(expected)
+        assert [cost[3]["submitted_characters"] for cost in synthesis] == list(map(len, expected))
+        failed_index = expected.index(retry_sentence) if retry_sentence is not None else None
+        assert [cost[4] for cost in synthesis] == [index != failed_index for index in range(len(expected))]
         generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
         assert len(generation) == 1
         assert generation[0][2] == {

@@ -123,8 +123,9 @@ def speech_text_through(words: tuple[SpeechWord, ...], played_ms: int) -> str:
     return " ".join(heard)
 
 
-def _is_retryable(error: BaseException) -> bool:
-    return isinstance(error, grpc.aio.AioRpcError) and error.code() == grpc.StatusCode.UNAVAILABLE
+def is_retryable_synthesis_error(error: BaseException) -> bool:
+    cause = error.__cause__ if isinstance(error, SpeechSynthesisError) else error
+    return isinstance(cause, grpc.aio.AioRpcError) and cause.code() == grpc.StatusCode.UNAVAILABLE
 
 
 SPEECHKIT_CHANNELS: dict[tuple[str, bool], tuple[asyncio.AbstractEventLoop, grpc.aio.Channel]] = {}
@@ -273,7 +274,7 @@ async def synthesize(
     async with asyncio.timeout_at(deadline):
         stub = SynthesizerStub(channel)
         async for attempt in AsyncRetrying(
-            retry=retry_if_exception(_is_retryable),
+            retry=retry_if_exception(is_retryable_synthesis_error),
             stop=stop_after_attempt(TTS_MAX_ATTEMPTS),
             wait=wait_fixed(TTS_RETRY_DELAY_SECONDS),
             reraise=True,

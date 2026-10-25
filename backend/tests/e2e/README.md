@@ -56,6 +56,16 @@ inside that caller-send window; an earlier greeting, transcript persistence or s
 alone cannot establish it. Missing answer audio fails setup rather than relabelling
 a late answer as the check-in.
 
+`speaking_participant.py:CallerLine.pace` times each frame from its current submission,
+without catching up an old schedule after a stall. Otherwise overdue silence can fill
+the native source queue and delay later corrections. The pacing keeper retains quiet
+PCM, due echo and normal cadence across capture/scheduling stalls; submission time is
+still not physical playout. Historical captures keep their original latency/failure
+verdicts rather than receiving a blanket timing subtraction.
+Overdue echo frames likewise retain their order, one per outgoing frame: a stall
+must not compress an utterance into the sum of its samples. Queueing may lengthen
+the observed echo delay; capture that delay instead of claiming a fixed physical path.
+
 The talk-over journey binds its expected answer to the fake provider's latest
 caller input item. Rejected echo responses still consume generated replies; their
 counter cannot identify which text answered the caller. The fake retains response
@@ -73,6 +83,10 @@ recognized receiver audio and persisted history. Its exact answer-clause referen
 ASR word times to retained receiver frame clocks for separate useful onset/completion.
 These are frame-quantized receiver estimates, not physical playout or perfect alignment.
 Missing recognition, assessment or frame provenance cannot become a latency sample.
+A completed call or `ASSISTANT_REQUEST` termination does not establish a successful
+conversation: the scorer separately rejects `session_abandoned`, while preserving
+successful recovery. Its existing runner keeper checks saved verdicts and cohort
+failure with the real scorer; factual answers cannot conceal a failure apology.
 Duration and run-count checks remain proxies, not word-aligned proof of complete speech
 or causally identified background replies. Observation cannot settle before the existing
 response window ends merely because a filler stopped. See the noise-bank guide for bounds,

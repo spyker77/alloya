@@ -8,12 +8,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
+import grpc
 import orjson
 import pytest
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from sqlalchemy import select
+from yandex.cloud.ai.tts.v3 import tts_pb2
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.control import ControlOutcome
@@ -66,6 +68,7 @@ from src.handlers.call_helpers.response_lifecycle import (
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum, TurnVerdictEnum
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.tool_classification import classify_tools
+from src.infrastructure import speechkit
 from src.infrastructure.db import db_context
 from src.infrastructure.speechkit import SpeechSynthesisError, SpeechWord, StreamingSynthesisUsage
 from src.infrastructure.transcription import TranscriptUpdate
@@ -78,6 +81,7 @@ from src.services import mcp_client
 from src.services.cost_tracking import CostService
 from src.utils import ssrf
 from tests._servers import ThreadedServer, free_port
+from tests.e2e.fake_speechkit import FakeSynthesizer
 from tests.handlers._factories import (
     DrivenClock,
     drain_handlers,
@@ -1358,12 +1362,22 @@ async def test_a_delayed_composed_start_cannot_borrow_new_caller_authority(monke
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("actions", [[], [SideActionEnum.SCHEDULE_CALLBACK], [SideActionEnum.CANCEL_CALLBACK]])
+@pytest.mark.parametrize(
+    "actions,stage",
+    [
+        ([], "audio"),
+        ([SideActionEnum.SCHEDULE_CALLBACK], "audio"),
+        ([SideActionEnum.CANCEL_CALLBACK], "audio"),
+        ([], "before-retry"),
+        ([], "backoff"),
+    ],
+)
 async def test_a_reply_that_goes_stale_mid_synthesis_stops_its_speech_stream(
     monkeypatch,
     quiet_handler,
     factory,
     actions,
+    stage,
 ):
     _providers(
         monkeypatch,
@@ -1380,13 +1394,24 @@ async def test_a_reply_that_goes_stale_mid_synthesis_stops_its_speech_stream(
     owner = _owner(factory, quiet_handler)
     session = _session(owner)
     speech_closed = asyncio.Event()
+    attempts = []
+
+    def retire():
+        owner._cp_caller_turns += 1
 
     async def speech(fragments, voice, role, rate, timeout, usage):
+        attempts.append(usage)
         try:
             async for text in fragments:
                 usage.submitted_characters += len(text)
+                if stage != "audio":
+                    if stage == "before-retry":
+                        retire()
+                    else:
+                        asyncio.get_running_loop().call_soon(retire)
+                    raise SpeechSynthesisError() from grpc.aio.AioRpcError(grpc.StatusCode.UNAVAILABLE, (), ())
                 yield b"\\x01\\x00" * 480
-                owner._cp_caller_turns += 1
+                retire()
                 yield b"\\x02\\x00" * 480
         finally:
             speech_closed.set()
@@ -1403,6 +1428,18 @@ async def test_a_reply_that_goes_stale_mid_synthesis_stops_its_speech_stream(
         assert completion.status == "cancelled"
         assert completion.control is None
         assert completion.failure is None
+        assert len(attempts) == 1
+        assert not attempts[0].completed
+        if stage != "audio":
+            assert not completion.output
+            assert not owner._cp_send_response_audio.await_count
+            await owner._cp_drain_costs()
+            costs = [
+                call.args
+                for call in CostService.record_estimate.await_args_list
+                if call.args[2] is CostCategoryEnum.SPEECH_SYNTHESIS
+            ]
+            assert len(costs) == 1 and costs[0][4] is None
     finally:
         await session.close()
 
@@ -1658,13 +1695,110 @@ async def test_protocol_failure_rejects_the_whole_turn_before_any_speech(monkeyp
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
-async def test_a_validated_short_answer_is_synthesized_without_json(monkeypatch, quiet_handler, factory):
-    _, _, synthesized = _providers(monkeypatch, "response.completed", ("Да.", " Работаем до восьми."), None)
-    owner = _owner(factory, quiet_handler)
+@pytest.mark.parametrize(
+    "ending,failures,code",
+    [
+        (False, 0, grpc.StatusCode.UNAVAILABLE),
+        (False, 1, grpc.StatusCode.UNAVAILABLE),
+        (True, 1, grpc.StatusCode.UNAVAILABLE),
+        (True, 2, grpc.StatusCode.UNAVAILABLE),
+        (True, 1, grpc.StatusCode.INTERNAL),
+        (True, 1, None),
+    ],
+    ids=["healthy-answer", "retry-answer", "retry-goodbye", "exhausted", "permanent", "empty"],
+)
+async def test_a_validated_short_answer_is_synthesized_without_json(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    ending,
+    failures,
+    code,
+    start_synthesizer,
+):
+    text = "До свидания!" if ending else "Да. Работаем до восьми."
+    decision = (
+        {"action": "end", "actions": [], "intent": "other", "speech": text}
+        if ending
+        else ("Да.", " Работаем до восьми.")
+    )
+    requests, _, synthesized = _providers(monkeypatch, "response.completed", decision, None)
+    pcm = b"\x01\x00" * 480
+
+    class Synthesizer(FakeSynthesizer):
+        async def StreamSynthesis(self, fragments, context):
+            async for fragment in fragments:
+                if fragment.HasField("synthesis_input"):
+                    synthesized.append(fragment.synthesis_input.text)
+                    if len(synthesized) <= failures:
+                        if code is not None:
+                            await context.abort(code, "Stream removed (Socket closed)")
+                        return
+                    yield tts_pb2.StreamSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=pcm))
+
+    await start_synthesizer(Synthesizer())
+    monkeypatch.setattr(cascade, "stream_speech", speechkit.stream_speech)
+    clock = DrivenClock()
+    clock.advance(2)
+    owner = _owner(partial(factory, clock=clock), quiet_handler)
+    owner._cp_commit_assistant_turn = AsyncMock(wraps=type(owner)._cp_commit_assistant_turn.__get__(owner))
+    if ending:
+        owner.state.messages[-1] = replace(owner.state.messages[-1], content="Спасибо, всё понятно, до свидания")
     session = _session(owner)
     try:
-        await _reply(owner, session)
-        assert synthesized == ["Да. Работаем до восьми."]
+        reply = await _reply(owner, session)
+        clock.advance(2)
+        await owner._cp_release_patience_now()
+        await owner._cp_drain_history()
+        await owner._cp_drain_costs()
+        succeeded = failures == 0 or (failures == 1 and code is grpc.StatusCode.UNAVAILABLE)
+        attempts = 2 if failures and code is grpc.StatusCode.UNAVAILABLE else 1
+        assert len(requests) == 1
+        assert synthesized == [text] * attempts
+        assert reply.text == (text if succeeded else "")
+        assert reply.synthesis == [StreamingSynthesisUsage(len(text), 0, False)] * (attempts - int(succeeded)) + (
+            [StreamingSynthesisUsage(len(text), len(pcm), True)] if succeeded else []
+        )
+        assert len({id(usage) for usage in reply.synthesis}) == attempts
+        completion = owner._cp_record_response_usage.await_args.args[0]
+        assert completion.status == ("completed" if succeeded else "failed")
+        assert completion.failure is (None if succeeded else CompletionFailureReasonEnum.SPEECH_SYNTHESIS_FAILED)
+        if succeeded:
+            assert completion.control is not None
+            assert completion.control.action is (ControlAction.END if ending else ControlAction.STAY)
+        else:
+            assert completion.control is None
+        delivered = (
+            [
+                call.args[0]["audio"]
+                for call in owner.send_to_browser.await_args_list
+                if call.args[0].get("type") == "audio"
+            ]
+            if factory is make_web_handler
+            else [call.args[0] for call in owner.telephony.send_audio.await_args_list]
+        )
+        assert len(delivered) == int(succeeded)
+        assert all(delivered)
+        origin = owner._cp_response_origins[reply.identity]
+        assert origin.audio_admitted is succeeded
+        if succeeded:
+            assert origin.history.content == text and not origin.history.interrupted
+        known = [
+            call.args
+            for call in CostService.record_cost.await_args_list
+            if call.args[2] is CostCategoryEnum.SPEECH_SYNTHESIS
+        ]
+        unknown = [
+            call.args
+            for call in CostService.record_estimate.await_args_list
+            if call.args[2] is CostCategoryEnum.SPEECH_SYNTHESIS
+        ]
+        assert len(known) == int(succeeded)
+        assert len(unknown) == attempts - int(succeeded)
+        assert all(args[4] == {Unit.SYNTHESIS_REQUEST: 1} for args in known)
+        assert all(args[4] is None for args in unknown)
+        assert all(args[-1]["submitted_characters"] == len(text) for args in [*known, *unknown])
+        assert all(args[-1]["response_id"] == reply.identity for args in [*known, *unknown])
     finally:
         await session.close()
 
@@ -1803,7 +1937,7 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("consuming", [False, True], ids=["terminal-queued", "terminal-consuming"])
-@pytest.mark.parametrize("failure", ["deadline", "early-timeout"])
+@pytest.mark.parametrize("failure", ["deadline", "early-timeout", "synthesis-backoff", "synthesis-retry"])
 async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unknown_usage(
     monkeypatch,
     quiet_handler,
@@ -1811,12 +1945,13 @@ async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unkn
     consuming,
     failure,
 ):
-    _providers(monkeypatch, "response.completed", "", None)
+    requests, _, synthesized = _providers(monkeypatch, "response.completed", "Уточню стоимость.", None)
     clock = DrivenClock()
     clock.advance(10)
     owner = _owner(partial(factory, clock=clock), quiet_handler)
     session = _session(owner)
-    monkeypatch.setattr(cascade, "CASCADE_REPLY_TIMEOUT", 0.05 if failure == "deadline" else 1)
+    exhausted = failure != "early-timeout"
+    monkeypatch.setattr(cascade, "CASCADE_REPLY_TIMEOUT", 0.05 if exhausted else 1)
     entered, release = _hold_terminal(monkeypatch, owner, session, consuming)
 
     async def stalled(**kwargs):
@@ -1824,11 +1959,25 @@ async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unkn
             raise TimeoutError("provider timed out before the body deadline")
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(
-        cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
-    )
+    if failure.startswith("synthesis-"):
+        monkeypatch.setattr(cascade, "TTS_RETRY_DELAY_SECONDS", 1 if failure == "synthesis-backoff" else 0)
+
+        async def speech(fragments, voice, role, rate, timeout, usage):
+            async for text in fragments:
+                synthesized.append(text)
+                usage.submitted_characters += len(text)
+            if len(synthesized) == 1:
+                raise SpeechSynthesisError() from grpc.aio.AioRpcError(grpc.StatusCode.UNAVAILABLE, (), ())
+            await asyncio.Event().wait()
+            yield b""
+
+        monkeypatch.setattr(cascade, "stream_speech", speech)
+    else:
+        monkeypatch.setattr(
+            cascade,
+            "get_yandex_vector_store_client",
+            lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
+        )
     owner._cp_owe_the_caller()
     running = asyncio.create_task(_reply(owner, session))
     try:
@@ -1853,17 +2002,28 @@ async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unkn
         )
         assert completion.status == "failed"
         assert completion.failure is (
-            CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED if failure == "deadline" else None
+            CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED if exhausted else None
         )
         assert completion.error == (
-            "Conversation reply deadline exhausted" if failure == "deadline" else "Conversation generation failed"
+            "Conversation reply deadline exhausted" if exhausted else "Conversation generation failed"
         )
         assert owner._cp_spawn_control_tail.call_args.args[1] is (
-            TurnVerdictEnum.TERMINAL_FAILURE if failure == "deadline" else TurnVerdictEnum.CANCELLED
+            TurnVerdictEnum.TERMINAL_FAILURE if exhausted else TurnVerdictEnum.CANCELLED
         )
         assert not completion.output
         assert not owner._cp_send_response_audio.await_count
         assert CostService.record_estimate.await_args.args[4] is None
+        if failure.startswith("synthesis-"):
+            attempts = 1 if failure == "synthesis-backoff" else 2
+            assert len(requests) == 1
+            assert synthesized == ["Уточню стоимость."] * attempts
+            assert reply.synthesis == [StreamingSynthesisUsage(len("Уточню стоимость."), 0, False)] * attempts
+            costs = [
+                call.args
+                for call in CostService.record_estimate.await_args_list
+                if call.args[2] is CostCategoryEnum.SPEECH_SYNTHESIS
+            ]
+            assert len(costs) == attempts and all(args[4] is None for args in costs)
     finally:
         release.set()
         await session.close()
@@ -2303,31 +2463,37 @@ async def test_receive_loop_can_join_a_cancelled_native_reply_before_consuming_i
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("acknowledge", [False, True], ids=["unconsumed", "consumed"])
-@pytest.mark.parametrize("prefix", [False, True], ids=["silent", "heard-prefix"])
+@pytest.mark.parametrize("stage", ["silent", "heard-prefix", "retry-backoff"])
 async def test_local_reply_cancellation_finishes_its_terminal_without_swallowing_cancellation(
     monkeypatch,
     quiet_handler,
     factory,
     acknowledge,
-    prefix,
+    stage,
 ):
     requests, _, _ = _providers(monkeypatch, "response.completed", "Уточню стоимость.", None)
     monkeypatch.setattr(cascade, "CASCADE_TERMINAL_TIMEOUT", 0.05)
     generating = asyncio.Event()
     fragments_seen = []
     speech_closed = asyncio.Event()
+    prefix = stage == "heard-prefix"
 
     async def stalled(**kwargs):
         generating.set()
         await asyncio.Event().wait()
 
-    if prefix:
+    if stage != "silent":
+        if stage == "retry-backoff":
+            monkeypatch.setattr(cascade, "TTS_RETRY_DELAY_SECONDS", 1)
 
         async def synthesis(fragments, voice, role, rate, timeout, usage):
             fragments_seen.append(fragments)
             try:
                 async for text in fragments:
                     usage.submitted_characters += len(text)
+                    if stage == "retry-backoff":
+                        generating.set()
+                        raise SpeechSynthesisError() from grpc.aio.AioRpcError(grpc.StatusCode.UNAVAILABLE, (), ())
                     pcm = b"\x01\x00" * 480
                     usage.received_bytes += len(pcm)
                     yield pcm
@@ -2387,12 +2553,13 @@ async def test_local_reply_cancellation_finishes_its_terminal_without_swallowing
             assert not owner._cp_send_response_audio.await_count
         await owner._cp_drain_costs()
         assert CostService.record_estimate.await_args.args[4] is None
-        if prefix:
+        if stage != "silent":
             assert len(reply.synthesis) == 1
             assert reply.synthesis[0].submitted_characters == len("Уточню стоимость.")
-            assert reply.synthesis[0].received_bytes == 960
+            assert reply.synthesis[0].received_bytes == (960 if prefix else 0)
             assert not reply.synthesis[0].completed
             assert speech_closed.is_set()
+            assert len(fragments_seen) == 1
             assert fragments_seen[0].ag_frame is None
     finally:
         release.set()
@@ -5962,10 +6129,12 @@ async def test_failed_synthesis_keeps_only_heard_history_and_leaves_the_answer_o
         async for text in fragments:
             usage.submitted_characters += len(text)
         owner.turn.awaiting_words = held
-        yield b"\x01\x00" * int(CASCADE_RATE * seconds)
+        pcm = b"\x01\x00" * int(CASCADE_RATE * seconds)
+        usage.received_bytes += len(pcm)
+        yield pcm
         if failure == "deadline":
             await asyncio.Event().wait()
-        raise SpeechSynthesisError()
+        raise SpeechSynthesisError() from grpc.aio.AioRpcError(grpc.StatusCode.UNAVAILABLE, (), ())
 
     async def recognize(pcm, rate, usage):
         usage.submitted_bytes = usage.sent_bytes = len(pcm)

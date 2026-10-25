@@ -36,6 +36,7 @@ FRAME_BYTES = SAMPLES_PER_FRAME * 2
 SILENT_FRAME = b"\x00" * FRAME_BYTES
 CARRIER_ECHO_GAIN = 0.5
 CARRIER_ECHO_DELAY_MS = 120
+TONE_FREQUENCY_TOLERANCE_HZ = 2
 CALLER_VOICE = "filipp"
 CALLER_SPEED = 1.0
 
@@ -137,21 +138,25 @@ def tone_energy_ratio(pcm_bytes: bytes, hz: int, sample_rate: int = SAMPLE_RATE)
     samples.frombytes(pcm_bytes[: len(pcm_bytes) // 2 * 2])
 
     window = sample_rate
-    coeff = 2.0 * math.cos(2.0 * math.pi * round(hz * window / sample_rate) / window)
+    coefficients = [
+        2.0 * math.cos(2.0 * math.pi * frequency / sample_rate)
+        for frequency in range(hz - TONE_FREQUENCY_TOLERANCE_HZ, hz + TONE_FREQUENCY_TOLERANCE_HZ + 1)
+    ]
     best = 0.0
     for start in range(0, len(samples) - window + 1, window):
-        total = 0.0
-        s1 = 0.0
-        s2 = 0.0
-        for x in samples[start : start + window]:
-            total += float(x) * x
-            s0 = x + coeff * s1 - s2
-            s2 = s1
-            s1 = s0
+        chunk = samples[start : start + window]
+        total = sum(float(x) * x for x in chunk)
         if total <= 0.0:
             continue
-        power = s1 * s1 + s2 * s2 - coeff * s1 * s2
-        best = max(best, power / (total * window / 2.0))
+        for coeff in coefficients:
+            s1 = 0.0
+            s2 = 0.0
+            for x in chunk:
+                s0 = x + coeff * s1 - s2
+                s2 = s1
+                s1 = s0
+            power = s1 * s1 + s2 * s2 - coeff * s1 * s2
+            best = max(best, power / (total * window / 2.0))
     return best
 
 
@@ -197,18 +202,16 @@ class CallerLine:
         )
 
     async def pace(self) -> None:
-        next_at = time.monotonic()
         while True:
             frame = self._outgoing.popleft() if self._outgoing else SILENT_FRAME
             if not self._outgoing:
                 self._drained.set()
             now = time.monotonic()
-            while self._echo and self._echo[0][0] <= now:
+            if self._echo and self._echo[0][0] <= now:
                 frame = mix(frame, self._echo.popleft()[1])
                 self.echoed_frames += 1
             await self._source.capture_frame(rtc.AudioFrame(frame, SAMPLE_RATE, 1, SAMPLES_PER_FRAME))
-            next_at += FRAME_MS / 1000
-            await asyncio.sleep(max(0.0, next_at - time.monotonic()))
+            await asyncio.sleep(max(0.0, now + FRAME_MS / 1000 - time.monotonic()))
 
 
 @contextlib.asynccontextmanager

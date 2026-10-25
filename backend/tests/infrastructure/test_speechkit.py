@@ -50,6 +50,8 @@ class StreamingSynthesizer(FakeSynthesizer):
         try:
             async for request in request_iterator:
                 self.requests.append(request)
+                if request.HasField("synthesis_input") and self.empty and self.fail:
+                    await context.abort(self.fail, "injected failure before audio")
                 if request.HasField("synthesis_input") and not self.empty:
                     yield tts_pb2.StreamSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=EXPECTED_AUDIO))
                     if self.fail:
@@ -83,7 +85,16 @@ async def test_streaming_synthesis_starts_before_the_last_text_and_accounts_subm
 
 
 @pytest.mark.parametrize(
-    "fail,empty", [(grpc.StatusCode.UNAVAILABLE, False), (grpc.StatusCode.INTERNAL, False), (None, True)]
+    "fail,empty",
+    [
+        (grpc.StatusCode.UNAVAILABLE, False),
+        (grpc.StatusCode.INTERNAL, False),
+        (grpc.StatusCode.UNAVAILABLE, True),
+        (grpc.StatusCode.INTERNAL, True),
+        (grpc.StatusCode.DEADLINE_EXCEEDED, True),
+        (grpc.StatusCode.PERMISSION_DENIED, True),
+        (None, True),
+    ],
 )
 async def test_streaming_synthesis_never_retries_an_audible_prefix(start_synthesizer, fail, empty):
     service = await start_synthesizer(StreamingSynthesizer(fail, empty))
@@ -99,9 +110,10 @@ async def test_streaming_synthesis_never_retries_an_audible_prefix(start_synthes
             chunks.append(pcm)
     assert chunks == ([] if empty else [EXPECTED_AUDIO])
     assert not usage.completed
-    assert isinstance(raised.value.__cause__, RuntimeError if empty else grpc.aio.AioRpcError)
-    if not empty:
+    assert isinstance(raised.value.__cause__, grpc.aio.AioRpcError if fail is not None else RuntimeError)
+    if fail is not None:
         assert raised.value.__cause__.code() is fail
+    assert speechkit.is_retryable_synthesis_error(raised.value) is (fail is grpc.StatusCode.UNAVAILABLE)
     assert sum(request.HasField("options") for request in service.requests) == 1
     await asyncio.wait_for(service.closed.wait(), 1)
 
@@ -135,6 +147,7 @@ async def test_streaming_setup_failure_is_typed_without_submitting_or_retrying(m
     with pytest.raises(SpeechSynthesisError) as raised:
         await anext(stream_speech(fragments(), "sofia", "casual", 24000, 2, usage))
     assert raised.value.__cause__ is failure
+    assert not speechkit.is_retryable_synthesis_error(raised.value)
     assert usage == StreamingSynthesisUsage()
     channel.assert_called_once_with(CONFIG.SPEECHKIT_TTS_ENDPOINT)
 

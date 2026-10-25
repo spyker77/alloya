@@ -39,7 +39,7 @@ the cases and conditions above are composed at 24 kHz, downsampled with the ship
 LiveKit participant into the loopback SIP trunk (Opus → PCMU → Opus,
 suppressor, 8 kHz Silero gate). Replies are scored from the caller-side heard audio (`tests/e2e/turn_tape.py` runs merged across
 gaps < 0.8 s), transcripts from the DB, `cost_details` and the app's own `recording.mp3` are kept per attempt under
-`backend/output/noise-bank-telephony-<date>.<rand>/`. Cases add `talkover` (the caller starts 0.3 s into the greeting; a measurement of the provisional-turn path, not a gate). Rows: terminal, probes, no_inventions, turn_ended, no_false_barges
+`backend/output/noise-bank-telephony-<date>.<rand>/`. Cases add `talkover`: after participant startup the caller waits 0.3 s after detecting greeting audio, then sends the unchanged cached clip. Only this case uses a longer explicit fixture opening, selected through `AssistantService.update_assistant` and retained as `selected_opening`; other cells restore the normal opening. Startup, queueing and the clip's quiet prefix mean the delay alone does not prove voiced overlap. `talkover_duplex_overlap` requires at least the existing `MIN_AUDIBLE_RUN_S` (300 ms) of simultaneous caller/assistant frames above `AUDIBLE_RMS` during the stereo recording's first assistant run, measured with the existing `FRAME_MS`; missing, silent or short-blip overlap fails the attempt. This is backend duplex stimulus evidence, not successful interruption, physical caller playout or interruption-speed qualification. The original 42-call pilot and its failures remain unchanged. Rows: terminal, probes, no_inventions, turn_ended, no_false_barges
 (answer shorter than its persisted text at 25 chars/s), no_leaked_audio (heard runs after the greeting minus persisted assistant
 messages), no_bystander_replies; the commit/onset counts are informational. Results and the reading of them:
 `RESULTS.md` in each run directory.
@@ -152,6 +152,7 @@ to assess all recognized speech and all persisted assistant claims in that quest
 later invented facts fail even when the final price is correct. Harmless wording, politeness, equivalent units and corrective
 negation are assessed by meaning, not a vocabulary whitelist. Missing, incomplete or failed recognition/assessment remains
 unknown, not a pass. A model verdict is fallible: retain versioned inputs, raw responses, usage, adverse and benign controls.
+The `grounded-answer-v3` rubric accepts a greeting identifying the company the KB describes, including its title. Merely mentioning another company in the KB does not authorize that identity, and a greeting never establishes a booking or other external action. Saved-input rescoring stays separate from original judgments.
 The six bystander-only attempts retain suppression/audio metrics separately. Old lexical results remain labelled legacy;
 rescoring never overwrites their original rows or denominator. Keyword, duration and run-count checks are diagnostics, not
 semantic or word-aligned proof; they do not gate the new grounded-answer result or attempt verdict. A pause may split one

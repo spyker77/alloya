@@ -429,24 +429,22 @@ class CallWebSocketHandler(ControlPlaneMixin):
         content = message.content
         if msg.kind is MessageKindEnum.ACTION:
             content = outcome.summary if outcome is not None else ACTION_RESULT_UNAVAILABLE
-        await publish_workspace_event(
-            self.call.workspace_id,
-            LiveTranscriptUpdateEvent(
-                call_id=str(self.call.id),
-                message=LiveTranscriptMessage(
-                    speaker=msg.speaker.value,
-                    kind=msg.kind,
-                    message=content,
-                    interrupted=message.interrupted,
-                    audio_offset_ms=msg.audio_offset_ms,
-                    sequence=msg.sequence,
-                    replaces_open_turn=replaces_open_turn,
-                    created_at=msg.created_at,
-                    updated_at=updated_at,
-                    action_outcome=outcome,
-                ),
+        event = LiveTranscriptUpdateEvent(
+            call_id=str(self.call.id),
+            message=LiveTranscriptMessage(
+                speaker=msg.speaker.value,
+                kind=msg.kind,
+                message=content,
+                interrupted=message.interrupted,
+                audio_offset_ms=msg.audio_offset_ms,
+                sequence=msg.sequence,
+                replaces_open_turn=replaces_open_turn,
+                created_at=msg.created_at,
+                updated_at=updated_at,
+                action_outcome=outcome,
             ),
         )
+        self._cp_track_history(asyncio.create_task(publish_workspace_event(self.call.workspace_id, event)))
 
     async def swap_active_assistant(
         self,

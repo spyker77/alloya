@@ -88,7 +88,7 @@ class YandexTranscriptionStream(TranscriptionStream):
                                 ),
                             ),
                             text_normalization=stt_pb2.TextNormalizationOptions(
-                                text_normalization=stt_pb2.TextNormalizationOptions.TEXT_NORMALIZATION_ENABLED,
+                                text_normalization=stt_pb2.TextNormalizationOptions.TEXT_NORMALIZATION_DISABLED,
                             ),
                             language_restriction=stt_pb2.LanguageRestrictionOptions(
                                 restriction_type=stt_pb2.LanguageRestrictionOptions.WHITELIST,
