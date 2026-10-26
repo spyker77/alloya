@@ -42,7 +42,7 @@ class FakeAudioContext {
 	createGain: () => { gain: { value: number }; connect: Mock };
 	createBuffer: (channels: number, length: number) => FakeBuffer;
 	createBufferSource: () => FakeSource;
-	resume: () => void;
+	resume: () => Promise<void>;
 	close: Mock;
 
 	constructor(opts: { sampleRate: number }) {
@@ -60,7 +60,7 @@ class FakeAudioContext {
 			sourcesCreated.push(src);
 			return src;
 		});
-		this.resume = vi.fn(() => {
+		this.resume = vi.fn(async () => {
 			this.state = 'running';
 		});
 		this.close = vi.fn();
@@ -232,3 +232,58 @@ describe('PCMPlayer', () => {
 		expect(() => player.destroy()).not.toThrow();
 	});
 });
+
+it('prepares a suspended context without scheduling audio or declaring playback', async () => {
+	const player = new PCMPlayer({ sampleRate: 24000 });
+	const started = vi.fn();
+	player.onUtteranceStart = started;
+	await player.prepare();
+	lastContext.state = 'suspended';
+	const pending = Promise.withResolvers<void>();
+	lastContext.resume.mockReturnValue(pending.promise);
+	let ready = false;
+	const preparation = player.prepare().then(() => {
+		ready = true;
+	});
+	await Promise.resolve();
+	expect(ready).toBe(false);
+	expect(sourcesCreated).toHaveLength(0);
+	expect(started).not.toHaveBeenCalled();
+	pending.resolve();
+	await preparation;
+	expect(ready).toBe(true);
+	expect(contextsConstructed).toBe(1);
+	player.destroy();
+});
+
+it.each(['drain', 'stop', 'destroy'])(
+	'preserves or cancels all scheduled samples while resume is pending: %s',
+	async (ending) => {
+		const player = new PCMPlayer({ sampleRate: 8000 });
+		await player.prepare();
+		lastContext.state = 'suspended';
+		const pending = Promise.withResolvers<void>();
+		lastContext.resume.mockReturnValue(pending.promise);
+		const ended = vi.fn();
+		player.onUtteranceEnd = ended;
+		player.play(makeBase64Pcm(new Array(800).fill(16384)), 'greeting');
+		player.play(makeBase64Pcm(new Array(800).fill(-16384)), 'greeting');
+		expect(buffersCreated.map((buffer) => [...buffer.copyToChannel.mock.calls[0][0]])).toEqual([
+			new Array(800).fill(0.5),
+			new Array(800).fill(-0.5)
+		]);
+		expect(sourcesCreated.map((source) => source.start.mock.calls[0][0])).toEqual([0, 0.1]);
+		if (ending === 'stop') expect(player.stop()).toEqual([{ itemId: 'greeting', playedMs: 0 }]);
+		if (ending === 'destroy') player.destroy();
+		lastContext.state = 'running';
+		pending.resolve();
+		await pending.promise;
+		lastContext.currentTime = 0.2;
+		for (const source of sourcesCreated) source.onended?.();
+		if (ending === 'drain') expect(ended).toHaveBeenCalledExactlyOnceWith([{ itemId: 'greeting', playedMs: 200 }]);
+		else {
+			expect(ended).not.toHaveBeenCalled();
+			expect(sourcesCreated.every((source) => source.stop.mock.calls.length === 1)).toBe(true);
+		}
+	}
+);

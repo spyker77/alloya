@@ -157,6 +157,29 @@ async def test_callback_probe_checks_consent_source_destination_and_inactive_ter
             {"datetime_iso": "2026-10-10T15:00:00"},
         ),
     ]
+    outputs.extend(
+        [
+            (
+                "retry-declined-withdrawal",
+                ExtractedCallback(
+                    request_turn=2,
+                    request_state=CallbackRequestEnum.WITHDRAWN,
+                    destination=CallbackDestinationEnum.CURRENT_LINE,
+                ),
+                {"request_state": CallbackRequestEnum.CONFIRMED},
+            ),
+            (
+                "keep-callback-cancel-order",
+                ExtractedCallback(
+                    request_turn=2,
+                    request_state=CallbackRequestEnum.ACTIVE,
+                    destination=CallbackDestinationEnum.UNCHANGED,
+                    datetime_iso="2026-10-10T09:00:00",
+                ),
+                {"request_state": CallbackRequestEnum.WITHDRAWN},
+            ),
+        ]
+    )
     for name, valid, changes in outputs:
         case = next(case for case in probe.CASES if case.name == name)
         for defect in (False, True):

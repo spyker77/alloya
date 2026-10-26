@@ -34,7 +34,7 @@ ANALYSIS = {
         }
     ],
     "extracted_data": None,
-    "mood_curve": [{"caller_turn_index": 0, "score": 0.0}],
+    "mood_curve": [[0, 0.0]],
     "outcome": "resolved",
     "sentiment": "neutral",
     "sentiment_score": 0.0,
@@ -256,6 +256,7 @@ async def test_a_post_call_analysis_the_provider_wraps_in_a_schema_envelope_stil
         "Клиент уточнил стоимость педикюра. Ассистент назвал цену — 2500 рублей",
     )
     assert len(requests) == 1
+    assert [point.model_dump() for point in result.mood_curve] == [{"caller_turn_index": 0, "score": 0.0}]
 
 
 ENVELOPE_SCHEMA = {

@@ -49,10 +49,10 @@ RECONCILED = {
         "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_dictated_callback_number",
         "a number the caller never spoke is never dialled, and a wrong shape sends them back to redictate it",
     ),
-    ("MoodPoint", "caller_turn_index"): Reconciled(
+    ("PostCallAnalysis", "mood_curve"): Reconciled(
         "src.ai.call_analyst:reconcile_mood_curve",
         "src.ai.call_analyst:analyze_post_call",
-        "a point naming a turn the call never had is dropped",
+        "explicit caller indices are reconciled; scores remain model judgments, not verified acoustic measurements",
     ),
     ("PostCallAnalysis", "extracted_data"): Reconciled(
         "src.ai.call_analyst:reconcile_extracted_data",
@@ -173,14 +173,12 @@ JUDGEMENTS = {
     ("FraudResult", "rationale"),
     ("Guideline", "guideline"),
     ("Guideline", "reason"),
-    ("MoodPoint", "score"),
     ("CallConclusion", "kind"),
     ("CallConclusion", "request_summary"),
     ("CallConclusion", "answer_summary"),
     ("NoConnectionEvidence", "reason"),
     ("PostCallAnalysis", "sentiment"),
     ("PostCallAnalysis", "sentiment_score"),
-    ("PostCallAnalysis", "mood_curve"),
     ("PostCallAnalysis", "outcome"),
     ("QualifierLinks", "links"),
     ("ReflectionResult", "guidelines"),

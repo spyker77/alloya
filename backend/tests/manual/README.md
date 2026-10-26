@@ -26,6 +26,7 @@ switch; backend and dial workers must run the same native release. All three ste
 The extraction probe uses the handler's complete-request deadline, including validation retries;
 timeouts and provider errors fail their case without abandoning the rest of the declared bank.
 Older extractor pass counts without this bound establish semantics, not in-call timeliness.
+The synthetic extractor probe retains complete structured outputs. It checks active destinations and exact confirmation sources; inactive destination labels cannot change a withdrawal, while retained inactive terms still fail. Preserving an existing callback permits either active or confirmed interpretation, with unchanged term/source checks. Number-only confirmation remains a semantic failure even when the handler correctly requires a full read-back. Raw model scores, persisted bookings and heard delivery are separate results.
 `make vitals VITALS_REFERENCE=output/<handler-run> CALLER=gemini` reuses the native bank's
 retained caller recordings through its existing wording/format/hash checks. It avoids caller
 resynthesis, not live recognition, generation or playback checks; it does not replace earlier failures.

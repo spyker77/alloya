@@ -37,15 +37,20 @@ export class PCMPlayer {
 			this.gainNode = this.audioContext.createGain();
 			this.gainNode.connect(this.audioContext.destination);
 		}
-		if (this.audioContext.state === 'suspended') {
-			this.audioContext.resume();
-		}
 		return { ctx: this.audioContext, gain: this.gainNode! };
+	}
+
+	async prepare(): Promise<void> {
+		const { ctx } = this.ensureContext();
+		if (ctx.state !== 'running') await ctx.resume();
 	}
 
 	play(base64Audio: string, itemId: string | null = null): void {
 		try {
 			const { ctx, gain } = this.ensureContext();
+			if (ctx.state !== 'running') {
+				void this.prepare().catch((error) => console.error('PCMPlayer: failed to resume audio:', error));
+			}
 
 			const binaryString = atob(base64Audio);
 			const bytes = new Uint8Array(binaryString.length);

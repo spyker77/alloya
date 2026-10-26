@@ -56,6 +56,7 @@
 	let micError = $state<string | null>(null);
 	let userInitiatedDisconnect = false;
 	let ws: WebSocket | null = null;
+	let connectionId = 0;
 
 	let transcripts: Array<{
 		speaker: 'user' | 'assistant' | 'handoff';
@@ -110,7 +111,7 @@
 		}
 	}
 
-	function connect() {
+	async function connect() {
 		if (!assistantId || isConnecting) return;
 
 		disconnect();
@@ -123,14 +124,39 @@
 		errorHint = null;
 		micError = null;
 
+		const connection = connectionId;
+		try {
+			player = new PCMPlayer({ sampleRate: AUDIO_OUTPUT_SAMPLE_RATE });
+			player.onUtteranceStart = () => reportPlayback(true);
+			player.onUtteranceEnd = (positions) => {
+				reportPlaybackPositions(positions, false);
+				reportPlayback(false);
+			};
+			await Promise.all([player.prepare(), startAudioCapture()]);
+		} catch (err) {
+			if (connection !== connectionId) return;
+			const name = err instanceof DOMException ? err.name : '';
+			micError =
+				name === 'NotAllowedError' || name === 'SecurityError'
+					? m.playground_micdenied()
+					: name === 'NotFoundError'
+						? m.playground_micnotfound()
+						: m.playground_micerror();
+			disconnect();
+			return;
+		}
+		if (connection !== connectionId) return;
+
 		const wsUrl = getPlaygroundWebSocketUrl(assistantId);
 		const token = getToken();
 
-		ws = openSocket(wsUrl, token);
+		const socket = openSocket(wsUrl, token);
+		ws = socket;
 
 		ws.onopen = () => {};
 
 		ws.onmessage = (event) => {
+			if (ws !== socket) return;
 			try {
 				const data: PlaygroundMessage = JSON.parse(event.data);
 				if (!isConnected && data.type === 'session.started') {
@@ -138,7 +164,6 @@
 					isConnected = true;
 					reachGoal(MetrikaGoal.TestCallStarted);
 					authRefreshAttempted = false;
-					startAudioCapture();
 				}
 				handleMessage(data);
 			} catch (e) {
@@ -146,11 +171,13 @@
 			}
 		};
 		ws.onerror = () => {
+			if (ws !== socket) return;
 			isConnecting = false;
 			errorHint = m.playground_connectionerror();
 		};
 
 		ws.onclose = (event) => {
+			if (ws !== socket) return;
 			const wasConnected = isConnected;
 			isConnected = false;
 			isConnecting = false;
@@ -161,6 +188,7 @@
 				authRefreshAttempted = true;
 				tryRefresh()
 					.then((refreshed: boolean) => {
+						if (connection !== connectionId) return;
 						if (refreshed) {
 							connect();
 						} else {
@@ -168,6 +196,7 @@
 						}
 					})
 					.catch(() => {
+						if (connection !== connectionId) return;
 						endState = { kind: 'disconnected', reason: m.playground_authexpired(), retryable: false };
 					});
 				return;
@@ -184,6 +213,7 @@
 	}
 
 	function disconnect() {
+		connectionId++;
 		userInitiatedDisconnect = true;
 		if (ws) {
 			try {
@@ -282,7 +312,10 @@
 				endState = { kind: 'ended' };
 				const drainMs = (player?.remainingPlaybackSeconds ?? 0) * 1000;
 				if (drainMs > 50) {
-					setTimeout(disconnect, drainMs + 150);
+					const endingSocket = ws;
+					setTimeout(() => {
+						if (ws === endingSocket) disconnect();
+					}, drainMs + 150);
 				} else {
 					disconnect();
 				}
@@ -306,60 +339,41 @@
 	}
 
 	async function startAudioCapture() {
-		try {
-			micContext = new AudioContext({ sampleRate: 24000 });
-			mediaStream = await navigator.mediaDevices.getUserMedia({
-				audio: {
-					channelCount: 1,
-					echoCancellation: true,
-					noiseSuppression: true,
-					autoGainControl: true
-				}
-			});
-
-			const source = micContext.createMediaStreamSource(mediaStream);
-
-			await micContext.audioWorklet.addModule('/audio-capture-processor.js');
-			const workletNode = new AudioWorkletNode(micContext, 'audio-capture-processor');
-
-			workletNode.port.onmessage = (e) => {
-				if (!ws || ws.readyState !== WebSocket.OPEN) return;
-
-				const bytes = new Uint8Array(e.data);
-				let binary = '';
-				for (let i = 0; i < bytes.length; i += 0x8000) {
-					binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-				}
-				ws.send(JSON.stringify({ type: 'audio', audio: btoa(binary) }));
-			};
-
-			source.connect(workletNode);
-			workletNode.connect(micContext.destination);
-
-			player = new PCMPlayer({ sampleRate: AUDIO_OUTPUT_SAMPLE_RATE });
-			player.onUtteranceStart = () => reportPlayback(true);
-			player.onUtteranceEnd = (positions) => {
-				reportPlaybackPositions(positions, false);
-				reportPlayback(false);
-			};
-		} catch (err) {
-			const name = err instanceof DOMException ? err.name : '';
-			micError =
-				name === 'NotAllowedError' || name === 'SecurityError'
-					? m.playground_micdenied()
-					: name === 'NotFoundError'
-						? m.playground_micnotfound()
-						: m.playground_micerror();
-			if (ws) {
-				ws.onclose = null;
-				ws.close();
-				ws = null;
+		const context = new AudioContext({ sampleRate: 24000 });
+		micContext = context;
+		const stream = await navigator.mediaDevices.getUserMedia({
+			audio: {
+				channelCount: 1,
+				echoCancellation: true,
+				noiseSuppression: true,
+				autoGainControl: true
 			}
-			userInitiatedDisconnect = true;
-			stopAudioCapture();
-			isConnected = false;
-			isConnecting = false;
+		});
+		if (micContext !== context) {
+			stream.getTracks().forEach((track) => track.stop());
+			return;
 		}
+		mediaStream = stream;
+		await Promise.all([
+			context.audioWorklet.addModule('/audio-capture-processor.js'),
+			context.state !== 'running' ? context.resume() : Promise.resolve()
+		]);
+		if (micContext !== context) return;
+
+		const source = context.createMediaStreamSource(stream);
+		const workletNode = new AudioWorkletNode(context, 'audio-capture-processor');
+		workletNode.port.onmessage = (e) => {
+			if (micContext !== context || !isConnected || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+			const bytes = new Uint8Array(e.data);
+			let binary = '';
+			for (let i = 0; i < bytes.length; i += 0x8000) {
+				binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+			}
+			ws.send(JSON.stringify({ type: 'audio', audio: btoa(binary) }));
+		};
+		source.connect(workletNode);
+		workletNode.connect(context.destination);
 	}
 
 	function stopAudioCapture() {

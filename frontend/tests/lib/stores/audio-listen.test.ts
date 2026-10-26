@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
-const { mockGetToken, mockGetListenWebSocketUrl, playMock, destroyMock, volumeSetter, remainingSeconds } = vi.hoisted(
-	() => ({
+const { mockGetToken, mockGetListenWebSocketUrl, playMock, prepareMock, destroyMock, volumeSetter, remainingSeconds } =
+	vi.hoisted(() => ({
 		mockGetToken: vi.fn(),
 		mockGetListenWebSocketUrl: vi.fn(),
 		playMock: vi.fn(),
+		prepareMock: vi.fn(),
 		destroyMock: vi.fn(),
 		volumeSetter: vi.fn(),
 		remainingSeconds: vi.fn(() => 0)
-	})
-);
+	}));
 
 vi.mock('#lib/api/client.js', () => ({
 	getToken: mockGetToken,
@@ -20,6 +20,7 @@ vi.mock('#lib/api/client.js', () => ({
 vi.mock('#lib/utils/pcm-player.js', () => {
 	class FakePCMPlayer {
 		play = playMock;
+		prepare = prepareMock;
 		destroy = destroyMock;
 		remainingPlaybackSeconds = remainingSeconds();
 		get volume() {
@@ -65,6 +66,7 @@ class FakeWS {
 beforeEach(() => {
 	sockets = [];
 	playMock.mockReset();
+	prepareMock.mockReset().mockResolvedValue(undefined);
 	destroyMock.mockReset();
 	volumeSetter.mockReset();
 	mockGetToken.mockReset();
@@ -87,9 +89,9 @@ describe('AudioListenStore', () => {
 		expect(store.isListening).toBe(false);
 	});
 
-	it('opens a WS with bearer subprotocol and transitions through connecting → connected', () => {
+	it('opens a WS with bearer subprotocol and transitions through connecting → connected', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 
 		expect(sockets).toHaveLength(1);
 		expect(sockets[0].protocols).toEqual(['access_token.access-tok', 'alloya.v1']);
@@ -101,17 +103,17 @@ describe('AudioListenStore', () => {
 		expect(store.isListening).toBe(true);
 	});
 
-	it('connects without auth subprotocol when no token is present', () => {
+	it('connects without auth subprotocol when no token is present', async () => {
 		mockGetToken.mockReturnValue(null);
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 
 		expect(sockets[0].protocols).toEqual([]);
 	});
 
-	it('routes audio frames to the PCM player and ignores other event types', () => {
+	it('routes audio frames to the PCM player and ignores other event types', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onopen?.();
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
@@ -122,11 +124,11 @@ describe('AudioListenStore', () => {
 		expect(playMock).toHaveBeenCalledTimes(1);
 	});
 
-	it('waits for buffered audio to finish before disconnecting on call_ended', () => {
+	it('waits for buffered audio to finish before disconnecting on call_ended', async () => {
 		vi.useFakeTimers();
 		remainingSeconds.mockReturnValue(2);
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onopen?.();
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
@@ -141,15 +143,15 @@ describe('AudioListenStore', () => {
 		vi.useRealTimers();
 	});
 
-	it('an ended call draining its audio never stops listening to the next call', () => {
+	it('an ended call draining its audio never stops listening to the next call', async () => {
 		vi.useFakeTimers();
 		remainingSeconds.mockReturnValue(2);
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'call_ended' }) });
 
-		store.connect('call-2');
+		await store.connect('call-2');
 		sockets[1].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-2' }) });
 		vi.advanceTimersByTime(2200);
 
@@ -159,9 +161,9 @@ describe('AudioListenStore', () => {
 		vi.useRealTimers();
 	});
 
-	it('disconnects when receiving call_ended', () => {
+	it('disconnects when receiving call_ended', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onopen?.();
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
@@ -171,10 +173,10 @@ describe('AudioListenStore', () => {
 		expect(store.status).toBe('disconnected');
 	});
 
-	it('logs and ignores malformed messages', () => {
+	it('logs and ignores malformed messages', async () => {
 		const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onopen?.();
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
@@ -184,9 +186,9 @@ describe('AudioListenStore', () => {
 		expect(store.status).toBe('connected'); // still alive
 	});
 
-	it('reports a socket error and lets the following close carry the code', () => {
+	it('reports a socket error and lets the following close carry the code', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onerror?.();
 
 		expect(store.error).not.toBeNull();
@@ -196,25 +198,25 @@ describe('AudioListenStore', () => {
 		expect(store.status).toBe('disconnected');
 	});
 
-	it('surfaces an unavailable live stream by its close code', () => {
+	it('surfaces an unavailable live stream by its close code', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onclose?.({ code: 4503 });
 
 		expect(store.error).toBe('Прослушивание недоступно');
 	});
 
-	it('stays silent when the call simply ended', () => {
+	it('stays silent when the call simply ended', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onclose?.({ code: 4010 });
 
 		expect(store.error).toBeNull();
 	});
 
-	it('detaches all handlers and closes with code 1000 on disconnect', () => {
+	it('detaches all handlers and closes with code 1000 on disconnect', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onopen?.();
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 		const sock = sockets[0];
@@ -229,20 +231,20 @@ describe('AudioListenStore', () => {
 		expect(store.status).toBe('disconnected');
 	});
 
-	it('reconnect closes the prior socket before opening a new one', () => {
+	it('reconnect closes the prior socket before opening a new one', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onopen?.();
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
-		store.connect('call-2');
+		await store.connect('call-2');
 
 		expect(sockets).toHaveLength(2);
 		expect(sockets[0].close).toHaveBeenCalled();
 	});
 
-	it('clamps volume to [0, 1] and forwards to the active player', () => {
+	it('clamps volume to [0, 1] and forwards to the active player', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onopen?.();
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 
@@ -264,13 +266,39 @@ describe('AudioListenStore', () => {
 		expect(volumeSetter).not.toHaveBeenCalled();
 	});
 
-	it('onclose transitions back to disconnected', () => {
+	it('onclose transitions back to disconnected', async () => {
 		const store = new AudioListenStore();
-		store.connect('call-1');
+		await store.connect('call-1');
 		sockets[0].onopen?.();
 		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
 		sockets[0].onclose?.({ code: 1000 });
 
 		expect(store.status).toBe('disconnected');
 	});
+});
+
+it.each(['resume', 'cancel', 'replace', 'failure'])('owns pending playback preparation across %s', async (outcome) => {
+	const pending = Promise.withResolvers<void>();
+	prepareMock.mockReturnValueOnce(pending.promise);
+	const store = new AudioListenStore();
+	const connecting = store.connect('call-1');
+	expect(store.status).toBe('connecting');
+	expect(sockets).toHaveLength(0);
+	if (outcome === 'cancel') store.disconnect();
+	if (outcome === 'replace') await store.connect('call-2');
+	if (outcome === 'failure') pending.reject(new Error('device unavailable'));
+	else pending.resolve();
+	await connecting;
+	expect(sockets).toHaveLength(outcome === 'resume' || outcome === 'replace' ? 1 : 0);
+	if (outcome === 'resume' || outcome === 'replace') {
+		sockets[0].onmessage?.({
+			data: JSON.stringify({ type: 'listening_started', call_id: outcome === 'resume' ? 'call-1' : 'call-2' })
+		});
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'audio', audio: 'first-chunk' }) });
+		expect(store.isListening).toBe(true);
+		expect(playMock).toHaveBeenCalledExactlyOnceWith('first-chunk');
+	} else {
+		expect(store.status).toBe('disconnected');
+		expect(store.error === null).toBe(outcome === 'cancel');
+	}
 });

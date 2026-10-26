@@ -46,12 +46,25 @@ export class AudioListenStore {
 		}
 	}
 
-	connect(callId: string) {
+	async connect(callId: string) {
 		if (!browser) return;
 
 		this.disconnect();
 		this.#status = 'connecting';
 		this.#error = null;
+
+		const player = new PCMPlayer({ sampleRate: LIVE_CALL_SAMPLE_RATE });
+		this.#player = player;
+		try {
+			await player.prepare();
+		} catch {
+			if (this.#player !== player) return;
+			this.disconnect();
+			this.#error = ms.errors_connectionerror();
+			return;
+		}
+		if (this.#player !== player) return;
+		player.volume = this.#volume;
 
 		const wsUrl = getListenWebSocketUrl(callId);
 		const token = getToken();
@@ -62,13 +75,12 @@ export class AudioListenStore {
 		this.#ws.onopen = () => {};
 
 		this.#ws.onmessage = (event) => {
+			if (this.#ws !== socket) return;
 			try {
 				const data: ListenEvent = JSON.parse(event.data);
 
 				if (data.type === 'listening_started') {
 					this.#status = 'connected';
-					this.#player = new PCMPlayer({ sampleRate: LIVE_CALL_SAMPLE_RATE });
-					this.#player.volume = this.#volume;
 					return;
 				}
 
@@ -90,10 +102,12 @@ export class AudioListenStore {
 		};
 
 		this.#ws.onerror = () => {
+			if (this.#ws !== socket) return;
 			this.#error = ms.errors_connectionerror();
 		};
 
 		this.#ws.onclose = (event) => {
+			if (this.#ws !== socket) return;
 			this.#player?.destroy();
 			this.#player = null;
 			this.#ws = null;

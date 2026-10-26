@@ -14,7 +14,6 @@ from src.ai.agents.post_call_agent import (
     CallConclusion,
     ConclusionKindEnum,
     ExtractedData,
-    MoodPoint,
     NoConnectionEvidence,
     NoConnectionReasonEnum,
     PostCallAnalysis,
@@ -133,7 +132,7 @@ def _analysis(**overrides) -> PostCallAnalysis:
         "conclusions": [],
         "sentiment": SentimentEnum.POSITIVE,
         "sentiment_score": 0.7,
-        "mood_curve": [MoodPoint(score=0.5, caller_turn_index=0)],
+        "mood_curve": [(0, 0.5)],
         "outcome": CallOutcomeEnum.RESOLVED,
         "extracted_data": ExtractedData(appointment_type="widget"),
     }
@@ -603,7 +602,7 @@ async def test_analysis_projects_only_speech_and_authoritative_receipts(monkeypa
     analysis = _analysis(
         conclusions=[conclusion],
         extracted_data=ExtractedData(email="human@example.com"),
-        mood_curve=[MoodPoint(score=0.5, caller_turn_index=1), MoodPoint(score=-0.5, caller_turn_index=2)],
+        mood_curve=[(1, 0.5), (2, -0.5)],
     )
 
     for answered in (True, False):
@@ -685,7 +684,7 @@ HOSTILE_CALL = [
     ],
 )
 def test_a_mood_point_that_names_a_turn_the_call_never_had_is_dropped(claimed, kept):
-    curve = [MoodPoint(score=-1.0, caller_turn_index=index) for index in claimed]
+    curve = [(index, -1.0) for index in claimed]
 
     reconciled = reconcile_mood_curve(curve, HOSTILE_CALL)
 
@@ -694,17 +693,20 @@ def test_a_mood_point_that_names_a_turn_the_call_never_had_is_dropped(claimed, k
 
 def test_when_the_model_scores_one_turn_twice_the_first_score_is_the_one_kept():
     curve = [
-        MoodPoint(score=0.8, caller_turn_index=1),
-        MoodPoint(score=-0.9, caller_turn_index=1),
+        (1, 0.8),
+        (1, -0.9),
     ]
 
     reconciled = reconcile_mood_curve(curve, HOSTILE_CALL)
 
     assert [(p.caller_turn_index, p.score) for p in reconciled] == [(1, 0.8)]
+    for malformed in ([[0, 1.1]], [[0, -1.1]], [[0]], [[0, 0.0, 1]], [[0, "positive"]]):
+        with pytest.raises(ValidationError):
+            _analysis(mood_curve=malformed)
 
 
 async def test_a_miscounted_curve_reaches_the_call_record_without_its_invented_points(monkeypatch):
-    claimed = [MoodPoint(score=0.0, caller_turn_index=i) for i in range(6)]
+    claimed = [(i, 0.0) for i in range(6)]
     analysis = PostCallAnalysis(
         conclusions=[],
         sentiment=SentimentEnum.NEGATIVE,
@@ -1165,8 +1167,9 @@ def test_information_and_final_telephone_state_do_not_invent_bookings_or_executi
     assert goal.answer_summary in brief
     interrupted = replace(answer, interrupted=True)
     _, summary, brief = reconcile_conclusions(analysis, [request, interrupted], {})
-    assert f"{label} (ответ прерван): {goal.answer_summary}" in summary
-    assert "ответ прерван" in brief
+    assert summary == brief == f"{goal.request_summary}. {goal.answer_summary}"
+    assert summary.count(label) == 1
+    assert f"{label} #0 (реплика прервана)" in _format_transcript([request, interrupted])
     supplied = MessageInput(SpeakerEnum.CALLER, "Давление 135 на 85")
     solicitation = MessageInput(answer_speaker, "Какое у вас давление?")
     analysis.conclusions = [_collection_conclusion(0, supplied.content, 0, "Давление собеседника — 135 на 85")]
@@ -1345,7 +1348,10 @@ def test_compaction_keeps_whole_utterances_and_the_compound_request(speaker):
         MessageInput(speaker, "По воскресеньям не работаем. " + "График зависит от выбранного специалиста. " * 5),
         MessageInput(speaker, "Если запись нужна на субботу, уточните время в личном кабинете. " * 4),
     ]
-    request_summary = "Клиент уточнил парковку, адрес, воскресный график и запись на субботу"
+    request_summary = (
+        "Клиент уточнил парковку, адрес, воскресный график и запись на субботу — "
+        "как добраться на автомобиле, где оставить машину и какие условия нужно учесть при выборе времени посещения"
+    )
     label = "Человек" if speaker is SpeakerEnum.OPERATOR else "Ассистент"
     answer_summaries = [
         f"{label} пояснил, что парковка не бесплатная, адрес — Лесная, дом пять; у входа нельзя оставлять машину, "
@@ -1354,7 +1360,7 @@ def test_compaction_keeps_whole_utterances_and_the_compound_request(speaker):
         "время работы нужно уточнять применительно к тому специалисту, к которому нужен приём",
         f"{label} предложил уточнить время субботней записи в личном кабинете; "
         "собеседнику нужно проверить там время субботнего приёма, прежде чем выбирать подходящее время "
-        "для записи на этот день",
+        "для записи на этот день, поскольку доступное время зависит от выбранного специалиста",
     ]
     goals = [
         _conclusion(ConclusionKindEnum.INFORMATION, 0, index, request_summary, answer_summary)
@@ -1644,7 +1650,7 @@ def test_supplied_information_is_progress_not_an_external_change(subtests):
             ],
             "sentiment": "positive",
             "sentiment_score": 0.3,
-            "mood_curve": [{"score": 0.0, "caller_turn_index": 0}, {"score": 0.6, "caller_turn_index": 1}],
+            "mood_curve": [[0, 0.0], [1, 0.6]],
             "outcome": "unresolved",
             "extracted_data": {"appointment_time": "завтра в четырнадцать часов", "appointment_type": "консультация"},
         }
@@ -1745,7 +1751,7 @@ def test_supplied_information_is_progress_not_an_external_change(subtests):
             analysis = _analysis(conclusions=[unwitnessed, requested], outcome=CallOutcomeEnum.UNRESOLVED)
             outcome, summary, brief = reconcile_conclusions(analysis, [solicitation, message], {})
             assert outcome is CallOutcomeEnum.UNRESOLVED
-            assert "Со слов собеседника: У компании четыре филиала" in summary
+            assert "Со слов собеседника: У компании четыре филиала" not in summary
             assert requested.request_summary in summary
             assert summary == brief
             for proposal in (CallOutcomeEnum.RESOLVED, CallOutcomeEnum.UNRESOLVED, CallOutcomeEnum.PARTIAL):
@@ -1798,6 +1804,30 @@ def test_supplied_information_is_progress_not_an_external_change(subtests):
 
 
 def test_collection_witnesses_preserve_independent_information_answers(subtests):
+    with subtests.test(handover_answer_is_not_a_fact_supplied_by_the_caller=True):
+        messages = [
+            MessageInput(SpeakerEnum.CALLER, "Скажите адрес и почту"),
+            MessageInput(SpeakerEnum.OPERATOR, "Лесная, дом пять; office@example.com"),
+            MessageInput(SpeakerEnum.CALLER, "Спасибо, теперь всё понятно"),
+        ]
+        answer = _conclusion(
+            ConclusionKindEnum.INFORMATION,
+            0,
+            0,
+            "Клиент уточнил адрес и почту",
+            "Сотрудник назвал адрес: Лесная, дом пять; почту: office@example.com",
+        )
+        supplied = _conclusion(
+            ConclusionKindEnum.CALLER_INFORMATION,
+            1,
+            None,
+            "Адрес: Лесная, дом пять; почта: office@example.com",
+            None,
+        )
+        supplied.caller_excerpt = messages[-1].content
+        outcome, summary, brief = reconcile_conclusions(_analysis(conclusions=[answer, supplied]), messages, {})
+        assert outcome is CallOutcomeEnum.RESOLVED
+        assert summary == brief == f"{answer.request_summary}. {answer.answer_summary}"
     for status in (
         IntegrationOutcomeStatusEnum.READ,
         IntegrationOutcomeStatusEnum.DECLINED,
@@ -1816,7 +1846,7 @@ def test_collection_witnesses_preserve_independent_information_answers(subtests)
             )
             outcome, summary, brief = reconcile_conclusions(analysis, [datum, receipt], {})
             assert outcome is CallOutcomeEnum.ANALYSIS_FAILED
-            assert "Со слов собеседника: У компании четыре филиала" in summary
+            assert "Со слов собеседника: У компании четыре филиала" not in summary
             assert summary == brief
     with subtests.test(invalid_evidence_role_rejected_before_reconciliation=True):
         for kind in (ConclusionKindEnum.INFORMATION, ConclusionKindEnum.ACTION):
@@ -1989,7 +2019,45 @@ def test_report_keeps_initial_caller_context_without_certifying_an_omitted_goal(
     for text in (summary, brief):
         assert text.count(request_summary) == 1
         assert opening.content not in text
+        assert call_analyst.NO_CALLBACK_CONFIRMATION in text
+        assert call_analyst.NO_ACTION_CONFIRMATION not in text
+    for length in (call_analyst.OUTCOME_SUMMARY_LIMIT, call_analyst.SUMMARY_LIMIT):
+        analysis.conclusions = [goal.model_copy(update={"request_summary": "Длинная просьба " * length})]
+        _, summary, brief = reconcile_conclusions(analysis, [opening, callback], {})
+        assert len(summary) <= call_analyst.SUMMARY_LIMIT
+        assert len(brief) <= call_analyst.OUTCOME_SUMMARY_LIMIT
+        for text in (summary, brief):
+            assert call_analyst.NO_CALLBACK_CONFIRMATION in text
+    analysis.conclusions = [goal]
+    _, summary, brief = reconcile_conclusions(
+        analysis, [opening, callback], {SideActionEnum.SCHEDULE_CALLBACK: "private committed terms"}
+    )
+    for text in (summary, brief):
+        assert call_analyst.PHONE_ACTION_SUMMARIES[SideActionEnum.SCHEDULE_CALLBACK] in text
+        assert call_analyst.NO_CALLBACK_CONFIRMATION not in text
+    action = _conclusion(ConclusionKindEnum.ACTION, 0, None, "Клиент попросил записать его на техосмотр", None)
+    analysis.conclusions = [action, goal]
+    _, summary, brief = reconcile_conclusions(analysis, [opening, callback], {})
+    for text in (summary, brief):
         assert call_analyst.NO_ACTION_CONFIRMATION in text
+        assert call_analyst.NO_CALLBACK_CONFIRMATION not in text
+    receipt = MessageBuilder.tool_action_message(
+        "crm_create_booking",
+        IntegrationOutcome("Результат неизвестен", IntegrationOutcomeStatusEnum.UNKNOWN),
+        None,
+        None,
+        "Анна",
+    )
+    withdrawal = MessageInput(SpeakerEnum.CALLER, "Перезвон отмените, я позвоню сам")
+    analysis.conclusions.append(
+        _conclusion(ConclusionKindEnum.WITHDRAWN, 2, None, "Клиент отозвал просьбу о перезвоне", None)
+    )
+    outcome, summary, brief = reconcile_conclusions(analysis, [opening, receipt, callback, withdrawal], {})
+    assert outcome is CallOutcomeEnum.PARTIAL
+    for text in (summary, brief):
+        assert call_analyst.NO_CALLBACK_CONFIRMATION in text
+        assert call_analyst.REPORT_ACTION_SUMMARIES[IntegrationOutcomeStatusEnum.UNKNOWN] in text
+        assert "Назначенный перезвон отменён" not in text
     for conclusions in ([], [goal.model_copy(update={"caller_turn": 2})]):
         analysis.conclusions = conclusions
         assert reconcile_conclusions(analysis, [opening, callback], {})[0] is CallOutcomeEnum.ANALYSIS_FAILED
@@ -2000,7 +2068,7 @@ def test_report_keeps_initial_caller_context_without_certifying_an_omitted_goal(
         {},
     )
     assert outcome is CallOutcomeEnum.ANALYSIS_FAILED
-    assert request_summary in summary
+    assert request_summary not in summary
 
 
 def test_external_confirmation_cannot_resolve_a_model_label_without_goal_binding(subtests):

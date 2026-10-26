@@ -157,12 +157,12 @@ def _log_retry(state: RetryCallState) -> None:
     logger.warning(f"Post-call analysis attempt {state.attempt_number} failed ({error!r}); retrying")
 
 
-def reconcile_mood_curve(curve: list[MoodPoint], conversation: list[MessageInput]) -> list[MoodPoint]:
+def reconcile_mood_curve(curve: list[tuple[int, float]], conversation: list[MessageInput]) -> list[MoodPoint]:
     caller_turns = sum(1 for m in conversation if m.speaker is SpeakerEnum.CALLER)
     kept: dict[int, MoodPoint] = {}
-    for point in curve:
-        if 0 <= point.caller_turn_index < caller_turns and point.caller_turn_index not in kept:
-            kept[point.caller_turn_index] = point
+    for caller_turn_index, score in curve:
+        if 0 <= caller_turn_index < caller_turns and caller_turn_index not in kept:
+            kept[caller_turn_index] = MoodPoint(caller_turn_index=caller_turn_index, score=score)
     if len(kept) != len(curve):
         logger.warning(
             f"Post-call mood curve claimed {len(curve)} point(s) over {caller_turns} caller turn(s); "
@@ -197,6 +197,7 @@ NONFINAL_ACTION_OUTCOMES = {
 OUTCOME_SUMMARY_LIMIT = 280
 SUMMARY_LIMIT = 600
 NO_ACTION_CONFIRMATION = "Подтверждений выполнения нет"
+NO_CALLBACK_CONFIRMATION = "Назначение перезвона не подтверждено"
 UNVERIFIED_ACTION_LINK = "Связь результата действия с просьбой не установлена"
 UNANSWERED_QUESTIONS = "Остались вопросы без ответа"
 REPORT_DETAIL_POINTER = "Подробности — в резюме"
@@ -273,9 +274,12 @@ def reconcile_conclusions(
             ):
                 invalid = True
                 continue
-        if conclusion.kind is ConclusionKindEnum.CALLER_INFORMATION and conclusion.answer_turn is not None:
-            invalid = True
-            continue
+        if conclusion.kind is ConclusionKindEnum.CALLER_INFORMATION:
+            if conclusion.answer_turn is not None:
+                invalid = True
+                continue
+            if collection_request is None or conclusion.caller_excerpt is None:
+                continue
         request_text = conclusion.request_summary.rstrip(".")
         if conclusion.kind in (ConclusionKindEnum.CALLER_INFORMATION, ConclusionKindEnum.CALLER_COMMITMENT):
             request_text = f"Со слов собеседника: {request_text}"
@@ -290,8 +294,6 @@ def reconcile_conclusions(
                 if answer is not None and answer[0] > request[0]:
                     if conclusion.answer_summary is not None:
                         text = conclusion.answer_summary.rstrip(".")
-                        if answer[1].interrupted:
-                            text = f"{ANSWER_SPEAKER_LABELS[answer[1].speaker]} (ответ прерван): {text}"
                         event = (answer[0], text)
                         if event not in statements:
                             statements.append(event)
@@ -301,14 +303,13 @@ def reconcile_conclusions(
                 else:
                     unanswered_questions.add((request[0], conclusion.caller_excerpt))
             case ConclusionKindEnum.CALLER_INFORMATION:
-                if collection_request is not None and conclusion.caller_excerpt is not None:
-                    reported_data_at = max(reported_data_at, request[0])
-                    has_goal_evidence = True
+                reported_data_at = max(reported_data_at, request[0])
+                has_goal_evidence = True
             case ConclusionKindEnum.ACTION:
-                action_requests.append(request[0])
+                action_requests.append((request[0], conclusion.kind))
             case ConclusionKindEnum.SCHEDULE_CALLBACK | ConclusionKindEnum.CANCEL_CALLBACK | ConclusionKindEnum.OPT_OUT:
                 if SideActionEnum(conclusion.kind.value) not in completed_actions:
-                    action_requests.append(request[0])
+                    action_requests.append((request[0], conclusion.kind))
             case ConclusionKindEnum.REFUSAL | ConclusionKindEnum.WITHDRAWN:
                 terminal_disposition_at = max(terminal_disposition_at, request[0])
             case ConclusionKindEnum.CALLER_COMMITMENT:
@@ -328,7 +329,7 @@ def reconcile_conclusions(
         and (receipt := recorded_outcome(row)) is not None
     ]
     for index, receipt in receipts:
-        earlier = bool(action_requests) and index < min(action_requests)
+        earlier = bool(action_requests) and index < min(request for request, _ in action_requests)
         prefix = "Ранее, до этой просьбы: " if earlier else ""
         if len(receipts) > 1:
             prefix += f"Действие {len(results) + 1}: "
@@ -341,7 +342,7 @@ def reconcile_conclusions(
     phone_results = [PHONE_ACTION_SUMMARIES[action] for action in completed_actions]
     confirmed_progress = any(
         index > request and status is IntegrationOutcomeStatusEnum.CONFIRMED
-        for request in action_requests
+        for request, _ in action_requests
         for index, status in statuses
     )
     reported_data = reported_data_at > terminal_disposition_at
@@ -353,7 +354,7 @@ def reconcile_conclusions(
                 or completed_actions
                 or any(
                     index > request and status in {*NONFINAL_ACTION_OUTCOMES, IntegrationOutcomeStatusEnum.CONFIRMED}
-                    for request in action_requests
+                    for request, _ in action_requests
                     for index, status in statuses
                 )
             )
@@ -378,12 +379,14 @@ def reconcile_conclusions(
         for _, status in statuses
     ):
         outcome = CallOutcomeEnum.PARTIAL
-    caveats = (
-        [NO_ACTION_CONFIRMATION]
-        if not completed_actions
-        and any(not any(index > request for index, _ in statuses) for request in action_requests)
-        else []
-    )
+    unconfirmed = {kind for request, kind in action_requests if not any(index > request for index, _ in statuses)}
+    caveats = []
+    if not completed_actions and unconfirmed:
+        caveats.append(
+            NO_CALLBACK_CONFIRMATION
+            if unconfirmed == {ConclusionKindEnum.SCHEDULE_CALLBACK}
+            else NO_ACTION_CONFIRMATION
+        )
     if confirmed_progress:
         caveats.append(UNVERIFIED_ACTION_LINK)
     if unanswered_questions - answered_questions:

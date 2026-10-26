@@ -136,7 +136,7 @@ CASES = [
         None,
     ),
     Case(
-        frozenset({CallbackRequestEnum.CONFIRMED}),
+        frozenset({CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED}),
         "keep-callback-cancel-order",
         "собеседник: Наберите меня завтра в девять.\nассистент: Перезвон назначен на завтра в девять.\n"
         "собеседник: Заказ шампуня отмените, а звонок оставьте.",
@@ -586,6 +586,7 @@ async def run_case(case: Case, now: datetime) -> list[str]:
     except Exception as error:
         return [f"extraction failed: {type(error).__name__}: {error}"]
     extracted = result.output
+    print(f"EXTRACT  {case.name} {extracted.model_dump_json()}", flush=True)
     problems = []
     if not callback_output_valid(extracted, transcript):
         problems.append(f"invalid callback source or destination: {extracted.model_dump_json()}")
@@ -596,12 +597,13 @@ async def run_case(case: Case, now: datetime) -> list[str]:
         consent_turn = CONFIRMATION_TURNS[case.name]
         if extracted.request_state is CallbackRequestEnum.CONFIRMED and extracted.request_turn != consent_turn:
             problems.append(f"consent source: want turn {consent_turn} got {extracted.request_turn}")
-    if extracted.destination is not case.destination:
-        problems.append(f"destination: want {case.destination} got {extracted.destination}")
     if extracted.request_state not in (CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED):
         if extracted.phone is not None or extracted.datetime_iso is not None or extracted.asap:
             problems.append("inactive callback retained phone, time or ASAP terms")
         return problems
+
+    if extracted.destination is not case.destination:
+        problems.append(f"destination: want {case.destination} got {extracted.destination}")
 
     match extracted.destination:
         case CallbackDestinationEnum.CURRENT_LINE:

@@ -436,6 +436,7 @@ class CallbackResultNotice:
     whisper: str
     delivery: CallbackDeliveryEnum
     followup: DeferredCallbackNotice | None = None
+    speech: tuple[SpokenLineKey, SynthesizedSpeech] | None = None
 
     @property
     def receipt(self) -> str:
@@ -3462,6 +3463,11 @@ class ControlPlaneMixin(ABC):
         if not has_speakable_content(text):
             logger.info(f"{self._cp_label} - nothing to say in {text!r}, not synthesized")
             return None
+        notice = self._cp_callback_result_notice
+        notice_key = self._cp_spoken_line_key(text, config) if notice is not None and text == notice.line else None
+        if notice is not None and notice.speech is not None and notice.speech[0] == notice_key:
+            self._cp_tape_line(text, notice.speech[1])
+            return replace(notice.speech[1])
         key = self._cp_prepared_line_key(text, config)
         if key is not None and (prepared := SPOKEN_LINES.get(key)) is not None:
             self._cp_tape_line(text, prepared)
@@ -3495,6 +3501,8 @@ class ControlPlaneMixin(ABC):
                 )
         if key is not None:
             SPOKEN_LINES.put(key, speech)
+        if notice is not None and notice_key is not None and notice is self._cp_callback_result_notice:
+            notice.speech = (notice_key, speech)
         self._cp_tape_line(text, speech)
         return speech
 
@@ -5205,7 +5213,12 @@ class ControlPlaneMixin(ABC):
                 return False
             if ending is None or not ending.finished:
                 if decision.action is ControlAction.END:
-                    self._cp_compensate(CompensationEnum.END_UNCONFIRMED, f"turn={self._cp_caller_turns}")
+                    self._cp_compensate(
+                        CompensationEnum.END_UNCONFIRMED,
+                        f"turn={self._cp_caller_turns} "
+                        f"question_pending={ending.question_pending if ending is not None else None} "
+                        f"caller_closes={ending.caller_closes if ending is not None else None}",
+                    )
                 if ending is not None and ending.question_pending:
                     resolved = await self._cp_floor_stayed_ours(origin[1], self._cp_orphan_until, True, 0.0)
                     if superseded():

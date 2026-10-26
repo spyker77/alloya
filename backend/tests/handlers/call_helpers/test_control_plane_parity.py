@@ -26,7 +26,7 @@ from src.ai.prompt_assembler import (
     build_call_facts_section,
 )
 from src.config import CONFIG
-from src.enums.assistant import EndpointReasonEnum
+from src.enums.assistant import EndpointReasonEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.integration import IntegrationProviderEnum
@@ -2298,6 +2298,52 @@ async def test_callback_result_recovery_does_not_repeat_the_answer_or_booking(mo
             control_plane.CallbackDeliveryEnum.HEARD if heard else control_plane.CallbackDeliveryEnum.FAILED
         )
     assert leg.ended() is terminal
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_callback_recovery_reuses_only_current_receipt_audio(monkeypatch, make_leg):
+    async def check(replacement):
+        leg = make_leg(clock=DrivenClock())
+        h = leg.h
+        notice = seed_callback(h, "2099-01-02T12:00:00+00:00|")
+        notice.delivery = control_plane.CallbackDeliveryEnum.PENDING
+        speech = SynthesizedSpeech(b"\x01\x00" * h._cp_audio_rate, ())
+        synthesize = AsyncMock(side_effect=[speech, TimeoutError(), TimeoutError()])
+        monkeypatch.setattr(control_plane, "synthesize_timed_line", synthesize)
+        wait = h.clock.wait
+        cut = False
+
+        async def interrupt(seconds):
+            nonlocal cut
+            await wait(seconds)
+            if h._cp_self_speech == notice.line and not cut:
+                cut = True
+                h._cp_stop_self_speech()
+                h._cp_on_accepted_caller_turn()
+
+        monkeypatch.setattr(h.clock, "wait", interrupt)
+        assert not await h._cp_deliver_callback_result(notice, False)
+        assert cut
+        assert notice.delivery is control_plane.CallbackDeliveryEnum.FAILED
+        assert leg.audio_emitted()
+        monkeypatch.setattr(h.clock, "wait", wait)
+        if replacement == "voice":
+            h.assistant_config = h.assistant_config.model_copy(update={"voice": YandexVoiceEnum.SERGEY})
+        elif replacement == "receipt":
+            notice = seed_callback(h, "2099-01-02T14:00:00+00:00|")
+            notice.delivery = control_plane.CallbackDeliveryEnum.PENDING
+        h.debt.remedy_attempted = False
+        before = len(await leg.assistant_lines())
+        recovered = await h._cp_deliver_callback_result(notice, True)
+        assert recovered is (replacement == "same")
+        assert synthesize.await_count == {"same": 1, "voice": 2, "receipt": 3}[replacement]
+        assert (await leg.assistant_lines())[before:] == ([notice.line] if recovered else [])
+        assert h._cp_callback_result_notice is notice
+        assert h._side_action_value(SideActionEnum.SCHEDULE_CALLBACK) == notice.receipt
+        assert not leg.ended()
+
+    for replacement in ("same", "voice", "receipt"):
+        await check(replacement)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -6001,8 +6047,10 @@ async def test_native_withdrawal_checks_the_callers_goodbye_after_its_notice(
     booked,
     terminal_action,
     proposed_action,
+    caplog,
 ):
     for finished in (True, False, None):
+        caplog.clear()
         leg = await lifecycle_leg(make_leg)
         h = leg.h
         h.realtime = CascadeProvider()
@@ -6062,6 +6110,14 @@ async def test_native_withdrawal_checks_the_callers_goodbye_after_its_notice(
         assert bool((h._cp_compensations or {}).get(CompensationEnum.END_UNCONFIRMED)) is (
             terminal_action is ControlAction.END and not finished
         )
+        rejected = [record.message for record in caplog.records if "end_unconfirmed" in record.message]
+        if terminal_action is ControlAction.END and not finished:
+            assert len(rejected) == 1
+            assert f"question_pending={False if finished is not None else None}" in rejected[0]
+            assert f"caller_closes={False if finished is not None else None}" in rejected[0]
+            assert all(message.content not in rejected[0] for message in h.state.messages if message.content)
+        else:
+            assert not rejected
         lines = [message.content for message in h.state.messages if message.speaker is SpeakerEnum.ASSISTANT]
         assert lines == [CALLBACK_CANCELLED_LINE if booked else "Хорошо, перезванивать не будем."]
         assert not await h._cp_resolve_callback(proposed_action, False, terminal_action, extracted)
@@ -6170,23 +6226,31 @@ async def test_callback_cancellation_requires_a_current_phone_withdrawal(
         h = leg.h
         h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
         h.state.messages = [
-            MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в три"),
-            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Перезвон назначен на завтра в три"),
+            MessageInput(speaker=SpeakerEnum.CALLER, content="Наберите меня завтра в девять"),
+            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Перезвон назначен на завтра в девять"),
             MessageInput(
                 speaker=SpeakerEnum.CALLER,
                 content=(
                     "Отмените перезвон"
                     if request_state is CallbackRequestEnum.WITHDRAWN
-                    else "Заказ отмените, а звонок оставьте"
+                    else "Заказ шампуня отмените, а звонок оставьте"
                 ),
             ),
         ]
-        seed_callback(h, "2099-01-02T15:00:00|")
+        terms = h._cp_callback_terms(
+            ExtractedCallback(
+                request_turn=2,
+                request_state=CallbackRequestEnum.ACTIVE,
+                destination=CallbackDestinationEnum.UNCHANGED,
+                datetime_iso="2099-01-02T09:00:00",
+            )
+        )
+        seed_callback(h, terms.committed_key)
         notice = control_plane.CallbackResultNotice(
-            callback_terms("2099-01-02T15:00:00|"),
+            terms,
             None,
             None,
-            "Готово, перезвоним завтра в 15:00.",
+            "Готово, перезвоним завтра в 9:00.",
             "Перезвон оформлен.",
             control_plane.CallbackDeliveryEnum.PENDING,
         )
@@ -6197,14 +6261,15 @@ async def test_callback_cancellation_requires_a_current_phone_withdrawal(
                 parent_call_id=h.call.id,
                 status=CallStatusEnum.SCHEDULED,
                 schedule_type=ScheduleTypeEnum.SCHEDULED,
-                scheduled_at=utcnow() + timedelta(days=1),
+                scheduled_at=terms.callback_dt,
                 duration=0,
             )
         result = (
             ExtractedCallback(
-                request_turn=None if request_state is CallbackRequestEnum.ABSENT else 0,
+                request_turn=None if request_state is CallbackRequestEnum.ABSENT else 2,
                 request_state=request_state,
                 destination=CallbackDestinationEnum.UNCHANGED,
+                datetime_iso=None if request_state is CallbackRequestEnum.ABSENT else "2099-01-02T09:00:00",
             )
             if request_state is not None
             else None
@@ -6224,6 +6289,25 @@ async def test_callback_cancellation_requires_a_current_phone_withdrawal(
         assert (SideActionEnum.CANCEL_CALLBACK in h._completed_side_actions) is cancelled
         assert (CALLBACK_CANCELLED_LINE in [message.content for message in h.state.messages[3:]]) is cancelled
         assert control_plane.CALLBACK_WITHDRAWN_LINE not in [message.content for message in h.state.messages[3:]]
+        if request_state is CallbackRequestEnum.ACTIVE:
+            assert not await h._cp_ask_owed_callback_confirmation(h._cp_caller_turns)
+            await h._cp_drain_history()
+            assert not [message for message in h.state.messages[3:] if message.speaker is SpeakerEnum.ASSISTANT]
+            assert h._cp_callback_result_notice is notice
+            assert h._cp_current_callback_readback() is None
+            assert not h._cp_callback_attempt_needs_reply()
+            if child is not None:
+                h.telephony.send_audio.assert_not_awaited()
+                children = (
+                    await db_session.execute(select(Call.id, Call.scheduled_at).where(Call.parent_call_id == h.call.id))
+                ).all()
+                assert children == [(child.id, terms.callback_dt)]
+            else:
+                assert not [
+                    call.args[0]
+                    for call in h.send_to_browser.call_args_list
+                    if call.args[0].get("type") in ("audio", "test_mode")
+                ]
         if cancelled:
             assert h._cp_composed_action_state()["callback_confirmation"] is None
             assert await h._cp_deliver_callback_result(notice, False) is False
@@ -9021,12 +9105,14 @@ async def test_parity_an_end_the_caller_has_not_finished_leaves_a_dead_reply_to_
     monkeypatch,
     make_leg,
     caller_finished,
+    caplog,
 ):
     leg = make_leg()
     ended = AsyncMock()
     monkeypatch.setattr(leg.h, "_cp_apply_end", ended)
     monkeypatch.setattr(control_plane, "synthesize_timed_line", line_synthesizer(SynthesizedSpeech(b"", ())))
     caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.question_pending = True
     leg.seed_messages(
         [
             MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте! Чем могу помочь?"),
@@ -9043,6 +9129,8 @@ async def test_parity_an_end_the_caller_has_not_finished_leaves_a_dead_reply_to_
 
     ended.assert_not_awaited()
     assert leg.h._cp_drain_compensations().get("end_unconfirmed") == 1
+    [rejected] = [record.message for record in caplog.records if "end_unconfirmed" in record.message]
+    assert "question_pending=True caller_closes=False" in rejected
     assert len(_reply_requests(leg)) == 1
 
 
@@ -9050,7 +9138,10 @@ async def test_parity_an_end_the_caller_has_not_finished_leaves_a_dead_reply_to_
 @pytest.mark.parametrize("delivery", ["unheard", "held"])
 @pytest.mark.parametrize("intent", [CallerIntentEnum.QUESTION, CallerIntentEnum.OTHER])
 async def test_a_final_question_cannot_hang_up_before_its_answer_is_settled(
-    make_leg, delivery, intent, caller_finished
+    make_leg,
+    delivery,
+    intent,
+    caller_finished,
 ):
     leg = make_leg(clock=DrivenClock())
     h = leg.h

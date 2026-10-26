@@ -130,6 +130,32 @@ function fill(target: HTMLElement, selector: string, value: string) {
 
 beforeEach(() => {
 	vi.stubGlobal(
+		'AudioContext',
+		class {
+			state = 'running';
+			destination = {};
+			audioWorklet = { addModule: async () => {} };
+			createGain() {
+				return { connect() {} };
+			}
+			createMediaStreamSource() {
+				return { connect() {} };
+			}
+			close() {}
+		}
+	);
+	vi.stubGlobal(
+		'AudioWorkletNode',
+		class {
+			port = { onmessage: null };
+			connect() {}
+		}
+	);
+	Object.defineProperty(navigator, 'mediaDevices', {
+		configurable: true,
+		value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) }
+	});
+	vi.stubGlobal(
 		'ResizeObserver',
 		class {
 			observe() {}
@@ -274,7 +300,7 @@ describe('selected members knowledge guidance', () => {
 });
 
 describe('saved team test boundary', () => {
-	it('names and tests the saved entry even when it is not the first member and has no files', () => {
+	it('names and tests the saved entry even when it is not the first member and has no files', async () => {
 		const target = show(TeamEdit, { data: { team: { ...team, members: [...team.members].reverse() }, assistants } });
 		expect(
 			[...target.querySelectorAll('[data-page-header] [data-action-layout="adaptive"] button')].map((action) =>
@@ -294,7 +320,9 @@ describe('saved team test boundary', () => {
 		flushSync();
 		button(target, m.playground_webcall()).click();
 		flushSync();
-		expect(openSocket).toHaveBeenCalledWith(expect.stringContaining('assistant_id=entry'), null);
+		await vi.waitFor(() =>
+			expect(openSocket).toHaveBeenCalledWith(expect.stringContaining('assistant_id=entry'), null)
+		);
 	});
 
 	it.each(['entry', 'membership'])('gates a changed %s and unmounts an already open test', async (change) => {
@@ -303,6 +331,7 @@ describe('saved team test boundary', () => {
 		flushSync();
 		button(target, m.playground_webcall()).click();
 		flushSync();
+		await vi.waitFor(() => expect(openSocket).toHaveBeenCalledTimes(1));
 		const socket = vi.mocked(openSocket).mock.results[0].value;
 		vi.mocked(closeSocket).mockClear();
 		if (change === 'entry') await selectEntry(target, 'specialist');
@@ -382,6 +411,8 @@ describe('saved team test boundary', () => {
 		flushSync();
 		button(reopened, m.playground_webcall()).click();
 		flushSync();
-		expect(openSocket).toHaveBeenCalledWith(expect.stringContaining('assistant_id=specialist'), null);
+		await vi.waitFor(() =>
+			expect(openSocket).toHaveBeenCalledWith(expect.stringContaining('assistant_id=specialist'), null)
+		);
 	});
 });
