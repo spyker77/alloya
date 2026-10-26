@@ -591,11 +591,14 @@
 	});
 
 	$effect(() => {
-		if (!isAudioSyncEnabled || messageOffsets.length === 0) {
+		if (!hasRecordingTimeline) {
 			if (!isMoodSyncEnabled && activeMessageIndex !== -1) activeMessageIndex = -1;
 			return;
 		}
-		const newIndex = findActiveMessageIndex(messageOffsets, audioCurrentTime);
+		const newIndex =
+			!hasOperatorTurns && transcriptEndsAtSeconds !== null && audioCurrentTime >= transcriptEndsAtSeconds
+				? -1
+				: findActiveMessageIndex(messageOffsets, audioCurrentTime);
 		if (newIndex !== activeMessageIndex) activeMessageIndex = newIndex;
 	});
 
@@ -606,8 +609,11 @@
 	});
 
 	function handleMessageClick(index: number) {
-		if (isAudioSyncEnabled && audioPlayerRef && messageOffsets[index]) {
-			audioPlayerRef.seekTo(messageOffsets[index].offsetSeconds);
+		restoredPlayback = null;
+		momentCued = true;
+		if (hasRecordingTimeline && messageOffsets[index]) {
+			audioCurrentTime = messageOffsets[index].offsetSeconds;
+			if (isAudioSyncEnabled) audioPlayerRef?.seekTo(audioCurrentTime);
 		} else if (isMoodSyncEnabled) {
 			activeMessageIndex = index;
 		}
@@ -662,8 +668,16 @@
 		return Number.isFinite(audioActualDuration) && audioActualDuration > 0 ? audioActualDuration : 0;
 	});
 
+	const hasRecordingTimeline = $derived(effectiveDuration > 0 && messageOffsets.length > 0);
+
+	const moodEndFraction = $derived(
+		hasRecordingTimeline && !hasOperatorTurns && transcriptEndsAtSeconds !== null
+			? Math.min(1, transcriptEndsAtSeconds / effectiveDuration)
+			: 1
+	);
+
 	const moodProgress = $derived.by(() => {
-		if (isAudioSyncEnabled && effectiveDuration > 0) {
+		if (hasRecordingTimeline) {
 			return audioCurrentTime / effectiveDuration;
 		}
 		if (isMoodSyncEnabled && activeMessageIndex >= 0 && convMessages.length > 1) {
@@ -673,8 +687,11 @@
 	});
 
 	function handleMoodSeek(fraction: number) {
-		if (isAudioSyncEnabled && audioPlayerRef && effectiveDuration > 0) {
-			audioPlayerRef.seekTo(fraction * effectiveDuration);
+		restoredPlayback = null;
+		momentCued = true;
+		if (hasRecordingTimeline) {
+			audioCurrentTime = fraction * effectiveDuration;
+			if (isAudioSyncEnabled) audioPlayerRef?.seekTo(audioCurrentTime);
 		} else if (isMoodSyncEnabled) {
 			const targetIndex = Math.round(fraction * (convMessages.length - 1));
 			activeMessageIndex = targetIndex;
@@ -683,14 +700,12 @@
 	}
 
 	const moodSyncData = $derived.by((): { points: MoodPoint[]; fractions: number[] } | undefined => {
-		const c = call;
 		if (moodCurve.length === 0) return undefined;
 
-		if (isAudioSyncEnabled && messageOffsets.length > 0) {
-			const dur = effectiveDuration > 0 ? effectiveDuration : c!.recording_duration!;
+		if (hasRecordingTimeline) {
 			return buildMoodSyncData(moodCurve, (p) => {
 				const offset = messageOffsets[callerToConvIndex[p.caller_turn_index]];
-				return offset ? Math.min(offset.offsetSeconds / dur, 1) : 0;
+				return offset ? Math.min(offset.offsetSeconds / effectiveDuration, 1) : NaN;
 			});
 		}
 
@@ -1111,13 +1126,15 @@
 							<SummarySection summary={call.summary} class="border-t pt-4" />
 						{/if}
 
-						{#if call.sentiment || moodCurve.length >= 2}
+						{#if call.sentiment || moodCurve.length > 0}
 							<MoodSection
 								points={isSyncEnabled && moodSyncData ? moodSyncData.points : moodCurve}
 								sentiment={call.sentiment}
 								sentimentScore={call.sentiment_score}
 								progress={isSyncEnabled ? moodProgress : -1}
 								timeFractions={isSyncEnabled && moodSyncData ? moodSyncData.fractions : undefined}
+								endFraction={moodEndFraction}
+								step={hasRecordingTimeline ? 0.05 : 1 / Math.max(1, convMessages.length - 1)}
 								onseek={isSyncEnabled ? handleMoodSeek : undefined}
 								class="border-t pt-4"
 							/>

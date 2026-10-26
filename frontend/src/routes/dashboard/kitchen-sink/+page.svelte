@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MoodExamples from './MoodExamples.svelte';
 	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import { Alert, alertVariants, type AlertVariant } from '#lib/components/ui/alert/index.js';
 	import { Badge, badgeVariants, type BadgeVariant } from '#lib/components/ui/badge/index.js';
@@ -1239,6 +1240,8 @@
 			</CardContent>
 		</Card>
 	</section>
+
+	<MoodExamples />
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Call detail, from one canned call</h2>

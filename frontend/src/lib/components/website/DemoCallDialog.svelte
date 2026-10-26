@@ -70,8 +70,8 @@
 		if (!isSyncEnabled || callState.messages.length < 2) return undefined;
 		const maxIdx = callState.messages.length - 1;
 		return buildMoodSyncData(callState.moodPoints, (p) => {
-			const msgIdx = callerToMsgIndex[p.caller_turn_index] ?? 0;
-			return Math.min(msgIdx / maxIdx, 1);
+			const msgIdx = callerToMsgIndex[p.caller_turn_index];
+			return msgIdx === undefined ? NaN : msgIdx / maxIdx;
 		});
 	});
 
@@ -217,11 +217,12 @@
 					}}
 				>
 					<MoodSection
-						points={isSyncEnabled && moodSyncData ? moodSyncData.points : callState.moodPoints}
+						points={isSyncEnabled ? (moodSyncData?.points ?? []) : callState.moodPoints}
 						sentiment={callState.sentiment}
 						sentimentScore={callState.sentimentScore}
 						progress={isSyncEnabled ? moodProgress : -1}
 						timeFractions={isSyncEnabled && moodSyncData ? moodSyncData.fractions : undefined}
+						step={1 / Math.max(1, callState.messages.length - 1)}
 						onseek={isSyncEnabled ? handleMoodSeek : undefined}
 						class="border-border border-t px-5 py-5"
 					/>

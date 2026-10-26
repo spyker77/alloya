@@ -385,8 +385,9 @@ export const calls_details_listen = (): string => 'Прослушать';
 export const calls_details_message = (): string => 'Сообщение';
 export const calls_details_messagesplural = (): string => 'Сообщения';
 export const calls_details_mood = (): string => 'Настроение';
-export const calls_details_moodaria_endedat = (p: { mood: string | number }): string =>
-	`Завершился с настроением: ${p.mood}.`;
+export const calls_details_mood_unassessed = (): string => 'Здесь нет оценки по реплике';
+export const calls_details_mood_point = (p: { mood: string; turn: number }): string => `Реплика ${p.turn} · ${p.mood}`;
+export const calls_details_moodaria_endedat = (p: { mood: string | number }): string => `Последняя оценка: ${p.mood}.`;
 export const calls_details_moodaria_lowat = (p: { mood: string | number; turn: string | number }): string =>
 	`Минимум — ${p.mood} на реплике ${p.turn}.`;
 export const calls_details_moodaria_negative = (): string => 'негативное';
@@ -395,9 +396,8 @@ export const calls_details_moodaria_peakat = (p: { mood: string | number; turn: 
 	`Максимум — ${p.mood} на реплике ${p.turn}.`;
 export const calls_details_moodaria_positive = (): string => 'позитивное';
 export const calls_details_moodaria_prefix = (p: { count: string | number }): string =>
-	`Настроение звонящего на протяжении ${p.count} реплик.`;
-export const calls_details_moodaria_startedat = (p: { mood: string | number }): string =>
-	`Начался с настроением: ${p.mood}.`;
+	`Оценки настроения по репликам собеседника: ${p.count}.`;
+export const calls_details_moodaria_startedat = (p: { mood: string | number }): string => `Первая оценка: ${p.mood}.`;
 export const calls_details_moodaria_verynegative = (): string => 'очень негативное';
 export const calls_details_moodaria_verypositive = (): string => 'очень позитивное';
 export const calls_details_nomessages = (): string => 'Сообщения не записаны';

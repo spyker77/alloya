@@ -357,6 +357,8 @@ it('receives post-call analysis after initially loading a completed call and uns
 	const analyzed = fixture({
 		status: 'completed',
 		summary: 'Клиент согласовал встречу после звонка',
+		messages: [message(0, 'Здравствуйте'), { ...message(5, 'Спасибо'), speaker: 'caller' }],
+		mood_curve: [{ caller_turn_index: 0, score: 0.5 }],
 		updated_at: '2026-09-10T00:00:01Z'
 	});
 	vi.mocked(api.getCall).mockResolvedValue(analyzed);
@@ -366,6 +368,8 @@ it('receives post-call analysis after initially loading a completed call and uns
 	flushSync();
 	expect(target.textContent).toContain(analyzed.summary);
 	expect(target.querySelector('[aria-label="' + m.whisper_inputlabel() + '"]')).toBeNull();
+	expect(target.querySelector('[role="slider"] path[fill="none"]')).not.toBeNull();
+	expect(target.textContent).toContain('Оценки настроения по репликам собеседника: 1');
 	expect(listeners.has('transcript_update')).toBe(true);
 	await unmount(component!);
 	component = undefined;
@@ -807,3 +811,65 @@ it.each(['mouse', 'touch', 'keyboard'])(
 		expect(seek).toHaveBeenCalledOnce();
 	}
 );
+
+it('keeps the recording mood axis and handoff boundary through lazy load, playback and failure', async () => {
+	for (const [navigation, operator] of [
+		['snapshot', false],
+		['link', false],
+		['link', true]
+	] as const) {
+		if (navigation === 'link')
+			route.set({ params: { id: 'call' }, url: new URL('http://localhost/dashboard/calls/call?t=13000') });
+		await show(
+			fixture({
+				status: 'completed',
+				recording_duration: 65,
+				transfer: { at_ms: 39000, operator_seconds: 26 },
+				mood_curve: [
+					{ caller_turn_index: 0, score: -0.5 },
+					{ caller_turn_index: 1, score: 0.5 }
+				],
+				messages: [
+					message(0, 'Здравствуйте'),
+					{ ...message(13, 'Вопрос'), speaker: 'caller' },
+					message(20, 'Ответ'),
+					{ ...message(26, 'Спасибо'), speaker: 'caller' },
+					...(operator ? [{ ...message(39, 'Человек отвечает'), speaker: 'operator' as const }] : [])
+				]
+			})
+		);
+		if (navigation === 'snapshot') component!.snapshot.restore({ callId: 'call', position: 24 });
+		const slider = target.querySelector<HTMLElement>('[role="slider"]')!;
+		const path = () => slider.querySelector('path[fill="none"]')?.getAttribute('d');
+		const expectedPath = `M 0,28 L 80,28 C 120,28 120,12 160,12 L ${operator ? 400 : 240},12`;
+		const afterHandoff = operator ? expect.stringContaining('Человек отвечает') : null;
+		expect(path()).toBe(expectedPath);
+		expect(AudioPlayerFake.instances).toHaveLength(0);
+		slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+		flushSync();
+		expect(slider.getAttribute('aria-valuenow')).toBe('100');
+		expect(target.querySelector('[data-active-message="true"]')?.textContent ?? null).toEqual(afterHandoff);
+		target.querySelector<HTMLButtonElement>(`button[aria-label="${m.audioplayer_loadaudio()}"]`)!.click();
+		await vi.waitFor(() => expect(AudioPlayerFake.instances).toHaveLength(1));
+		const player = AudioPlayerFake.instances[0];
+		player.emit('ready');
+		flushSync();
+		expect(player.position).toBe(65);
+		expect(target.querySelector('[data-active-message="true"]')?.textContent ?? null).toEqual(afterHandoff);
+		expect(path()).toBe(expectedPath);
+		player.seekTo(0.2);
+		flushSync();
+		expect(slider.getAttribute('aria-valuenow')).toBe('20');
+		expect(target.querySelector('[data-active-message="true"]')?.textContent).toContain('Вопрос');
+		player.seekTo(0.6);
+		flushSync();
+		expect(target.querySelector('[data-active-message="true"]')?.textContent ?? null).toEqual(afterHandoff);
+		player.emit('error');
+		flushSync();
+		expect(path()).toBe(expectedPath);
+		await unmount(component!);
+		component = undefined;
+		target.replaceChildren();
+		AudioPlayerFake.instances = [];
+	}
+});

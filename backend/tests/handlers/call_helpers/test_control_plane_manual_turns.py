@@ -64,6 +64,7 @@ from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
 from src.handlers.call_helpers.response_output import ENDPOINT_UNCERTAIN_INSTRUCTIONS, ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
@@ -641,25 +642,90 @@ async def test_a_late_accepted_carrier_question_does_not_race_its_native_reply(m
     handler.telephony.send_audio.assert_awaited()
 
 
-async def test_our_own_echo_through_our_clip_never_requests_or_cancels_an_answer(monkeypatch):
-    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
-    handler._cp_mark_turn_answered(handler._cp_caller_turns, None)
-    clip, release_clip = await _speak_over_our_clip(handler)
-    await handler._cp_ingest_caller_transcript({"transcript": IDLE_REENGAGE_LINE})
+@pytest.mark.parametrize("native_answer", [False, True], ids=["injected-check-in", "completed-native-answer"])
+async def test_our_own_echo_through_our_clip_never_requests_or_cancels_an_answer(
+    monkeypatch,
+    lifecycle_leg,
+    db_session,
+    native_answer,
+):
+    leg = await lifecycle_leg(
+        lambda clock: ParityLeg(
+            "telephony",
+            manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=clock)),
+        )
+    )
+    handler = leg.h
+    handler._cp_launch_kb_prefetch = MagicMock()
+    handler._cp_launch_tool_prefetch = MagicMock()
+    question = "Сколько бесплатных минут после регистрации?"
+    echo = "После регистрации получите шестьдесят минут." if native_answer else IDLE_REENGAGE_LINE
+    if native_answer:
+        await speak_and_stop(handler)
+        await handler._cp_ingest_caller_transcript({"transcript": question})
+        await handler._cp_drain_history()
+        audio = _lifecycle_audio("resp_echo_answer")
+        audio["delta"] = base64.b64encode(b"\x10\x27" * 24000 * 4).decode()
+        await provider_sends(
+            handler,
+            native_response_created(handler, "resp_echo_answer"),
+            audio,
+            _lifecycle_done("resp_echo_answer", echo),
+        )
+        await handler._cp_await_tail()
+        origin = handler._cp_response_origins["resp_echo_answer"]
+        assert origin.purpose is ResponsePurposeEnum.ANSWER
+        assert origin.completion_status is CompletionStatusEnum.COMPLETED
+        assert handler.debt.answered_by is origin
+        assert handler._cp_last_accepted_answered
+        assert handler.turn.still_reaching_the_caller()
+        clears_before_echo = handler.telephony.send_clear.await_count
+        await handler._cp_own_playout(True)
+        await speak_and_stop(handler, ms=1000)
+    else:
+        handler._cp_mark_turn_answered(handler._cp_caller_turns, None)
+        clears_before_echo = handler.telephony.send_clear.await_count
+        clip, release_clip = await _speak_over_our_clip(handler)
+    try:
+        assert handler.caller_turn.provisional_pending
+        assert sent(handler).count("response.create") == int(native_answer)
+        audio_sends = handler.telephony.send_audio.await_count
+        assert bool(audio_sends) is native_answer
+        await handler._cp_ingest_caller_transcript({"transcript": echo})
+        await handler._cp_flush_history()
 
-    assert "response.create" not in sent(handler)
-    assert "response.cancel" not in sent(handler)
-    assert handler._words_task is None
-    handler.telephony.send_audio.assert_not_awaited()
-    handler.telephony.send_clear.assert_not_awaited()
-    assert truncated_items(handler) == []
-    assert not clip.done()
-    assert handler.caller_turn.provisional_pending is False
-    assert sum(handler.state.caller_turn_reasons.values()) == 0
-    assert handler._cp_compensations[CompensationEnum.PROVISIONAL_TURN_RETRACTED.value] == 1
-    handler._cp_self_speech_aborted = True
-    release_clip.set()
-    await clip
+        assert sent(handler).count("response.create") == int(native_answer)
+        assert "response.cancel" not in sent(handler)
+        assert handler._words_task is None
+        assert handler.telephony.send_audio.await_count == audio_sends
+        assert handler.telephony.send_clear.await_count == clears_before_echo
+        assert truncated_items(handler) == []
+        assert handler.caller_turn.provisional_pending is False
+        assert sum(handler.state.caller_turn_reasons.values()) == int(native_answer)
+        assert handler._cp_compensations[CompensationEnum.PROVISIONAL_TURN_RETRACTED.value] == 1
+        assert not handler.debt.owed
+        assert not handler._cp_owed_before_onset
+        assert (
+            await db_session.execute(
+                select(Message.content)
+                .where(Message.call_id == handler.call.id, Message.speaker == SpeakerEnum.CALLER)
+                .order_by(Message.sequence)
+            )
+        ).scalars().all() == ([question] if native_answer else [])
+        if native_answer:
+            assert handler.debt.answered_by is origin
+            assert handler._cp_last_accepted_answered
+            assert handler._cp_response_origin_is_current(origin)
+            assert handler.turn.still_reaching_the_caller()
+            await handler._cp_own_playout(False)
+        else:
+            handler.telephony.send_audio.assert_not_awaited()
+            assert not clip.done()
+    finally:
+        if not native_answer:
+            handler._cp_self_speech_aborted = True
+            release_clip.set()
+            await clip
 
 
 async def test_a_talk_over_without_words_lapses_without_requesting_or_cancelling_an_answer(monkeypatch):

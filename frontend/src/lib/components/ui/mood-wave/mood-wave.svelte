@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '#lib/i18n/messages-dashboard.js';
 	import { callSentimentLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { Tooltip } from '#lib/components/ui/tooltip/index.js';
 	import { cn } from '#lib/utils/index.js';
 	import type { MoodPointResponse as MoodPoint } from '#lib/api/generated/index.js';
 
@@ -9,174 +10,216 @@
 		sentiment?: string | null;
 		progress?: number;
 		timeFractions?: number[];
+		endFraction?: number;
+		step?: number;
 		onseek?: (fraction: number) => void;
 		class?: string;
 	}
 
-	let { points, sentiment = null, progress = -1, timeFractions, onseek, class: className }: Props = $props();
+	let {
+		points,
+		sentiment = null,
+		progress = -1,
+		timeFractions,
+		endFraction = 1,
+		step = 0.05,
+		onseek,
+		class: className
+	}: Props = $props();
 
-	function handleClick(e: MouseEvent) {
-		if (!onseek) return;
-		const svg = e.currentTarget as SVGSVGElement;
-		const rect = svg.getBoundingClientRect();
-		const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-		onseek(fraction);
-	}
-
+	const id = $props.id();
 	const HEIGHT = 40;
 	const PADDING_Y = 4;
-
-	function pointX(index: number, total: number, width: number, fracs?: number[]): number {
-		if (total === 1) return width / 2;
-		if (fracs && fracs.length === total) return fracs[index] * width;
-		return (index / (total - 1)) * width;
-	}
-
-	function buildPath(pts: MoodPoint[], width: number, fracs?: number[]): string {
-		if (pts.length === 0) return '';
-
-		const usable = HEIGHT - PADDING_Y * 2;
-		const mid = HEIGHT / 2;
-
-		const coords = pts.map((p, i) => ({
-			x: pointX(i, pts.length, width, fracs),
-			y: mid - (p.score * usable) / 2
-		}));
-
-		if (coords.length === 1) {
-			const y = coords[0].y;
-			return `M 0,${y} L ${width},${y}`;
-		}
-
-		let d = `M ${coords[0].x},${coords[0].y}`;
-
-		for (let i = 0; i < coords.length - 1; i++) {
-			const p0 = coords[Math.max(0, i - 1)];
-			const p1 = coords[i];
-			const p2 = coords[i + 1];
-			const p3 = coords[Math.min(coords.length - 1, i + 2)];
-
-			const t = 0.35;
-
-			const cp1x = p1.x + ((p2.x - p0.x) * t) / 3;
-			const cp1y = p1.y + ((p2.y - p0.y) * t) / 3;
-			const cp2x = p2.x - ((p3.x - p1.x) * t) / 3;
-			const cp2y = p2.y - ((p3.y - p1.y) * t) / 3;
-
-			d += ` C ${cp1x},${cp1y} ${cp2x},${cp2y} ${p2.x},${p2.y}`;
-		}
-
-		return d;
-	}
-
-	function buildAreaPath(curvePath: string, firstX: number, lastX: number): string {
-		if (!curvePath) return '';
-		const mid = HEIGHT / 2;
-		return `${curvePath} L ${lastX},${mid} L ${firstX},${mid} Z`;
-	}
-
 	const SVG_WIDTH = 400;
+	let hoverFraction = $state<number | null>(null);
+	let tooltipOpen = $state(false);
 
-	const curvePath = $derived(buildPath(points, SVG_WIDTH, timeFractions));
-	const areaPath = $derived.by(() => {
-		if (!curvePath || points.length === 0) return '';
-		const firstX = pointX(0, points.length, SVG_WIDTH, timeFractions);
-		const lastX = pointX(points.length - 1, points.length, SVG_WIDTH, timeFractions);
-		return buildAreaPath(curvePath, firstX, lastX);
+	const coords = $derived(
+		points.map((point, index) => ({
+			...point,
+			x: (timeFractions?.[index] ?? (points.length === 1 ? 0.5 : index / (points.length - 1))) * SVG_WIDTH,
+			y: HEIGHT / 2 - point.score * (HEIGHT / 2 - PADDING_Y)
+		}))
+	);
+	const endX = $derived(Math.max(0, Math.min(1, endFraction)) * SVG_WIDTH);
+	const last = $derived(coords.at(-1));
+	const curvePath = $derived.by(() => {
+		if (!coords.length) return '';
+		let path = `M 0,${coords[0].y} L ${coords[0].x},${coords[0].y}`;
+		for (let i = 1; i < coords.length; i++) {
+			const previous = coords[i - 1];
+			const current = coords[i];
+			const middle = (previous.x + current.x) / 2;
+			path += ` C ${middle},${previous.y} ${middle},${current.y} ${current.x},${current.y}`;
+		}
+		return `${path} L ${Math.max(endX, last!.x)},${last!.y}`;
+	});
+	const areaPath = $derived(
+		curvePath && last ? `${curvePath} L ${Math.max(endX, last.x)},${HEIGHT / 2} L 0,${HEIGHT / 2} Z` : ''
+	);
+	const playheadX = $derived(progress >= 0 && progress <= 1 ? progress * SVG_WIDTH : -1);
+	const inspectionX = $derived((hoverFraction ?? Math.max(0, progress)) * SVG_WIDTH);
+	const inspected = $derived.by(() => {
+		if (!coords.length || inspectionX > Math.max(endX, last!.x)) return undefined;
+		if (inspectionX >= last!.x) return last;
+		return coords.reduce((nearest, point) =>
+			Math.abs(point.x - inspectionX) < Math.abs(nearest.x - inspectionX) ? point : nearest
+		);
 	});
 
-	const playheadX = $derived(progress >= 0 && progress <= 1 ? progress * SVG_WIDTH : -1);
+	function describeScore(score: number): string {
+		if (score >= 0.5) return m.calls_details_moodaria_verypositive();
+		if (score >= 0.15) return m.calls_details_moodaria_positive();
+		if (score > -0.15) return m.calls_details_moodaria_neutral();
+		if (score > -0.5) return m.calls_details_moodaria_negative();
+		return m.calls_details_moodaria_verynegative();
+	}
 
+	const inspectionText = $derived(
+		inspected
+			? m.calls_details_mood_point({ mood: describeScore(inspected.score), turn: inspected.caller_turn_index + 1 })
+			: m.calls_details_mood_unassessed()
+	);
 	const ariaDescription = $derived.by(() => {
-		if (points.length === 0) return '';
-		const first = points[0].score;
-		const last = points[points.length - 1].score;
-		const min = Math.min(...points.map((p) => p.score));
-		const max = Math.max(...points.map((p) => p.score));
-
-		const describeScore = (s: number): string => {
-			if (s >= 0.5) return m.calls_details_moodaria_verypositive();
-			if (s >= 0.15) return m.calls_details_moodaria_positive();
-			if (s > -0.15) return m.calls_details_moodaria_neutral();
-			if (s > -0.5) return m.calls_details_moodaria_negative();
-			return m.calls_details_moodaria_verynegative();
-		};
-
-		const parts: string[] = [
+		if (!points.length) return m.calls_details_mood_unassessed();
+		const parts = [
 			m.calls_details_moodaria_prefix({ count: points.length }),
-			m.calls_details_moodaria_startedat({ mood: describeScore(first) }),
-			m.calls_details_moodaria_endedat({ mood: describeScore(last) })
+			m.calls_details_moodaria_startedat({ mood: describeScore(points[0].score) }),
+			m.calls_details_moodaria_endedat({ mood: describeScore(points[points.length - 1].score) })
 		];
-		if (max !== min) {
-			const minIdx = points.findIndex((p) => p.score === min);
-			const maxIdx = points.findIndex((p) => p.score === max);
-			parts.push(m.calls_details_moodaria_peakat({ mood: describeScore(max), turn: maxIdx + 1 }));
-			if (minIdx !== maxIdx) {
-				parts.push(m.calls_details_moodaria_lowat({ mood: describeScore(min), turn: minIdx + 1 }));
-			}
+		const minimum = points.reduce((a, b) => (a.score <= b.score ? a : b));
+		const maximum = points.reduce((a, b) => (a.score >= b.score ? a : b));
+		if (maximum.score !== minimum.score) {
+			parts.push(
+				m.calls_details_moodaria_peakat({ mood: describeScore(maximum.score), turn: maximum.caller_turn_index + 1 })
+			);
+			parts.push(
+				m.calls_details_moodaria_lowat({ mood: describeScore(minimum.score), turn: minimum.caller_turn_index + 1 })
+			);
 		}
 		return parts.join(' ');
 	});
-	function handleKeydown(e: KeyboardEvent) {
+
+	function pointerFraction(event: MouseEvent): number {
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		return Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+	}
+
+	function handleClick(event: MouseEvent) {
+		hoverFraction = pointerFraction(event);
+		if ('pointerType' in event && event.pointerType === 'touch') tooltipOpen = !tooltipOpen;
+		onseek?.(hoverFraction);
+	}
+
+	function handleKeydown(event: KeyboardEvent) {
 		if (!onseek) return;
-		const step = 0.05;
-		const current = progress >= 0 ? progress : 0;
-		if (e.key === 'ArrowRight') {
-			e.preventDefault();
-			onseek(Math.min(1, current + step));
-		} else if (e.key === 'ArrowLeft') {
-			e.preventDefault();
-			onseek(Math.max(0, current - step));
-		}
+		const current = Math.max(0, progress);
+		const target =
+			event.key === 'Home'
+				? 0
+				: event.key === 'End'
+					? 1
+					: event.key === 'ArrowRight' || event.key === 'ArrowUp'
+						? Math.min(1, current + step)
+						: event.key === 'ArrowLeft' || event.key === 'ArrowDown'
+							? Math.max(0, current - step)
+							: null;
+		if (target === null) return;
+		event.preventDefault();
+		hoverFraction = null;
+		onseek(target);
 	}
 </script>
 
 <div class={cn('w-full', className)}>
-	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<svg
-		viewBox="0 0 {SVG_WIDTH} {HEIGHT}"
-		preserveAspectRatio="none"
-		class="h-10 w-full {onseek ? 'cursor-pointer' : ''}"
-		role={onseek ? 'slider' : 'img'}
-		aria-labelledby="mood-wave-title mood-wave-desc"
-		aria-label={onseek ? m.calls_details_mood() : undefined}
-		aria-valuemin={onseek ? 0 : undefined}
-		aria-valuemax={onseek ? 100 : undefined}
-		aria-valuenow={onseek && progress >= 0 ? Math.round(progress * 100) : undefined}
-		tabindex={onseek ? 0 : undefined}
-		onclick={handleClick}
-		onkeydown={onseek ? handleKeydown : undefined}
-	>
-		<title id="mood-wave-title">{m.calls_details_mood()}{sentiment ? ` — ${callSentimentLabel(sentiment)}` : ''}</title>
-		<desc id="mood-wave-desc">{ariaDescription}</desc>
-		<line
-			x1="0"
-			y1={HEIGHT / 2}
-			x2={SVG_WIDTH}
-			y2={HEIGHT / 2}
-			class="stroke-muted-foreground/20"
-			stroke-width="0.5"
-			stroke-dasharray="4,4"
-		/>
-
-		{#if areaPath}
-			<path d={areaPath} class="fill-primary/10" />
-		{/if}
-
-		{#if curvePath}
-			<path d={curvePath} fill="none" class="stroke-primary" stroke-width="1.5" stroke-linecap="round" />
-		{/if}
-
-		{#if playheadX >= 0}
-			<line
-				x1={playheadX}
-				y1={PADDING_Y}
-				x2={playheadX}
-				y2={HEIGHT - PADDING_Y}
-				class="stroke-primary/50"
-				stroke-width="1"
-				stroke-dasharray="2,2"
-			/>
-		{/if}
-	</svg>
+	<Tooltip content={inspectionText} bind:open={tooltipOpen} disableCloseOnTriggerClick ignoreNonKeyboardFocus>
+		{#snippet trigger({ props })}
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div
+				{...props}
+				role={onseek ? 'slider' : 'img'}
+				aria-label={m.calls_details_mood() + (sentiment ? ` — ${callSentimentLabel(sentiment)}` : '')}
+				aria-describedby={`${id}-description`}
+				aria-valuemin={onseek ? 0 : undefined}
+				aria-valuemax={onseek ? 100 : undefined}
+				aria-valuenow={onseek ? Math.round(Math.max(0, progress) * 100) : undefined}
+				aria-valuetext={onseek ? inspectionText : undefined}
+				tabindex="0"
+				class={cn(
+					'focus-visible:ring-ring rounded-sm focus-visible:ring-2 focus-visible:outline-none',
+					onseek ? 'cursor-pointer' : 'cursor-help'
+				)}
+				onpointermove={(event) => {
+					if (typeof props.onpointermove === 'function') props.onpointermove(event);
+					hoverFraction = pointerFraction(event);
+				}}
+				onpointerleave={(event) => {
+					if (typeof props.onpointerleave === 'function') props.onpointerleave(event);
+					hoverFraction = null;
+				}}
+				onblur={(event) => {
+					if (typeof props.onblur === 'function') props.onblur(event);
+					hoverFraction = null;
+				}}
+				onclick={(event) => {
+					if (typeof props.onclick === 'function') props.onclick(event);
+					handleClick(event);
+				}}
+				onkeydown={(event) => {
+					if (typeof props.onkeydown === 'function') props.onkeydown(event);
+					handleKeydown(event);
+				}}
+			>
+				<span id={`${id}-description`} class="sr-only">{ariaDescription}</span>
+				<svg
+					viewBox="0 0 {SVG_WIDTH} {HEIGHT}"
+					preserveAspectRatio="none"
+					class="h-10 w-full pointer-coarse:h-11"
+					aria-hidden="true"
+				>
+					<line
+						x1="0"
+						y1={HEIGHT / 2}
+						x2={SVG_WIDTH}
+						y2={HEIGHT / 2}
+						class="stroke-muted-foreground/20"
+						stroke-width="0.5"
+					/>
+					{#if areaPath}<path d={areaPath} class="fill-primary/10" />{/if}
+					{#if curvePath}<path
+							d={curvePath}
+							fill="none"
+							class="stroke-primary"
+							stroke-width="1.5"
+							stroke-linecap="round"
+						/>{/if}
+					{#if endX < SVG_WIDTH}
+						<line
+							x1={endX}
+							x2={endX}
+							y1={PADDING_Y}
+							y2={HEIGHT - PADDING_Y}
+							class="stroke-muted-foreground/30"
+							stroke-width="1"
+							stroke-dasharray="2,3"
+						/>
+					{/if}
+					{#if tooltipOpen && inspected}
+						<circle cx={inspected.x} cy={inspected.y} r="2.5" class="fill-primary" />
+					{/if}
+					{#if playheadX >= 0}
+						<line
+							x1={playheadX}
+							x2={playheadX}
+							y1={PADDING_Y}
+							y2={HEIGHT - PADDING_Y}
+							class="stroke-primary/50"
+							stroke-width="1"
+							stroke-dasharray="2,2"
+						/>
+					{/if}
+				</svg>
+			</div>
+		{/snippet}
+	</Tooltip>
 </div>

@@ -4,12 +4,18 @@ De-risked adding a semantic end-of-turn (EOU) model **before** it touched the re
 place the model is re-measured. It validates the detector on real data, tunes the decision threshold offline, and
 provides a streaming simulator for timing tuning.
 
-**This is SHIPPED, not a proposal.** Prod runs the fp32 `-gpu` export at `EOU_MODEL_PATH` with
-manual turns everywhere (no VAD setting); the realtime side is `CallerTurnEngine`, and `make e2e-manualturn`
-exercises the whole chain — real caller audio → bridge APM → our endpointer → commit → answer. Measured against
-its own server_vad control on that rig: felt ~150-230ms vs 922ms (speculative scoring at 60ms of trailing
-silence hides most of the model cost inside the endpoint debounce). Anything below describing the wiring as pending
-is history, kept for the measurements, not for the plan.
+Manual endpointing is shipped through `CallerTurnEngine`, with the model at `EOU_MODEL_PATH`.
+Native cascade owns recognition, generation and synthesis. Older server-VAD/STS measurements below
+are historical evidence, not current complete-conversation latency.
+
+The 2026-10-26 recalibration retained `(0.97, 0.96, 0.77)`. Six policies were screened on 5,496
+engine traces using verified cached Russian speech and telephone/noise derivatives. The selected
+`(0.95, 0.94, 0.77)` candidate reduced modeled held-out mean endpoint delay by 77 ms, but six
+matched browser conversations did not establish a consistent live advantage and both surname and digit corrections
+split into two caller rows. Correct final wording does not erase those regressions. These reused
+engineering cases are not a pristine holdout. Café/bystander replays separately exposed false
+interruptions and lost-answer recovery; endpoint scores do not establish speaker isolation.
+Inputs, attempts and verdicts are retained in `output/eou-cafe-20261026.s3f182vd/RESULTS.txt`.
 
 ## Re-run the ladder sweep locally (no provider, no traffic needed)
 

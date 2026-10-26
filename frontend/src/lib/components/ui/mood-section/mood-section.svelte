@@ -13,6 +13,8 @@
 		sentimentScore?: number | null;
 		progress?: number;
 		timeFractions?: number[];
+		endFraction?: number;
+		step?: number;
 		onseek?: (fraction: number) => void;
 		class?: string;
 	}
@@ -23,6 +25,8 @@
 		sentimentScore = null,
 		progress = -1,
 		timeFractions,
+		endFraction,
+		step,
 		onseek,
 		class: className
 	}: Props = $props();
@@ -61,5 +65,14 @@
 			</div>
 		{/if}
 	</div>
-	<MoodWave {points} {sentiment} {progress} {timeFractions} {onseek} class={onseek ? 'px-4' : ''} />
+	<MoodWave
+		{points}
+		{sentiment}
+		{progress}
+		{timeFractions}
+		{endFraction}
+		{step}
+		{onseek}
+		class={onseek ? 'px-4' : ''}
+	/>
 </div>

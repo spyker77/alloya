@@ -1,9 +1,8 @@
-from dataclasses import replace
-
 import numpy as np
 
-from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE, TOOL_FILLER_LINES
-from tests.manual._scripted_call import DepthResult
+from src.handlers.call_helpers.lines import CALLER_REPEAT_LINE, IDLE_REENGAGE_LINE, TOOL_FILLER_LINES
+from tests.manual._conversation_runner import turn_settled
+from tests.manual._scripted_call import DepthResult, ReplyClock, Turn, score_probe
 from tests.manual.noise_bank import check_noise_bank as bank
 from tests.manual.noise_bank._line import Mark, MarkKindEnum
 from tests.manual.noise_bank._mixer import FRAME_SAMPLES, RATE, CodecEnum, Utterance
@@ -102,10 +101,42 @@ def test_a_bystander_only_call_expects_no_commits_and_no_replies():
     assert checks["details"]["turn_end_ms"] == []
 
 
-def test_an_interrupted_answer_fails_answer_intact():
-    result = replace(_result(_events()), delivery=[(1, "q", 1, True)])
+async def test_an_interrupted_answer_fails_answer_intact():
+    for notice in (IDLE_REENGAGE_LINE, CALLER_REPEAT_LINE):
+        clock = ReplyClock([])
+        events = [
+            {"type": "audio", "at": 1.0, "bytes": 1920},
+            {"type": "transcript", "at": 2.0, "speaker": "assistant", "text": notice, "sequence": 1},
+        ]
+        for event in events:
+            clock.observe(event, event)
+        assert clock.answer_start is None
+        assert not clock.settled(events, 1.01)
+        assert clock.settled(events, 10.0) is (notice == CALLER_REPEAT_LINE)
+        interrupted = {**events[-1], "at": 3.0, "interrupted": True}
+        clock.observe(interrupted, interrupted)
+        assert turn_settled([*events, interrupted], 12.0)
+        assert not clock.settled([*events, interrupted], 12.0)
 
-    assert not bank.inspect_result(result, [SAY], 1, 0)["rows"]["answer_intact"]
+        for recovered in (False, True):
+            clock = ReplyClock([])
+            frames = [
+                {"text": "Шестьдесят минут", "sequence": 1, "interrupted": False},
+                {"text": "Шестьдесят", "sequence": 1, "interrupted": True},
+                {"text": notice, "sequence": 2, "interrupted": False},
+            ]
+            if recovered:
+                frames.append({"text": "Шестьдесят минут", "sequence": 3, "interrupted": False})
+            events = _events()
+            for index, frame in enumerate(frames):
+                event = {"type": "transcript", "speaker": "assistant", "at": 8.0 + index, **frame}
+                clock.observe(event, event)
+                events.append(event)
+            result = DepthResult(arm="clean", events=events)
+            await score_probe(result, 1, Turn("probe", "Сколько минут?", accept=(60,)), clock.transcript, 0, clock, 5.0)
+
+            assert bank.inspect_result(result, [SAY], 1, 0)["rows"]["answer_intact"] is recovered
+            assert notice.lower() not in result.answers[0][1]
 
 
 def test_the_plan_alternates_condition_order_between_repeats():

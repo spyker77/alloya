@@ -3027,6 +3027,15 @@ class ControlPlaneMixin(ABC):
             else self.turn.audio_forwarded
         )
         if (
+            audible
+            and origin is not None
+            and origin.purpose is ResponsePurposeEnum.ANSWER
+            and self._cp_response_origin_is_current(origin)
+            and self.debt.answered_by is origin
+        ):
+            self._cp_reopen_answer(origin.caller_turn)
+            self._cp_owed_before_onset = True
+        if (
             origin is not None
             and not origin.retired
             and self.turn.audio_forwarded

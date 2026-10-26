@@ -224,3 +224,16 @@ Historical profiles use `AssistantConfigSnapshot`: customer instructions and app
 `MarkdownEditor` reserves its own toolbar row before the content; edit/preview controls must not cover instruction text. The kitchen sink shows the editor with structured instructions, not only a plain paragraph.
 
 Assistant setup chooses integration and MCP connection access, preserving all/selected/none scopes, connection statuses and retryable load errors. «Открыть интеграции» leads to connection management. The form has no action inventory, raw tool descriptions or technical budgets; backend capability diagnostics and execution safeguards remain unchanged. Individual call timelines retain actual operation outcomes.
+
+### Mood timeline examples
+
+`/dashboard/kitchen-sink#mood-examples` reuses `MoodSection`, `RecordingSection`, `ChatBubble` and `DemoCallDialog`. Its locally generated tone track is a navigation fixture, not a real conversation.
+
+| Case                          | Contract to verify                                                                                                          |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Sparse caller turns           | One continuous curve; first/last scores extend visually to the timeline edges; actual assessments retain their timestamps   |
+| Single score / no scores      | One constant line even without overall sentiment / no invented neutral curve; recording navigation still works              |
+| Human handoff                 | Curve and active transcript highlight stop where untranscribed conversation begins; recorded human turns still synchronize  |
+| Long transcript / demo dialog | Selection and scroll follow the existing owners; demo uses transcript order without pretending to have recording timestamps |
+
+Hover, touch and keyboard reveal the original assessment context on demand, using the same presentation throughout the curve. `Home`/`End` and arrow keys seek when recording/transcript navigation is available. Edge extension belongs only to `MoodWave` rendering: `buildMoodSyncData` preserves coincident timestamps, excludes unmapped turns and never manufactures endpoint scores. Mounted chart tests own rendering/interaction regressions; the gallery and real call detail own visual/playback qualification.

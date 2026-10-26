@@ -652,17 +652,12 @@ describe('buildMoodSyncData', () => {
 		expect(buildMoodSyncData([], () => 0)).toBeUndefined();
 	});
 
-	it('nudges duplicate fractions monotonically forward', () => {
-		const points = [
-			{ score: 0.5, caller_turn_index: 0 },
-			{ score: 0.6, caller_turn_index: 1 },
-			{ score: 0.7, caller_turn_index: 2 }
-		];
-		const out = buildMoodSyncData(points, () => 0.5)!;
-		const fracs = out.fractions;
-		for (let i = 1; i < fracs.length; i++) {
-			expect(fracs[i]).toBeGreaterThan(fracs[i - 1]);
-		}
+	it('preserves coincident timestamps and excludes scores without a position', () => {
+		const points = [0, 1, 2, 3, 4].map((caller_turn_index) => ({ caller_turn_index, score: 0.5 }));
+		const out = buildMoodSyncData(points, (_, index) => [1, 1, NaN, -0.1, 1.1][index])!;
+		expect(out.points).toEqual(points.slice(0, 2));
+		expect(out.fractions).toEqual([1, 1]);
+		expect(buildMoodSyncData(points, () => NaN)).toBeUndefined();
 	});
 
 	it('draws only the turns that were actually scored, inventing no start or end point', () => {

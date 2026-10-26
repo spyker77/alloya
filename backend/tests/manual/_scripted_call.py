@@ -3,6 +3,8 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 
+from src.handlers.call_helpers.lines import CALLER_REPEAT_LINE, IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE
+
 from ._conversation_runner import BRIDGE_LINES, turn_settled
 from ._judge import judge_rubric
 from ._spoken import normalize_spoken, spoken_values
@@ -19,6 +21,7 @@ from ._web_call import (
 BARGE_IN_AFTER_S = 1.2
 REPLY_GAP_S = 0.4
 PLAYBACK_WAIT_CAP_S = 120.0
+NON_ANSWER_LINES = BRIDGE_LINES | {IDLE_REENGAGE_LINE, IDLE_FAREWELL_LINE, CALLER_REPEAT_LINE}
 
 
 @dataclass(frozen=True)
@@ -77,9 +80,13 @@ class ReplyClock:
         return len(self.transcript) > self.before
 
     def settled(self, events: list[dict], now: float) -> bool:
-        return bool(substantive_replies(self.transcript, self.before)) and turn_settled(
-            events[self.events_before :], now
+        replied = bool(substantive_replies(self.transcript, self.before)) or any(
+            message["role"] == "assistant"
+            and message["text"].strip() == CALLER_REPEAT_LINE
+            and not message.get("interrupted")
+            for message in self.transcript[self.before :]
         )
+        return replied and turn_settled(events[self.events_before :], now)
 
     def observe(self, frame: dict, event: dict) -> None:
         match frame.get("type"):
@@ -109,7 +116,7 @@ class ReplyClock:
                     current = len(self.transcript) != previous_count
                 if not current or not text.strip():
                     return
-                if text.strip() in BRIDGE_LINES:
+                if text.strip() in NON_ANSWER_LINES:
                     self.saw_bridge = self.awaiting_answer_audio = True
                     self.answer_start = None
                 elif self.answer_start is None and not self.saw_bridge:
@@ -122,7 +129,7 @@ def substantive_replies(transcript: list[dict], before: int) -> list[dict]:
         for message in transcript[before:]
         if message["role"] == "assistant"
         and (message["text"].strip() or message.get("interrupted"))
-        and message["text"].strip() not in BRIDGE_LINES
+        and message["text"].strip() not in NON_ANSWER_LINES
     ]
 
 

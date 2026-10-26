@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -29,6 +30,7 @@ from tests.handlers._factories import (
     native_response_created,
 )
 from tests.handlers._parity import ParityLeg
+from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 
 QUESTION = "сколько бесплатных минут я получу после регистрации"
 
@@ -261,7 +263,14 @@ async def test_a_wordless_transcript_no_commit_of_ours_awaited_leaves_the_owed_a
 
 
 @LEGS
-async def test_restored_debt_after_wordless_input_retains_its_bounded_recovery(factory, lifecycle_leg, db_session):
+@pytest.mark.parametrize("completed,drained", [(False, False), (True, False), (True, True)])
+async def test_restored_debt_after_wordless_input_retains_its_bounded_recovery(
+    factory,
+    lifecycle_leg,
+    db_session,
+    completed,
+    drained,
+):
     name = "telephony" if factory is make_call_handler else "web"
     leg = await lifecycle_leg(lambda clock: ParityLeg(name, quiet(factory(clock=clock))))
     handler = leg.h
@@ -270,6 +279,17 @@ async def test_restored_debt_after_wordless_input_retains_its_bounded_recovery(f
     await transcribe(handler, QUESTION, input_id)
     await handler._cp_drain_history()
     await reply_created(handler, "resp_question")
+    if completed:
+        audio = _lifecycle_audio("resp_question")
+        audio["delta"] = base64.b64encode(b"\x10\x27" * 24000 * 4).decode()
+        await _lifecycle_event(leg, audio)
+        await _lifecycle_event(leg, _lifecycle_done("resp_question", "После регистрации получите шестьдесят минут."))
+        await handler._cp_await_tail()
+        assert handler.debt.answered_by is handler._cp_response_origins["resp_question"]
+        if drained:
+            handler.clock.advance(10)
+        assert handler.turn.still_reaching_the_caller() is not drained
+    before = sum(frame["type"] == "response.create" for frame in sent(handler))
 
     await spoke(handler)
     input_id = await commit(handler)
@@ -288,9 +308,14 @@ async def test_restored_debt_after_wordless_input_retains_its_bounded_recovery(f
             )
         ).scalars().all() == [QUESTION]
     assert retractions(handler)
+    if drained:
+        assert not handler.debt.owed
+        assert sum(frame["type"] == "response.create" for frame in sent(handler)) == before + 1
+        return
     assert handler.debt.owed
     assert handler.debt.answered_turn != handler._cp_caller_turns
     requests_before = sum(frame["type"] == "response.create" for frame in sent(handler))
+    assert requests_before == before + 2
     await handler._cp_redrive_answer(handler.provider_ws, {"type": "response.create"})
     assert sum(frame["type"] == "response.create" for frame in sent(handler)) == requests_before + 1
     assert "invariant_remedy_on_answered" not in (handler._cp_compensations or {})

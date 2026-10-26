@@ -687,3 +687,32 @@ it('keeps a useful client-rejection message and renders ended-without-speech hon
 	expect(document.body.textContent).toContain('В этом звонке нет расшифровки');
 	expect(document.body.textContent).not.toContain('Расшифровка появится здесь');
 });
+
+it('advances short demo transcripts with every arrow and excludes unmapped mood claims', async () => {
+	await startDemo();
+	const turns = Array.from({ length: 7 }, (_, index) => ({
+		...message(index, `Реплика ${index}`),
+		speaker: index % 2 ? 'caller' : 'assistant'
+	}));
+	await emit({
+		type: 'call_snapshot',
+		found: true,
+		call: {
+			status: 'completed',
+			messages: turns,
+			mood_curve: [
+				{ caller_turn_index: 1, score: 0.6 },
+				{ caller_turn_index: 99, score: -0.8 }
+			]
+		}
+	});
+	const slider = document.querySelector<HTMLElement>('[role="slider"]')!;
+	expect(slider.querySelector('path[fill="none"]')?.getAttribute('d')).toBe('M 0,10.4 L 200,10.4 L 400,10.4');
+	slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+	await settle();
+	for (let index = 1; index < turns.length; index++) {
+		slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+		await settle();
+		expect(document.querySelector('[data-active-message="true"]')?.textContent).toContain(`Реплика ${index}`);
+	}
+});

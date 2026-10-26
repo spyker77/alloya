@@ -330,13 +330,10 @@ export function buildMoodSyncData(
 ): { points: MoodPoint[]; fractions: number[] } | undefined {
 	if (points.length === 0) return undefined;
 
-	const fracs = points.map((p, i) => toFraction(p, i));
-
-	for (let i = 1; i < fracs.length; i++) {
-		if (fracs[i] <= fracs[i - 1]) {
-			fracs[i] = fracs[i - 1] + 0.001;
-		}
-	}
-
-	return { points, fractions: fracs };
+	const mapped = points
+		.map((point, index) => ({ point, fraction: toFraction(point, index) }))
+		.filter(({ fraction }) => Number.isFinite(fraction) && fraction >= 0 && fraction <= 1)
+		.sort((a, b) => a.fraction - b.fraction);
+	if (!mapped.length) return undefined;
+	return { points: mapped.map(({ point }) => point), fractions: mapped.map(({ fraction }) => fraction) };
 }
