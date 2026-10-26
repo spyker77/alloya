@@ -1190,7 +1190,7 @@ class CascadeSession:
                         "item_id": reply.item_id,
                         "audio_bytes": sum(part.received_bytes for part in reply.synthesis),
                         "sample_rate": CASCADE_RATE,
-                        "text": text,
+                        "text": reply.text,
                     },
                     False,
                 )

@@ -18,7 +18,7 @@ class SpeechPlayback:
     confirmed_stop_ms: int | None = None
     pcm: bytearray = field(default_factory=bytearray)
     words: tuple[SpeechWord, ...] = ()
-    completed_units: list[tuple[int, str]] = field(default_factory=list)
+    completed_prefixes: list[tuple[int, str]] = field(default_factory=list)
 
     def sent(self, pcm: bytes, now: float) -> None:
         if self.stopped_ms is not None:
@@ -49,8 +49,9 @@ class SpeechPlayback:
 
     def heard_text(self) -> str:
         limit = self.heard_limit_ms()
-        units = [(end, text) for end, text in self.completed_units if end <= limit]
-        if not units:
+        prefixes = [(end, text) for end, text in self.completed_prefixes if end <= limit]
+        if not prefixes:
             return speech_text_through(self.words, limit)
-        suffix = tuple(word for word in self.words if word.start_ms >= units[-1][0])
-        return " ".join([*(text for _, text in units), speech_text_through(suffix, limit)]).strip()
+        end, text = prefixes[-1]
+        suffix = tuple(word for word in self.words if word.start_ms >= end)
+        return " ".join([text, speech_text_through(suffix, limit)]).strip()

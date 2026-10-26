@@ -590,7 +590,7 @@ async def test_incomplete_sentence_history_follows_released_pcm_in_both_completi
         await run.owner._cp_drain_history()
         origin = run.owner._cp_response_origins[run.session.reply.identity]
         assert run.leg.audio_emitted()
-        assert not origin.playback.completed_units
+        assert not origin.playback.completed_prefixes
         assert origin.completion_status is CompletionStatusEnum.INCOMPLETE
         assert origin.history.content == "Цена"
         assert origin.history.interrupted
@@ -601,56 +601,79 @@ async def test_incomplete_sentence_history_follows_released_pcm_in_both_completi
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize("delivery", ["cut-second", "both-complete", "first-held"])
 async def test_completed_unit_survives_cut_second_sentence_but_not_a_shorter_playback_receipt(
     monkeypatch,
     quiet_handler,
     make_leg,
+    delivery,
 ):
     release = asyncio.Event()
     second = asyncio.Event()
+    units = asyncio.Queue()
 
     async def recognize(pcm, rate, usage):
         await release.wait()
-        yield (SpeechWord(FIRST, 0, 350), SpeechWord("Продолжительность", 400, 700))
+        yield (SpeechWord(FIRST, 0, 350), SpeechWord(SECOND, 400, 750))
         usage.completed = True
 
     monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
     try:
         async with _running(monkeypatch, quiet_handler, make_leg) as run:
+            unit_done = run.owner._cp_on_audio_unit_done
+
+            def completed(event):
+                unit_done(event)
+                units.put_nowait(event)
+
+            monkeypatch.setattr(run.owner, "_cp_on_audio_unit_done", completed)
 
             async def synthesize(fragments, voice, role, rate, timeout, usage):
                 async for text in fragments:
                     usage.submitted_characters += len(text)
                     pcm = b"\x01\x00" * 9600
                     usage.received_bytes += len(pcm)
+                    if delivery == "first-held" and text == FIRST:
+                        run.owner.turn.awaiting_words = True
                     yield pcm
                     if text == SECOND:
                         second.set()
-                        await release.wait()
+                        if delivery == "cut-second":
+                            await release.wait()
                 usage.completed = True
 
             monkeypatch.setattr(cascade, "stream_speech", synthesize)
             run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
-            await run.audio.wait()
+            await units.get()
+            if delivery == "first-held":
+                assert not run.leg.audio_emitted()
+                run.owner.turn.awaiting_words = False
+                await run.owner._cp_release_patience_now()
+                assert run.leg.audio_emitted()
+            else:
+                await run.audio.wait()
             run.stream.content("," + orjson.dumps(SECOND).decode(), None)
             await second.wait()
-            for _ in range(20):
-                await asyncio.sleep(0)
+            if delivery != "cut-second":
+                await units.get()
             reply = run.session.reply
             origin = run.owner._cp_response_origins[reply.identity]
             playback = origin.playback
-            assert playback.completed_units == [(400, FIRST)]
-            playback.queued_until = run.owner.clock.now() + 0.2
-            run.owner._cp_retire_response()
+            assert len(playback.completed_prefixes) == (2 if delivery == "both-complete" else 1)
+            assert playback.sent_bytes == playback.sample_rate * 2 * 800 // 1000
+            playback.queued_until = run.owner.clock.now() + (0.2 if delivery == "cut-second" else -1)
+            run.owner._cp_on_caller_speech()
             await origin.history_task
-            assert origin.history.content == FIRST and origin.history.interrupted
+            expected = FIRST if delivery == "cut-second" else f"{FIRST} {SECOND}"
+            assert origin.history.content == expected and origin.history.interrupted
+            release.set()
+            await run.owner._cp_drain_history()
+            assert playback.words and origin.history.content == expected
             run.owner._cp_on_playback_position(reply.item_id, 320, True)
             await origin.history_task
             assert origin.history.content == ""
-            release.set()
-            await run.owner._cp_drain_history()
-            assert playback.words and origin.history.content == ""
             assert origin.control is None
-            assert run.owner.debt.answered_turn != run.owner._cp_caller_turns
+            assert run.owner._cp_readback_delivered_at(origin.history_sequence) is None
+            assert run.owner.debt.answered_turn != origin.caller_turn
     finally:
         release.set()

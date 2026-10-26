@@ -1118,8 +1118,8 @@ class ControlPlaneMixin(ABC):
             return
         divisor = playback.sample_rate * PCM16_BYTES_PER_SAMPLE
         end_ms = (playback.sent_bytes * 1000 + divisor - 1) // divisor
-        if not playback.completed_units or end_ms > playback.completed_units[-1][0]:
-            playback.completed_units.append((end_ms, response["text"]))
+        if not playback.completed_prefixes or end_ms > playback.completed_prefixes[-1][0]:
+            playback.completed_prefixes.append((end_ms, response["text"]))
 
     def _cp_on_playback_position(self, item_id: str | None, played_ms: int, stopped: bool) -> None:
         if type(played_ms) is not int or played_ms < 0 or not isinstance(item_id, str):
