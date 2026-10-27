@@ -1,4 +1,4 @@
-FROM node:24.21.0-alpine AS builder
+FROM node:26.12.1-alpine AS builder
 
 WORKDIR /app
 
@@ -14,7 +14,7 @@ ARG APP_VERSION=0.0.0-dev
 
 RUN npm run build
 
-FROM node:24.21.0-alpine AS runner
+FROM node:26.12.1-alpine AS runner
 
 WORKDIR /app
 
