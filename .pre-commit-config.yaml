@@ -43,7 +43,7 @@ repos:
         name: Frontend lint, types + tests
         entry: make frontend-lint frontend-check frontend-test
         language: system
-        files: ^frontend/(src/.*\.(js|ts|svelte|css|json|html)|tests/.*\.(js|ts|svelte))$
+        files: ^frontend/(src/.*\.(js|ts|svelte|css|json|html)|tests/.*\.(js|ts|svelte)|scripts/.*\.(js|mjs|ts)|[^/]+\.(js|mjs|ts|json)|\.nvmrc)$
         pass_filenames: false
 
       # Keeps ``frontend/openapi.json`` + the generated hey-api SDK in

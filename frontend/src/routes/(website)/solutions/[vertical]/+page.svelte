@@ -4,13 +4,14 @@
 
 	import { page } from '$app/state';
 	import { cn } from '#lib/utils/index.js';
-	import { ArrowRight, CircleCheck, Shield, Server, Sparkles, Gift } from '@lucide/svelte';
+	import { ArrowRight, Shield, Server, Sparkles, Gift } from '@lucide/svelte';
 	import { LEGAL } from '#lib/legal.js';
 	import { BRAND } from '#lib/identity.js';
 	import PageMeta from '#lib/components/website/PageMeta.svelte';
 	import Section from '#lib/components/website/Section.svelte';
 	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
 	import IndustryStatBar from '#lib/components/website/IndustryStatBar.svelte';
+	import IndustryStoryCards from '#lib/components/website/IndustryStoryCards.svelte';
 	import VerticalLossCalculator from '#lib/components/website/VerticalLossCalculator.svelte';
 	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
 
@@ -40,8 +41,6 @@
 	);
 
 	const otherVerticals = $derived(INDUSTRY_VERTICALS.filter((v) => v.slug !== vertical.slug));
-
-	const useCaseIcons = $derived(relevantRoles.map((r) => ({ icon: r.icon, colorClass: r.colorClass })));
 
 	const breadcrumbJsonLd = $derived({
 		'@context': 'https://schema.org',
@@ -128,20 +127,22 @@
 	]}
 />
 
-{#if msgs}
-	<Section ariaLabel={m.website_sections_verticalstats()}>
-		<div class="website-container">
-			<IndustryStatBar
-				stats={msgs.stats.map((s) => ({ value: s.value(), label: s.label() }))}
-				source={msgs.statsSource()}
-				sourceLinks={vertical.sourceLinks}
-				class="mx-auto max-w-3xl"
-			/>
-		</div>
-	</Section>
-{/if}
+{#snippet industryEvidence()}
+	{#if msgs}
+		<Section ariaLabel={m.website_sections_verticalstats()}>
+			<div class="website-container">
+				<IndustryStatBar
+					stats={msgs.stats.map((s) => ({ value: s.value(), label: s.label() }))}
+					source={msgs.statsSource()}
+					sourceLinks={vertical.sourceLinks}
+					class="mx-auto max-w-3xl"
+				/>
+			</div>
+		</Section>
+	{/if}
 
-<VerticalLossCalculator config={vertical.lossCalc} />
+	<VerticalLossCalculator config={vertical.lossCalc} />
+{/snippet}
 
 {#if msgs}
 	<Section ariaLabel={m.website_sections_verticalusecases()}>
@@ -150,53 +151,12 @@
 				{#snippet title()}{msgs.usecasesTitle()}{/snippet}
 			</SectionHeading>
 
-			<div class="space-y-20 sm:space-y-28 lg:space-y-32">
-				{#each msgs.usecases as useCase, i (i)}
-					{@const iconData = useCaseIcons[i] ?? useCaseIcons[0]}
-					{@const reverse = i % 2 !== 0}
-					<div class="grid grid-cols-1 items-center gap-8 lg:grid-cols-2 lg:gap-16">
-						<div>
-							<TagBadge icon={iconData.icon} label={useCase.label()} size="sm" class="mb-3" />
-							<h3 class="text-foreground mb-3 text-2xl font-bold tracking-tight sm:text-3xl">
-								{useCase.title()}
-							</h3>
-							<p class="text-muted-foreground mb-6 text-base leading-relaxed sm:text-lg">
-								{useCase.description()}
-							</p>
-							<ul class="space-y-3">
-								{#each useCase.features as featureFn (featureFn)}
-									<li class="flex items-start gap-3">
-										<CircleCheck class="text-success-700 mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
-										<span class="text-foreground text-sm">{featureFn()}</span>
-									</li>
-								{/each}
-							</ul>
-						</div>
-
-						<div class={cn('flex justify-center', reverse && 'lg:order-first')}>
-							<div
-								class="surface-frosted border-surface-border relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl border"
-							>
-								<div class="bg-primary/10 absolute inset-0 rounded-3xl"></div>
-								<div class="relative flex flex-col items-center gap-4">
-									<div
-										class={cn(
-											'shadow-soft flex h-20 w-20 items-center justify-center rounded-2xl text-white',
-											iconData.colorClass
-										)}
-									>
-										<iconData.icon class="h-10 w-10" aria-hidden="true" />
-									</div>
-									<span class="text-muted-foreground text-sm font-medium">{useCase.label()}</span>
-								</div>
-							</div>
-						</div>
-					</div>
-				{/each}
-			</div>
+			<IndustryStoryCards {vertical} />
 		</div>
 	</Section>
 {/if}
+
+{@render industryEvidence()}
 
 {#if msgs}
 	<Section ariaLabel={m.website_sections_verticalroles()}>

@@ -200,7 +200,7 @@ describe('website page composition', () => {
 		);
 		expect(files.length).toBeGreaterThan(20);
 
-		const shell = ['flex', 'flex-col', 'items-center', 'gap-3', 'rounded-xl', 'p-5', 'text-center'];
+		const shell = ['grid', 'grid-rows-subgrid', 'justify-items-center', 'gap-3', 'rounded-xl', 'p-5', 'text-center'];
 		const wearsShell = (source: string) =>
 			[...source.matchAll(/class="([^"]*)"/g)].some((mo) => {
 				const tokens = new Set(mo[1].split(/\s+/));

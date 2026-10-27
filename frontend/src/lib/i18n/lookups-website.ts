@@ -303,42 +303,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_byuti_usecases_uc1_label,
 				title: m.website_verticals_byuti_usecases_uc1_title,
-				description: m.website_verticals_byuti_usecases_uc1_description,
-				features: [
-					m.website_verticals_byuti_usecases_uc1_f1,
-					m.website_verticals_byuti_usecases_uc1_f2,
-					m.website_verticals_byuti_usecases_uc1_f3
-				]
+				description: m.website_verticals_byuti_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_byuti_usecases_uc2_label,
 				title: m.website_verticals_byuti_usecases_uc2_title,
-				description: m.website_verticals_byuti_usecases_uc2_description,
-				features: [
-					m.website_verticals_byuti_usecases_uc2_f1,
-					m.website_verticals_byuti_usecases_uc2_f2,
-					m.website_verticals_byuti_usecases_uc2_f3
-				]
+				description: m.website_verticals_byuti_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_byuti_usecases_uc3_label,
 				title: m.website_verticals_byuti_usecases_uc3_title,
-				description: m.website_verticals_byuti_usecases_uc3_description,
-				features: [
-					m.website_verticals_byuti_usecases_uc3_f1,
-					m.website_verticals_byuti_usecases_uc3_f2,
-					m.website_verticals_byuti_usecases_uc3_f3
-				]
+				description: m.website_verticals_byuti_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_byuti_usecases_uc4_label,
 				title: m.website_verticals_byuti_usecases_uc4_title,
-				description: m.website_verticals_byuti_usecases_uc4_description,
-				features: [
-					m.website_verticals_byuti_usecases_uc4_f1,
-					m.website_verticals_byuti_usecases_uc4_f2,
-					m.website_verticals_byuti_usecases_uc4_f3
-				]
+				description: m.website_verticals_byuti_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_byuti_roles_title,
@@ -364,42 +344,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_kliniki_usecases_uc1_label,
 				title: m.website_verticals_kliniki_usecases_uc1_title,
-				description: m.website_verticals_kliniki_usecases_uc1_description,
-				features: [
-					m.website_verticals_kliniki_usecases_uc1_f1,
-					m.website_verticals_kliniki_usecases_uc1_f2,
-					m.website_verticals_kliniki_usecases_uc1_f3
-				]
+				description: m.website_verticals_kliniki_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_kliniki_usecases_uc2_label,
 				title: m.website_verticals_kliniki_usecases_uc2_title,
-				description: m.website_verticals_kliniki_usecases_uc2_description,
-				features: [
-					m.website_verticals_kliniki_usecases_uc2_f1,
-					m.website_verticals_kliniki_usecases_uc2_f2,
-					m.website_verticals_kliniki_usecases_uc2_f3
-				]
+				description: m.website_verticals_kliniki_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_kliniki_usecases_uc3_label,
 				title: m.website_verticals_kliniki_usecases_uc3_title,
-				description: m.website_verticals_kliniki_usecases_uc3_description,
-				features: [
-					m.website_verticals_kliniki_usecases_uc3_f1,
-					m.website_verticals_kliniki_usecases_uc3_f2,
-					m.website_verticals_kliniki_usecases_uc3_f3
-				]
+				description: m.website_verticals_kliniki_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_kliniki_usecases_uc4_label,
 				title: m.website_verticals_kliniki_usecases_uc4_title,
-				description: m.website_verticals_kliniki_usecases_uc4_description,
-				features: [
-					m.website_verticals_kliniki_usecases_uc4_f1,
-					m.website_verticals_kliniki_usecases_uc4_f2,
-					m.website_verticals_kliniki_usecases_uc4_f3
-				]
+				description: m.website_verticals_kliniki_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_kliniki_roles_title,
@@ -425,42 +385,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_avtosalony_usecases_uc1_label,
 				title: m.website_verticals_avtosalony_usecases_uc1_title,
-				description: m.website_verticals_avtosalony_usecases_uc1_description,
-				features: [
-					m.website_verticals_avtosalony_usecases_uc1_f1,
-					m.website_verticals_avtosalony_usecases_uc1_f2,
-					m.website_verticals_avtosalony_usecases_uc1_f3
-				]
+				description: m.website_verticals_avtosalony_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_avtosalony_usecases_uc2_label,
 				title: m.website_verticals_avtosalony_usecases_uc2_title,
-				description: m.website_verticals_avtosalony_usecases_uc2_description,
-				features: [
-					m.website_verticals_avtosalony_usecases_uc2_f1,
-					m.website_verticals_avtosalony_usecases_uc2_f2,
-					m.website_verticals_avtosalony_usecases_uc2_f3
-				]
+				description: m.website_verticals_avtosalony_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_avtosalony_usecases_uc3_label,
 				title: m.website_verticals_avtosalony_usecases_uc3_title,
-				description: m.website_verticals_avtosalony_usecases_uc3_description,
-				features: [
-					m.website_verticals_avtosalony_usecases_uc3_f1,
-					m.website_verticals_avtosalony_usecases_uc3_f2,
-					m.website_verticals_avtosalony_usecases_uc3_f3
-				]
+				description: m.website_verticals_avtosalony_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_avtosalony_usecases_uc4_label,
 				title: m.website_verticals_avtosalony_usecases_uc4_title,
-				description: m.website_verticals_avtosalony_usecases_uc4_description,
-				features: [
-					m.website_verticals_avtosalony_usecases_uc4_f1,
-					m.website_verticals_avtosalony_usecases_uc4_f2,
-					m.website_verticals_avtosalony_usecases_uc4_f3
-				]
+				description: m.website_verticals_avtosalony_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_avtosalony_roles_title,
@@ -486,42 +426,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_avtoservisy_usecases_uc1_label,
 				title: m.website_verticals_avtoservisy_usecases_uc1_title,
-				description: m.website_verticals_avtoservisy_usecases_uc1_description,
-				features: [
-					m.website_verticals_avtoservisy_usecases_uc1_f1,
-					m.website_verticals_avtoservisy_usecases_uc1_f2,
-					m.website_verticals_avtoservisy_usecases_uc1_f3
-				]
+				description: m.website_verticals_avtoservisy_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_avtoservisy_usecases_uc2_label,
 				title: m.website_verticals_avtoservisy_usecases_uc2_title,
-				description: m.website_verticals_avtoservisy_usecases_uc2_description,
-				features: [
-					m.website_verticals_avtoservisy_usecases_uc2_f1,
-					m.website_verticals_avtoservisy_usecases_uc2_f2,
-					m.website_verticals_avtoservisy_usecases_uc2_f3
-				]
+				description: m.website_verticals_avtoservisy_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_avtoservisy_usecases_uc3_label,
 				title: m.website_verticals_avtoservisy_usecases_uc3_title,
-				description: m.website_verticals_avtoservisy_usecases_uc3_description,
-				features: [
-					m.website_verticals_avtoservisy_usecases_uc3_f1,
-					m.website_verticals_avtoservisy_usecases_uc3_f2,
-					m.website_verticals_avtoservisy_usecases_uc3_f3
-				]
+				description: m.website_verticals_avtoservisy_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_avtoservisy_usecases_uc4_label,
 				title: m.website_verticals_avtoservisy_usecases_uc4_title,
-				description: m.website_verticals_avtoservisy_usecases_uc4_description,
-				features: [
-					m.website_verticals_avtoservisy_usecases_uc4_f1,
-					m.website_verticals_avtoservisy_usecases_uc4_f2,
-					m.website_verticals_avtoservisy_usecases_uc4_f3
-				]
+				description: m.website_verticals_avtoservisy_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_avtoservisy_roles_title,
@@ -547,42 +467,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_oteli_usecases_uc1_label,
 				title: m.website_verticals_oteli_usecases_uc1_title,
-				description: m.website_verticals_oteli_usecases_uc1_description,
-				features: [
-					m.website_verticals_oteli_usecases_uc1_f1,
-					m.website_verticals_oteli_usecases_uc1_f2,
-					m.website_verticals_oteli_usecases_uc1_f3
-				]
+				description: m.website_verticals_oteli_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_oteli_usecases_uc2_label,
 				title: m.website_verticals_oteli_usecases_uc2_title,
-				description: m.website_verticals_oteli_usecases_uc2_description,
-				features: [
-					m.website_verticals_oteli_usecases_uc2_f1,
-					m.website_verticals_oteli_usecases_uc2_f2,
-					m.website_verticals_oteli_usecases_uc2_f3
-				]
+				description: m.website_verticals_oteli_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_oteli_usecases_uc3_label,
 				title: m.website_verticals_oteli_usecases_uc3_title,
-				description: m.website_verticals_oteli_usecases_uc3_description,
-				features: [
-					m.website_verticals_oteli_usecases_uc3_f1,
-					m.website_verticals_oteli_usecases_uc3_f2,
-					m.website_verticals_oteli_usecases_uc3_f3
-				]
+				description: m.website_verticals_oteli_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_oteli_usecases_uc4_label,
 				title: m.website_verticals_oteli_usecases_uc4_title,
-				description: m.website_verticals_oteli_usecases_uc4_description,
-				features: [
-					m.website_verticals_oteli_usecases_uc4_f1,
-					m.website_verticals_oteli_usecases_uc4_f2,
-					m.website_verticals_oteli_usecases_uc4_f3
-				]
+				description: m.website_verticals_oteli_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_oteli_roles_title,
@@ -608,42 +508,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_restorany_usecases_uc1_label,
 				title: m.website_verticals_restorany_usecases_uc1_title,
-				description: m.website_verticals_restorany_usecases_uc1_description,
-				features: [
-					m.website_verticals_restorany_usecases_uc1_f1,
-					m.website_verticals_restorany_usecases_uc1_f2,
-					m.website_verticals_restorany_usecases_uc1_f3
-				]
+				description: m.website_verticals_restorany_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_restorany_usecases_uc2_label,
 				title: m.website_verticals_restorany_usecases_uc2_title,
-				description: m.website_verticals_restorany_usecases_uc2_description,
-				features: [
-					m.website_verticals_restorany_usecases_uc2_f1,
-					m.website_verticals_restorany_usecases_uc2_f2,
-					m.website_verticals_restorany_usecases_uc2_f3
-				]
+				description: m.website_verticals_restorany_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_restorany_usecases_uc3_label,
 				title: m.website_verticals_restorany_usecases_uc3_title,
-				description: m.website_verticals_restorany_usecases_uc3_description,
-				features: [
-					m.website_verticals_restorany_usecases_uc3_f1,
-					m.website_verticals_restorany_usecases_uc3_f2,
-					m.website_verticals_restorany_usecases_uc3_f3
-				]
+				description: m.website_verticals_restorany_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_restorany_usecases_uc4_label,
 				title: m.website_verticals_restorany_usecases_uc4_title,
-				description: m.website_verticals_restorany_usecases_uc4_description,
-				features: [
-					m.website_verticals_restorany_usecases_uc4_f1,
-					m.website_verticals_restorany_usecases_uc4_f2,
-					m.website_verticals_restorany_usecases_uc4_f3
-				]
+				description: m.website_verticals_restorany_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_restorany_roles_title,
@@ -669,42 +549,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_obrazovanie_usecases_uc1_label,
 				title: m.website_verticals_obrazovanie_usecases_uc1_title,
-				description: m.website_verticals_obrazovanie_usecases_uc1_description,
-				features: [
-					m.website_verticals_obrazovanie_usecases_uc1_f1,
-					m.website_verticals_obrazovanie_usecases_uc1_f2,
-					m.website_verticals_obrazovanie_usecases_uc1_f3
-				]
+				description: m.website_verticals_obrazovanie_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_obrazovanie_usecases_uc2_label,
 				title: m.website_verticals_obrazovanie_usecases_uc2_title,
-				description: m.website_verticals_obrazovanie_usecases_uc2_description,
-				features: [
-					m.website_verticals_obrazovanie_usecases_uc2_f1,
-					m.website_verticals_obrazovanie_usecases_uc2_f2,
-					m.website_verticals_obrazovanie_usecases_uc2_f3
-				]
+				description: m.website_verticals_obrazovanie_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_obrazovanie_usecases_uc3_label,
 				title: m.website_verticals_obrazovanie_usecases_uc3_title,
-				description: m.website_verticals_obrazovanie_usecases_uc3_description,
-				features: [
-					m.website_verticals_obrazovanie_usecases_uc3_f1,
-					m.website_verticals_obrazovanie_usecases_uc3_f2,
-					m.website_verticals_obrazovanie_usecases_uc3_f3
-				]
+				description: m.website_verticals_obrazovanie_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_obrazovanie_usecases_uc4_label,
 				title: m.website_verticals_obrazovanie_usecases_uc4_title,
-				description: m.website_verticals_obrazovanie_usecases_uc4_description,
-				features: [
-					m.website_verticals_obrazovanie_usecases_uc4_f1,
-					m.website_verticals_obrazovanie_usecases_uc4_f2,
-					m.website_verticals_obrazovanie_usecases_uc4_f3
-				]
+				description: m.website_verticals_obrazovanie_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_obrazovanie_roles_title,
@@ -730,42 +590,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_nedvizhimost_usecases_uc1_label,
 				title: m.website_verticals_nedvizhimost_usecases_uc1_title,
-				description: m.website_verticals_nedvizhimost_usecases_uc1_description,
-				features: [
-					m.website_verticals_nedvizhimost_usecases_uc1_f1,
-					m.website_verticals_nedvizhimost_usecases_uc1_f2,
-					m.website_verticals_nedvizhimost_usecases_uc1_f3
-				]
+				description: m.website_verticals_nedvizhimost_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_nedvizhimost_usecases_uc2_label,
 				title: m.website_verticals_nedvizhimost_usecases_uc2_title,
-				description: m.website_verticals_nedvizhimost_usecases_uc2_description,
-				features: [
-					m.website_verticals_nedvizhimost_usecases_uc2_f1,
-					m.website_verticals_nedvizhimost_usecases_uc2_f2,
-					m.website_verticals_nedvizhimost_usecases_uc2_f3
-				]
+				description: m.website_verticals_nedvizhimost_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_nedvizhimost_usecases_uc3_label,
 				title: m.website_verticals_nedvizhimost_usecases_uc3_title,
-				description: m.website_verticals_nedvizhimost_usecases_uc3_description,
-				features: [
-					m.website_verticals_nedvizhimost_usecases_uc3_f1,
-					m.website_verticals_nedvizhimost_usecases_uc3_f2,
-					m.website_verticals_nedvizhimost_usecases_uc3_f3
-				]
+				description: m.website_verticals_nedvizhimost_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_nedvizhimost_usecases_uc4_label,
 				title: m.website_verticals_nedvizhimost_usecases_uc4_title,
-				description: m.website_verticals_nedvizhimost_usecases_uc4_description,
-				features: [
-					m.website_verticals_nedvizhimost_usecases_uc4_f1,
-					m.website_verticals_nedvizhimost_usecases_uc4_f2,
-					m.website_verticals_nedvizhimost_usecases_uc4_f3
-				]
+				description: m.website_verticals_nedvizhimost_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_nedvizhimost_roles_title,
@@ -800,42 +640,22 @@ const WEBSITE_VERTICAL = {
 			{
 				label: m.website_verticals_internetmagaziny_usecases_uc1_label,
 				title: m.website_verticals_internetmagaziny_usecases_uc1_title,
-				description: m.website_verticals_internetmagaziny_usecases_uc1_description,
-				features: [
-					m.website_verticals_internetmagaziny_usecases_uc1_f1,
-					m.website_verticals_internetmagaziny_usecases_uc1_f2,
-					m.website_verticals_internetmagaziny_usecases_uc1_f3
-				]
+				description: m.website_verticals_internetmagaziny_usecases_uc1_description
 			},
 			{
 				label: m.website_verticals_internetmagaziny_usecases_uc2_label,
 				title: m.website_verticals_internetmagaziny_usecases_uc2_title,
-				description: m.website_verticals_internetmagaziny_usecases_uc2_description,
-				features: [
-					m.website_verticals_internetmagaziny_usecases_uc2_f1,
-					m.website_verticals_internetmagaziny_usecases_uc2_f2,
-					m.website_verticals_internetmagaziny_usecases_uc2_f3
-				]
+				description: m.website_verticals_internetmagaziny_usecases_uc2_description
 			},
 			{
 				label: m.website_verticals_internetmagaziny_usecases_uc3_label,
 				title: m.website_verticals_internetmagaziny_usecases_uc3_title,
-				description: m.website_verticals_internetmagaziny_usecases_uc3_description,
-				features: [
-					m.website_verticals_internetmagaziny_usecases_uc3_f1,
-					m.website_verticals_internetmagaziny_usecases_uc3_f2,
-					m.website_verticals_internetmagaziny_usecases_uc3_f3
-				]
+				description: m.website_verticals_internetmagaziny_usecases_uc3_description
 			},
 			{
 				label: m.website_verticals_internetmagaziny_usecases_uc4_label,
 				title: m.website_verticals_internetmagaziny_usecases_uc4_title,
-				description: m.website_verticals_internetmagaziny_usecases_uc4_description,
-				features: [
-					m.website_verticals_internetmagaziny_usecases_uc4_f1,
-					m.website_verticals_internetmagaziny_usecases_uc4_f2,
-					m.website_verticals_internetmagaziny_usecases_uc4_f3
-				]
+				description: m.website_verticals_internetmagaziny_usecases_uc4_description
 			}
 		],
 		rolesTitle: m.website_verticals_internetmagaziny_roles_title,

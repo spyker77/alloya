@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+import * as messages from '#lib/i18n/messages-website.js';
 
 const WEBSITE = readFileSync(resolve(__dirname, '../src/lib/i18n/messages-website.ts'), 'utf8');
 
@@ -31,8 +32,13 @@ function payoffs(): Bullet[] {
 
 describe('bullet rhythm', () => {
 	it('reads the feature bullets the guard is meant to cover', () => {
-		expect(bullets().length).toBeGreaterThan(120);
-		expect(payoffs().length).toBeGreaterThan(40);
+		const keys = Object.keys(messages).filter((key) => PAGE_RE.test(key));
+		expect(keys.length).toBeGreaterThan(0);
+		expect(
+			bullets()
+				.map(({ key }) => key)
+				.sort()
+		).toEqual(keys.sort());
 	});
 
 	it('writes bullets as fragments, never sentences', () => {

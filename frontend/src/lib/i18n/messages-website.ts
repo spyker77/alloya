@@ -84,7 +84,7 @@ export const website_assistants_roles_qualification_features_f3 = (): string =>
 export const website_assistants_roles_qualification_metadescription = (): string =>
 	'аллоя выясняет потребности, бюджет и сроки по вашим вопросам. Ответы и итог звонка помогают менеджеру понять, с кем продолжить разговор.';
 export const website_assistants_roles_qualification_metatitle = (): string => 'Квалификация клиентов по телефону с ИИ';
-export const website_assistants_roles_qualification_name = (): string => 'Квалификация клиентов';
+export const website_assistants_roles_qualification_name = (): string => 'Квалификация';
 export const website_assistants_roles_qualification_tagline = (): string =>
 	'Узнайте главное до разговора с менеджером.';
 export const website_assistants_roles_reactivation_aboutdescription = (): string =>
@@ -98,7 +98,7 @@ export const website_assistants_roles_reactivation_metadescription = (): string 
 	'аллоя звонит клиентам, которые давно не возвращались, выясняет причины и рассказывает о ваших предложениях. Ответы остаются в истории звонка.';
 export const website_assistants_roles_reactivation_metatitle = (): string =>
 	'Возврат клиентов: обзвон с ИИ-ассистентом';
-export const website_assistants_roles_reactivation_name = (): string => 'Реактивация клиентов';
+export const website_assistants_roles_reactivation_name = (): string => 'Реактивация';
 export const website_assistants_roles_reactivation_tagline = (): string => 'Напомните о себе тем, кто уже вас знает.';
 export const website_assistants_roles_reminder_aboutdescription = (): string =>
 	'Визит, оплата, важный срок — аллоя напомнит по телефону и выслушает ответ. Клиенту нужно перенести визит? В подключённой системе ассистент проверит варианты и оформит изменение.';
@@ -233,7 +233,7 @@ export const website_lifecycle_optimize_description = (): string =>
 export const website_lifecycle_optimize_title = (): string => 'Улучшайте';
 export const website_lifecycle_subtitle = (): string => 'От найма до первого звонка — за одно утро.';
 export const website_lifecycle_title = (): string => 'Запуск до обеда.';
-export const website_missedcalls_meta_title = (): string => 'Пропущенные звонки клиентов — ИИ отвечает 24/7 | аллоя';
+export const website_missedcalls_meta_title = (): string => 'Пропущенные звонки клиентов — ИИ отвечает 24/7 · аллоя';
 export const website_missedcalls_meta_description = (): string =>
 	'ИИ-ассистент для приёма звонков: отвечает по вашим документам и собирает заявки, пока вы заняты. Подключите переадресацию со своего номера. 60 минут бесплатно.';
 export const website_missedcalls_hero_badge = (): string => 'Страховка от пропущенных звонков';
@@ -805,43 +805,21 @@ export const website_verticals_avtosalony_stats_source = (): string =>
 	'Callibri: 581 449 обращений от 255 компаний автосегмента — салонов, дилеров, сервисов и магазинов запчастей — за июнь 2024 — июнь 2025; отдельной разбивки по дилерским центрам нет. Доля неотвеченных считается по звонкам, отслеженным коллтрекингом, стоимость заявки — за январь — июнь 2025.';
 export const website_verticals_avtosalony_usecases_title = (): string => 'Что аллоя берёт на себя в вашем автосалоне.';
 export const website_verticals_avtosalony_usecases_uc1_description = (): string =>
-	'Клиент звонит узнать цену или наличие — ИИ выясняет бюджет, потребность в кредите или трейд-ин и передаёт горячего клиента в отдел продаж.';
-export const website_verticals_avtosalony_usecases_uc1_f1 = (): string => 'Выяснение бюджета и предпочтений по модели';
-export const website_verticals_avtosalony_usecases_uc1_f2 = (): string =>
-	'Уточнение потребности в кредитовании и трейд-ин';
-export const website_verticals_avtosalony_usecases_uc1_f3 = (): string =>
-	'Перезваниваете раньше, чем он наберёт соседний салон';
-export const website_verticals_avtosalony_usecases_uc1_label = (): string => 'Квалификация клиентов';
-export const website_verticals_avtosalony_usecases_uc1_title = (): string =>
-	'Квалифицируйте покупателей — с первого звонка.';
+	'ИИ-ассистент выяснит, какую машину ищет клиент, уточнит бюджет и пожелания. Менеджер получит итоги разговора.';
+export const website_verticals_avtosalony_usecases_uc1_label = (): string => 'Квалификация';
+export const website_verticals_avtosalony_usecases_uc1_title = (): string => 'Покупатель звонит. Вы уже в курсе.';
 export const website_verticals_avtosalony_usecases_uc2_description = (): string =>
-	'Потенциальный покупатель звонит записаться на тест-драйв — ИИ подбирает удобное время, фиксирует предпочтения и подтверждает запись.';
-export const website_verticals_avtosalony_usecases_uc2_f1 = (): string =>
-	'Подбор даты и времени с учётом графика салона';
-export const website_verticals_avtosalony_usecases_uc2_f2 = (): string =>
-	'Фиксация модели, комплектации и контактных данных';
-export const website_verticals_avtosalony_usecases_uc2_f3 = (): string => 'Приезжают на встречу, а не переносят';
+	'Уточнит модель и удобное время визита. Запись в расписание — через подключённую систему автосалона.';
 export const website_verticals_avtosalony_usecases_uc2_label = (): string => 'Запись на тест-драйв';
-export const website_verticals_avtosalony_usecases_uc2_title = (): string =>
-	'Записывайте на тест-драйв — не отвлекая менеджеров.';
+export const website_verticals_avtosalony_usecases_uc2_title = (): string => 'Примет заявку на тест-драйв.';
 export const website_verticals_avtosalony_usecases_uc3_description = (): string =>
-	'ИИ напоминает клиентам о плановом ТО, сезонной смене шин или готовности заказ-наряда — и сразу записывает на сервис.';
-export const website_verticals_avtosalony_usecases_uc3_f1 = (): string =>
-	'Исходящие звонки по расписанию ТО из вашей базы';
-export const website_verticals_avtosalony_usecases_uc3_f2 = (): string => 'Напоминание о сезонном шиномонтаже и акциях';
-export const website_verticals_avtosalony_usecases_uc3_f3 = (): string => 'Запись на сервис прямо во время звонка';
+	'Поручите ассистенту обзвон: он напомнит о плановом обслуживании и выяснит, когда клиенту удобно приехать.';
 export const website_verticals_avtosalony_usecases_uc3_label = (): string => 'Сервисные напоминания';
-export const website_verticals_avtosalony_usecases_uc3_title = (): string =>
-	'Напоминайте о сервисе — вовремя и автоматически.';
+export const website_verticals_avtosalony_usecases_uc3_title = (): string => 'Напомнит о ТО.';
 export const website_verticals_avtosalony_usecases_uc4_description = (): string =>
-	'Клиент спрашивает, есть ли конкретная модель в наличии — ИИ проверяет базу склада и сообщает актуальную информацию по телефону.';
-export const website_verticals_avtosalony_usecases_uc4_f1 = (): string =>
-	'Проверка наличия по модели, цвету и комплектации';
-export const website_verticals_avtosalony_usecases_uc4_f2 = (): string => 'Информирование о сроках поставки и ценах';
-export const website_verticals_avtosalony_usecases_uc4_f3 = (): string => 'Клиент ждёт вашу поставку, а не уходит';
+	'Модели, комплектации, цены — ответы по вашим данным. Актуальные остатки — из подключённой системы.';
 export const website_verticals_avtosalony_usecases_uc4_label = (): string => 'Наличие на складе';
-export const website_verticals_avtosalony_usecases_uc4_title = (): string =>
-	'Отвечайте о наличии — без ожидания на линии.';
+export const website_verticals_avtosalony_usecases_uc4_title = (): string => 'Расскажет о наличии.';
 export const website_verticals_avtoservisy_cta_subtitle = (): string =>
 	'Проверьте, как ассистент отвечает на вопросы о вашем сервисе. 60 минут бесплатно, без карты.';
 export const website_verticals_avtoservisy_cta_title = (): string => 'Мастерам — машины. аллоя — звонки.';
@@ -870,45 +848,25 @@ export const website_verticals_avtoservisy_stats_source = (): string =>
 export const website_verticals_avtoservisy_usecases_title = (): string =>
 	'Что аллоя берёт на себя в вашем автосервисе.';
 export const website_verticals_avtoservisy_usecases_uc1_description = (): string =>
-	'Клиент звонит по поводу замены масла, диагностики или кузовного ремонта — ИИ-ассистент уточняет марку автомобиля, вид работ и записывает на свободное время.';
-export const website_verticals_avtoservisy_usecases_uc1_f1 = (): string =>
-	'Проверка свободных слотов и запись на удобное время';
-export const website_verticals_avtoservisy_usecases_uc1_f2 = (): string =>
-	'Сбор данных об автомобиле: марка, модель, год, пробег';
-export const website_verticals_avtoservisy_usecases_uc1_f3 = (): string => 'Клиент знает, куда и когда ехать';
-export const website_verticals_avtoservisy_usecases_uc1_label = (): string => 'Запись на ремонт';
-export const website_verticals_avtoservisy_usecases_uc1_title = (): string =>
-	'Записывайте на ТО и ремонт — круглосуточно.';
+	'ИИ-ассистент уточнит, что нужно сделать с машиной и когда удобно приехать. Детали — у вас после звонка.';
+export const website_verticals_avtoservisy_usecases_uc1_label = (): string => 'Заявки на ремонт';
+export const website_verticals_avtoservisy_usecases_uc1_title = (): string => 'Заявки приходят. Работа идёт.';
+export const website_workshop_result = (): string => 'Заявка со звонка';
+export const website_workshop_connected = (): string => 'аллоя на связи';
+export const website_workshop_incoming = (): string => 'Входящий звонок';
+export const website_workshop_outgoing = (): string => 'Звонок клиенту';
 export const website_verticals_avtoservisy_usecases_uc2_description = (): string =>
-	'Когда ремонт завершён, ИИ автоматически звонит владельцу и сообщает, что автомобиль готов к выдаче. Мастерам больше не нужно отвлекаться на обзвон.';
-export const website_verticals_avtoservisy_usecases_uc2_f1 = (): string =>
-	'Автоматический исходящий звонок при завершении ремонта';
-export const website_verticals_avtoservisy_usecases_uc2_f2 = (): string =>
-	'Информирование о стоимости выполненных работ';
-export const website_verticals_avtoservisy_usecases_uc2_f3 = (): string => 'Готовые машины забирают в тот же день';
+	'Запустите обзвон — ассистент сообщит, что машина готова, и уточнит, когда клиент сможет её забрать.';
 export const website_verticals_avtoservisy_usecases_uc2_label = (): string => 'Уведомления о готовности';
-export const website_verticals_avtoservisy_usecases_uc2_title = (): string =>
-	'Сообщайте о готовности автомобиля — без отвлечения мастеров.';
+export const website_verticals_avtoservisy_usecases_uc2_title = (): string => 'Сообщит о готовности.';
 export const website_verticals_avtoservisy_usecases_uc3_description = (): string =>
-	'Стоимость замены масла, наличие запчастей, статус ремонта — ассистент отвечает на самые частые вопросы без участия мастера-приёмщика.';
-export const website_verticals_avtoservisy_usecases_uc3_f1 = (): string =>
-	'Ориентировочные цены на типовые услуги и работы';
-export const website_verticals_avtoservisy_usecases_uc3_f2 = (): string => 'Статус текущего ремонта и сроки готовности';
-export const website_verticals_avtoservisy_usecases_uc3_f3 = (): string =>
-	'Мастера не отвлекаются на справочные вопросы';
+	'Стоимость работ, часы приёма, условия сервиса — ответы из вашей базы знаний, без отвлечения мастера.';
 export const website_verticals_avtoservisy_usecases_uc3_label = (): string => 'Частые вопросы';
-export const website_verticals_avtoservisy_usecases_uc3_title = (): string =>
-	'Отвечайте на типовые вопросы — мгновенно.';
+export const website_verticals_avtoservisy_usecases_uc3_title = (): string => 'Ответит по делу.';
 export const website_verticals_avtoservisy_usecases_uc4_description = (): string =>
-	'ИИ звонит клиентам, когда подходит срок замены масла, прохождения техосмотра или сезонной смены шин. Вы получаете возвратных клиентов без ручной работы.';
-export const website_verticals_avtoservisy_usecases_uc4_f1 = (): string =>
-	'Автоматические звонки по пробегу или календарю обслуживания';
-export const website_verticals_avtoservisy_usecases_uc4_f2 = (): string =>
-	'Напоминание о сезонном шиномонтаже и техосмотре';
-export const website_verticals_avtoservisy_usecases_uc4_f3 = (): string => 'Сервис загружен ещё до конца разговора';
+	'Плановое ТО или сезонная смена шин: поручите обзвон ассистенту, чтобы клиент не забыл о визите.';
 export const website_verticals_avtoservisy_usecases_uc4_label = (): string => 'Напоминания о сервисе';
-export const website_verticals_avtoservisy_usecases_uc4_title = (): string =>
-	'Напоминайте о плановом ТО — автоматически.';
+export const website_verticals_avtoservisy_usecases_uc4_title = (): string => 'Напомнит о сервисе.';
 export const website_verticals_byuti_cta_subtitle = (): string =>
 	'Проверьте ассистента на вопросах об услугах и ценах. 60 минут бесплатно, без карты.';
 export const website_verticals_byuti_cta_title = (): string => 'Клиенту в кресле — ваше внимание.';
@@ -936,38 +894,21 @@ export const website_verticals_byuti_stats_source = (): string =>
 	'Callibri: 712 000 обращений в компании сферы услуг — ремонт, перевозки, фитнес, туризм, бьюти — за июнь 2024 — июнь 2025; отдельной разбивки по бьюти в исследовании нет. Росстат: оборот парикмахерских и косметологических услуг за 2025 год. BusinesStat: парикмахерские и салоны красоты вместе, данные за 2024 год.';
 export const website_verticals_byuti_usecases_title = (): string => 'Что аллоя берёт на себя в вашем салоне.';
 export const website_verticals_byuti_usecases_uc1_description = (): string =>
-	'Клиент звонит, ИИ-ассистент подбирает удобное время и оформляет запись — без ожидания на линии, без участия администратора.';
-export const website_verticals_byuti_usecases_uc1_f1 = (): string => 'Подбор мастера по специализации и доступности';
-export const website_verticals_byuti_usecases_uc1_f2 = (): string => 'Подтверждение записи прямо по телефону';
-export const website_verticals_byuti_usecases_uc1_f3 = (): string => 'Заявка в Telegram, пока вы у кресла';
+	'ИИ-ассистент уточнит услугу и удобное время. Заявка — у вас после звонка, запись — через подключённую систему салона.';
 export const website_verticals_byuti_usecases_uc1_label = (): string => 'Запись';
-export const website_verticals_byuti_usecases_uc1_title = (): string =>
-	'Записывайте клиентов — даже когда все мастера заняты.';
+export const website_verticals_byuti_usecases_uc1_title = (): string => 'Мастера заняты. Клиент услышан.';
 export const website_verticals_byuti_usecases_uc2_description = (): string =>
-	'Автоматические звонки напоминают клиентам о визите заранее и предлагают перенести или отменить запись — ваше расписание всегда заполнено.';
-export const website_verticals_byuti_usecases_uc2_f1 = (): string => 'Звонок-напоминание за 24 часа до визита';
-export const website_verticals_byuti_usecases_uc2_f2 = (): string =>
-	'Приём отмен и переносов без участия администратора';
-export const website_verticals_byuti_usecases_uc2_f3 = (): string => 'Мгновенное заполнение освободившихся окон';
+	'Обзвонит клиентов по вашему списку и уточнит планы. Вы узнаете, кто придёт, а кому нужно другое время.';
 export const website_verticals_byuti_usecases_uc2_label = (): string => 'Напоминания';
-export const website_verticals_byuti_usecases_uc2_title = (): string =>
-	'Сокращайте неявки автоматическими напоминаниями.';
+export const website_verticals_byuti_usecases_uc2_title = (): string => 'Напомнит о визите.';
 export const website_verticals_byuti_usecases_uc3_description = (): string =>
-	'Цены, услуги, часы работы, как добраться — виртуальный администратор отвечает на частые вопросы, не отвлекая мастеров.';
-export const website_verticals_byuti_usecases_uc3_f1 = (): string => 'Прайс-лист, описание процедур и акции';
-export const website_verticals_byuti_usecases_uc3_f2 = (): string => 'Часы работы, адрес и схема проезда';
-export const website_verticals_byuti_usecases_uc3_f3 = (): string =>
-	'Администратор подключается только к сложным случаям';
+	'Цены, услуги, часы работы, как добраться — ответы из вашей базы знаний, без отвлечения мастеров.';
 export const website_verticals_byuti_usecases_uc3_label = (): string => 'Вопросы клиентов';
-export const website_verticals_byuti_usecases_uc3_title = (): string => 'Отвечайте на типовые вопросы — мгновенно.';
+export const website_verticals_byuti_usecases_uc3_title = (): string => 'Ответит на вопросы.';
 export const website_verticals_byuti_usecases_uc4_description = (): string =>
-	'После процедуры ИИ звонит клиенту, узнаёт впечатления и выявляет проблемы до того, как они станут негативным отзывом в интернете.';
-export const website_verticals_byuti_usecases_uc4_f1 = (): string =>
-	'Автоматический опрос удовлетворённости после визита';
-export const website_verticals_byuti_usecases_uc4_f2 = (): string => 'Выявление и эскалация негативного опыта';
-export const website_verticals_byuti_usecases_uc4_f3 = (): string => 'Приглашение довольных клиентов оставить отзыв';
+	'После визита поручите ассистенту собрать отзывы. Пожелания и замечания клиентов останутся в итогах разговоров.';
 export const website_verticals_byuti_usecases_uc4_label = (): string => 'Обратная связь';
-export const website_verticals_byuti_usecases_uc4_title = (): string => 'Собирайте отзывы — после каждого визита.';
+export const website_verticals_byuti_usecases_uc4_title = (): string => 'Узнает впечатления.';
 export const website_verticals_crosssell_title = (): string => 'Другие отрасли.';
 export const website_verticals_internetmagaziny_cta_subtitle = (): string =>
 	'Проверьте ассистента на вопросах о доставке, оплате и возврате. 60 минут бесплатно, без карты.';
@@ -999,48 +940,21 @@ export const website_verticals_internetmagaziny_stats_source = (): string =>
 export const website_verticals_internetmagaziny_usecases_title = (): string =>
 	'Что аллоя берёт на себя в вашем интернет-магазине.';
 export const website_verticals_internetmagaziny_usecases_uc1_description = (): string =>
-	'Покупатели звонят, ИИ-ассистент находит заказ по номеру или телефону, сообщает статус и трек-номер — без ожидания на линии.';
-export const website_verticals_internetmagaziny_usecases_uc1_f1 = (): string =>
-	'Поиск заказа по номеру, телефону или ФИО клиента';
-export const website_verticals_internetmagaziny_usecases_uc1_f2 = (): string =>
-	'Сообщение статуса доставки и трек-номера в реальном времени';
-export const website_verticals_internetmagaziny_usecases_uc1_f3 = (): string =>
-	'Линия свободна для действительно сложных обращений';
+	'ИИ-ассистент сообщит статус и время доставки из подключённой системы заказов. Покупателю не нужно ждать менеджера.';
 export const website_verticals_internetmagaziny_usecases_uc1_label = (): string => 'Статус заказа';
-export const website_verticals_internetmagaziny_usecases_uc1_title = (): string =>
-	'Отвечайте на «Где мой заказ?» — мгновенно.';
+export const website_verticals_internetmagaziny_usecases_uc1_title = (): string => '«Где мой заказ?» Уже отвечает.';
 export const website_verticals_internetmagaziny_usecases_uc2_description = (): string =>
-	'ИИ-ассистент обзванивает покупателей для подтверждения заказа, уточняет адрес и время доставки — сокращая процент отказов.';
-export const website_verticals_internetmagaziny_usecases_uc2_f1 = (): string =>
-	'Исходящий обзвон для подтверждения новых заказов';
-export const website_verticals_internetmagaziny_usecases_uc2_f2 = (): string =>
-	'Уточнение адреса, времени доставки и способа оплаты';
-export const website_verticals_internetmagaziny_usecases_uc2_f3 = (): string => 'Резюме каждого разговора в Telegram';
+	'Обзвонит покупателей, уточнит адрес и удобное время. Договорённости сохранятся в итогах звонков.';
 export const website_verticals_internetmagaziny_usecases_uc2_label = (): string => 'Подтверждение';
-export const website_verticals_internetmagaziny_usecases_uc2_title = (): string =>
-	'Подтверждайте заказы — автоматически и в масштабе.';
+export const website_verticals_internetmagaziny_usecases_uc2_title = (): string => 'Уточнит доставку.';
 export const website_verticals_internetmagaziny_usecases_uc3_description = (): string =>
-	'Покупатель звонит с просьбой о возврате — ИИ-ассистент проверяет условия, оформляет заявку и объясняет дальнейшие шаги.';
-export const website_verticals_internetmagaziny_usecases_uc3_f1 = (): string =>
-	'Проверка условий возврата по политике магазина';
-export const website_verticals_internetmagaziny_usecases_uc3_f2 = (): string =>
-	'Оформление заявки на возврат или обмен товара';
-export const website_verticals_internetmagaziny_usecases_uc3_f3 = (): string =>
-	'Покупатель не пишет в поддержку второй раз';
+	'Объяснит ваши условия возврата и обмена, выяснит причину обращения и сохранит детали для команды.';
 export const website_verticals_internetmagaziny_usecases_uc3_label = (): string => 'Возвраты';
-export const website_verticals_internetmagaziny_usecases_uc3_title = (): string =>
-	'Обрабатывайте возвраты и обмены — без очередей.';
+export const website_verticals_internetmagaziny_usecases_uc3_title = (): string => 'Примет заявку на обмен.';
 export const website_verticals_internetmagaziny_usecases_uc4_description = (): string =>
-	'ИИ-ассистент проводит исходящие кампании с персональными предложениями — сопутствующие товары, акции, повторные покупки.';
-export const website_verticals_internetmagaziny_usecases_uc4_f1 = (): string =>
-	'Персонализированные предложения на основе истории заказов';
-export const website_verticals_internetmagaziny_usecases_uc4_f2 = (): string =>
-	'Информирование об акциях и скидках по сегментам';
-export const website_verticals_internetmagaziny_usecases_uc4_f3 = (): string =>
-	'Менеджер звонит тем, кто уже заинтересован';
+	'Поручите ассистенту обзвон клиентов с персональными предложениями. Он выяснит интерес и ответит на вопросы.';
 export const website_verticals_internetmagaziny_usecases_uc4_label = (): string => 'Допродажи';
-export const website_verticals_internetmagaziny_usecases_uc4_title = (): string =>
-	'Увеличивайте средний чек — с каждым звонком.';
+export const website_verticals_internetmagaziny_usecases_uc4_title = (): string => 'Расскажет о новинках.';
 export const website_verticals_kliniki_cta_subtitle = (): string =>
 	'Начните с вопросов об услугах, ценах и подготовке к приёму. 60 минут бесплатно, без карты.';
 export const website_verticals_kliniki_cta_title = (): string => 'Пациенту — ваше внимание.';
@@ -1069,41 +983,21 @@ export const website_verticals_kliniki_stats_source = (): string =>
 	'Callibri: 605 медицинских компаний, свыше 1,15 млн обращений за июнь 2024 — июнь 2025. OneLink: тайный покупатель, 100 несетевых стоматологий в 10 городах, 2026 год. Это выборки авторов исследований, а не рынок целиком.';
 export const website_verticals_kliniki_usecases_title = (): string => 'Что аллоя берёт на себя на телефоне клиники.';
 export const website_verticals_kliniki_usecases_uc1_description = (): string =>
-	'Пациент звонит, когда администратор занят другим пациентом или клиника уже закрыта. аллоя отвечает голосом, выясняет вопрос и передаёт обращение администратору.';
-export const website_verticals_kliniki_usecases_uc1_f1 = (): string => 'Ответ с первой секунды, без ожидания на линии';
-export const website_verticals_kliniki_usecases_uc1_f2 = (): string => 'Ночью, в выходные и в пиковые часы — все сразу';
-export const website_verticals_kliniki_usecases_uc1_f3 = (): string =>
-	'Перевод на администратора, когда пациент просит человека';
+	'Пациент звонит, когда в клинике очередь или уже закрыто. ИИ-ассистент выяснит вопрос и сохранит обращение для администратора.';
 export const website_verticals_kliniki_usecases_uc1_label = (): string => 'Приём звонков';
-export const website_verticals_kliniki_usecases_uc1_title = (): string => 'Отвечайте на каждый звонок — круглосуточно.';
+export const website_verticals_kliniki_usecases_uc1_title = (): string => 'Администратор занят. аллоя на связи.';
 export const website_verticals_kliniki_usecases_uc2_description = (): string =>
-	'Часы работы, адрес, подготовка к процедуре, стоимость услуг — ассистент находит ответы в базе знаний клиники.';
-export const website_verticals_kliniki_usecases_uc2_f1 = (): string => 'Расписание приёма, адрес и схема проезда';
-export const website_verticals_kliniki_usecases_uc2_f2 = (): string =>
-	'Подготовка к анализам и процедурам — из ваших документов';
-export const website_verticals_kliniki_usecases_uc2_f3 = (): string =>
-	'Чего нет в базе — честно скажет, а не придумает';
+	'Часы работы, адрес, подготовка к процедуре, стоимость услуг — ответы из базы знаний вашей клиники.';
 export const website_verticals_kliniki_usecases_uc2_label = (): string => 'Вопросы пациентов';
-export const website_verticals_kliniki_usecases_uc2_title = (): string => 'Отвечайте на частые вопросы — мгновенно.';
+export const website_verticals_kliniki_usecases_uc2_title = (): string => 'Ответит на вопросы.';
 export const website_verticals_kliniki_usecases_uc3_description = (): string =>
-	'Пациент просит перезвонить — ассистент уточняет удобное время и номер, и система сама ставит звонок в расписание. Напоминания о визите — обзвоном по вашему списку.';
-export const website_verticals_kliniki_usecases_uc3_f1 = (): string => 'Перезвон в согласованное с пациентом время';
-export const website_verticals_kliniki_usecases_uc3_f2 = (): string =>
-	'Обзвон с напоминанием о визите по вашему списку';
-export const website_verticals_kliniki_usecases_uc3_f3 = (): string =>
-	'«Больше не звоните» — номер исключается из обзвона сразу';
+	'Пациент попросит — ассистент согласует время и номер для обратного звонка. Напоминания о визите можно поручить обзвону.';
 export const website_verticals_kliniki_usecases_uc3_label = (): string => 'Перезвон и напоминания';
-export const website_verticals_kliniki_usecases_uc3_title = (): string =>
-	'Перезванивайте пациентам, не держа это в голове.';
+export const website_verticals_kliniki_usecases_uc3_title = (): string => 'Перезвонит по просьбе.';
 export const website_verticals_kliniki_usecases_uc4_description = (): string =>
-	'После разговора администратор видит расшифровку, краткий итог и то, о чём просил пациент — в кабинете и на почте, а событие можно забрать вебхуком.';
-export const website_verticals_kliniki_usecases_uc4_f1 = (): string => 'Расшифровка и запись разговора';
-export const website_verticals_kliniki_usecases_uc4_f2 = (): string =>
-	'Краткий итог: с чем звонил пациент и о чём договорились';
-export const website_verticals_kliniki_usecases_uc4_f3 = (): string =>
-	'Уведомление на почту, в Telegram или вебхуком к вам';
+	'Администратор получит краткий итог и просьбу пациента. Рядом — расшифровка, если нужно уточнить детали.';
 export const website_verticals_kliniki_usecases_uc4_label = (): string => 'Итог звонка';
-export const website_verticals_kliniki_usecases_uc4_title = (): string => 'Получайте итог каждого звонка.';
+export const website_verticals_kliniki_usecases_uc4_title = (): string => 'Сохранит суть разговора.';
 export const website_verticals_nedvizhimost_cta_subtitle = (): string =>
 	'Проверьте, как ассистент рассказывает об объектах и выясняет запрос покупателя. 60 минут бесплатно, без карты.';
 export const website_verticals_nedvizhimost_cta_title = (): string => 'Пока вы на показе — аллоя на линии.';
@@ -1134,44 +1028,21 @@ export const website_verticals_nedvizhimost_stats_source = (): string =>
 export const website_verticals_nedvizhimost_usecases_title = (): string =>
 	'Что аллоя берёт на себя в вашем отделе продаж.';
 export const website_verticals_nedvizhimost_usecases_uc1_description = (): string =>
-	'ИИ-ассистент принимает звонок, выясняет бюджет, готовность к ипотеке и предпочтения по району — и присылает готовую карточку в Telegram, пока покупатель ещё смотрит объекты.';
-export const website_verticals_nedvizhimost_usecases_uc1_f1 = (): string =>
-	'Выяснение бюджета и источника финансирования';
-export const website_verticals_nedvizhimost_usecases_uc1_f2 = (): string =>
-	'Определение предпочтений по району и типу жилья';
-export const website_verticals_nedvizhimost_usecases_uc1_f3 = (): string => 'Карточка клиента, пока он ещё выбирает';
-export const website_verticals_nedvizhimost_usecases_uc1_label = (): string => 'Квалификация клиентов';
-export const website_verticals_nedvizhimost_usecases_uc1_title = (): string =>
-	'Квалифицируйте каждый звонок — автоматически.';
+	'ИИ-ассистент уточнит бюджет, район и пожелания покупателя. Итоги — в кабинете и подключённом Telegram.';
+export const website_verticals_nedvizhimost_usecases_uc1_label = (): string => 'Квалификация';
+export const website_verticals_nedvizhimost_usecases_uc1_title = (): string => 'Пока вы на показе — заявки в работе.';
 export const website_verticals_nedvizhimost_usecases_uc2_description = (): string =>
-	'Наличие квартир, планировки, цены за квадратный метр, условия ипотеки — ассистент мгновенно отвечает на вопросы по вашим объектам.';
-export const website_verticals_nedvizhimost_usecases_uc2_f1 = (): string =>
-	'Информация о наличии квартир и свободных планировках';
-export const website_verticals_nedvizhimost_usecases_uc2_f2 = (): string => 'Актуальные цены и условия рассрочки';
-export const website_verticals_nedvizhimost_usecases_uc2_f3 = (): string =>
-	'Покупатель узнаёт всё, не дожидаясь менеджера';
+	'Планировки, отделка, цены и условия покупки — ответы из ваших материалов. Актуальное наличие — через подключённую систему.';
 export const website_verticals_nedvizhimost_usecases_uc2_label = (): string => 'Вопросы по объектам';
-export const website_verticals_nedvizhimost_usecases_uc2_title = (): string =>
-	'Отвечайте на вопросы по объектам — без ожидания на линии.';
+export const website_verticals_nedvizhimost_usecases_uc2_title = (): string => 'Расскажет об объектах.';
 export const website_verticals_nedvizhimost_usecases_uc3_description = (): string =>
-	'Клиент хочет посмотреть квартиру — ассистент подбирает удобное время, записывает на просмотр и отправляет подтверждение.';
-export const website_verticals_nedvizhimost_usecases_uc3_f1 = (): string => 'Подбор удобного времени для визита';
-export const website_verticals_nedvizhimost_usecases_uc3_f2 = (): string =>
-	'Запись на просмотр с учётом графика менеджера';
-export const website_verticals_nedvizhimost_usecases_uc3_f3 = (): string => 'Просмотры не срываются в последний момент';
+	'Уточнит объект и удобное время. Брокер получит детали; запись в расписание — через подключённую систему.';
 export const website_verticals_nedvizhimost_usecases_uc3_label = (): string => 'Запись на просмотр';
-export const website_verticals_nedvizhimost_usecases_uc3_title = (): string =>
-	'Записывайте на просмотры — круглосуточно.';
+export const website_verticals_nedvizhimost_usecases_uc3_title = (): string => 'Примет заявку на просмотр.';
 export const website_verticals_nedvizhimost_usecases_uc4_description = (): string =>
-	'После первого контакта ассистент перезванивает клиенту, уточняет интерес, напоминает об акциях и продвигает сделку по воронке.';
-export const website_verticals_nedvizhimost_usecases_uc4_f1 = (): string =>
-	'Автоматические повторные звонки по расписанию';
-export const website_verticals_nedvizhimost_usecases_uc4_f2 = (): string =>
-	'Информирование об акциях и спецпредложениях';
-export const website_verticals_nedvizhimost_usecases_uc4_f3 = (): string => 'Резюме и настроение каждого разговора';
+	'Поручите ассистенту повторный обзвон: он узнает, что решил клиент, и сохранит вопросы для следующего разговора.';
 export const website_verticals_nedvizhimost_usecases_uc4_label = (): string => 'Дожим и повторные звонки';
-export const website_verticals_nedvizhimost_usecases_uc4_title = (): string =>
-	'Продвигайте сделки — не упуская ни одного клиента.';
+export const website_verticals_nedvizhimost_usecases_uc4_title = (): string => 'Уточнит интерес.';
 export const website_verticals_obrazovanie_cta_subtitle = (): string =>
 	'Дайте ассистенту программу курса — и задайте вопросы будущего ученика. 60 минут бесплатно, без карты.';
 export const website_verticals_obrazovanie_cta_title = (): string => 'Поручите аллоя первые разговоры о курсе.';
@@ -1199,44 +1070,22 @@ export const website_verticals_obrazovanie_stats_source = (): string =>
 export const website_verticals_obrazovanie_usecases_title = (): string =>
 	'Что аллоя берёт на себя в вашей онлайн-школе.';
 export const website_verticals_obrazovanie_usecases_uc1_description = (): string =>
-	'ИИ-ассистент звонит новым клиентам в течение минуты после заявки, выясняет потребности и передаёт горячих клиентов менеджеру — пока интерес не остыл.';
-export const website_verticals_obrazovanie_usecases_uc1_f1 = (): string =>
-	'Исходящий обзвон клиентов в течение 60 секунд после заявки';
-export const website_verticals_obrazovanie_usecases_uc1_f2 = (): string =>
-	'Квалификация по бюджету, целям и срокам обучения';
-export const website_verticals_obrazovanie_usecases_uc1_f3 = (): string =>
-	'Мгновенная передача горячих клиентов в отдел продаж';
-export const website_verticals_obrazovanie_usecases_uc1_label = (): string => 'Квалификация клиентов';
+	'ИИ-ассистент выяснит цель обучения и пожелания клиента. Менеджер получит итоги, чтобы продолжить разговор по делу.';
+export const website_verticals_obrazovanie_usecases_uc1_label = (): string => 'Квалификация';
 export const website_verticals_obrazovanie_usecases_uc1_title = (): string =>
-	'Обрабатывайте тысячи заявок — без очереди.';
+	'Интерес к курсу не останется без ответа.';
 export const website_verticals_obrazovanie_usecases_uc2_description = (): string =>
-	'Ассистент обзванивает зарегистрированных участников за сутки и за 15 минут до старта вебинара, подтверждает участие и отправляет ссылку для подключения.';
-export const website_verticals_obrazovanie_usecases_uc2_f1 = (): string =>
-	'Автоматические звонки за 24 часа и за 15 минут до начала';
-export const website_verticals_obrazovanie_usecases_uc2_f2 = (): string =>
-	'Подтверждение участия и отправка ссылки на подключение';
-export const website_verticals_obrazovanie_usecases_uc2_f3 = (): string => 'Меньше пропусков на старте вебинара';
+	'Обзвонит участников по вашему списку, напомнит время начала и уточнит, получится ли присоединиться.';
 export const website_verticals_obrazovanie_usecases_uc2_label = (): string => 'Напоминания о вебинарах';
-export const website_verticals_obrazovanie_usecases_uc2_title = (): string =>
-	'Заполняйте вебинарные комнаты — без пропусков.';
+export const website_verticals_obrazovanie_usecases_uc2_title = (): string => 'Напомнит о вебинаре.';
 export const website_verticals_obrazovanie_usecases_uc3_description = (): string =>
-	'После оплаты ассистент звонит новому студенту, помогает разобраться с платформой, напоминает о расписании первых занятий и отвечает на организационные вопросы.';
-export const website_verticals_obrazovanie_usecases_uc3_f1 = (): string =>
-	'Приветственный звонок с инструкцией по входу на платформу';
-export const website_verticals_obrazovanie_usecases_uc3_f2 = (): string =>
-	'Напоминание о расписании первых уроков и сроках';
-export const website_verticals_obrazovanie_usecases_uc3_f3 = (): string => 'Первая неделя проходит без потока вопросов';
+	'Объяснит, где найти уроки, как устроено обучение и куда обратиться с вопросом. Всё — по инструкциям вашей школы.';
 export const website_verticals_obrazovanie_usecases_uc3_label = (): string => 'Зачисление и адаптация';
-export const website_verticals_obrazovanie_usecases_uc3_title = (): string => 'Сопровождайте студентов с первого дня.';
+export const website_verticals_obrazovanie_usecases_uc3_title = (): string => 'Поможет освоиться.';
 export const website_verticals_obrazovanie_usecases_uc4_description = (): string =>
-	'ИИ-ассистент проводит телефонные опросы после завершения модуля или курса, собирает оценку NPS и фиксирует конкретные замечания для улучшения продукта.';
-export const website_verticals_obrazovanie_usecases_uc4_f1 = (): string =>
-	'Автоматический обзвон по завершении модуля или курса';
-export const website_verticals_obrazovanie_usecases_uc4_f2 = (): string => 'Сбор оценки NPS и развёрнутых комментариев';
-export const website_verticals_obrazovanie_usecases_uc4_f3 = (): string => 'Что студенты думают на самом деле';
+	'Проведёт опрос после модуля или курса. Оценки и конкретные пожелания студентов останутся в итогах звонков.';
 export const website_verticals_obrazovanie_usecases_uc4_label = (): string => 'Обратная связь и NPS';
-export const website_verticals_obrazovanie_usecases_uc4_title = (): string =>
-	'Узнавайте мнение студентов — в масштабе.';
+export const website_verticals_obrazovanie_usecases_uc4_title = (): string => 'Соберёт обратную связь.';
 export const website_verticals_oteli_cta_subtitle = (): string =>
 	'Проверьте ассистента на вопросах, которые гости задают каждый день. 60 минут бесплатно, без карты.';
 export const website_verticals_oteli_cta_title = (): string => 'Гостю у стойки — ваше внимание.';
@@ -1263,44 +1112,21 @@ export const website_verticals_oteli_stats_source = (): string =>
 	'Calltouch: более 150 сайтов и почти 6 млн обращений в индустрии туризма, пик — июль 2022; отели отдельно не выделены. Институт Гайдара: опрос 2 000 туристов и 600 отельеров по итогам 2025 года. Ventra Go! и «Островок»: онлайн-опрос более 150 отельеров, июль 2025.';
 export const website_verticals_oteli_usecases_title = (): string => 'Что аллоя берёт на себя в вашем отеле.';
 export const website_verticals_oteli_usecases_uc1_description = (): string =>
-	'Гости звонят, чтобы узнать наличие номеров, забронировать или изменить бронирование — ИИ-ассистент обрабатывает запросы днём и ночью.';
-export const website_verticals_oteli_usecases_uc1_f1 = (): string =>
-	'Проверка наличия номеров и тарифов в реальном времени';
-export const website_verticals_oteli_usecases_uc1_f2 = (): string =>
-	'Мгновенная отправка подтверждения бронирования гостю';
-export const website_verticals_oteli_usecases_uc1_f3 = (): string => 'Заявка в Telegram даже в 03:40';
+	'ИИ-ассистент уточнит даты, число гостей и пожелания. Бронирование — через подключённую систему отеля.';
 export const website_verticals_oteli_usecases_uc1_label = (): string => 'Бронирование';
-export const website_verticals_oteli_usecases_uc1_title = (): string => 'Обрабатывайте бронирования — круглосуточно.';
+export const website_verticals_oteli_usecases_uc1_title = (): string => 'Гости звонят. Вы встречаете гостей.';
 export const website_verticals_oteli_usecases_uc2_description = (): string =>
-	'Бассейн подогревается? Можно с собакой? Как добраться? ИИ-ассистент мгновенно отвечает на типовые вопросы гостей из базы знаний отеля.';
-export const website_verticals_oteli_usecases_uc2_f1 = (): string =>
-	'Информация об удобствах — бассейн, спа, завтрак, парковка';
-export const website_verticals_oteli_usecases_uc2_f2 = (): string =>
-	'Правила проживания — размещение с животными, детские кроватки, ранний заезд';
-export const website_verticals_oteli_usecases_uc2_f3 = (): string => 'Гость доезжает без звонка на ресепшен';
+	'Парковка, завтрак, заезд с питомцем — ответы по правилам вашего отеля, без отвлечения администратора.';
 export const website_verticals_oteli_usecases_uc2_label = (): string => 'Вопросы гостей';
-export const website_verticals_oteli_usecases_uc2_title = (): string => 'Отвечайте на частые вопросы — мгновенно.';
+export const website_verticals_oteli_usecases_uc2_title = (): string => 'Ответит о проживании.';
 export const website_verticals_oteli_usecases_uc3_description = (): string =>
-	'ИИ-ассистент автоматически звонит гостям с напоминаниями о заезде, выезде и деталях проживания — точно в срок.';
-export const website_verticals_oteli_usecases_uc3_f1 = (): string =>
-	'Напоминание о предстоящем заезде с деталями бронирования';
-export const website_verticals_oteli_usecases_uc3_f2 = (): string =>
-	'Уведомление о времени выезда и возможности продления';
-export const website_verticals_oteli_usecases_uc3_f3 = (): string => 'Никаких споров об оплате при выезде';
+	'Обзвонит гостей по вашему списку, напомнит детали и уточнит время прибытия.';
 export const website_verticals_oteli_usecases_uc3_label = (): string => 'Заезд и выезд';
-export const website_verticals_oteli_usecases_uc3_title = (): string =>
-	'Напоминайте о заезде и выезде — автоматически.';
+export const website_verticals_oteli_usecases_uc3_title = (): string => 'Напомнит о заезде.';
 export const website_verticals_oteli_usecases_uc4_description = (): string =>
-	'После выезда ИИ-ассистент звонит гостю для сбора обратной связи и оперативного решения проблем до появления негативных отзывов.';
-export const website_verticals_oteli_usecases_uc4_f1 = (): string =>
-	'Сбор оценок удовлетворённости и развёрнутой обратной связи';
-export const website_verticals_oteli_usecases_uc4_f2 = (): string =>
-	'Выявление негативного опыта для немедленного исправления';
-export const website_verticals_oteli_usecases_uc4_f3 = (): string =>
-	'Приглашение к повторному визиту с персональным предложением';
+	'После выезда поручите ассистенту собрать отзывы. Вы увидите, что гостям понравилось и что стоит улучшить.';
 export const website_verticals_oteli_usecases_uc4_label = (): string => 'Опросы после проживания';
-export const website_verticals_oteli_usecases_uc4_title = (): string =>
-	'Собирайте отзывы — до того, как они появятся на Яндекс Картах.';
+export const website_verticals_oteli_usecases_uc4_title = (): string => 'Узнает, как всё прошло.';
 export const website_verticals_restorany_cta_subtitle = (): string =>
 	'Пусть ассистент познакомится с вашим меню. Проверьте его в разговоре — 60 минут бесплатно, без карты.';
 export const website_verticals_restorany_cta_title = (): string => 'Освободите хостес для гостей в зале.';
@@ -1329,43 +1155,21 @@ export const website_verticals_restorany_stats_source = (): string =>
 	'Data Insight и ФРиО: телефонный опрос более 2 300 ресторанов в городах от 100 тыс. жителей, июль 2025 — доля заведений, а не заказов. «Контур.Фокус»: зарегистрированные юрлица и ИП общепита на конец 2025 года. BusinesStat: оборот всего общепита за 2025 год.';
 export const website_verticals_restorany_usecases_title = (): string => 'Что аллоя берёт на себя в вашем ресторане.';
 export const website_verticals_restorany_usecases_uc1_description = (): string =>
-	'Гости звонят, ИИ-ассистент уточняет дату, время и количество персон, проверяет свободные столы и подтверждает бронь — без ожидания на линии.';
-export const website_verticals_restorany_usecases_uc1_f1 = (): string =>
-	'Проверка доступности столиков в реальном времени';
-export const website_verticals_restorany_usecases_uc1_f2 = (): string =>
-	'Учёт предпочтений гостя: зал, терраса, детский стульчик';
-export const website_verticals_restorany_usecases_uc1_f3 = (): string => 'Стол занят гостем, а не бронью';
+	'ИИ-ассистент уточнит дату, время и число гостей. Подтверждение брони — через подключённую систему ресторана.';
 export const website_verticals_restorany_usecases_uc1_label = (): string => 'Бронирование';
-export const website_verticals_restorany_usecases_uc1_title = (): string => 'Бронируйте столики — круглосуточно.';
+export const website_verticals_restorany_usecases_uc1_title = (): string => 'В зале оживлённо. На линии спокойно.';
 export const website_verticals_restorany_usecases_uc2_description = (): string =>
-	'Веганские блюда, аллергены, состав, калорийность — ассистент отвечает на основе загруженного меню и базы знаний ресторана.';
-export const website_verticals_restorany_usecases_uc2_f1 = (): string =>
-	'Ответы о составе, аллергенах и диетических опциях';
-export const website_verticals_restorany_usecases_uc2_f2 = (): string =>
-	'Информация об актуальном меню и сезонных предложениях';
-export const website_verticals_restorany_usecases_uc2_f3 = (): string => 'Хостес не отвлекается на телефон';
+	'Состав блюд, способы приготовления, особые пожелания — ответы из вашего меню и базы знаний.';
 export const website_verticals_restorany_usecases_uc2_label = (): string => 'Вопросы по меню';
-export const website_verticals_restorany_usecases_uc2_title = (): string => 'Отвечайте на вопросы о меню — мгновенно.';
+export const website_verticals_restorany_usecases_uc2_title = (): string => 'Расскажет о меню.';
 export const website_verticals_restorany_usecases_uc3_description = (): string =>
-	'ИИ-ассистент обзванивает клиентов для подтверждения заказа, уточняет адрес и время доставки, сокращая отказы и ошибки курьеров.';
-export const website_verticals_restorany_usecases_uc3_f1 = (): string =>
-	'Исходящий обзвон для подтверждения каждого заказа';
-export const website_verticals_restorany_usecases_uc3_f2 = (): string =>
-	'Уточнение адреса, подъезда, домофона и времени';
-export const website_verticals_restorany_usecases_uc3_f3 = (): string => 'Заказ собран и подтверждён без переспросов';
+	'Обзвонит клиентов, уточнит адрес и время. Пожелания сохранятся в итогах разговора.';
 export const website_verticals_restorany_usecases_uc3_label = (): string => 'Подтверждение доставки';
-export const website_verticals_restorany_usecases_uc3_title = (): string =>
-	'Подтверждайте заказы на доставку — автоматически.';
+export const website_verticals_restorany_usecases_uc3_title = (): string => 'Уточнит время доставки.';
 export const website_verticals_restorany_usecases_uc4_description = (): string =>
-	'Корпоративы, свадьбы, дни рождения — ассистент собирает все детали мероприятия по телефону и передаёт готовую заявку менеджеру.';
-export const website_verticals_restorany_usecases_uc4_f1 = (): string =>
-	'Сбор даты, формата и количества гостей мероприятия';
-export const website_verticals_restorany_usecases_uc4_f2 = (): string => 'Уточнение бюджета и пожеланий по меню';
-export const website_verticals_restorany_usecases_uc4_f3 = (): string =>
-	'Менеджер получает готовую заявку, а не пересказ';
+	'Уточнит повод, дату и количество гостей. Менеджеру останется обсудить детали мероприятия.';
 export const website_verticals_restorany_usecases_uc4_label = (): string => 'Банкеты';
-export const website_verticals_restorany_usecases_uc4_title = (): string =>
-	'Принимайте заявки на банкеты — без участия менеджера.';
+export const website_verticals_restorany_usecases_uc4_title = (): string => 'Примет заявку на банкет.';
 export const website_verticals_sources_label = (): string => 'Источники: ';
 export const website_vslegacy_alloya_header = (): string => 'аллоя';
 export const website_vslegacy_alloya_point1 = (): string => 'Разговор своими словами, а не по заготовке';
@@ -1671,3 +1475,114 @@ export const website_nav_scn_forwarding_tagline = (): string => 'Номер ос
 
 export const website_nav_group_industries = (): string => 'По отрасли';
 export const website_nav_group_scenarios = (): string => 'По задаче';
+
+export const website_story_auto_repair_1_prompt = (): string => 'Нужно переобуть четыре колеса. На завтра можно?';
+export const website_story_auto_repair_1_title = (): string => 'Шиномонтаж';
+export const website_story_auto_repair_1_detail = (): string => '4 колеса · Удобно завтра';
+export const website_story_auto_repair_2_prompt = (): string => 'Спасибо, заберу машину после шести.';
+export const website_story_auto_repair_2_title = (): string => 'Машина готова';
+export const website_story_auto_repair_2_detail = (): string => 'Клиент приедет после шести';
+export const website_story_auto_repair_3_prompt = (): string => 'А в субботу работаете?';
+export const website_story_auto_repair_3_title = (): string => 'Да, с девяти до шести.';
+export const website_story_auto_repair_3_detail = (): string => 'По вашему расписанию';
+export const website_story_auto_repair_4_prompt = (): string => 'Напомнить о плановом ТО';
+export const website_story_auto_repair_4_title = (): string => 'Пора на сервис';
+export const website_story_auto_repair_4_detail = (): string => 'Напомнит звонком';
+export const website_story_beauty_1_prompt = (): string => 'Хочу на стрижку завтра после шести.';
+export const website_story_beauty_1_title = (): string => 'Стрижка';
+export const website_story_beauty_1_detail = (): string => 'Завтра · После 18:00';
+export const website_story_beauty_2_prompt = (): string => 'Напомнить о визите в салон';
+export const website_story_beauty_2_title = (): string => 'Завтра в 18:30';
+export const website_story_beauty_2_detail = (): string => 'Уточнит, всё ли в силе';
+export const website_story_beauty_3_prompt = (): string => 'Сколько длится стрижка?';
+export const website_story_beauty_3_title = (): string => 'Около часа.';
+export const website_story_beauty_3_detail = (): string => 'По информации салона';
+export const website_story_beauty_4_prompt = (): string => 'Всё нравится. Побольше бы вечерних окон.';
+export const website_story_beauty_4_title = (): string => 'Всё понравилось';
+export const website_story_beauty_4_detail = (): string => 'Пожелание: больше вечерних окон';
+export const website_story_clinics_1_prompt = (): string => 'Хочу уточнить запись к терапевту на завтра.';
+export const website_story_clinics_1_title = (): string => 'Вопрос о записи';
+export const website_story_clinics_1_detail = (): string => 'Терапевт · Удобно завтра';
+export const website_story_clinics_2_prompt = (): string => 'Где находится вход в клинику?';
+export const website_story_clinics_2_title = (): string => 'Со стороны двора, первый этаж.';
+export const website_story_clinics_2_detail = (): string => 'По информации клиники';
+export const website_story_clinics_3_prompt = (): string => 'Пациент попросил перезвонить';
+export const website_story_clinics_3_title = (): string => 'Сегодня после 17:00';
+export const website_story_clinics_3_detail = (): string => 'По согласованию с пациентом';
+export const website_story_clinics_4_prompt = (): string => 'Можно узнать стоимость приёма?';
+export const website_story_clinics_4_title = (): string => 'Уточнить стоимость';
+export const website_story_clinics_4_detail = (): string => 'Вопрос сохранён в итогах звонка';
+export const website_story_auto_dealers_1_prompt = (): string => 'Ищу семейную машину. Важен большой багажник.';
+export const website_story_auto_dealers_1_title = (): string => 'Семейный автомобиль';
+export const website_story_auto_dealers_1_detail = (): string => 'Важен большой багажник';
+export const website_story_auto_dealers_2_prompt = (): string => 'Хочу на тест-драйв в субботу после обеда.';
+export const website_story_auto_dealers_2_title = (): string => 'Заявка на тест-драйв';
+export const website_story_auto_dealers_2_detail = (): string => 'Суббота · Удобно после обеда';
+export const website_story_auto_dealers_3_prompt = (): string => 'Напомнить о плановом обслуживании';
+export const website_story_auto_dealers_3_title = (): string => 'Пора на ТО';
+export const website_story_auto_dealers_3_detail = (): string => 'Уточнит удобное время';
+export const website_story_auto_dealers_4_prompt = (): string => 'Какие комплектации есть в наличии?';
+export const website_story_auto_dealers_4_title = (): string => 'Есть базовая и комфорт. Какую сравним?';
+export const website_story_auto_dealers_4_detail = (): string => 'При подключении вашей системы';
+export const website_story_hotels_1_prompt = (): string => 'Нужен номер на двоих, с пятницы на две ночи.';
+export const website_story_hotels_1_title = (): string => 'Номер на двоих';
+export const website_story_hotels_1_detail = (): string => 'Пятница · 2 ночи';
+export const website_story_hotels_2_prompt = (): string => 'Можно приехать с собакой?';
+export const website_story_hotels_2_title = (): string => 'Да, с собакой до пяти килограммов.';
+export const website_story_hotels_2_detail = (): string => 'По правилам вашего отеля';
+export const website_story_hotels_3_prompt = (): string => 'Напомнить гостю о заезде';
+export const website_story_hotels_3_title = (): string => 'Заезд завтра';
+export const website_story_hotels_3_detail = (): string => 'Уточнит время прибытия';
+export const website_story_hotels_4_prompt = (): string => 'Всё понравилось. Завтрак бы пораньше.';
+export const website_story_hotels_4_title = (): string => 'Гостю понравилось';
+export const website_story_hotels_4_detail = (): string => 'Пожелание: завтрак пораньше';
+export const website_story_restaurants_1_prompt = (): string => 'Столик на двоих в пятницу, в семь вечера.';
+export const website_story_restaurants_1_title = (): string => 'Столик на двоих';
+export const website_story_restaurants_1_detail = (): string => 'Пятница · Удобно в 19:00';
+export const website_story_restaurants_2_prompt = (): string => 'Есть блюда без молока?';
+export const website_story_restaurants_2_title = (): string => 'Да, овощной салат с оливковым маслом.';
+export const website_story_restaurants_2_detail = (): string => 'По составу в вашем меню';
+export const website_story_restaurants_3_prompt = (): string => 'Привезите после семи, пожалуйста.';
+export const website_story_restaurants_3_title = (): string => 'Пожелание по доставке';
+export const website_story_restaurants_3_detail = (): string => 'После 19:00';
+export const website_story_restaurants_4_prompt = (): string => 'Планируем день рождения на двадцать гостей.';
+export const website_story_restaurants_4_title = (): string => 'Заявка на банкет';
+export const website_story_restaurants_4_detail = (): string => '20 гостей · День рождения';
+export const website_story_education_1_prompt = (): string => 'Хочу учить английский для работы. По вечерам.';
+export const website_story_education_1_title = (): string => 'Английский для работы';
+export const website_story_education_1_detail = (): string => 'Удобно по вечерам';
+export const website_story_education_2_prompt = (): string => 'Напомнить участнику о вебинаре';
+export const website_story_education_2_title = (): string => 'Начинаем в 19:00';
+export const website_story_education_2_detail = (): string => 'Уточнит, получится ли прийти';
+export const website_story_education_3_prompt = (): string => 'Где найти запись первого занятия?';
+export const website_story_education_3_title = (): string => 'В личном кабинете, в разделе курса.';
+export const website_story_education_3_detail = (): string => 'По инструкции вашей школы';
+export const website_story_education_4_prompt = (): string => 'Хотелось бы больше практики.';
+export const website_story_education_4_title = (): string => 'Больше практики';
+export const website_story_education_4_detail = (): string => 'Пожелание студента сохранено';
+export const website_story_real_estate_1_prompt = (): string =>
+	'Ищу двушку рядом с метро. Бюджет — до восьми миллионов.';
+export const website_story_real_estate_1_title = (): string => 'Двухкомнатная квартира';
+export const website_story_real_estate_1_detail = (): string => 'До 8 млн ₽ · Рядом с метро';
+export const website_story_real_estate_2_prompt = (): string => 'Есть варианты с готовой отделкой?';
+export const website_story_real_estate_2_title = (): string =>
+	'Да, есть квартиры с отделкой. Какой район рассматриваете?';
+export const website_story_real_estate_2_detail = (): string => 'По вашей базе объектов';
+export const website_story_real_estate_3_prompt = (): string => 'Хочу посмотреть квартиру в субботу утром.';
+export const website_story_real_estate_3_title = (): string => 'Заявка на просмотр';
+export const website_story_real_estate_3_detail = (): string => 'Суббота · Удобно утром';
+export const website_story_real_estate_4_prompt = (): string => 'Квартира нравится. Хочу обсудить ипотеку.';
+export const website_story_real_estate_4_title = (): string => 'Интерес сохраняется';
+export const website_story_real_estate_4_detail = (): string => 'Клиент хочет обсудить ипотеку';
+export const website_story_ecommerce_1_prompt = (): string => 'Когда привезут мой заказ?';
+export const website_story_ecommerce_1_title = (): string => 'Сегодня, с 18 до 21.';
+export const website_story_ecommerce_1_detail = (): string => 'При подключении системы заказов';
+export const website_story_ecommerce_2_prompt = (): string => 'Да, завтра после шести мне удобно.';
+export const website_story_ecommerce_2_title = (): string => 'Клиент подтвердил время';
+export const website_story_ecommerce_2_detail = (): string => 'Завтра · После 18:00';
+export const website_story_ecommerce_3_prompt = (): string => 'Хочу обменять на размер больше.';
+export const website_story_ecommerce_3_title = (): string => 'Заявка на обмен';
+export const website_story_ecommerce_3_detail = (): string => 'Нужен размер больше';
+export const website_story_ecommerce_4_prompt = (): string => 'Интересно. Перезвоните вечером, пожалуйста.';
+export const website_story_ecommerce_4_title = (): string => 'Клиент заинтересован';
+export const website_story_ecommerce_4_detail = (): string => 'Просит перезвонить вечером';

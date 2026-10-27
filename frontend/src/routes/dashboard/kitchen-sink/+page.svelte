@@ -67,6 +67,10 @@
 	import Section from '#lib/components/website/Section.svelte';
 	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
 	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
+	import IndustryStoryCards from '#lib/components/website/IndustryStoryCards.svelte';
+	import RoleGrid from '#lib/components/website/RoleGrid.svelte';
+	import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
+	import { INDUSTRY_VERTICALS } from '#lib/data/industry-verticals.js';
 	import FounderCard from '#lib/components/website/FounderCard.svelte';
 	import { CONTACTS } from '#lib/identity.js';
 	import FaqSection from '#lib/components/website/FaqSection.svelte';
@@ -105,6 +109,8 @@
 		SUMMARY,
 		TRANSCRIPT
 	} from './fixtures';
+
+	const WORKSHOP_VERTICAL = INDUSTRY_VERTICALS.find((vertical) => vertical.slug === 'auto-repair');
 
 	const BADGE_VARIANTS = Object.keys(badgeVariants.variants.variant) as BadgeVariant[];
 	const ALERT_VARIANTS = Object.keys(alertVariants.variants.variant) as AlertVariant[];
@@ -387,6 +393,23 @@
 				primaryHref="/pricing"
 			/>
 		</div>
+	</section>
+
+	<section id="website-role-cards" class="space-y-4">
+		<h2 class="text-xl font-semibold">Website role cards: shared icon, title and description rows</h2>
+		<RoleGrid roles={ASSISTANT_ROLES} />
+	</section>
+
+	<section id="workshop-story" class="space-y-4">
+		<h2 class="text-xl font-semibold">Website story: work continues while alloya takes the call</h2>
+		<p class="text-muted-foreground">
+			Hover a card to unfold the request into its result. Touch devices reveal on entry and keep the outcome; reduced
+			motion shows the complete composition. Call, result and illustration move as one composition; text stays inside
+			its surface. Requests, answers, reminders and outbound results share the same reversible motion.
+		</p>
+		{#if WORKSHOP_VERTICAL}
+			<IndustryStoryCards vertical={WORKSHOP_VERTICAL} />
+		{/if}
 	</section>
 
 	<section class="space-y-4">

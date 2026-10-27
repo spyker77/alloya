@@ -2,6 +2,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+import * as websiteMessages from '#lib/i18n/messages-website.js';
+import * as legalMessages from '#lib/i18n/messages-legal.js';
 
 const SRC = resolve(__dirname, '../src');
 const CLIPBOARD_OWNER = 'browser.ts';
@@ -21,6 +23,17 @@ function sourceFiles(dir: string): string[] {
 
 describe('copy coherence', () => {
 	const files = sourceFiles(SRC);
+
+	it('keeps complete website metadata titles in the shared brand format', () => {
+		const titles = Object.entries({ ...websiteMessages, ...legalMessages }).filter(
+			(entry): entry is [string, () => string] => entry[0].endsWith('_meta_title')
+		);
+
+		expect(titles.length).toBeGreaterThan(0);
+		for (const [name, message] of titles) {
+			expect(message(), name).toMatch(/^\S.* · аллоя$/);
+		}
+	});
 
 	it('routes every clipboard write through the one helper', () => {
 		const offenders = files
