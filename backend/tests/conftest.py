@@ -24,7 +24,6 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
-from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletion
@@ -57,7 +56,6 @@ from src.ai.control import ControlOutcome
 from src.ai.eou.detector import end_of_utterance_detector
 from src.ai.models import VOICE_ANSWER_MODEL
 from src.ai.tool_definitions import ToolDefinition
-from src.api import live as live_api
 from src.config import CONFIG
 from src.enums.assistant import BuiltinToolEnum, FirstMessageModeEnum, YandexVoiceEnum
 from src.enums.billing import (
@@ -149,7 +147,6 @@ from src.models.integration import IntegrationConnection
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.mcp import McpConnection
 from src.models.message import Message
-from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.phone_number import PhoneNumber
 from src.models.user import User
 from src.models.workspace import Workspace
@@ -186,7 +183,6 @@ from src.services.renewal_settlement import settle_renewal_from_credit
 from src.services.subscription_state import hold_until
 from src.services.team import TeamService
 from src.services.user import UserService
-from src.services.workspace import WorkspaceService
 from src.taskiq import broker
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
@@ -397,7 +393,10 @@ async def _close_mcp_http_clients():
 
 
 @pytest.fixture(autouse=True)
-async def _override_db(db_session, monkeypatch):
+async def _override_db(db_session, monkeypatch, request):
+    if request.node.get_closest_marker("e2e") is not None:
+        yield
+        return
 
     @asynccontextmanager
     async def _test_session():
@@ -580,6 +579,7 @@ async def committed_money_simulation(committed_billing_database, request):
 
 @dataclass
 class CommittedBillingWorld:
+    user_id: UUID
     workspace_id: UUID
     plan_id: UUID
     subscription_id: UUID
@@ -628,8 +628,12 @@ async def committed_billing_world(committed_billing_database):
             sort_order=99,
         )
         workspace = Workspace(name="Race", slug=f"race-{uuid4().hex[:12]}")
-        session.add_all([plan, workspace])
+        user = User(email=f"race-{uuid4().hex}@example.com", password_hash="unused")
+        session.add_all([plan, workspace, user])
         await session.flush()
+        session.add(
+            WorkspaceMembership(user_id=user.id, workspace_id=workspace.id, role=WorkspaceRoleEnum.OWNER, joined_at=now)
+        )
         subscription = Subscription(
             workspace_id=workspace.id,
             plan_id=plan.id,
@@ -654,7 +658,7 @@ async def committed_billing_world(committed_billing_database):
             )
         )
         await session.commit()
-        world = CommittedBillingWorld(workspace.id, plan.id, subscription.id)
+        world = CommittedBillingWorld(user.id, workspace.id, plan.id, subscription.id)
 
     yield world
 
@@ -795,16 +799,15 @@ async def _create_test_user(db_session, **kwargs) -> TestUser:
     workspace_id, role = membership.workspace_id, membership.role
 
     if "is_active" in kwargs:
-        await user_service.update_user_fields(user, is_active=kwargs["is_active"])
+        user.is_active = kwargs["is_active"]
 
     if kwargs.get("email_verified", True):
-        await user_service.update_user_fields(user, email_verified_at=utcnow())
+        user.email_verified_at = utcnow()
 
     if "workspace_role" in kwargs:
-        workspace_service = WorkspaceService(db_session)
-        updated = await workspace_service.update_user_role(workspace_id, user.id, kwargs["workspace_role"])
-        assert updated is not None
-        role = kwargs["workspace_role"]
+        membership.role = role = kwargs["workspace_role"]
+
+    await db_session.commit()
 
     return TestUser(user=user, workspace_id=workspace_id, role=role, password=password)
 
@@ -857,7 +860,7 @@ async def member_in_workspace(create_test_user, add_user_to_workspace):
 @pytest.fixture
 def auth_headers_for():
     def _build(tu: TestUser) -> dict[str, str]:
-        return {"Authorization": f"Bearer {create_access_token(tu.user.id, tu.workspace_id)}"}
+        return {"Authorization": f"Bearer {create_access_token(tu.user.id, tu.user.token_version, tu.workspace_id)}"}
 
     return _build
 
@@ -876,17 +879,19 @@ async def create_auth_headers(create_test_user, auth_headers_for):
 
 
 @pytest.fixture
-async def api_key_headers(db_session, redis_client, test_user: TestUser):
-    _key, plain_key = await APIKeyService(db_session, redis_client).create_api_key(
-        test_user.workspace_id, "boundary", test_user.user.id
+async def api_key_headers(db_session, test_user: TestUser):
+    _key, plain_key = await APIKeyService(db_session).create_api_key(
+        test_user.workspace_id,
+        "boundary",
+        test_user.user.id,
     )
     await db_session.commit()
     return {"X-API-Key": plain_key}
 
 
 @pytest.fixture
-async def admin_api_key_headers(db_session, redis_client, test_user: TestUser):
-    _key, plain_key = await APIKeyService(db_session, redis_client).create_api_key(
+async def admin_api_key_headers(db_session, test_user: TestUser):
+    _key, plain_key = await APIKeyService(db_session).create_api_key(
         test_user.workspace_id,
         "boundary-admin",
         test_user.user.id,
@@ -1173,122 +1178,6 @@ def mock_websocket():
     ws.accept = AsyncMock()
     ws.receive = AsyncMock(side_effect=_block_forever)
     return ws
-
-
-@pytest.fixture
-def public_demo_call():
-    call = Call(id=uuid4(), workspace_id=uuid4(), status=CallStatusEnum.COMPLETED, duration=17)
-    call.messages = [
-        Message(
-            call_id=call.id,
-            speaker=speaker,
-            kind=kind,
-            content=f"row {sequence}",
-            sequence=sequence,
-            interrupted=False,
-        )
-        for sequence, speaker, kind in [
-            (4, SpeakerEnum.ASSISTANT, MessageKindEnum.SPEECH),
-            (0, SpeakerEnum.CALLER, MessageKindEnum.SPEECH),
-            (1, SpeakerEnum.SYSTEM, MessageKindEnum.INTERNAL),
-            (2, SpeakerEnum.ASSISTANT, MessageKindEnum.WHISPER),
-            (3, SpeakerEnum.OPERATOR, MessageKindEnum.SPEECH),
-            (5, SpeakerEnum.SYSTEM, MessageKindEnum.SPEECH),
-            (6, SpeakerEnum.ASSISTANT, MessageKindEnum.INTERNAL),
-            (7, SpeakerEnum.ASSISTANT, MessageKindEnum.ACTION),
-        ]
-    ]
-    return call
-
-
-@pytest.fixture
-def demo_stream(monkeypatch):
-    @asynccontextmanager
-    async def open_stream(call, token, on_subscribe):
-        inbound, outbound, events = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
-        await inbound.put({"type": "websocket.connect"})
-        execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: call))
-        cleanup = []
-
-        @asynccontextmanager
-        async def database():
-            yield SimpleNamespace(execute=execute)
-
-        class Pubsub:
-            async def subscribe(self, *channels):
-                await on_subscribe()
-
-            async def get_message(self, timeout):
-                return {"type": "subscribe"}
-
-            async def listen(self):
-                while True:
-                    yield {"type": "message", "data": orjson.dumps(await events.get())}
-
-            async def unsubscribe(self):
-                cleanup.append("unsubscribe")
-
-            async def aclose(self):
-                cleanup.append("close")
-
-        @asynccontextmanager
-        async def redis():
-            yield SimpleNamespace(pubsub=Pubsub)
-
-        monkeypatch.setattr(live_api, "db_context", database)
-        monkeypatch.setattr(live_api, "redis_context", redis)
-        app = FastAPI()
-        app.include_router(live_api.router, prefix="/api")
-        call_id = call.id if call else uuid4()
-        path = f"/api/live/ws/demo/{call_id}"
-        scope = {
-            "type": "websocket",
-            "asgi": {"version": "3.0", "spec_version": "2.3"},
-            "http_version": "1.1",
-            "scheme": "ws",
-            "path": path,
-            "raw_path": path.encode(),
-            "root_path": "",
-            "query_string": b"",
-            "headers": [],
-            "client": ("127.0.0.1", 0),
-            "server": ("test", 80),
-            "subprotocols": ["alloya.v1", *([f"access_token.{token}"] if token else [])],
-        }
-        task = asyncio.create_task(app(scope, inbound.get, outbound.put))
-        try:
-            yield SimpleNamespace(task=task, outbound=outbound, events=events, execute=execute)
-        finally:
-            await inbound.put({"type": "websocket.disconnect", "code": 1000})
-            await asyncio.wait_for(task, 2)
-            assert cleanup in ([], ["unsubscribe", "close"])
-            assert all(statement.is_select for (statement,), _kwargs in execute.call_args_list)
-
-    return open_stream
-
-
-@pytest.fixture
-def demo_http(monkeypatch, public_demo_call):
-    call = public_demo_call
-    execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: call))
-
-    @asynccontextmanager
-    async def database():
-        yield SimpleNamespace(execute=execute)
-
-    async def cancel(_db, call_id):
-        assert call_id == call.id
-        if call.status in (CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED):
-            call.status = CallStatusEnum.CANCELLED
-            return True
-        return False
-
-    cancel = AsyncMock(side_effect=cancel)
-    monkeypatch.setattr(live_api, "db_context", database)
-    monkeypatch.setattr(live_api, "cancel_pending_call", cancel)
-    app = FastAPI()
-    app.include_router(live_api.router, prefix="/api")
-    return SimpleNamespace(app=app, execute=execute, cancel=cancel, call=call)
 
 
 @pytest.fixture
@@ -2159,8 +2048,7 @@ async def create_knowledge_document(db_session, test_user):
 
 
 @pytest.fixture
-async def committed_knowledge_document(_override_db, monkeypatch):
-    monkeypatch.setattr("src.infrastructure.db.async_session_maker", async_session_maker)
+async def committed_knowledge_document(committed_billing_database):
     async with async_session_maker() as db:
         workspace = Workspace(name="Concurrent ingestion", slug=f"ingest-{uuid4().hex}")
         db.add(workspace)
@@ -2176,15 +2064,7 @@ async def committed_knowledge_document(_override_db, monkeypatch):
         db.add(doc)
         await db.commit()
         doc_id, workspace_id = doc.id, workspace.id
-    try:
-        yield doc_id, workspace_id
-    finally:
-        async with async_session_maker() as db:
-            await db.execute(
-                delete(PendingExternalDeletion).where(PendingExternalDeletion.workspace_id == workspace_id)
-            )
-            await db.execute(delete(Workspace).where(Workspace.id == workspace_id))
-            await db.commit()
+    yield doc_id, workspace_id
 
 
 @dataclass

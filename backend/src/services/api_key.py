@@ -4,16 +4,12 @@ import secrets
 from datetime import timedelta
 from uuid import UUID
 
-import orjson
 from fastapi import Depends
-from redis.asyncio import Redis
-from redis.exceptions import RedisError
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.db import get_db
-from src.infrastructure.redis import get_redis
 from src.models.api_key import APIKey
 from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
@@ -22,14 +18,10 @@ logger = logging.getLogger(__name__)
 
 LAST_USED_THROTTLE = timedelta(minutes=1)
 
-API_KEY_CACHE_TTL = 300
-API_KEY_CACHE_PREFIX = "api_key:"
-
 
 class APIKeyService:
-    def __init__(self, db: AsyncSession, redis: Redis):
+    def __init__(self, db: AsyncSession):
         self.db = db
-        self.redis = redis
 
     @staticmethod
     def generate_api_key() -> str:
@@ -83,30 +75,11 @@ class APIKeyService:
 
     async def validate_api_key(self, plain_key: str) -> APIKey | None:
         key_hash = self.hash_key(plain_key)
-        cache_key = f"{API_KEY_CACHE_PREFIX}{key_hash}"
-
-        try:
-            cached_data = await self.redis.get(cache_key)
-        except RedisError:
-            logger.warning("API-key cache read failed — falling back to DB")
-            cached_data = None
-
-        if cached_data:
-            data = orjson.loads(cached_data)
-            result = await self.db.execute(
-                select(APIKey).where(
-                    APIKey.id == UUID(data["id"]),
-                    APIKey.key_hash == key_hash,
-                    APIKey.is_active,
-                    or_(APIKey.expires_at.is_(None), APIKey.expires_at > utcnow()),
-                )
-            )
-            api_key = result.scalar_one_or_none()
-            if api_key:
-                await self._update_last_used(api_key)
-                return api_key
-
-        result = await self.db.execute(select(APIKey).where(APIKey.key_hash == key_hash, APIKey.is_active))
+        result = await self.db.execute(
+            select(APIKey)
+            .where(APIKey.key_hash == key_hash, APIKey.is_active)
+            .execution_options(populate_existing=True)
+        )
         api_key = result.scalar_one_or_none()
 
         if not api_key:
@@ -117,15 +90,6 @@ class APIKeyService:
             await self.db.commit()
             logger.info(f"API key {api_key.id} expired and deactivated")
             return None
-
-        try:
-            await self.redis.set(
-                cache_key,
-                orjson.dumps({"id": str(api_key.id), "workspace_id": str(api_key.workspace_id)}),
-                ex=API_KEY_CACHE_TTL,
-            )
-        except RedisError:
-            logger.warning("API-key cache write failed — best-effort, skipping")
 
         await self._update_last_used(api_key)
 
@@ -151,15 +115,12 @@ class APIKeyService:
         if not api_key:
             return None
 
-        previous_hash = api_key.key_hash
-
         plain_key = self.generate_api_key()
         api_key.key_hash = self.hash_key(plain_key)
         api_key.key_prefix = self.get_prefix(plain_key)
         api_key.rotated_at = utcnow()
 
         await self.db.commit()
-        await self._invalidate_cache(previous_hash)
 
         logger.info(f"Rotated API key {api_key.id}")
         return api_key, plain_key
@@ -171,18 +132,10 @@ class APIKeyService:
 
         api_key.is_active = False
         await self.db.commit()
-        await self._invalidate_cache(api_key.key_hash)
 
         logger.info(f"Deactivated API key {api_key.id}")
         return True
 
-    async def _invalidate_cache(self, key_hash: str) -> None:
-        cache_key = f"{API_KEY_CACHE_PREFIX}{key_hash}"
-        try:
-            await self.redis.delete(cache_key)
-        except RedisError:
-            logger.warning("API-key cache invalidation failed — database state remains authoritative")
 
-
-async def get_api_key_service(db: AsyncSession = Depends(get_db), redis: Redis = Depends(get_redis)) -> APIKeyService:
-    return APIKeyService(db, redis)
+async def get_api_key_service(db: AsyncSession = Depends(get_db)) -> APIKeyService:
+    return APIKeyService(db)

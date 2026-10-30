@@ -318,6 +318,44 @@ describe('auth store', () => {
 			expect(mockSetToken).toHaveBeenCalledWith('new-token');
 		});
 
+		it('bounds registration goal delivery without repeating registration or losing its session', async () => {
+			vi.useFakeTimers();
+			try {
+				for (const completes of [true, false]) {
+					const ym = vi.fn();
+					(window as Window & { ym?: (...args: unknown[]) => void }).ym = ym;
+					let done = false;
+					const registration = auth
+						.register({
+							email: 'test@example.com',
+							password: 'password123',
+							pdConsent: true,
+							marketingConsent: false,
+							faxNumber: '',
+							renderedAtMs: undefined
+						})
+						.then(() => {
+							done = true;
+						});
+					await vi.advanceTimersByTimeAsync(0);
+					expect(done).toBe(false);
+					expect(mockSetToken).toHaveBeenLastCalledWith('new-token');
+					expect(ym).toHaveBeenCalledTimes(1);
+					expect(ym.mock.calls[0].slice(1, 3)).toEqual(['reachGoal', 'registration']);
+					if (completes) ym.mock.calls[0][4]();
+					else await vi.advanceTimersByTimeAsync(500);
+					await registration;
+					expect(done).toBe(true);
+					expect(auth.state.isAuthenticated).toBe(true);
+					expect(vi.getTimerCount()).toBe(0);
+				}
+				expect(mockRegister).toHaveBeenCalledTimes(2);
+			} finally {
+				delete (window as Window & { ym?: unknown }).ym;
+				vi.useRealTimers();
+			}
+		});
+
 		it('passes invite code when provided', async () => {
 			await auth.register({
 				email: 'test@example.com',

@@ -14,7 +14,3 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return True
     except VerifyMismatchError, InvalidHashError:
         return False
-
-
-def needs_rehash(hashed_password: str) -> bool:
-    return ph.check_needs_rehash(hashed_password)

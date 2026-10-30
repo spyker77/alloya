@@ -1,6 +1,5 @@
 import asyncio
 from dataclasses import replace
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
@@ -137,7 +136,6 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
         can_transfer_to_human=True,
         can_schedule_callback=True,
         voice="sofia",
-        now=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
     )
 
     for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK):

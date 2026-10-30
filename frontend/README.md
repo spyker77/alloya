@@ -121,6 +121,8 @@ Referrers contain only bounded HTTP(S) hostnames; landing pages contain bounded 
 
 `last_paid_yclid` / `last_paid_gclid` retain each network's latest click independently of the last non-direct touch, so a later organic visit cannot erase conversion matching or inherit stale campaign tags. Metrika still prefers the current ClientID, then the first-entry Yclid, then the retained paid Yclid (with `last_yclid` as the legacy fallback). Referrer-only attribution is retained for analysis but does not enqueue an unmatchable Metrika conversion.
 
+`YandexMetrika.svelte` is mounted once in the root layout and initializes on public/auth navigation at `alloya.ru`, including direct registration. `defer: true` disables automatic initial pageviews, but the SDK initialization request still carries URL metadata. Both initialization and explicit hits use the same sanitized URL with bounded acquisition parameters and an origin-only referrer. Initial entry uses the page route because the navigation event may not yet have a route ID. Successful registration stores its authenticated session, then allows up to 500 ms for the existing goal callback before the existing full-document navigation; absent, corrupt or throwing analytics proceeds immediately; a callable but blocked tag uses the 500 ms allowance. This is best-effort delivery, not a durable conversion queue or confirmation that Metrica accepted the goal. Click maps, automatic outbound-link tracking and Webvisor are disabled. Dashboard navigation sends no explicit pageview and does not initialize the counter on a fresh document; dashboard browser goals therefore remain incomplete diagnostics. Server-resolved-call and purchase events are server-side activation and purchase signals. No test conversions go to the real counter.
+
 Deploy the additive backend schema/conversion changes before the frontend: old backends ignore the new optional fields. Existing clients remain accepted, and no database migration is needed.
 
 ## App structure (high level)
@@ -189,19 +191,13 @@ The October 11 paired onboarding comparison retained three matching reviewed dra
 
 ## Live monitoring
 
-Public demo viewer checks live in `tests/lib/components/website/live-demo-call.test.ts`, mounting the real dialog and mocking only transport. The protected boundary is observable call state, not model behaviour; responsive layout and visual quality require separate browser verification.
+The public demo uses `LiveDemoCall.svelte`: an inbound `tel:` link and a centered number button using `createCopyFeedback`, with the public number in `identity.ts:CONTACTS.DEMO_PHONE`. The number copies on click or keyboard activation; its tooltip describes the action and inline confirmation reserves the same space. Verify that it matches the active demo DID and its inbound assistant before publishing a number change. There is no public outbound form or anonymous transcript viewer. The authenticated assistant playground, call details and shared transcript/mood components remain unchanged.
 
-Demo statuses, controls, compact hints and errors omit terminal periods, retaining punctuation between sentences. «На связи» appears once public speech is received; `processing` alone also covers dialing, so an empty active snapshot keeps the neutral «Демо-звонок» title. Transcript and summary punctuation remains unchanged.
+The shared number does not transfer the landing page or industry into the call. Demo instructions ask about the business during conversation; industry examples on the website do not select an industry assistant. Retaining the former `VERTICAL_CONTEXT` mapping alone would not restore that connection.
 
-Demo speech reuses `ChatBubble` and its timestamp tooltip, with `formatMessageTime` shared by call details and transcript export. Times stay hidden until hover, keyboard focus or a touch tap; tapping again or outside dismisses them. Tapping playable speech still seeks the recording. Public snapshots and updates carry the original `created_at`; corrections preserve it, while `updated_at` only orders revisions. Missing timestamps stay absent, never replaced by browser arrival time. Public demo data still excludes internal events, action receipts, configuration and billing.
+`demo_phone_click` measures only activation of the phone link. Copying or manually dialing the static number does not establish a matched website visit, and no click emits the former `demo_call` or `demo_call_conversation` goals. Keep those historical Metrica goals intact. Coordinate campaign goals before deploying this replacement; see `marketing/direct/README.md`.
 
-| Demo viewer state                                   | Required result                                                                                                                              |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Request pending / rejected                          | No claim that the telephone is already ringing; useful demo-specific error, no raw network exception                                         |
-| Connected / ended, empty or long transcript         | Single-line status, identifiable speakers, reachable close control and scrollable transcript/results at narrow and short viewports           |
-| Observation lost, before or after terminal snapshot | Retain received speech/results; do not claim a failed or continuing telephone call; no redial action                                         |
-| Temporary disconnect / retry exhaustion             | Existing bounded reconnect restores the snapshot; exhausted retries remain visibly unavailable; new submissions receive a fresh retry budget |
-| Dismissal / late result                             | Existing scoped pre-answer cancellation and late-analysis handling remain; closing a connected viewer does not cancel the call               |
+The mounted demo keeper checks the actual callable/copied destination, absence of a number form or dialing request, and distinct click semantics even when analytics fails. Check complete landing pages at 390/768/1440, keyboard/copy feedback and both themes. Physical mobile dialer handoff and carrier delivery are separate from viewport emulation.
 
 Dashboard and assistant analytics label `success_rate` as «Доля завершённых»: the existing API counts calls with `COMPLETED` status, not successful customer tasks. Assistant rankings identify completion share, average call duration and average cost—not task effectiveness or response speed. Keep those distinctions in marketing and screenshots; label changes do not redefine the metrics.
 
@@ -231,13 +227,13 @@ Assistant setup chooses integration and MCP connection access, preserving all/se
 
 ### Mood timeline examples
 
-`/dashboard/kitchen-sink#mood-examples` reuses `MoodSection`, `RecordingSection`, `ChatBubble` and `DemoCallDialog`. Its locally generated tone track is a navigation fixture, not a real conversation.
+`/dashboard/kitchen-sink#mood-examples` reuses `MoodSection`, `RecordingSection` and `ChatBubble`. Its locally generated tone track is a navigation fixture, not a real conversation. The public inbound CTA is at `#website-demo`.
 
-| Case                          | Contract to verify                                                                                                          |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Sparse caller turns           | One continuous curve; first/last scores extend visually to the timeline edges; actual assessments retain their timestamps   |
-| Single score / no scores      | One constant line even without overall sentiment / no invented neutral curve; recording navigation still works              |
-| Human handoff                 | Curve and active transcript highlight stop where untranscribed conversation begins; recorded human turns still synchronize  |
-| Long transcript / demo dialog | Selection and scroll follow the existing owners; demo uses transcript order without pretending to have recording timestamps |
+| Case                     | Contract to verify                                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Sparse caller turns      | One continuous curve; first/last scores extend visually to the timeline edges; actual assessments retain their timestamps  |
+| Single score / no scores | One constant line even without overall sentiment / no invented neutral curve; recording navigation still works             |
+| Human handoff            | Curve and active transcript highlight stop where untranscribed conversation begins; recorded human turns still synchronize |
+| Long transcript          | Selection and scroll follow the existing call-detail and playground owners                                                 |
 
 Hover, touch and keyboard reveal the original assessment context on demand, using the same presentation throughout the curve. `Home`/`End` and arrow keys seek when recording/transcript navigation is available. Edge extension belongs only to `MoodWave` rendering: `buildMoodSyncData` preserves coincident timestamps, excludes unmapped turns and never manufactures endpoint scores. Mounted chart tests own rendering/interaction regressions; the gallery and real call detail own visual/playback qualification.

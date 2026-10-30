@@ -17,7 +17,6 @@ from src.handlers.call_helpers.session import build_opening_line
 from src.handlers.call_helpers.state import CallState
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import file_search_realtime
-from src.utils.time_utils import utcnow
 from tests.handlers._factories import make_assistant_config, make_call_handler, make_call_row, make_web_handler
 
 
@@ -228,7 +227,7 @@ async def test_knowledge_only_handlers_keep_the_no_external_action_policy(monkey
 async def test_session_only_offers_keypad_input_on_the_telephone_leg(telephone, monkeypatch):
     policy = "Не назначай перезвон в этой консультации. По просьбе объясни все условия подробно."
     config = make_assistant_config(
-        system_prompt=assemble_system_prompt(policy, False, False, True, "sofia", utcnow()),
+        system_prompt=assemble_system_prompt(policy, False, False, True, "sofia"),
         raw_system_prompt=policy,
     )
     if telephone:

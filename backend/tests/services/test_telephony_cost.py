@@ -329,8 +329,6 @@ async def test_unknown_inbound_cost_is_visible_and_does_not_starve_later_calls(c
     assert event.detail["cost_known"] is False
     assert event.detail["reconciled_zero"] is False
     assert event.detail["direction"] == CallDirectionEnum.INCOMING.value
-    spend = await CostService.vendor_spend_by_category(inbound.workspace_id)
-    assert sum(row.unknown_events for row in spend) == 1
 
 
 async def test_transfer_retry_survives_successful_main_voice_estimate(create_call, create_phone_number, monkeypatch):

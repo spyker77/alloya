@@ -1,10 +1,27 @@
 import dataclasses
+import logging
 from uuid import uuid4
+
+import pytest
+from sqlalchemy import select
 
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations import registry
-from src.integrations.base import ConnectResult, IntegrationAuthError, MarketplaceInstall, ProviderSpec
+from src.integrations.base import (
+    ConnectResult,
+    IntegrationAuthError,
+    IntegrationBusinessError,
+    IntegrationConfigError,
+    IntegrationError,
+    IntegrationNotFoundError,
+    IntegrationOutcomeUnknownError,
+    IntegrationRateLimitError,
+    IntegrationTransientError,
+    MarketplaceInstall,
+    ProviderSpec,
+)
+from src.models.integration import IntegrationConnection
 
 
 def _register_fake(
@@ -98,21 +115,80 @@ async def test_create_connection_happy_path(
     assert "credentials" not in body
 
 
-async def test_create_connection_invalid_credentials_returns_401(
+async def test_connection_setup_preserves_provider_errors(
     test_client,
     auth_headers,
+    db_session,
     fake_integration_spec_factory,
     integration_crypto_keys,
     clean_integration_registry,
+    caplog,
 ):
-    _register_fake(fake_integration_spec_factory, validator_result=IntegrationAuthError("rejected"))
+    _register_fake(fake_integration_spec_factory)
     payload = {
         "provider": "yclients",
-        "display_name": "Bad",
-        "credentials": {"user_token": "wrong"},
+        "display_name": "Existing connection",
+        "credentials": {"user_token": "original-secret"},
     }
-    response = await test_client.post("/integrations/connections", json=payload, headers=auth_headers)
-    assert response.status_code == 401
+    created = await test_client.post("/integrations/connections", json=payload, headers=auth_headers)
+    assert created.status_code == 201
+    connection_id = created.json()["id"]
+    snapshot = list((await db_session.execute(select(IntegrationConnection.__table__))).mappings())
+    failures = (
+        (IntegrationAuthError, 401, "unauthorized", "integration_auth_failed"),
+        (IntegrationConfigError, 400, "bad_request", "integration_config_invalid"),
+        (IntegrationTransientError, 503, "service_unavailable", "integration_transient"),
+        (IntegrationOutcomeUnknownError, 503, "service_unavailable", "integration_transient"),
+        (IntegrationError, 502, "bad_gateway", "integration_error"),
+        (IntegrationBusinessError, 502, "bad_gateway", "integration_error"),
+        (IntegrationRateLimitError, 502, "bad_gateway", "integration_error"),
+        (IntegrationNotFoundError, 502, "bad_gateway", "integration_error"),
+    )
+    for operation in ("create", "update", "install"):
+        for error_type, expected_status, expected_code, expected_message in failures:
+            caplog.clear()
+            error = error_type("private provider detail: token=do-not-expose")
+            registry.PROVIDERS[IntegrationProviderEnum.YCLIENTS] = fake_integration_spec_factory(
+                validator_result=error,
+                marketplace_install_result=error,
+                auth_type=IntegrationAuthTypeEnum.MARKETPLACE_INSTALL
+                if operation == "install"
+                else IntegrationAuthTypeEnum.STATIC_TOKEN,
+            )
+            if operation == "install":
+                response = await test_client.get(
+                    "/integrations/yclients/install/callback?salon_id=42&user_data=private-callback-data",
+                    headers=auth_headers,
+                )
+            else:
+                if operation == "create":
+                    response = await test_client.post("/integrations/connections", json=payload, headers=auth_headers)
+                else:
+                    response = await test_client.patch(
+                        f"/integrations/connections/{connection_id}",
+                        json={"credentials": {"user_token": "replacement-secret"}},
+                        headers=auth_headers,
+                    )
+            assert response.status_code == expected_status, (operation, error_type)
+            assert response.json() == {"error": {"code": expected_code, "message": expected_message}}, (
+                operation,
+                error_type,
+            )
+            assert list((await db_session.execute(select(IntegrationConnection.__table__))).mappings()) == snapshot
+            records = [record for record in caplog.records if record.name == "src.middleware"]
+            assert len(records) == 1
+            assert records[0].levelno == (logging.ERROR if expected_status >= 500 else logging.INFO)
+            assert error_type.__name__ in records[0].getMessage()
+            assert "do-not-expose" not in records[0].getMessage()
+            assert "private-callback-data" not in records[0].getMessage()
+            assert records[0].exc_info is None
+
+    unexpected = RuntimeError("unexpected provider defect")
+    registry.PROVIDERS[IntegrationProviderEnum.YCLIENTS] = fake_integration_spec_factory(validator_result=unexpected)
+    with pytest.raises(RuntimeError) as raised:
+        await test_client.post("/integrations/connections", json=payload, headers=auth_headers)
+    assert raised.value is unexpected
+    assert list((await db_session.execute(select(IntegrationConnection.__table__))).mappings()) == snapshot
 
 
 async def test_create_connection_member_forbidden(

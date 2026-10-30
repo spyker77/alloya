@@ -12,6 +12,7 @@ from src.enums.consent import ConsentSourceEnum, ConsentTypeEnum
 from src.infrastructure.db import db_context
 from src.models.consent import Consent
 from src.models.workspace import WorkspaceInvite
+from src.security.auth import get_current_user_from_token
 from src.security.jwt import create_access_token
 from src.services.user import UserService
 from src.services.workspace import WorkspaceService
@@ -257,7 +258,7 @@ async def test_refresh_no_cookie(test_client):
 
 
 async def test_refresh_wrong_token_type(test_client, test_user):
-    access_token = create_access_token(test_user.user.id, test_user.workspace_id)
+    access_token = create_access_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
 
     response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={access_token}"})
 
@@ -280,20 +281,63 @@ async def test_refresh_expired_token(test_client, test_user):
     assert response.status_code == 401
 
 
-async def test_refresh_revoked_version(test_client, test_user, db_session, refresh_cookie):
-    user_service = UserService(db_session)
-    test_user.user.token_version += 1
-    await user_service.db.commit()
+@pytest.mark.parametrize("profile_password", [False, True])
+async def test_refresh_revoked_version(test_client, test_user, db_session, refresh_cookie, profile_password):
+    access = create_access_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
+    legacy_claims = pyjwt.decode(access, CONFIG.SECRET_KEY, algorithms=["HS256"])
+    legacy_claims.pop("version", None)
+    legacy_access = pyjwt.encode(legacy_claims, CONFIG.SECRET_KEY, algorithm="HS256")
+    for token in (access, legacy_access):
+        headers = {"Authorization": f"Bearer {token}"}
+        assert (await test_client.get("/users/me", headers=headers)).status_code == 200
+        assert await get_current_user_from_token(token) is not None
+
+    password = test_user.password
+    if profile_password:
+        password = "Replacement-password9!"
+        changed = await test_client.patch(
+            "/users/me",
+            json={"password": password},
+            headers={"Authorization": f"Bearer {access}"},
+        )
+        assert changed.status_code == 200
+    else:
+        test_user.user.token_version += 1
+        await db_session.commit()
 
     response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
 
     assert response.status_code == 401
     assert "отозван" in response.json()["error"]["message"].lower()
 
+    for token in (access, legacy_access):
+        headers = {"Authorization": f"Bearer {token}"}
+        assert (await test_client.get("/users/me", headers=headers)).status_code == 401
+        assert await get_current_user_from_token(token) is None
+        switched = await test_client.post(
+            "/auth/switch-workspace",
+            json={"workspace_id": str(test_user.workspace_id)},
+            headers=headers,
+        )
+        assert switched.status_code == 401
+        assert "refresh_token" not in switched.cookies
+        changed = await test_client.post(
+            "/auth/password/change",
+            json={"current_password": test_user.password, "new_password": "Replacement-password9!"},
+            headers=headers,
+        )
+        assert changed.status_code == 401
+
+    login = await test_client.post("/auth/login", json={"email": test_user.user.email, "password": password})
+    assert login.status_code == 200
+    current = login.json()["access_token"]
+    assert pyjwt.decode(current, CONFIG.SECRET_KEY, algorithms=["HS256"])["version"] == test_user.user.token_version
+    assert (await test_client.get("/users/me", headers={"Authorization": f"Bearer {current}"})).status_code == 200
+
 
 async def test_refresh_inactive_user(test_client, test_user, db_session, refresh_cookie):
-    user_service = UserService(db_session)
-    await user_service.deactivate_user(test_user.user.id)
+    test_user.user.is_active = False
+    await db_session.commit()
 
     response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
 

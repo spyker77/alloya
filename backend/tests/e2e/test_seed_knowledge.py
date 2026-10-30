@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager, nullcontext
 
+import orjson
 import pytest
 from pydantic_ai.models.test import TestModel
 from sqlalchemy import select
@@ -13,9 +14,10 @@ from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.pending_external_deletion import PendingExternalDeletion
-from src.services.knowledge import KnowledgeDeletionError, KnowledgeService
+from src.services.knowledge import KnowledgeDeletionError
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from tests.e2e import conftest as e2e_fixtures
+from tests.e2e import seed as seed_module
 from tests.e2e.seed import KB_ASSISTANT_KB
 
 
@@ -68,14 +70,14 @@ async def test_fake_price_seed_keeps_normalization_local_and_restores_the_agent(
     monkeypatch.setattr(e2e_fixtures, "AsyncSession", session)
     monkeypatch.setattr(e2e_fixtures, "seed_kb_assistant", seed)
     original_model = TestModel(call_tools=[], custom_output_args={"links": []})
-    process = KnowledgeService.process_document
+    process = seed_module.process_knowledge_document_task
 
-    async def fail_after_processing(service, doc, payload):
-        await process(service, doc, payload)
-        raise RuntimeError("seed processing failed")
+    async def fail_after_processing(document_id, workspace_id):
+        assert await process(document_id, workspace_id) == {"status": "success"}
+        return {"status": "error", "message": "seed processing failed"}
 
     if processing_fails:
-        monkeypatch.setattr(KnowledgeService, "process_document", fail_after_processing)
+        monkeypatch.setattr(seed_module, "process_knowledge_document_task", fail_after_processing)
     execute = db_session.execute
     delete_file = FakeKnowledgeBackend.delete_file
     adoption_fault_pending = adoption_fails
@@ -143,6 +145,7 @@ async def test_fake_price_seed_keeps_normalization_local_and_restores_the_agent(
                     monkeypatch.setattr(FakeKnowledgeBackend, "delete_file", delete_file)
             assert file_id
             document_id, storage_key = doc.id, doc.storage_key
+            await db_session.refresh(assistant)
             store_id = retired_stores[0] if attachment_fails else assistant.vector_store_id
             assert list(tmp_path.rglob("*.json")), "provider resources were never created"
             if attachment_fails:
@@ -152,7 +155,7 @@ async def test_fake_price_seed_keeps_normalization_local_and_restores_the_agent(
             elif not processing_fails and not adoption_fails:
                 assert doc.status is KnowledgeDocumentStatusEnum.READY
                 assert store_id
-                assert KB_ASSISTANT_KB in await FakeKnowledgeBackend().search(store_id, "окрашивание")
+                assert KB_ASSISTANT_KB in orjson.loads(await FakeKnowledgeBackend().search(store_id, "окрашивание"))
 
             if deletion_fault:
                 method = {

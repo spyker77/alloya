@@ -44,10 +44,6 @@ class ReadbackEvidence:
     speech: tuple[ReadbackSpeech, ...]
 
 
-def offered_tool(tool_name: str, tool_defs: list[dict]) -> str | None:
-    return tool_name if tool_name and tool_name in {tool.get("name") for tool in tool_defs} else None
-
-
 def readback_whisper(tool_name: str, arguments: dict, missing: list[str]) -> str:
     values = "; ".join(f"{READBACK_FIELD_LABELS[name]}: {arguments.get(name)}" for name in missing)
     return (
@@ -59,13 +55,13 @@ def readback_whisper(tool_name: str, arguments: dict, missing: list[str]) -> str
 
 def callback_confirmation_line(values: dict[str, str], moving: bool) -> str:
     number = values.get("phone")
-    destination = ""
+    destination = " на номер, с которого звоните"
     if number:
         digits = ", ".join(SPOKEN_DIGITS[int(digit)] for digit in digits_of(number))
         prefix = "плюс " if number.startswith("+") else ""
         destination = f" на номер {prefix}{digits}"
-    pending = "Перезвон ещё не перенесён." if moving else "Перезвон ещё не назначен."
-    return f"{pending} Перезвонить {values['datetime']}{destination}, всё верно?"
+    pending = "Перезвон ещё не перенесён. " if moving else ""
+    return f"{pending}Перезвонить {values['datetime']}{destination}, всё верно?"
 
 
 def digits_of(text: str) -> str:

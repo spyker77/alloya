@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatRuPhone } from '#lib/utils/format.js';
 	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import { goto } from '$app/navigation';
 	import * as mShared from '#lib/i18n/messages-shared.js';
@@ -30,7 +31,7 @@
 	import { SearchSelect } from '#lib/components/ui/search-select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Check, RefreshCw, Radio } from '@lucide/svelte';
-	import { formatRuPhone, formatMinorAsMajor } from './helpers';
+	import { formatMinorAsMajor } from './helpers';
 
 	interface Props {
 		open: boolean;

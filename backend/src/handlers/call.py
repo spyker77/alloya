@@ -806,9 +806,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 return
             await self.handle_audio_delta(response)
 
-    async def _cp_leg_echo_over_injected_line(self) -> None:
-        self.state.speech.started_count += 1
-
     def _cp_leg_note_confirmed_talk_over(self, spoke_at: float) -> None:
         self.state.speech.started_count += 1
         if self.recorder:

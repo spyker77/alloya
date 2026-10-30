@@ -111,7 +111,7 @@
           "auth"
         ],
         "summary": "Refresh",
-        "description": "Выдаёт новый access-токен по refresh-cookie. Смена пароля инвалидирует ранее\nвыданные refresh-токены. Выход удаляет refresh-cookie текущего браузера.",
+        "description": "Выдаёт новый access-токен по refresh-cookie, если версия сеанса не отозвана.\nВыход удаляет refresh-cookie текущего браузера.",
         "operationId": "refresh",
         "responses": {
           "200": {
@@ -183,7 +183,7 @@
           "auth"
         ],
         "summary": "Change Password",
-        "description": "Меняет пароль текущего пользователя. Требует ввода текущего пароля и\nинвалидирует все ранее выданные refresh-токены.",
+        "description": "Меняет пароль текущего пользователя. Требует ввода текущего пароля и\nинвалидирует все ранее выданные access- и refresh-токены.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -18302,189 +18302,6 @@
           "irina"
         ],
         "title": "YandexVoiceEnum"
-      },
-      "DemoCallSnapshotData": {
-        "properties": {
-          "status": {
-            "$ref": "#/components/schemas/CallStatusEnum"
-          },
-          "duration": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Duration"
-          },
-          "summary": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Summary"
-          },
-          "sentiment": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SentimentEnum"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "sentiment_score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Sentiment Score"
-          },
-          "mood_curve": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/MoodPointResponse"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Mood Curve"
-          },
-          "messages": {
-            "items": {
-              "$ref": "#/components/schemas/DemoTranscriptMessage"
-            },
-            "title": "Messages",
-            "type": "array"
-          }
-        },
-        "required": [
-          "status",
-          "duration",
-          "summary",
-          "sentiment",
-          "sentiment_score",
-          "mood_curve",
-          "messages"
-        ],
-        "title": "DemoCallSnapshotData",
-        "type": "object"
-      },
-      "DemoCallSnapshotEvent": {
-        "properties": {
-          "type": {
-            "const": "call_snapshot",
-            "default": "call_snapshot",
-            "title": "Type",
-            "type": "string"
-          },
-          "timestamp": {
-            "title": "Timestamp",
-            "type": "string"
-          },
-          "call_id": {
-            "title": "Call Id",
-            "type": "string"
-          },
-          "call": {
-            "$ref": "#/components/schemas/DemoCallSnapshotData"
-          },
-          "found": {
-            "default": true,
-            "title": "Found",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "type",
-          "timestamp",
-          "call_id",
-          "call",
-          "found"
-        ],
-        "title": "DemoCallSnapshotEvent",
-        "type": "object"
-      },
-      "DemoTranscriptMessage": {
-        "properties": {
-          "speaker": {
-            "$ref": "#/components/schemas/SpeakerEnum"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/MessageKindEnum"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "interrupted": {
-            "default": false,
-            "title": "Interrupted",
-            "type": "boolean"
-          },
-          "sequence": {
-            "minimum": 0,
-            "title": "Sequence",
-            "type": "integer"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Created At"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Updated At"
-          }
-        },
-        "required": [
-          "speaker",
-          "kind",
-          "message",
-          "interrupted",
-          "sequence",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "DemoTranscriptMessage",
-        "type": "object"
       },
       "LiveActiveCallsEvent": {
         "properties": {

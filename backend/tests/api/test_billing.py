@@ -18,7 +18,7 @@ from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import CardProvider, CheckoutResult
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
-from src.models.billing import Invoice, Subscription
+from src.models.billing import Invoice, Payment, Subscription
 from src.models.phone_number import PhoneNumber
 from src.schemas.billing import BillingOverviewResponse
 from src.services.payment import PaymentService
@@ -84,6 +84,40 @@ async def test_get_subscription_active(test_client, auth_headers, create_billing
     data = response.json()
     assert data["status"] == "active"
     assert data["plan"]["tier"] == "sprout"
+
+
+@pytest.mark.parametrize(
+    ("provider", "balance", "applied"),
+    [
+        (PaymentProviderEnum.TOCHKA_BUSINESS, 30_000, 0),
+        (PaymentProviderEnum.TOCHKA_BUSINESS, 95_000, 90_000),
+        (PaymentProviderEnum.CLOUDPAYMENTS, 30_000, 30_000),
+    ],
+)
+async def test_renewal_overview_preserves_wallet_and_payment_policy(
+    test_client,
+    auth_headers,
+    db_session,
+    create_billing_plan,
+    create_subscription,
+    provider,
+    balance,
+    applied,
+):
+    plan = await create_billing_plan(monthly_price=90_000)
+    subscription = await create_subscription(plan=plan, payment_provider=provider, credit_balance=balance)
+
+    response = await test_client.get("/billing/overview", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["renewal_price_minor"] == 90_000
+    assert response.json()["renewal_credit_minor"] == applied
+    await db_session.refresh(subscription)
+    assert subscription.credit_balance == balance
+    payments = await db_session.scalar(
+        select(func.count()).select_from(Payment).where(Payment.workspace_id == subscription.workspace_id)
+    )
+    assert payments == 0
 
 
 async def test_get_subscription_fresh_signup_returns_trial(test_client, auth_headers):
@@ -745,7 +779,7 @@ async def test_change_plan_downgrade_is_scheduled_and_surfaced_on_the_overview(
 ):
     old_plan = await create_billing_plan(slug="api-down-old", monthly_price=200_000)
     new_plan = await create_billing_plan(slug="api-down-new", monthly_price=100_000)
-    sub = await create_subscription(plan=old_plan, credit_balance=50_000)
+    sub = await create_subscription(plan=old_plan, credit_balance=150_000)
 
     response = await test_client.post(
         "/billing/change-plan",
@@ -759,7 +793,7 @@ async def test_change_plan_downgrade_is_scheduled_and_surfaced_on_the_overview(
     assert body["amount_charged"] == 0
     assert body["scheduled_change"]["plan"]["id"] == str(new_plan.id)
     assert body["subscription"]["plan_id"] == str(old_plan.id)
-    assert body["subscription"]["credit_balance"] == 50_000
+    assert body["subscription"]["credit_balance"] == 150_000
 
     overview = (await test_client.get("/billing/overview", headers=auth_headers)).json()
     assert overview["scheduled_change"]["plan"]["id"] == str(new_plan.id)
@@ -767,6 +801,7 @@ async def test_change_plan_downgrade_is_scheduled_and_surfaced_on_the_overview(
         sub.current_period_end.isoformat()[:19].replace(" ", "T")
     )
     assert overview["renewal_price_minor"] == new_plan.monthly_price
+    assert overview["renewal_credit_minor"] == new_plan.monthly_price
 
     cancelled = await test_client.post("/billing/change-plan/cancel-scheduled", headers=auth_headers)
     assert cancelled.status_code == 200
@@ -774,6 +809,7 @@ async def test_change_plan_downgrade_is_scheduled_and_surfaced_on_the_overview(
     overview = (await test_client.get("/billing/overview", headers=auth_headers)).json()
     assert overview["scheduled_change"] is None
     assert overview["renewal_price_minor"] == old_plan.monthly_price
+    assert overview["renewal_credit_minor"] == 150_000
 
     again = await test_client.post("/billing/change-plan/cancel-scheduled", headers=auth_headers)
     assert again.status_code == 400

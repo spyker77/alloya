@@ -63,6 +63,7 @@
 	import { Tooltip } from '#lib/components/ui/tooltip/index.js';
 	import TierCard from '#lib/components/website/TierCard.svelte';
 	import HeroHeading from '#lib/components/website/HeroHeading.svelte';
+	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
 	import PageHero from '#lib/components/website/PageHero.svelte';
 	import Section from '#lib/components/website/Section.svelte';
 	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
@@ -282,6 +283,13 @@
 					/>
 				</CardContent>
 			</Card>
+		</div>
+	</section>
+
+	<section id="website-demo" class="space-y-4">
+		<h2 class="text-xl font-semibold">Website demo: inbound call</h2>
+		<div class="surface border-surface-border shadow-soft-sm rounded-2xl border p-6 text-center sm:p-8">
+			<LiveDemoCall class="mt-0" />
 		</div>
 	</section>
 

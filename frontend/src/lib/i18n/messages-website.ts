@@ -655,7 +655,7 @@ export const website_technology_benchmark_title = (): string => 'Не тольк
 export const website_technology_calls = (p: { count: number }): string =>
 	`${p.count} ${plural(p.count, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонка' })}`;
 export const website_technology_cta_subtitle = (): string =>
-	'Оставьте номер на главной, и ассистент позвонит. Задайте вопрос, уточните детали — оцените разговор сами.';
+	'Позвоните по демо-номеру на главной. Задайте вопрос, уточните детали — оцените разговор сами.';
 export const website_technology_cta_title = (): string => 'Услышьте сами.';
 export const website_technology_hero_subtitle = (): string =>
 	'Яндекс распознаёт речь, формулирует ответ и произносит его. Когда ассистенту говорить, а когда слушать, решает аллоя.';
@@ -753,28 +753,6 @@ export const website_technology_yandex_f3 = (): string => 'Синтез есте
 export const website_technology_yandex_f4 = (): string => 'Поиск по вашим документам';
 export const website_technology_yandex_label = (): string => 'Нейросети Яндекса';
 export const website_technology_yandex_title = (): string => 'Слышат и говорят';
-export const website_testcall_callended = (): string => 'Звонок завершён';
-export const website_testcall_consent = (): string =>
-	'Позвонит через пару секунд — спрашивайте о чём угодно. Один звонок, без спама';
-export const website_testcall_dialog_title = (): string => 'Демо-звонок';
-export const website_testcall_didntring = (): string => 'Не позвонили? Попробуйте ещё раз';
-export const website_testcall_errortitle = (): string => 'Не удалось подключиться';
-export const website_testcall_livelabel = (): string => 'На связи';
-export const website_testcall_connectionlost = (): string => 'Связь потеряна';
-export const website_testcall_unavailable = (): string => 'Демо-звонок временно недоступен';
-export const website_testcall_you = (): string => 'Вы';
-export const website_testcall_assistant = (): string => 'аллоя';
-export const website_testcall_human = (): string => 'Человек';
-export const website_testcall_empty = (): string => 'Расшифровка появится здесь';
-export const website_testcall_emptyended = (): string => 'В этом звонке нет расшифровки';
-export const website_testcall_connectionhint = (): string =>
-	'Связь с расшифровкой потеряна. Сам звонок может продолжаться';
-export const website_testcall_phonelabel = (): string => 'Номер телефона';
-export const website_testcall_submit = (): string => 'Хочу услышать';
-export const website_testcall_nolivetranscript = (): string => 'Не удалось загрузить расшифровку';
-export const website_testcall_success = (): string => 'Звоним вам';
-export const website_testcall_successsubtext = (): string => 'Когда зазвонит телефон, возьмите трубку';
-export const website_testcall_tryagain = (): string => 'Попробовать снова';
 export const website_trust_152fz = (): string => 'Соответствует 152-ФЗ';
 export const website_trust_zerosetup = (): string => '0 ₽ за внедрение';
 export const website_trust_yandexai = (): string => 'Нейросети Яндекса';
@@ -1586,3 +1564,7 @@ export const website_story_ecommerce_3_detail = (): string => 'Нужен раз
 export const website_story_ecommerce_4_prompt = (): string => 'Интересно. Перезвоните вечером, пожалуйста.';
 export const website_story_ecommerce_4_title = (): string => 'Клиент заинтересован';
 export const website_story_ecommerce_4_detail = (): string => 'Просит перезвонить вечером';
+
+export const website_demo_phone_label = (): string => 'Поговорить с аллоей';
+export const website_demo_link = (): string => 'Попробовать демо';
+export const website_demo_copy_number = (): string => 'Скопировать номер';

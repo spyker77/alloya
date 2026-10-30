@@ -97,9 +97,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await reconcile_plan_catalog()
 
     if not broker.is_worker_process:
-        app.state.demo_assistant = await ensure_demo_assistant()
-    else:
-        app.state.demo_assistant = None
+        await ensure_demo_assistant()
 
     if not broker.is_worker_process:
         await asyncio.to_thread(require_manual_turns_servable)

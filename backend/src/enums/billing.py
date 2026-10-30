@@ -132,33 +132,6 @@ class CostCategoryEnum(StrEnum):
     SPEECH_RECOGNITION = "speech_recognition"
 
 
-REVENUE_COST_CATEGORIES = frozenset({CostCategoryEnum.CUSTOMER_CALL_CHARGE})
-VENDOR_SPEND_CATEGORIES = frozenset(
-    {
-        CostCategoryEnum.REALTIME_TOKENS,
-        CostCategoryEnum.CONTROL_PLANE,
-        CostCategoryEnum.POST_CALL_ANALYSIS,
-        CostCategoryEnum.FRAUD_DETECTION,
-        CostCategoryEnum.TIME_PARSING,
-        CostCategoryEnum.HANDOVER_TRANSCRIPTION,
-        CostCategoryEnum.TRANSCRIPT_RECOVERY,
-        CostCategoryEnum.TELEPHONY_VOICE,
-        CostCategoryEnum.TELEPHONY_TRANSFER,
-        CostCategoryEnum.TELEPHONY_MARKING,
-        CostCategoryEnum.TELEPHONY_SMS,
-        CostCategoryEnum.PHONE_NUMBER_RENTAL,
-        CostCategoryEnum.PLAYGROUND,
-        CostCategoryEnum.SELF_LEARNING,
-        CostCategoryEnum.SELF_LEARNING_DEDUP,
-        CostCategoryEnum.CALL_LABELING,
-        CostCategoryEnum.KB_RETRIEVAL,
-        CostCategoryEnum.TOOL_SELECTION,
-        CostCategoryEnum.SPEECH_SYNTHESIS,
-        CostCategoryEnum.SPEECH_RECOGNITION,
-    }
-)
-
-
 class PlanChangeDirectionEnum(StrEnum):
     UPGRADE = "upgrade"
     DOWNGRADE = "downgrade"

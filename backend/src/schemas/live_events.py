@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.enums.common import CurrencyEnum
 from src.enums.live import LiveMessageTypeEnum, WhisperDeliveryStatusEnum
@@ -94,40 +94,6 @@ class LiveTranscriptUpdateEvent(BaseLiveEvent):
     type: Literal[LiveMessageTypeEnum.TRANSCRIPT_UPDATE] = LiveMessageTypeEnum.TRANSCRIPT_UPDATE
     call_id: str
     message: LiveTranscriptMessage
-
-
-class DemoTranscriptMessage(BaseModel):
-    model_config = ConfigDict(from_attributes=True, json_schema_serialization_defaults_required=True)
-
-    speaker: SpeakerEnum
-    kind: MessageKindEnum
-    message: str = Field(validation_alias=AliasChoices("message", "content"))
-    interrupted: bool = False
-    sequence: int = Field(ge=0)
-    created_at: datetime | None = None
-    updated_at: datetime | None = None
-
-
-class DemoCallData(BaseModel):
-    model_config = ConfigDict(from_attributes=True, json_schema_serialization_defaults_required=True)
-
-    status: CallStatusEnum
-    duration: int | None = None
-    summary: str | None = None
-    sentiment: SentimentEnum | None = None
-    sentiment_score: float | None = None
-    mood_curve: list[MoodPointResponse] | None = None
-
-
-class DemoCallSnapshotData(DemoCallData):
-    messages: list[DemoTranscriptMessage]
-
-
-class DemoCallSnapshotEvent(BaseLiveEvent):
-    type: Literal[LiveMessageTypeEnum.CALL_SNAPSHOT] = LiveMessageTypeEnum.CALL_SNAPSHOT
-    call_id: str
-    call: DemoCallSnapshotData
-    found: bool = True
 
 
 class LiveWhisperRequest(BaseModel):

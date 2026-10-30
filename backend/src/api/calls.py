@@ -2,7 +2,7 @@ import logging
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, status
 from fastapi import status as status_codes
 
 from src.config import CONFIG
@@ -10,7 +10,6 @@ from src.dependencies import (
     CallSessionSvc,
     CallSvc,
     Db,
-    InternalOnly,
     VerifiedJwtMember,
     VerifiedMember,
     WorkspaceAdmin,
@@ -28,17 +27,10 @@ from src.schemas.call import (
     QueueStatus,
     RecordingResponse,
 )
-from src.schemas.dial import DemoCallRequest, DemoCallResponse, DialRequest, DialResponse
+from src.schemas.dial import DialRequest, DialResponse
 from src.schemas.live_events import LiveWhisperAvailabilityResponse, LiveWhisperRequest, LiveWhisperResponse
-from src.security.bot_traps import looks_like_bot
 from src.security.destination_filter import allowed_country_codes_phrase, looks_like_bad_destination
-from src.security.jwt import create_demo_token
 from src.services.billing import can_workspace_make_calls
-from src.services.demo import (
-    DemoAssistantInfo,
-    demo_quota_exceeded,
-    get_demo_context_addendum,
-)
 from src.services.dial import (
     AssistantNotFound,
     BillingNotAllowed,
@@ -234,79 +226,6 @@ async def queue_test_call(request: DialRequest, ws: VerifiedJwtMember, call_serv
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Не удалось поставить тестовый звонок в очередь. Попробуйте снова",
-        ) from e
-
-
-@router.post("/demo", include_in_schema=False)
-async def queue_demo_call(
-    request_body: DemoCallRequest,
-    request: Request,
-    _: InternalOnly,
-    call_service: CallSvc,
-) -> DemoCallResponse:
-    if reason := looks_like_bot(request_body):
-        logger.warning(f"demo_call_dropped reason={reason}")
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-звонки временно недоступны")
-
-    _reject_blocked_destination(
-        request_body.phone_number,
-        country_detail=f"Демо доступно только для номеров с {allowed_country_codes_phrase()}",
-        premium_detail="Этот номер не поддерживается для демо",
-        log_event="demo_call_destination_blocked",
-    )
-
-    if not CONFIG.PLATFORM_CALLER_ID:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-звонки не настроены")
-
-    demo_info: DemoAssistantInfo | None = getattr(request.app.state, "demo_assistant", None)
-    if not demo_info:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-ассистент не настроен")
-
-    if quota := await demo_quota_exceeded(call_service.db, demo_info.workspace_id, request_body.phone_number):
-        logger.warning(f"Demo call refused: {quota} for this number")
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="На сегодня лимит демо-звонков на этот номер исчерпан. Зарегистрируйтесь — или попробуйте завтра",
-        )
-
-    assistant_config = await call_service.load_assistant_config(demo_info.assistant_id, demo_info.workspace_id)
-    if not assistant_config:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-ассистент не найден")
-
-    addendum = get_demo_context_addendum(request_body.context)
-    if addendum:
-        assistant_config.raw_system_prompt += "\n\n" + addendum
-    try:
-        admission = await call_service.create_outbound_call(
-            called_number=request_body.phone_number,
-            outgoing_number=CONFIG.PLATFORM_CALLER_ID,
-            assistant_id=demo_info.assistant_id,
-            assistant_config=assistant_config,
-            phone_number_id=None,
-        )
-        call = admission.call
-
-        await enqueue_call_or_discard(call_service.db, call)
-
-        ws_token = create_demo_token(call.id)
-
-        logger.info(f"Queued demo call {call.id}")
-
-        return DemoCallResponse(
-            status=CallStatusEnum.QUEUED,
-            message="Демо-звонок поставлен в очередь. Скоро позвоним.",
-            call_id=str(call.id),
-            ws_token=ws_token,
-        )
-
-    except HTTPException:
-        raise
-
-    except Exception as e:
-        logger.exception("Error queuing demo call")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Не удалось инициировать демо-звонок. Попробуйте снова",
         ) from e
 
 

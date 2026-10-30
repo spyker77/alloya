@@ -225,9 +225,6 @@ class WebCallHandler(ControlPlaneMixin):
         finally:
             self.state.finalized = True
 
-    async def _cp_leg_echo_over_injected_line(self) -> None:
-        await self._cp_abort_self_speech()
-
     @property
     def _cp_call_direction(self) -> CallDirectionEnum:
         return CallDirectionEnum.INCOMING

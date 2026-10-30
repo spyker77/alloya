@@ -11,8 +11,8 @@ from sqlalchemy import select
 import src.taskiq.tasks.knowledge as knowledge_task_module
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncStatusEnum
 from src.infrastructure.db import async_session_maker
-from src.infrastructure.storage import save_file
-from src.models.assistant import assistant_knowledge_documents
+from src.infrastructure.storage import get_file, save_file
+from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.pending_external_deletion import PendingExternalDeletion
 from src.services.knowledge import KnowledgeService
@@ -176,22 +176,56 @@ async def test_process_knowledge_document_task_file_not_found(db_session, test_u
     assert doc.status == KnowledgeDocumentStatusEnum.FAILED
 
 
-async def test_process_knowledge_document_task_happy_path(db_session, test_user, create_knowledge_document):
+async def test_process_knowledge_document_task_happy_path(
+    db_session,
+    test_user,
+    create_knowledge_document,
+    create_assistant,
+    monkeypatch,
+):
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
-    await save_file(doc.storage_key, b"hello world contents", "text/plain")
+    assistant = await create_assistant()
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
+    )
+    original = "Осмотр — 2000 ₽. Приём по записи.".encode()
+    normalized = "Осмотр — 2000 ₽; приём по записи."
+    await save_file(doc.storage_key, original, "text/plain")
     await db_session.commit()
+    backend = get_knowledge_backend()
+    upload = AsyncMock(wraps=backend.upload_file)
+    enqueue = AsyncMock()
+    monkeypatch.setattr(type(backend), "upload_file", staticmethod(upload))
+    monkeypatch.setattr("src.services.knowledge.normalize_knowledge_text", AsyncMock(return_value=normalized))
+    monkeypatch.setattr(attach_documents_to_assistant_task, "kiq", enqueue)
 
-    @asynccontextmanager
-    async def _scope():
-        yield db_session
-
-    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
-        result = await process_knowledge_document_task(str(doc.id), str(test_user.workspace_id))
+    result = await process_knowledge_document_task(str(doc.id), str(test_user.workspace_id))
 
     assert result["status"] == "success"
     await db_session.refresh(doc)
-    assert doc.status == KnowledgeDocumentStatusEnum.READY
-    assert doc.vector_store_file_id is not None
+    assert doc.status is KnowledgeDocumentStatusEnum.READY
+    file_id = doc.vector_store_file_id
+    assert file_id is not None
+    assert await get_file(doc.storage_key) == original
+    upload.assert_awaited_once_with(doc.filename, normalized.encode(), "text/plain")
+    enqueue.assert_awaited_once_with(str(assistant.id), [str(doc.id)])
+    attached = await attach_documents_to_assistant_task(*enqueue.await_args.args)
+    assert attached == {"status": "success", "attached": 1, "failed": 0, "skipped": 0}
+    store_id = await db_session.scalar(select(Assistant.vector_store_id).where(Assistant.id == assistant.id))
+    assert store_id is not None
+    assert await backend.attached_file_ids(store_id) == {file_id}
+
+    doc.status = KnowledgeDocumentStatusEnum.PROCESSING
+    await db_session.commit()
+    assert (await process_knowledge_document_task(str(doc.id), str(test_user.workspace_id)))["status"] == "success"
+    assert (await process_knowledge_document_task(str(doc.id), str(test_user.workspace_id)))["status"] == "skipped"
+    await db_session.refresh(doc)
+    assert doc.status is KnowledgeDocumentStatusEnum.READY
+    assert doc.vector_store_file_id == file_id
+    assert upload.await_count == 1
 
 
 async def test_a_document_deleted_mid_upload_takes_its_provider_file_with_it(
@@ -251,10 +285,14 @@ async def test_sync_knowledge_assistant_task_force_purges_and_reindexes(
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
     await save_file(doc.storage_key, b"some content for reindex", content_type="text/plain")
     service = KnowledgeService(db_session)
-    await service.process_document(doc, b"some content for reindex")
+    file_id = await service.backend.upload_file(doc.filename, b"some content for reindex", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
     )
     await service.link_document_to_assistant(assistant, doc)
     await db_session.commit()
@@ -280,10 +318,14 @@ async def test_sync_knowledge_assistant_task_mismatch_reattaches_missing_docs(
 ):
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
     service = KnowledgeService(db_session)
-    await service.process_document(doc, b"content")
+    file_id = await service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
     )
     await db_session.commit()
     assert assistant.vector_store_id is None

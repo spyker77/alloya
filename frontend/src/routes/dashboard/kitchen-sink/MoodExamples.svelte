@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import { Field } from '#lib/components/ui/field/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { MoodSection } from '#lib/components/ui/mood-section/index.js';
@@ -9,7 +8,6 @@
 	import { ChatBubble } from '#lib/components/ui/chat-bubble/index.js';
 	import { MessageList } from '#lib/components/ui/message-list/index.js';
 	import { HandoverDivider } from '#lib/components/ui/handover-divider/index.js';
-	import DemoCallDialog from '#lib/components/website/DemoCallDialog.svelte';
 	import { Speaker } from '#lib/constants.js';
 	import { buildMoodSyncData, findActiveMessageIndex } from '#lib/utils/conversation.js';
 
@@ -34,7 +32,6 @@
 		{ value: 'long', label: 'Длинная расшифровка' }
 	];
 	let selected = $state('ordinary');
-	let demoOpen = $state(false);
 	let audioUrl = $state('');
 	let currentTime = $state(0);
 	let loaded = $state(false);
@@ -118,12 +115,6 @@
 				<Select {...props} bind:value={selected} options={CASES} onchange={() => seek(0)} />
 			{/snippet}
 		</Field>
-		<Button
-			variant="outline"
-			onclick={() => {
-				demoOpen = true;
-			}}>Открыть демо-диалог</Button
-		>
 	</div>
 	<div class="grid items-start gap-4 @4xl:grid-cols-2">
 		<Card>
@@ -177,22 +168,4 @@
 			</CardContent>
 		</Card>
 	</div>
-	{#if demoOpen}
-		<DemoCallDialog
-			bind:open={demoOpen}
-			callState={{
-				step: 'ended',
-				errorMessage: '',
-				transcriptUnavailable: false,
-				messages: messages.map((message) => ({
-					...message,
-					created_at: new Date(Date.UTC(2026, 9, 26, 12, 0, message.at)).toISOString()
-				})),
-				moodPoints: points,
-				summary: null,
-				sentiment: null,
-				sentimentScore: null
-			}}
-		/>
-	{/if}
 </section>

@@ -10,7 +10,9 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 
+from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum, YandexVoiceEnum, default_amplua_for_voice
 from src.enums.billing import (
     BalanceReasonEnum,
@@ -19,7 +21,7 @@ from src.enums.billing import (
     SubscriptionStatusEnum,
 )
 from src.enums.campaign import CallPurposeEnum, CampaignStatusEnum, ScheduleTypeEnum
-from src.enums.common import CurrencyEnum, LanguageEnum
+from src.enums.common import CurrencyEnum, EnvironmentEnum, LanguageEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
     CallDirectionEnum,
@@ -44,7 +46,6 @@ from src.models.message import Message
 from src.models.phone_number import PhoneNumber
 from src.models.team import Team
 from src.models.user import User
-from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.call import AssistantConfig
 from src.schemas.role_config import ROLE_CONFIGS
 from src.services.campaign import CampaignService
@@ -53,6 +54,7 @@ from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.plan_catalog import PLAN_CATALOG, PLAN_NAME_RU
 from src.services.user import UserService
+from src.services.workspace import WorkspaceService
 from src.utils.billing_dates import add_months
 from src.utils.phone_geo import country_for_e164
 from src.utils.time_utils import utcnow
@@ -685,22 +687,25 @@ async def _mark_email_verified(session, user: User) -> None:
 
 
 async def ensure_demo_user(session) -> tuple[User, UUID]:
-    result = await session.execute(select(User).where(User.email == "demo@alloya.ru"))
+    _require_local_seed()
+    result = await session.execute(select(User).where(User.email == CONFIG.EMAIL_DEMO))
     demo_user = result.scalar_one_or_none()
 
     if demo_user:
-        print("\nDemo user already exists, skipping creation")
-        await _mark_email_verified(session, demo_user)
-        ws_result = await session.execute(
-            select(WorkspaceMembership.workspace_id).where(WorkspaceMembership.user_id == demo_user.id).limit(1)
-        )
-        return demo_user, ws_result.scalar_one()
-
-    print("\nCreating demo user and workspace...")
-    demo_user = await UserService(session).create_user(email="demo@alloya.ru", password="DemoPass0+")
+        print("\nDemo user already exists; preserving its password")
+    else:
+        print("\nCreating demo user and workspace...")
+        demo_user = await UserService(session).create_user(email=CONFIG.EMAIL_DEMO, password="DemoPass0+")
+    memberships = await WorkspaceService(session).list_user_memberships(demo_user.id)
+    if not memberships:
+        raise RuntimeError("Demo user needs a workspace")
     await _mark_email_verified(session, demo_user)
-    print(f"  Created demo user: {demo_user.email}")
-    return demo_user, demo_user.memberships[0].workspace_id
+    return demo_user, memberships[0].workspace_id
+
+
+def _require_local_seed() -> None:
+    if CONFIG.ENVIRONMENT == EnvironmentEnum.PROD:
+        raise RuntimeError("Demo seeding is unavailable in production")
 
 
 async def seed_assistants(session, workspace_id: str):
@@ -1072,20 +1077,28 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
     ]
     phones = []
     for number, name, provider, fee, assigned in specs:
-        phone = PhoneNumber(
-            phone_number=number,
-            friendly_name=name,
-            workspace_id=workspace_id,
-            assistant_id=assigned.id if assigned else None,
-            provider=provider,
-            source=PhoneNumberSourceEnum.PROVIDER_RENTED,
-            status=PhoneNumberStatusEnum.ACTIVE,
-            capabilities={"voice": True, "sms": False},
-            monthly_fee_minor=fee,
-            country_code=country.value if (country := country_for_e164(number)) else None,
-            sip_provider_resource_id=number.lstrip("+") if number == OWNED_EXOLVE_DID else None,
+        values = {
+            "phone_number": number,
+            "friendly_name": name,
+            "workspace_id": workspace_id,
+            "assistant_id": assigned.id if assigned else None,
+            "provider": provider,
+            "source": PhoneNumberSourceEnum.PROVIDER_RENTED,
+            "status": PhoneNumberStatusEnum.ACTIVE,
+            "capabilities": {"voice": True, "sms": False},
+            "monthly_fee_minor": fee,
+            "country_code": country.value if (country := country_for_e164(number)) else None,
+            "sip_provider_resource_id": number.lstrip("+") if number == OWNED_EXOLVE_DID else None,
+        }
+        phone = await session.scalar(
+            insert(PhoneNumber)
+            .values(**values)
+            .on_conflict_do_nothing(index_elements=[PhoneNumber.phone_number])
+            .returning(PhoneNumber)
         )
-        session.add(phone)
+        if phone is None:
+            print(f"  Preserved existing phone number: {number}")
+            continue
         phones.append(phone)
     await session.commit()
 
@@ -1365,7 +1378,7 @@ async def seed_billing_data(session, workspace_id: str) -> None:
             currency=CurrencyEnum.RUB,
             status=status,
             payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-            provider_transaction_id=f"cp-txn-demo-{suffix}",
+            provider_transaction_id=f"cp-txn-demo-{workspace_id}-{suffix}",
             description=description,
             paid_at=paid_at,
             service_period_start=service_start if status is PaymentStatusEnum.SUCCEEDED else None,
@@ -1571,6 +1584,7 @@ async def seed_team_call(session, workspace_id: str, team: Team | None, members:
 
 
 async def seed_database() -> None:
+    _require_local_seed()
     try:
         await init_storage()
 
@@ -1594,9 +1608,10 @@ async def seed_database() -> None:
             await seed_billing_data(session, workspace_id)
 
             print("\n✅ Seed data complete!")
-            print("\nDemo credentials:")
-            print("  Email: demo@alloya.ru")
-            print("  Password: DemoPass0+")
+            print("\nLocal demo dashboard login:")
+            print(f"  Email: {demo_user.email}")
+            print("  Initial password: DemoPass0+")
+            print("  Existing passwords are unchanged")
     finally:
         await close_storage()
         await engine.dispose()

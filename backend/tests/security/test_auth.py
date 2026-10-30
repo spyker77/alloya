@@ -13,7 +13,6 @@ from src.security.auth import (
     TOKEN_SUBPROTOCOL_PREFIX,
     _authenticate,
     accept_websocket_with_protocol,
-    authenticate_demo_websocket,
     authenticate_websocket,
     get_current_user_from_token,
     reject_websocket,
@@ -24,19 +23,22 @@ from src.security.jwt import (
     AccessTokenClaims,
     SessionScope,
     create_access_token,
-    create_demo_token,
     create_refresh_token,
 )
 from src.services.api_key import APIKeyService
-from src.services.user import UserService
 
 
 def _make_claims(user_id, workspace_id) -> AccessTokenClaims:
-    return AccessTokenClaims(user_id=user_id, active_workspace_id=workspace_id, scope=SessionScope.WORKSPACE)
+    return AccessTokenClaims(
+        user_id=user_id,
+        token_version=0,
+        active_workspace_id=workspace_id,
+        scope=SessionScope.WORKSPACE,
+    )
 
 
-async def test_get_current_user_valid(db_session, test_user, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_get_current_user_valid(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     auth = await _authenticate(
         api_key=None,
         claims=_make_claims(test_user.user.id, test_user.workspace_id),
@@ -48,8 +50,8 @@ async def test_get_current_user_valid(db_session, test_user, redis_client):
     assert auth.user.email == test_user.user.email
 
 
-async def test_get_current_user_not_found(db_session, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_get_current_user_not_found(db_session):
+    api_key_service = APIKeyService(db_session)
     with pytest.raises(HTTPException) as exc_info:
         await _authenticate(
             api_key=None,
@@ -62,10 +64,10 @@ async def test_get_current_user_not_found(db_session, redis_client):
     assert "Требуется авторизация" in exc_info.value.detail
 
 
-async def test_get_current_user_inactive(db_session, test_user, redis_client):
-    user_service = UserService(db_session)
-    api_key_service = APIKeyService(db_session, redis_client)
-    await user_service.deactivate_user(test_user.user.id)
+async def test_get_current_user_inactive(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
+    test_user.user.is_active = False
+    await db_session.commit()
 
     with pytest.raises(HTTPException) as exc_info:
         await _authenticate(
@@ -79,8 +81,8 @@ async def test_get_current_user_inactive(db_session, test_user, redis_client):
     assert "неактивен" in exc_info.value.detail
 
 
-async def test_get_current_user_with_api_key(db_session, test_user, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_get_current_user_with_api_key(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id, "Test Key", created_by_user_id=test_user.user.id
     )
@@ -91,8 +93,8 @@ async def test_get_current_user_with_api_key(db_session, test_user, redis_client
     assert auth.user.email == test_user.user.email
 
 
-async def test_api_key_grants_the_keys_role_over_its_creators(db_session, test_user, member_in_workspace, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_api_key_grants_the_keys_role_over_its_creators(db_session, test_user, member_in_workspace):
+    api_key_service = APIKeyService(db_session)
     member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
@@ -107,8 +109,8 @@ async def test_api_key_grants_the_keys_role_over_its_creators(db_session, test_u
     assert auth.workspace.role == WorkspaceRoleEnum.OWNER
 
 
-async def test_api_key_outlives_the_person_who_created_it(db_session, test_user, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_api_key_outlives_the_person_who_created_it(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Legacy Key",
@@ -122,8 +124,8 @@ async def test_api_key_outlives_the_person_who_created_it(db_session, test_user,
     assert auth.workspace.workspace_id == test_user.workspace_id
 
 
-async def test_an_orphaned_key_does_not_inherit_the_owner_it_falls_back_to(db_session, test_user, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_an_orphaned_key_does_not_inherit_the_owner_it_falls_back_to(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Legacy Key",
@@ -138,8 +140,8 @@ async def test_an_orphaned_key_does_not_inherit_the_owner_it_falls_back_to(db_se
     assert auth.workspace.role == WorkspaceRoleEnum.MEMBER
 
 
-async def test_a_key_carries_its_own_role_not_its_creators(db_session, test_user, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_a_key_carries_its_own_role_not_its_creators(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Read-only integration",
@@ -153,8 +155,8 @@ async def test_a_key_carries_its_own_role_not_its_creators(db_session, test_user
     assert auth.workspace.role == WorkspaceRoleEnum.MEMBER
 
 
-async def test_get_current_user_invalid_api_key(db_session, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_get_current_user_invalid_api_key(db_session):
+    api_key_service = APIKeyService(db_session)
     with pytest.raises(HTTPException) as exc_info:
         await _authenticate(api_key="invalid_key", claims=None, db=db_session, api_key_service=api_key_service)
 
@@ -162,8 +164,8 @@ async def test_get_current_user_invalid_api_key(db_session, redis_client):
     assert "Недействительный API-ключ" in exc_info.value.detail
 
 
-async def test_resolve_workspace_from_api_key(db_session, test_user, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_resolve_workspace_from_api_key(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     _, plain = await api_key_service.create_api_key(test_user.workspace_id, "mcp", test_user.user.id)
     resolved = await resolve_workspace_from_api_key(plain)
     assert (resolved.workspace_id, resolved.role) == (test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
@@ -172,10 +174,11 @@ async def test_resolve_workspace_from_api_key(db_session, test_user, redis_clien
     assert await resolve_workspace_from_api_key(None) is None
 
 
-async def test_resolve_workspace_rejects_deactivated_user(db_session, test_user, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_resolve_workspace_rejects_deactivated_user(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     _, plain = await api_key_service.create_api_key(test_user.workspace_id, "mcp", test_user.user.id)
-    await UserService(db_session).deactivate_user(test_user.user.id)
+    test_user.user.is_active = False
+    await db_session.commit()
 
     assert await resolve_workspace_from_api_key(plain) is None
     with pytest.raises(HTTPException) as exc_info:
@@ -184,7 +187,7 @@ async def test_resolve_workspace_rejects_deactivated_user(db_session, test_user,
 
 
 async def test_get_current_user_from_token_valid(test_user):
-    token = create_access_token(test_user.user.id, test_user.workspace_id)
+    token = create_access_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
 
     auth = await get_current_user_from_token(token)
 
@@ -199,7 +202,7 @@ async def test_get_current_user_from_token_invalid():
 
 
 async def test_get_current_user_from_token_user_not_found():
-    token = create_access_token(uuid4(), uuid4())
+    token = create_access_token(uuid4(), 0, uuid4())
 
     user = await get_current_user_from_token(token)
 
@@ -207,9 +210,9 @@ async def test_get_current_user_from_token_user_not_found():
 
 
 async def test_get_current_user_from_token_inactive_user(test_user, db_session):
-    user_service = UserService(db_session)
-    await user_service.deactivate_user(test_user.user.id)
-    token = create_access_token(test_user.user.id, test_user.workspace_id)
+    test_user.user.is_active = False
+    await db_session.commit()
+    token = create_access_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
 
     user = await get_current_user_from_token(token)
 
@@ -217,7 +220,7 @@ async def test_get_current_user_from_token_inactive_user(test_user, db_session):
 
 
 async def test_get_current_user_from_token_propagates_db_error(test_user, monkeypatch):
-    token = create_access_token(test_user.user.id, test_user.workspace_id)
+    token = create_access_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
 
     @asynccontextmanager
     async def mock_session_maker():
@@ -239,7 +242,7 @@ async def test_get_current_user_from_token_rejects_refresh(test_user):
 
 
 async def test_authenticate_websocket_valid_token(test_user, mock_websocket):
-    token = create_access_token(test_user.user.id, test_user.workspace_id)
+    token = create_access_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
     mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", "alloya.v1"]}
 
     auth = await authenticate_websocket(mock_websocket, WorkspaceRoleEnum.MEMBER)
@@ -304,40 +307,6 @@ async def test_accept_websocket_never_selects_the_token_protocol(mock_websocket)
     mock_websocket.accept.assert_awaited_once_with(subprotocol=None)
 
 
-def test_authenticate_demo_websocket_valid_token(mock_websocket):
-    call_id = uuid4()
-    token = create_demo_token(call_id)
-    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", "alloya.v1"]}
-
-    result = authenticate_demo_websocket(mock_websocket)
-
-    assert result == call_id
-
-
-def test_authenticate_demo_websocket_no_token(mock_websocket):
-    mock_websocket.scope = {"subprotocols": ["alloya.v1"]}
-
-    result = authenticate_demo_websocket(mock_websocket)
-
-    assert result is None
-
-
-def test_authenticate_demo_websocket_invalid_token(mock_websocket):
-    mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}invalid_jwt", "alloya.v1"]}
-
-    result = authenticate_demo_websocket(mock_websocket)
-
-    assert result is None
-
-
-def test_authenticate_demo_websocket_empty_subprotocols(mock_websocket):
-    mock_websocket.scope = {"subprotocols": []}
-
-    result = authenticate_demo_websocket(mock_websocket)
-
-    assert result is None
-
-
 async def test_reject_websocket_accepts_a_connecting_socket_before_closing(mock_websocket):
     mock_websocket.scope = {"subprotocols": []}
     mock_websocket.client_state = WebSocketState.CONNECTING
@@ -367,14 +336,14 @@ async def test_authenticate_websocket_rejects_a_role_outside_the_allowlist(test_
     ).scalar_one()
     membership.role = WorkspaceRoleEnum.VIEWER
     await db_session.commit()
-    token = create_access_token(test_user.user.id, test_user.workspace_id)
+    token = create_access_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
     mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", "alloya.v1"]}
 
     assert await authenticate_websocket(mock_websocket, WorkspaceRoleEnum.MEMBER) is None
 
 
 async def test_authenticate_websocket_admits_a_role_inside_the_allowlist(test_user, mock_websocket):
-    token = create_access_token(test_user.user.id, test_user.workspace_id)
+    token = create_access_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
     mock_websocket.scope = {"subprotocols": [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", "alloya.v1"]}
 
     auth = await authenticate_websocket(mock_websocket, WorkspaceRoleEnum.MEMBER)
@@ -391,7 +360,8 @@ async def test_still_authorized_true_for_a_live_member(test_user):
 
 async def test_still_authorized_false_once_the_user_is_deactivated(test_user, db_session):
     auth = test_user.as_auth_context()
-    await UserService(db_session).deactivate_user(test_user.user.id)
+    test_user.user.is_active = False
+    await db_session.commit()
 
     assert await still_authorized(auth, WorkspaceRoleEnum.MEMBER) is False
 
@@ -424,9 +394,8 @@ async def test_removing_the_creator_from_the_workspace_does_not_kill_the_key(
     db_session,
     test_user,
     member_in_workspace,
-    redis_client,
 ):
-    api_key_service = APIKeyService(db_session, redis_client)
+    api_key_service = APIKeyService(db_session)
     member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
@@ -444,14 +413,15 @@ async def test_removing_the_creator_from_the_workspace_does_not_kill_the_key(
     assert auth.workspace.role == WorkspaceRoleEnum.MEMBER
 
 
-async def test_the_key_dies_only_with_the_last_active_owner(db_session, test_user, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_the_key_dies_only_with_the_last_active_owner(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Orphan Key",
         created_by_user_id=test_user.user.id,
     )
-    await UserService(db_session).deactivate_user(test_user.user.id)
+    test_user.user.is_active = False
+    await db_session.commit()
 
     with pytest.raises(HTTPException) as exc_info:
         await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)

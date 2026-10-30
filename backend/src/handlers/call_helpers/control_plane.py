@@ -2432,9 +2432,6 @@ class ControlPlaneMixin(ABC):
     @abstractmethod
     async def _cp_leg_speech_started(self) -> None: ...
 
-    @abstractmethod
-    async def _cp_leg_echo_over_injected_line(self) -> None: ...
-
     @property
     @abstractmethod
     def _cp_call_direction(self) -> CallDirectionEnum: ...

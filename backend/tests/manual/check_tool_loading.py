@@ -346,7 +346,6 @@ async def run_attempt(
             False,
             False,
             YandexVoiceEnum.SOFIA,
-            current_business_time(),
         ),
         enabled_integration_connection_ids=[],
         enabled_mcp_connection_ids=None,

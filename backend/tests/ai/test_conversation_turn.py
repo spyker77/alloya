@@ -236,11 +236,15 @@ def test_native_basis_is_bounded_metadata_not_a_domain_turn_field():
 
 def test_callback_wire_requires_terms_while_runtime_retains_unusable_proposals_for_the_owner():
     validator = Draft202012Validator(conversation_decision_schema(ConversationSpeechEnum.REQUIRED))
+    sentence_validator = Draft202012Validator(conversation_sentence_schema(ConversationSpeechEnum.REQUIRED))
     for actions in ([], ["schedule_callback"], ["cancel_callback"]):
         for metadata in ({}, {"callback": None}, {"callback": CALLBACK}, {"callback": {"request_state": "active"}}):
             value = {"basis": "Условия компании учтены", **_turn(actions=actions), **metadata}
-            wire_valid = metadata == {"callback": CALLBACK if actions else None}
+            wire_valid = metadata == {"callback": CALLBACK} if actions else metadata in ({}, {"callback": None})
             assert validator.is_valid(value) is wire_valid, value
+            sentence_value = {name: field for name, field in value.items() if name != "speech"}
+            sentence_value["sentences"] = [value["speech"]]
+            assert sentence_validator.is_valid(sentence_value) is wire_valid, sentence_value
             if actions or metadata in ({}, {"callback": None}):
                 decision = ConversationDecision.model_validate(value)
                 assert decision.actions == actions

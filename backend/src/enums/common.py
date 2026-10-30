@@ -53,7 +53,6 @@ class TokenTypeEnum(StrEnum):
     REFRESH = "refresh"
     RESET = "reset"
     VERIFY = "verify"
-    DEMO = "demo"
     STREAM = "stream"
 
 

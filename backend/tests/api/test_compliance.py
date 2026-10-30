@@ -4,8 +4,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select, update
 
+from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.compliance import ComplianceAuditActionEnum, ExternalObjectKindEnum
+from src.enums.knowledge import KnowledgeBackendEnum
 from src.enums.telephony import CALL_TERMINAL_STATUSES, CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum
 from src.models.call import Call
 from src.models.call_session import CallSession
@@ -424,10 +426,11 @@ async def test_collect_workspace_storage_keys_empty(db_session):
     assert keys.avatar_keys == []
 
 
-async def test_purge_workspace_external_data_counts(db_session):
+async def test_purge_workspace_external_data_counts(db_session, monkeypatch):
+    monkeypatch.setattr(CONFIG, "KNOWLEDGE_BACKEND", KnowledgeBackendEnum.VECTOR_STORE)
     with (
         patch("src.services.compliance.delete_file", new_callable=AsyncMock) as mock_delete_file,
-        patch("src.services.compliance.get_yandex_vector_store_client") as mock_yandex,
+        patch("src.services.knowledge_backends.get_yandex_vector_store_client") as mock_yandex,
     ):
         mock_yandex.return_value.vector_stores.delete = AsyncMock(return_value=None)
         mock_yandex.return_value.files.delete = AsyncMock(return_value=None)
@@ -453,12 +456,13 @@ async def test_purge_workspace_external_data_counts(db_session):
 
 
 async def test_purge_defers_what_the_providers_refuse_and_still_finishes(monkeypatch, db_session):
+    monkeypatch.setattr(CONFIG, "KNOWLEDGE_BACKEND", KnowledgeBackendEnum.VECTOR_STORE)
     monkeypatch.setattr(
         "src.services.compliance.delete_file",
         AsyncMock(side_effect=Exception("storage unavailable")),
     )
     workspace_id = uuid4()
-    with patch("src.services.compliance.get_yandex_vector_store_client") as mock_yandex:
+    with patch("src.services.knowledge_backends.get_yandex_vector_store_client") as mock_yandex:
         mock_yandex.return_value.vector_stores.delete = AsyncMock(side_effect=Exception("forbidden"))
         mock_yandex.return_value.files.delete = AsyncMock(return_value=None)
 

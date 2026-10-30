@@ -114,7 +114,7 @@
 
 	<HeroHeading title={msgs?.heroTitle() ?? ''} subtitle={msgs?.heroSubtitle() ?? ''} />
 
-	<LiveDemoCall context={vertical.slug} />
+	<LiveDemoCall />
 </HeroSection>
 
 <TrustBar

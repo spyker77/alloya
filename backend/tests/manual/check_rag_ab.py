@@ -20,7 +20,6 @@ from src.ai.tool_call_parsing import (
 )
 from src.config import CONFIG
 from src.infrastructure.yandex import get_yandex_vector_store_client
-from src.utils.time_utils import current_business_time
 
 from ._conversation_spec import KB_SALON_PROMPT, Expect, Scenario, _kb_config, _setup_assistant
 from ._grounded_chain import FILE_SEARCH_MAX_RESULTS, KB_ANSWER_REASONING_EFFORT
@@ -41,7 +40,6 @@ def realtime_system_prompt() -> str:
         can_transfer_to_human=True,
         can_schedule_callback=True,
         voice="marina",
-        now=current_business_time(),
     )
 
 

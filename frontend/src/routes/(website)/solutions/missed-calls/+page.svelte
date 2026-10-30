@@ -81,7 +81,7 @@
 
 	<HeroHeading title={m.website_missedcalls_hero_title()} subtitle={m.website_missedcalls_hero_subtitle()} />
 
-	<LiveDemoCall context="missed-calls" />
+	<LiveDemoCall />
 </HeroSection>
 
 <TrustBar items={trustItems} label={m.website_missedcalls_hero_badge()} />

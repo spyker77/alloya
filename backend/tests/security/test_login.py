@@ -21,4 +21,3 @@ async def test_start_login_returns_identity_session_without_memberships(db_sessi
 
     assert result.user.id == test_user.user.id
     assert result.active_workspace_id is None
-    assert result.needs_workspace is True

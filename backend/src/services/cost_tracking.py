@@ -1,16 +1,13 @@
 import asyncio
 import logging
-from dataclasses import dataclass
-from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.models import MODEL_REGISTRY, Unit, price_usage, serialize_units
 from src.config import CONFIG
-from src.enums.billing import VENDOR_SPEND_CATEGORIES, CostCategoryEnum
+from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
@@ -21,17 +18,6 @@ logger = logging.getLogger(__name__)
 
 COST_PRECISION = 6
 FX_LOOKUP_TIMEOUT_SECONDS = 2.0
-
-
-@dataclass(frozen=True)
-class VendorSpend:
-    category: str
-    currency: CurrencyEnum
-    amount_minor: int | None
-    proxy_amount_minor: int | None
-    estimated_events: int
-    unknown_events: int
-    unclassified_events: int
 
 
 class CostService:
@@ -131,56 +117,6 @@ class CostService:
         )
 
     @staticmethod
-    async def record_external_usd(
-        workspace_id: UUID,
-        category: CostCategoryEnum,
-        source: str,
-        amount_usd: float,
-        call_id: UUID | None = None,
-        detail: dict | None = None,
-    ) -> bool:
-        try:
-            if amount_usd <= 0:
-                return False
-
-            usd_to_rub = await CostService._usd_to_rub_or_none(category)
-            merged_detail = {
-                **(detail or {}),
-                "provider_amount": amount_usd,
-                "provider_currency": CurrencyEnum.USD.value,
-                "provider_cost_usd": round(amount_usd, COST_PRECISION),
-            }
-            if usd_to_rub is not None:
-                merged_detail["usd_to_rub"] = usd_to_rub
-
-            stmt = (
-                pg_insert(CostEvent)
-                .values(
-                    workspace_id=workspace_id,
-                    call_id=call_id,
-                    category=category,
-                    amount_minor=round(amount_usd * (usd_to_rub or 1) * 100),
-                    currency=CurrencyEnum.RUB if usd_to_rub is not None else CurrencyEnum.USD,
-                    source=source,
-                    detail=merged_detail,
-                )
-                .on_conflict_do_nothing()
-            )
-
-            async with db_context() as db:
-                result = await db.execute(stmt)
-                await db.commit()
-                if result.rowcount:
-                    return True
-                sid = (detail or {}).get("message_sid") or (detail or {}).get("call_sid")
-                logger.info(f"Skipping duplicate {category.value} cost for call {call_id} ({source}, sid={sid})")
-                return False
-        except Exception as e:
-            scope = f"call {call_id}" if call_id else f"workspace {workspace_id}"
-            logger.warning(f"Failed to record {category.value} cost for {scope}: {e}")
-            return False
-
-    @staticmethod
     async def record_estimate(
         workspace_id: UUID,
         call_id: UUID | None,
@@ -217,52 +153,6 @@ class CostService:
             result = await db.execute(stmt)
             await db.commit()
         return bool(result.rowcount)
-
-    @staticmethod
-    async def vendor_spend_by_category(
-        workspace_id: UUID,
-        period_start: datetime | None = None,
-        period_end: datetime | None = None,
-    ) -> list[VendorSpend]:
-        filters = [
-            CostEvent.workspace_id == workspace_id,
-            CostEvent.category.in_([c.value for c in VENDOR_SPEND_CATEGORIES]),
-        ]
-        if period_start is not None:
-            filters.append(CostEvent.created_at >= period_start)
-        if period_end is not None:
-            filters.append(CostEvent.created_at < period_end)
-
-        async with db_context() as db:
-            result = await db.execute(
-                select(
-                    CostEvent.category,
-                    CostEvent.currency,
-                    func.coalesce(func.sum(CostEvent.amount_minor), 0),
-                    func.count().filter(CostEvent.detail["estimated"].as_boolean().is_(True)),
-                    func.count().filter(CostEvent.detail["cost_known"].as_boolean().is_(False)),
-                    func.count().filter(CostEvent.detail["estimated"].as_boolean().is_(None)),
-                    func.count(),
-                )
-                .where(*filters)
-                .group_by(CostEvent.category, CostEvent.currency)
-                .order_by(CostEvent.category, CostEvent.currency)
-            )
-            spending = []
-            for category, currency, amount, estimated, unknown, unclassified, count in result.all():
-                rental = category == CostCategoryEnum.PHONE_NUMBER_RENTAL.value
-                spending.append(
-                    VendorSpend(
-                        category,
-                        currency,
-                        None if rental else int(amount),
-                        int(amount) if rental else None,
-                        estimated,
-                        count if rental else unknown,
-                        unclassified,
-                    )
-                )
-            return spending
 
 
 def record_rental_cost(

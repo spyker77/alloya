@@ -239,7 +239,8 @@ async def test_reconcile_attaches_missing_files_when_link_errored_earlier(
 ):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
-    await service.process_document(doc, b"content")
+    file_id = await service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
         assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)

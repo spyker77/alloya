@@ -8,17 +8,13 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from src.config import CONFIG
 from src.enums.common import TokenTypeEnum
-from src.handlers.call_helpers.constants import LIMITS
 from src.security.jwt import (
-    DEMO_TOKEN_TTL,
     SessionScope,
     create_access_token,
-    create_demo_token,
     create_refresh_token,
     create_reset_token,
     create_stream_token,
     create_verify_token,
-    decode_demo_token,
     decode_refresh_token,
     decode_reset_token,
     decode_stream_token,
@@ -31,12 +27,13 @@ from src.security.jwt import (
 def test_create_access_token():
     user_id = uuid4()
 
-    token = create_access_token(user_id, uuid4())
+    token = create_access_token(user_id, 3, uuid4())
 
     assert isinstance(token, str)
     assert len(token) > 50
     payload = jwt.decode(token, CONFIG.SECRET_KEY, algorithms=["HS256"])
     assert payload["sub"] == str(user_id)
+    assert payload["version"] == 3
     assert "exp" in payload
     assert "iat" in payload
 
@@ -44,7 +41,7 @@ def test_create_access_token():
 def test_create_access_token_custom_expiry():
     user_id = uuid4()
 
-    token = create_access_token(user_id, uuid4(), expires_delta=timedelta(hours=1))
+    token = create_access_token(user_id, 3, uuid4(), expires_delta=timedelta(hours=1))
 
     payload = jwt.decode(token, CONFIG.SECRET_KEY, algorithms=["HS256"])
     assert payload["sub"] == str(user_id)
@@ -52,7 +49,7 @@ def test_create_access_token_custom_expiry():
 
 def test_verify_token_valid():
     user_id = uuid4()
-    token = create_access_token(user_id, uuid4())
+    token = create_access_token(user_id, 3, uuid4())
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
 
     result = verify_token(credentials)
@@ -73,7 +70,7 @@ def test_verify_token_invalid():
 
 def test_verify_token_expired():
     user_id = uuid4()
-    token = create_access_token(user_id, uuid4(), expires_delta=timedelta(seconds=-1))
+    token = create_access_token(user_id, 3, uuid4(), expires_delta=timedelta(seconds=-1))
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
 
     with pytest.raises(HTTPException) as exc_info:
@@ -120,7 +117,7 @@ def test_verify_token_wrong_secret():
 
 def test_decode_token_valid():
     user_id = uuid4()
-    token = create_access_token(user_id, uuid4())
+    token = create_access_token(user_id, 3, uuid4())
 
     result = decode_token(token)
 
@@ -132,7 +129,10 @@ def test_decode_token_valid():
     "make_token",
     [
         pytest.param(lambda: "invalid_token", id="invalid"),
-        pytest.param(lambda: create_access_token(uuid4(), uuid4(), expires_delta=timedelta(seconds=-1)), id="expired"),
+        pytest.param(
+            lambda: create_access_token(uuid4(), 3, uuid4(), expires_delta=timedelta(seconds=-1)),
+            id="expired",
+        ),
         pytest.param(
             lambda: jwt.encode({"exp": 9999999999, "iat": 1234567890}, CONFIG.SECRET_KEY, algorithm="HS256"),
             id="no_type",
@@ -143,7 +143,14 @@ def test_decode_token_valid():
             ),
             id="missing_sub",
         ),
-        pytest.param(lambda: create_demo_token(uuid4()), id="demo_token"),
+        pytest.param(
+            lambda: jwt.encode(
+                {"sub": str(uuid4()), "type": "demo", "iat": 1234567890, "exp": 9999999999},
+                CONFIG.SECRET_KEY,
+                algorithm="HS256",
+            ),
+            id="demo_token",
+        ),
     ],
 )
 def test_decode_token_returns_none(make_token):
@@ -167,7 +174,7 @@ def test_decode_refresh_token_valid():
 def test_identity_session_tokens_have_no_workspace_affinity():
     user_id = uuid4()
 
-    access = decode_token(create_access_token(user_id, None))
+    access = decode_token(create_access_token(user_id, 3, None))
     refresh = decode_refresh_token(create_refresh_token(user_id, 4, None))
 
     assert access is not None
@@ -198,7 +205,7 @@ def test_refresh_token_rejects_malformed_workspace_affinity():
 @pytest.mark.parametrize(
     "make_token",
     [
-        pytest.param(lambda: create_access_token(uuid4(), uuid4()), id="access_token"),
+        pytest.param(lambda: create_access_token(uuid4(), 3, uuid4()), id="access_token"),
         pytest.param(
             lambda: jwt.encode(
                 {"type": "refresh", "exp": 9999999999, "iat": 1234567890}, CONFIG.SECRET_KEY, algorithm="HS256"
@@ -220,65 +227,18 @@ def test_decode_refresh_token_returns_none(make_token):
     assert decode_refresh_token(make_token()) is None
 
 
-def test_create_demo_token():
-    call_id = uuid4()
-
-    token = create_demo_token(call_id)
-
-    assert isinstance(token, str)
-    assert len(token) > 50
-    payload = jwt.decode(token, CONFIG.SECRET_KEY, algorithms=["HS256"])
-    assert payload["sub"] == str(call_id)
-    assert payload["type"] == "demo"
-    assert "exp" in payload
-    assert "iat" in payload
-
-
-def test_demo_token_outlives_the_longest_call_and_post_call_delivery():
-    assert DEMO_TOKEN_TTL.total_seconds() >= LIMITS.MAX_CALL_LENGTH + 5 * 60
-
-
-def test_decode_demo_token_valid():
-    call_id = uuid4()
-    token = create_demo_token(call_id)
-
-    result = decode_demo_token(token)
-
-    assert result == call_id
-
-
-@pytest.mark.parametrize(
-    "make_token",
-    [
-        pytest.param(lambda: create_access_token(uuid4(), uuid4()), id="access_token"),
-        pytest.param(
-            lambda: jwt.encode(
-                {"sub": str(uuid4()), "type": "demo", "exp": 1, "iat": 0},
-                CONFIG.SECRET_KEY,
-                algorithm="HS256",
-            ),
-            id="expired",
-        ),
-        pytest.param(
-            lambda: jwt.encode(
-                {"type": "demo", "exp": 9999999999, "iat": 1234567890},
-                CONFIG.SECRET_KEY,
-                algorithm="HS256",
-            ),
-            id="missing_sub",
-        ),
-        pytest.param(lambda: "not.a.valid.token", id="invalid"),
-    ],
-)
-def test_decode_demo_token_returns_none(make_token):
-    assert decode_demo_token(make_token()) is None
-
-
 @pytest.mark.parametrize(
     "make_token",
     [
         pytest.param(lambda: create_refresh_token(uuid4(), 1, None), id="refresh"),
-        pytest.param(lambda: create_demo_token(uuid4()), id="demo"),
+        pytest.param(
+            lambda: jwt.encode(
+                {"sub": str(uuid4()), "type": "demo", "iat": 1234567890, "exp": 9999999999},
+                CONFIG.SECRET_KEY,
+                algorithm="HS256",
+            ),
+            id="demo",
+        ),
         pytest.param(
             lambda: jwt.encode(
                 {"sub": str(uuid4()), "exp": 9999999999, "iat": 1234567890},
@@ -323,8 +283,15 @@ def test_decode_stream_token_valid():
 @pytest.mark.parametrize(
     "make_token",
     [
-        pytest.param(lambda: create_access_token(uuid4(), uuid4()), id="access_token"),
-        pytest.param(lambda: create_demo_token(uuid4()), id="demo_token"),
+        pytest.param(lambda: create_access_token(uuid4(), 3, uuid4()), id="access_token"),
+        pytest.param(
+            lambda: jwt.encode(
+                {"sub": str(uuid4()), "type": "demo", "iat": 1234567890, "exp": 9999999999},
+                CONFIG.SECRET_KEY,
+                algorithm="HS256",
+            ),
+            id="demo_token",
+        ),
         pytest.param(
             lambda: jwt.encode(
                 {"sub": str(uuid4()), "type": "stream", "exp": 1, "iat": 0},
@@ -354,11 +321,10 @@ MATRIX_CALL_ID = uuid4()
 MATRIX_EMAIL = "matrix@example.com"
 
 TOKEN_MINTERS = {
-    TokenTypeEnum.ACCESS: lambda: create_access_token(MATRIX_USER_ID, MATRIX_WORKSPACE_ID),
+    TokenTypeEnum.ACCESS: lambda: create_access_token(MATRIX_USER_ID, 3, MATRIX_WORKSPACE_ID),
     TokenTypeEnum.REFRESH: lambda: create_refresh_token(MATRIX_USER_ID, 3, MATRIX_WORKSPACE_ID),
     TokenTypeEnum.RESET: lambda: create_reset_token(MATRIX_USER_ID, 3),
     TokenTypeEnum.VERIFY: lambda: create_verify_token(MATRIX_USER_ID, MATRIX_EMAIL),
-    TokenTypeEnum.DEMO: lambda: create_demo_token(MATRIX_CALL_ID),
     TokenTypeEnum.STREAM: lambda: create_stream_token(MATRIX_CALL_ID),
 }
 
@@ -367,7 +333,6 @@ TOKEN_DECODERS = {
     TokenTypeEnum.REFRESH: decode_refresh_token,
     TokenTypeEnum.RESET: decode_reset_token,
     TokenTypeEnum.VERIFY: decode_verify_token,
-    TokenTypeEnum.DEMO: decode_demo_token,
     TokenTypeEnum.STREAM: decode_stream_token,
 }
 
@@ -392,7 +357,6 @@ TOKEN_PAYLOAD_CLAIMS = {
     TokenTypeEnum.REFRESH: {"version": 3},
     TokenTypeEnum.RESET: {"version": 3},
     TokenTypeEnum.VERIFY: {"email": MATRIX_EMAIL},
-    TokenTypeEnum.DEMO: {},
     TokenTypeEnum.STREAM: {},
 }
 
@@ -442,3 +406,17 @@ def test_verify_token_rejects_a_malformed_active_workspace():
 
     assert exc_info.value.status_code == 401
     assert "Недействительное содержимое токена" in exc_info.value.detail
+
+
+def test_access_token_versions_reject_malformed_values_and_preserve_legacy_zero():
+    payload = {
+        "sub": str(MATRIX_USER_ID),
+        "type": TokenTypeEnum.ACCESS,
+        "active_workspace_id": str(MATRIX_WORKSPACE_ID),
+        "exp": 9999999999,
+    }
+    legacy = decode_token(jwt.encode(payload, CONFIG.SECRET_KEY, algorithm="HS256"))
+    assert legacy is not None and legacy.token_version == 0
+    for version in (None, True, False, "0", -1, 1.5):
+        token = jwt.encode(payload | {"version": version}, CONFIG.SECRET_KEY, algorithm="HS256")
+        assert decode_token(token) is None, version

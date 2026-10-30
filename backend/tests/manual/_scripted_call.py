@@ -10,6 +10,7 @@ from ._judge import judge_rubric
 from ._spoken import normalize_spoken, spoken_values
 from ._web_call import (
     GREETING_TIMEOUT,
+    PLAYBACK_WAIT_CAP_S,
     RESPONSE_TIMEOUT,
     VAD_CLOSE_SILENCE_S,
     caller_clip,
@@ -20,7 +21,6 @@ from ._web_call import (
 
 BARGE_IN_AFTER_S = 1.2
 REPLY_GAP_S = 0.4
-PLAYBACK_WAIT_CAP_S = 120.0
 NON_ANSWER_LINES = BRIDGE_LINES | {IDLE_REENGAGE_LINE, IDLE_FAREWELL_LINE, CALLER_REPEAT_LINE}
 
 

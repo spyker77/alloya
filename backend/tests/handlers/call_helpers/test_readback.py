@@ -23,18 +23,18 @@ def test_callback_correction_preserves_every_digit_and_asks_without_claiming_a_b
         assert "Перезвонить в ближайшие минуты на номер" in line
         assert normalize_spoken(number.lstrip("+")) in normalize_spoken(line)
         assert value_was_read_back("phone", number, line)
-        assert line.startswith("Перезвон ещё не назначен")
+        assert line.startswith("Перезвонить ")
         assert line.endswith("всё верно?")
         assert not any(char.isdigit() for char in line)
     line = callback_confirmation_line({"datetime": "02.01 в 15:30"}, False)
     assert "02.01 в 15:30" in line
-    assert "номер" not in line
+    assert "на номер, с которого звоните" in line
 
 
 def test_a_moved_callback_is_asked_about_as_a_move_not_as_a_new_booking():
     for when in ("02.01 в 15:30", CALLBACK_SOON_WORDING):
         line = callback_confirmation_line({"datetime": when}, True)
-        assert line == f"Перезвон ещё не перенесён. Перезвонить {when}, всё верно?"
+        assert line == f"Перезвон ещё не перенесён. Перезвонить {when} на номер, с которого звоните, всё верно?"
         assert ends_with_confirmation_question(line)
 
 
@@ -42,8 +42,9 @@ def test_only_an_exact_callback_read_back_counts_as_the_confirmation_question():
     expected = callback_confirmation_line({"datetime": "02.01 в 15:00"}, False)
     cases = {
         expected: True,
+        expected.replace(" на номер, с которого звоните", ""): False,
         expected.upper().replace("Ё", "Е").replace(" ", "  "): True,
-        expected.replace("ещё не назначен", "уже назначен"): False,
+        f"Перезвон уже назначен. {expected}": False,
         expected.replace("всё верно?", "всё верно."): False,
         expected.replace("15:00", "15:00 по времени Владивостока"): False,
         expected.replace("Перезвонить", "Не перезвонить"): False,

@@ -26,15 +26,6 @@ NARRATED_QUERY_TAG_RE = re.compile(r"<[^<>]*?\bquery\s*=[^<>]*>", re.IGNORECASE)
 TRUNCATED_CALL_RE = re.compile(r"(?P<name>[A-Za-z_][A-Za-z0-9_.-]*)\s*\{.*$", re.DOTALL)
 
 
-class RecoverableToolError(RuntimeError):
-    pass
-
-
-def is_unoffered_tool_error(error_text: str) -> bool:
-    t = error_text.lower()
-    return "unexpected tool" in t or "unmatched tool call" in t
-
-
 @dataclass(frozen=True)
 class InlineToolCall:
     name: str

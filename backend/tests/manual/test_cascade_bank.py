@@ -72,7 +72,7 @@ BOOKED = callback_scheduled_line(
 )
 
 
-@pytest.mark.parametrize("terminal_usage", [False, True])
+@pytest.mark.parametrize("terminal_usage", ["missing", "empty_choices", "finished_choice", "mixed_choices"])
 async def test_generation_recorder_keeps_interim_usage_raw_without_certifying_final_usage(terminal_usage):
     interim = ChatCompletionChunk.model_validate(
         {
@@ -85,7 +85,13 @@ async def test_generation_recorder_keeps_interim_usage_raw_without_certifying_fi
         }
     )
     final = interim.model_copy(deep=True)
-    final.choices = []
+    if terminal_usage in {"finished_choice", "mixed_choices"}:
+        final.choices[0].delta.content = ""
+        final.choices[0].finish_reason = "stop"
+        if terminal_usage == "mixed_choices":
+            final.choices.append(final.choices[0].model_copy(update={"index": 1, "finish_reason": None}))
+    else:
+        final.choices = []
     final.usage.completion_tokens = 12
     final.usage.total_tokens = 32
 
@@ -98,7 +104,7 @@ async def test_generation_recorder_keeps_interim_usage_raw_without_certifying_fi
 
         async def __aiter__(self):
             yield interim
-            if terminal_usage:
+            if terminal_usage != "missing":
                 yield final
             raise ConnectionError("Generation disconnected")
 
@@ -108,9 +114,11 @@ async def test_generation_recorder_keeps_interim_usage_raw_without_certifying_fi
             async for _ in stream:
                 pass
     assert record["received"] and record["closed"] and not record["exhausted"]
-    assert record["usage"] == (final.usage.model_dump(mode="json") if terminal_usage else None)
+    assert record["usage"] == (
+        final.usage.model_dump(mode="json") if terminal_usage in {"empty_choices", "finished_choice"} else None
+    )
     assert record["chunks"][0]["response"]["usage"]["completion_tokens"] == 1
-    assert len(record["chunks"]) == (2 if terminal_usage else 1)
+    assert len(record["chunks"]) == (2 if terminal_usage != "missing" else 1)
     assert record["error"] == "ConnectionError: Generation disconnected"
 
 

@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
+import jwt
 import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
@@ -10,21 +11,13 @@ from src.api.live import _send_processing_calls_from_db
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.infrastructure.db import db_context
-from src.main import app
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.message import Message
-from src.schemas.call import AssistantConfigSnapshot
 from src.services import call as call_service
 from src.services import call_session as call_session_service
 from src.services.api_key import APIKeyService
 from src.services.call_state import claim_call_for_dialing
-from src.services.demo import (
-    DEMO_CALLS_PER_NUMBER_PER_DAY,
-    DemoAssistantInfo,
-    demo_quota_exceeded,
-    get_demo_context_addendum,
-)
 
 
 async def test_get_live_calls(
@@ -986,8 +979,8 @@ async def test_test_call_blocked_when_billing_inactive(test_client, auth_headers
     assert response.status_code == 402
 
 
-async def test_test_call_rejected_for_api_key(test_client, db_session, redis_client, test_user, create_assistant):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_test_call_rejected_for_api_key(test_client, db_session, test_user, create_assistant):
+    api_key_service = APIKeyService(db_session)
     assistant = await create_assistant()
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
@@ -1120,363 +1113,6 @@ async def test_dial_blocks_premium_destination(
 
     assert response.status_code == 400
     assert "не поддерживаются" in response.json()["error"]["message"].lower()
-
-
-async def test_demo_call_success(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70000000001"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["status"] == "queued"
-    mock_task.kiq.assert_awaited_once()
-
-
-async def test_demo_call_rejected_without_internal_key(test_client):
-    response = await test_client.post("/calls/demo", json={"phone_number": "+70001234568"})
-
-    assert response.status_code == 403
-    assert "внутренний" in response.json()["error"]["message"].lower()
-
-
-async def test_demo_call_rejected_with_wrong_key(test_client):
-    response = await test_client.post(
-        "/calls/demo",
-        json={"phone_number": "+70001234568"},
-        headers={"X-Internal-Key": "wrong-key"},
-    )
-
-    assert response.status_code == 403
-
-
-@pytest.mark.parametrize(
-    "platform_caller_id,demo_info,expected_detail",
-    [
-        ("", None, "не настро"),
-        ("+70001234567", None, "не настро"),
-    ],
-    ids=["no-platform-caller-id", "no-demo-assistant"],
-)
-async def test_demo_call_misconfigured(test_client, platform_caller_id, demo_info, expected_detail):
-    app.state.demo_assistant = demo_info
-    with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = platform_caller_id
-
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70000000002"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-
-    assert response.status_code == 503
-    assert expected_detail in response.json()["error"]["message"].lower()
-
-
-async def test_demo_call_assistant_not_found(test_client):
-    app.state.demo_assistant = DemoAssistantInfo(assistant_id=uuid4(), workspace_id=uuid4())
-    with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70000000003"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-
-    assert response.status_code == 503
-    assert "не найден" in response.json()["error"]["message"].lower()
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"phone_number": "aaaaaaaaaa"},
-        {"phone_number": "+" + "1" * 25},
-    ],
-    ids=["invalid-e164", "phone-too-long"],
-)
-async def test_demo_call_validation_422(test_client, payload):
-    response = await test_client.post("/calls/demo", json=payload, headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY})
-    assert response.status_code == 422
-
-
-async def test_demo_call_context_survives_queued_snapshot_and_media_preparation(
-    test_client,
-    test_assistant,
-    db_session,
-):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70000000004", "context": "beauty"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-
-    assert response.status_code == 200
-
-    queued = await db_session.get(Call, mock_task.kiq.call_args[0][0])
-    snapshot = AssistantConfigSnapshot.model_validate(queued.assistant_config)
-    addendum = get_demo_context_addendum("beauty")
-    assert addendum is not None
-    assert snapshot.raw_system_prompt == f"{test_assistant.system_prompt}\n\n{addendum}"
-    prepared = await call_service.CallService(db_session).prepare_assistant_config(snapshot)
-    assert prepared.system_prompt.count(addendum) == 1
-    assert prepared.assistant_id == test_assistant.id
-    assert prepared.workspace_id == test_assistant.workspace_id
-    assert test_assistant.system_prompt not in ("", snapshot.raw_system_prompt)
-
-
-async def test_demo_call_with_unknown_context_succeeds(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70000000005", "context": "unknown-vertical"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "queued"
-
-
-async def test_demo_call_with_locale_overrides_language(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70000000006", "locale": "en"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-
-    assert response.status_code == 200
-
-
-async def test_demo_call_with_invalid_locale_succeeds(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70000000007", "locale": "xx"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "queued"
-
-
-async def test_demo_call_with_context_and_locale(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-
-        response = await test_client.post(
-            "/calls/demo",
-            json={
-                "phone_number": "+70000000008",
-                "context": "hotels",
-                "locale": "en",
-            },
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "queued"
-
-
-@pytest.mark.parametrize(
-    "phone,expected_fragment",
-    [
-        ("+972541234567", "только для номеров с кодами"),
-        ("+491701234567", "только для номеров с кодами"),
-        ("+14155551234", "только для номеров с кодами"),
-        ("+447400123456", "только для номеров с кодами"),
-        ("+881623432333", "только для номеров с кодами"),
-        ("+88224001234", "только для номеров с кодами"),
-        ("+380441234567", "только для номеров с кодами"),
-    ],
-    ids=["israel", "germany", "usa", "uk", "iridium", "intl-networks", "ukraine"],
-)
-async def test_demo_call_blocks_non_ru_country(test_client, test_assistant, phone, expected_fragment):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": phone},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-    assert response.status_code == 400
-    assert expected_fragment in response.json()["error"]["message"].lower()
-
-
-@pytest.mark.parametrize(
-    "phone",
-    ["+78031234567", "+78041234567", "+78091234567"],
-    ids=["803-paid-info", "804-intl-cards", "809-paid-info"],
-)
-async def test_demo_call_blocks_ru_premium_prefixes(test_client, test_assistant, phone):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": phone},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-    assert response.status_code == 400
-    assert "не поддерживается" in response.json()["error"]["message"].lower()
-
-
-async def test_demo_call_allows_ru_mobile(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70001234567"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-    assert response.status_code == 200
-    assert response.json()["status"] == "queued"
-
-
-async def test_demo_call_allows_belarus(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+375001234567"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-    assert response.status_code == 200
-
-
-async def test_demo_call_allows_ru_toll_free_800(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with (
-        patch("src.api.calls.CONFIG") as mock_config,
-        patch("src.services.dial.process_call_task") as mock_task,
-    ):
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        mock_task.kiq = AsyncMock()
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+78001234567"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-    assert response.status_code == 200
-
-
-async def test_demo_call_bot_trap_silently_drops_before_destination_check(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+70001234567", "fax_number": "i-am-a-bot"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-    assert response.status_code == 503
-
-
-async def test_demo_call_bot_trap_silently_drops_for_blocked_country(test_client, test_assistant):
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    with patch("src.api.calls.CONFIG") as mock_config:
-        mock_config.PLATFORM_CALLER_ID = "+70007654321"
-        response = await test_client.post(
-            "/calls/demo",
-            json={"phone_number": "+972541234567", "fax_number": "x"},
-            headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-        )
-    assert response.status_code == 503
 
 
 async def test_test_call_queue_failure_returns_error(test_client, auth_headers, create_assistant, db_session):
@@ -1686,42 +1322,22 @@ async def test_an_explicit_updated_at_is_not_overwritten(db_session, create_call
     assert stored == aged
 
 
-async def test_the_demo_stops_ringing_the_same_number_all_day(
-    test_client,
-    test_assistant,
-    create_call,
-    db_session,
-    monkeypatch,
-):
-    monkeypatch.setattr(CONFIG, "PLATFORM_CALLER_ID", "+70005550000")
-    app.state.demo_assistant = DemoAssistantInfo(
-        assistant_id=test_assistant.id,
-        workspace_id=test_assistant.workspace_id,
-    )
-    victim = "+70001112233"
-    for _ in range(DEMO_CALLS_PER_NUMBER_PER_DAY):
-        await create_call(called_number=victim)
-    await db_session.commit()
-
-    r = await test_client.post(
-        "/calls/demo",
-        json={"phone_number": victim, "context": None},
-        headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
-    )
-
-    assert r.status_code == 429
-
-
-async def test_a_campaign_by_another_workspace_never_locks_a_prospect_out_of_the_demo(
-    db_session,
-    create_call,
-    test_user,
-):
-    prospect = "+70001112233"
-    for _ in range(DEMO_CALLS_PER_NUMBER_PER_DAY):
-        await create_call(called_number=prospect)
-    await db_session.commit()
-
-    assert await demo_quota_exceeded(db_session, test_user.workspace_id, prospect) == "number_daily"
-    assert await demo_quota_exceeded(db_session, uuid4(), prospect) is None
-    assert await demo_quota_exceeded(db_session, test_user.workspace_id, "+70009998877") is None
+async def test_anonymous_demo_dialing_is_retired(test_client, db_session):
+    before = set((await db_session.scalars(select(Call.id))).all())
+    with patch("src.services.dial.process_call_task") as task:
+        task.kiq = AsyncMock()
+        for headers in ({}, {"X-Internal-Key": CONFIG.INTERNAL_API_KEY}):
+            response = await test_client.post("/calls/demo", json={"phone_number": "+70000000001"}, headers=headers)
+            assert response.status_code in (404, 405)
+        old_token = jwt.encode(
+            {"sub": str(uuid4()), "type": "demo", "exp": 9999999999, "iat": 1234567890},
+            CONFIG.SECRET_KEY,
+            algorithm="HS256",
+        )
+        response = await test_client.post(
+            f"/live/demo/{uuid4()}/cancel",
+            headers={"Authorization": f"Bearer {old_token}"},
+        )
+        assert response.status_code in (404, 405)
+        task.kiq.assert_not_awaited()
+    assert set((await db_session.scalars(select(Call.id))).all()) == before

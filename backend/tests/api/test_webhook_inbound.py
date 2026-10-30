@@ -1,5 +1,4 @@
 import asyncio
-from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -14,7 +13,6 @@ from src.enums.websocket import WebSocketCloseEnum
 from src.security.jwt import create_stream_token
 from src.services.call import CallService
 from src.services.call_session import HANDLER_ID, CallSessionService
-from src.utils.time_utils import current_business_time
 
 
 def _stream_ws(token: str | None, via: str = "header", draining: bool = False) -> AsyncMock:
@@ -161,8 +159,6 @@ async def test_media_admission_reassembles_only_platform_instructions_from_the_f
     teammate.description = "Другие вопросы"
     await db_session.commit()
     await CallSessionService(db_session).acquire_slot(call.id, None, test_user.workspace_id)
-    admission = current_business_time() + timedelta(days=2)
-    monkeypatch.setattr("src.services.call.current_business_time", lambda: admission)
     monkeypatch.setattr("src.services.call.can_workspace_make_calls", AsyncMock(return_value=(False, "")))
     handler = AsyncMock()
     handler.state = SimpleNamespace(concurrency=None)
@@ -178,7 +174,6 @@ async def test_media_admission_reassembles_only_platform_instructions_from_the_f
         bool(queued.forward_phone_number),
         False,
         queued.voice,
-        admission,
     )
     assert runtime.system_prompt == expected
     assert runtime.raw_system_prompt == queued.raw_system_prompt

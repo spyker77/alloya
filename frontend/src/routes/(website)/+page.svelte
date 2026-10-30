@@ -20,7 +20,6 @@
 	import ComparisonSection from '#lib/components/website/ComparisonSection.svelte';
 	import LifecycleSection from '#lib/components/website/LifecycleSection.svelte';
 	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
-	import { demoCallOrb } from '#lib/stores/demo-call-orb.svelte.js';
 
 	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
 	import CtaSection from '#lib/components/website/CtaSection.svelte';
@@ -36,8 +35,6 @@
 	{#snippet decoration()}
 		<VoiceOrb
 			class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
-			amplitude={demoCallOrb.amplitude}
-			reactive={demoCallOrb.active}
 		/>
 	{/snippet}
 

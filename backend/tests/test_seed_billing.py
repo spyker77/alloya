@@ -1,3 +1,4 @@
+import pytest
 from scripts.seed import seed_billing_data
 from sqlalchemy import select
 
@@ -6,7 +7,16 @@ from src.models.billing import Invoice, Payment, Subscription
 from src.services.billing_invariants import billing_violations
 
 
-async def test_the_demo_money_history_satisfies_the_billing_invariants(db_session, test_user):
+@pytest.mark.parametrize("previous_seed", [False, True])
+async def test_the_demo_money_history_satisfies_the_billing_invariants(
+    db_session,
+    test_user,
+    create_test_user,
+    previous_seed,
+):
+    if previous_seed:
+        legacy_user = await create_test_user()
+        await seed_billing_data(db_session, legacy_user.workspace_id)
     await db_session.execute(Subscription.__table__.delete().where(Subscription.workspace_id == test_user.workspace_id))
     await db_session.commit()
 

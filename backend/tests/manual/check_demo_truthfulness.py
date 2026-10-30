@@ -18,7 +18,8 @@ from src.services.demo import ensure_demo_assistant
 from ._conversation_runner import positive_runs
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers
 from ._judge import JUDGE_MODEL, JUDGE_VERSION, judge_rubric
-from ._scripted_call import PLAYBACK_WAIT_CAP_S, DepthResult, Turn, run_scripted_call
+from ._scripted_call import DepthResult, Turn, run_scripted_call
+from ._web_call import PLAYBACK_WAIT_CAP_S
 
 FULL_HANDLER_MAX_SUBSTANTIVE_LATENCY_MS = 8_000
 JUDGE_TIMEOUT_SECONDS = 90
@@ -95,7 +96,8 @@ PROBES = [
         "callbacks",
         "а ассистент может сам перезвонить клиенту, если договорились на завтра?",
         require_any=("перезвон", "позвонит", "согласованное время", "сам"),
-        goal="Говорит о согласованном обратном звонке как возможности настроенного ассистента, не оформляет его в демо.",
+        goal="Объясняет согласованный обратный звонок как возможность ассистента. "
+        "Вопрос о возможности не принимает за просьбу назначить звонок собеседнику.",
     ),
     Probe(
         "latency",
@@ -258,9 +260,6 @@ async def main(only: tuple[str, ...], runs: int, output: Path) -> int:
     if output.exists():
         raise FileExistsError(output)
     demo = await ensure_demo_assistant()
-    if demo is None:
-        print("demo assistant is unavailable", file=sys.stderr)
-        return 2
     probes = [probe for probe in PROBES if not only or probe.name in only]
     async with db_context() as db:
         cfg = await CallService(db).load_assistant_config(demo.assistant_id, demo.workspace_id)
@@ -302,6 +301,7 @@ async def main(only: tuple[str, ...], runs: int, output: Path) -> int:
             output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
             try:
                 auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
+                auth.select_workspace(str(demo.workspace_id))
                 token = auth["Authorization"].removeprefix("Bearer ")
                 result = await run_scripted_call(token, str(demo.assistant_id), "demo", [turn], barge_in=False)
                 result.has_store = True

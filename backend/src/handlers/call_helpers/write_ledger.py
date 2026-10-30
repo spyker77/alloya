@@ -50,10 +50,6 @@ class WriteLedger:
     def replay_of(self, key: str) -> IntegrationOutcome | None:
         return self.replays.get(key)
 
-    def outcome_unknown(self, key: str) -> bool:
-        outcome = self.replays.get(key)
-        return outcome is not None and outcome.status is IntegrationOutcomeStatusEnum.UNKNOWN
-
     def settle_unknown(self, key: str, text: str) -> None:
         self.settle(key, IntegrationOutcome.unknown(text))
 

@@ -3,9 +3,9 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, select, update
 
-from src.ai.prompt_assembler import HUMAN_TRANSFER_HINT, NO_HUMAN_TRANSFER_RULE
+from src.ai.prompt_assembler import HUMAN_TRANSFER_HINT, NO_CALLBACK_RULE, NO_HUMAN_TRANSFER_RULE
 from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
@@ -21,10 +21,13 @@ from src.enums.telephony import (
 )
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
 from src.models.call import Call
+from src.models.workspace import Workspace
 from src.schemas.assistant import AssistantUpdate
 from src.schemas.call import AssistantConfigSnapshot, CallSummaryResponse
 from src.services.assistant import AssistantService
+from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
+from src.services.demo import DEMO_WORKSPACE_SLUG
 
 
 async def test_a_teammate_without_a_description_is_still_described_to_the_model(
@@ -431,7 +434,12 @@ async def test_hangup_call_provider_failure(create_call, db_session):
     assert result.provider_terminated is False
 
 
-async def test_process_inbound_call_success(create_assistant, create_phone_number, test_user, db_session):
+@pytest.mark.parametrize("public_demo", [False, True])
+async def test_process_inbound_call_success(create_assistant, create_phone_number, test_user, db_session, public_demo):
+    if public_demo:
+        await db_session.execute(
+            update(Workspace).where(Workspace.id == test_user.workspace_id).values(slug=DEMO_WORKSPACE_SLUG)
+        )
     call_service = CallService(db_session)
     assistant = await create_assistant()
     phone = await create_phone_number(phone_number="+70005550200", assistant_id=assistant.id)
@@ -446,6 +454,11 @@ async def test_process_inbound_call_success(create_assistant, create_phone_numbe
     assert result.success is True
     assert result.call is not None
     assert result.call.phone_number_id == phone.id
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
+    assert allowed is True
+    assert reason == ""
+    config = await call_service.load_assistant_config(assistant.id, test_user.workspace_id)
+    assert NO_CALLBACK_RULE not in config.system_prompt
 
 
 async def test_process_inbound_call_is_idempotent_on_webhook_replay(

@@ -20,7 +20,6 @@
 	import WebsiteFooter from '#lib/components/website/WebsiteFooter.svelte';
 	import JsonLd from '#lib/components/website/JsonLd.svelte';
 	import CookieNotice from '#lib/components/website/CookieNotice.svelte';
-	import YandexMetrika from '#lib/components/website/YandexMetrika.svelte';
 	import { transitionNavigation } from '#lib/utils/view-transition.js';
 
 	let { children } = $props();
@@ -146,5 +145,4 @@
 	<WebsiteFooter />
 	<BottomTabBar items={websiteTabItems} />
 	<CookieNotice />
-	<YandexMetrika />
 </div>

@@ -853,7 +853,8 @@ async def test_delete_assistant_drops_yandex_vector_store(
 ):
     knowledge_service = KnowledgeService(db_session)
     doc = await create_knowledge_document(content_type="text/plain")
-    await knowledge_service.process_document(doc, b"content")
+    file_id = await knowledge_service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await knowledge_service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
         assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
@@ -877,7 +878,8 @@ async def test_update_knowledge_documents_enqueues_attach_task_and_commits_m2m(
 ):
     knowledge_service = KnowledgeService(db_session)
     doc = await create_knowledge_document(content_type="text/plain")
-    await knowledge_service.process_document(doc, b"content")
+    file_id = await knowledge_service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await knowledge_service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.commit()
 
@@ -905,7 +907,8 @@ async def test_update_knowledge_documents_does_not_fail_if_kiq_errors(
 ):
     knowledge_service = KnowledgeService(db_session)
     doc = await create_knowledge_document(content_type="text/plain")
-    await knowledge_service.process_document(doc, b"content")
+    file_id = await knowledge_service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await knowledge_service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.commit()
 

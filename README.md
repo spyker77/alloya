@@ -59,7 +59,17 @@ Users are organized into **workspaces** with role-based access:
    - API docs: <http://localhost/docs>
    - Storage console: <http://localhost:9001> (`STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY`)
 
-**Demo login:** `demo@alloya.ru` / `DemoPass0+` (after `make seed`)
+**Local demo dashboard login:** `demo@alloya.ru` / `DemoPass0+` for a new account.
+`make seed` uses `CONFIG.EMAIL_DEMO` and the account's first workspace, matching ordinary login.
+It refuses production and preserves existing passwords and phone-number ownership. Manual harnesses
+use the established demo login; their authentication helpers accept explicit credentials and workspace
+selection when a check needs another workspace. Frontend scripts retain their existing credential
+overrides. No separate QA account or QA credential environment variables are required.
+Previously created QA accounts and their data are left intact.
+
+The public demo owner (`CONFIG.EMAIL_DEMO`) is created with `DemoPass0+`; bootstrap never changes
+an existing password. Change that known default manually through account settings or password reset
+when securing the production demo account. A private repository does not make the default a secret.
 
 Local/test S3 uses [SeaweedFS](https://github.com/seaweedfs/seaweedfs) in single-node mode, pinned by release
 and multi-architecture digest in `compose.yml`, `compose.test.yml` and `helm/values.yaml`; update these

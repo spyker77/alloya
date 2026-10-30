@@ -927,7 +927,7 @@ class CascadeSession:
             decision.callback = None
         if intervening_input and (
             decision.action is not ControlAction.STAY
-            or decision.intent is not CallerIntentEnum.QUESTION
+            or decision.intent not in (CallerIntentEnum.QUESTION, CallerIntentEnum.OTHER)
             or decision.actions
             or not decision.speech
         ):
@@ -1057,8 +1057,11 @@ class CascadeSession:
                                 raise ValueError("Sentence prefix changed")
                             if (
                                 not sentences
-                                or projected["intent"] != CallerIntentEnum.QUESTION
                                 or projected["action"] != ControlAction.STAY
+                                or (
+                                    projected["intent"] != CallerIntentEnum.QUESTION
+                                    and (projected["intent"] != CallerIntentEnum.OTHER or projected["actions"])
+                                )
                             ):
                                 continue
                             self.admit_turn(

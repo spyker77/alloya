@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import delete, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.billing import TRIAL_PLAN_SLUG, LegalEntityProfileStatusEnum, SubscriptionStatusEnum
@@ -19,15 +19,6 @@ from src.models.user import User
 from src.models.workspace import Workspace, WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
 from src.models.workspace_membership_event import WorkspaceMembershipEvent
-from src.services.compliance import (
-    collect_workspace_file_ids,
-    collect_workspace_storage_keys,
-    collect_workspace_vector_store_ids,
-    lock_workspaces_for_deletion,
-    purge_workspace_external_data,
-)
-from src.services.financial_retention import stage_financial_archive
-from src.services.phone_number import PhoneNumberService
 from src.utils.legal_forms import LEGAL_FORM_COUNTRY, derive_tax_id_kind
 from src.utils.time_utils import utcnow
 
@@ -216,27 +207,6 @@ class WorkspaceService:
         await self.db.commit()
         return workspace
 
-    async def delete_workspace(self, workspace_id: UUID) -> bool:
-        try:
-            workspaces = await lock_workspaces_for_deletion(self.db, [workspace_id])
-            if not workspaces:
-                await self.db.rollback()
-                return False
-            external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
-            vector_store_ids = await collect_workspace_vector_store_ids(self.db, workspace_id)
-            yandex_file_ids = await collect_workspace_file_ids(self.db, workspace_id)
-            await purge_workspace_external_data(self.db, workspace_id, external_keys, vector_store_ids, yandex_file_ids)
-        except Exception:
-            await self.db.rollback()
-            raise
-        await PhoneNumberService(self.db).release_workspace_rented_phones(workspace_id)
-        await stage_financial_archive(self.db, workspaces[0], utcnow())
-        await self.db.execute(delete(Workspace).where(Workspace.id == workspace_id))
-        await self.db.commit()
-
-        logger.info(f"Workspace {workspace_id} deleted")
-        return True
-
     async def _add_membership(self, workspace_id: UUID, user_id: UUID, role: WorkspaceRoleEnum) -> WorkspaceMembership:
         membership = WorkspaceMembership(workspace_id=workspace_id, user_id=user_id, role=role, joined_at=utcnow())
         self.db.add(membership)
@@ -275,25 +245,6 @@ class WorkspaceService:
         )
         return list(result.scalars().all())
 
-    async def count_workspace_members(self, workspace_id: UUID) -> int:
-        result = await self.db.execute(
-            select(func.count())
-            .select_from(WorkspaceMembership)
-            .where(WorkspaceMembership.workspace_id == workspace_id)
-        )
-        return result.scalar() or 0
-
-    async def count_owners(self, workspace_id: UUID) -> int:
-        result = await self.db.execute(
-            select(func.count())
-            .select_from(WorkspaceMembership)
-            .where(
-                WorkspaceMembership.workspace_id == workspace_id,
-                WorkspaceMembership.role == WorkspaceRoleEnum.OWNER,
-            )
-        )
-        return result.scalar() or 0
-
     async def list_workspace_users(self, workspace_id: UUID) -> list[WorkspaceMemberView]:
         result = await self.db.execute(
             select(User, WorkspaceMembership.role)
@@ -302,53 +253,6 @@ class WorkspaceService:
             .order_by(User.created_at.asc())
         )
         return [WorkspaceMemberView(user=user, role=role) for user, role in result.all()]
-
-    async def update_user_role(
-        self,
-        workspace_id: UUID,
-        user_id: UUID,
-        new_role: WorkspaceRoleEnum,
-    ) -> WorkspaceMemberView | None:
-        membership = await self.get_membership(user_id, workspace_id)
-        if not membership:
-            return None
-        previous_role = membership.role
-        membership.role = new_role
-        self._record_membership_event(
-            WorkspaceMembershipEventTypeEnum.ROLE_CHANGED,
-            workspace_id,
-            user_id,
-            None,
-            new_role,
-            previous_role,
-            invite_id=None,
-            details=None,
-        )
-        await self.db.commit()
-
-        result = await self.db.execute(select(User).where(User.id == user_id))
-        user = result.scalar_one_or_none()
-        if user is None:
-            return None
-        return WorkspaceMemberView(user=user, role=new_role)
-
-    async def remove_user_from_workspace(self, workspace_id: UUID, user_id: UUID) -> bool:
-        membership = await self.get_membership(user_id, workspace_id)
-        if not membership:
-            return False
-        self._record_membership_event(
-            WorkspaceMembershipEventTypeEnum.MEMBER_REMOVED,
-            workspace_id,
-            user_id,
-            None,
-            membership.role,
-            previous_role=None,
-            invite_id=None,
-            details=None,
-        )
-        await self._delete_membership_and_revoke(membership, user_id)
-        await self.db.commit()
-        return True
 
     async def _lock_owner_memberships(self, workspace_id: UUID) -> list[WorkspaceMembership]:
         result = await lock_rows(
@@ -533,10 +437,6 @@ class WorkspaceService:
         logger.info(f"Created invite {invite.id} for workspace {workspace_id}")
         return invite
 
-    async def get_invite_by_code(self, code: str) -> WorkspaceInvite | None:
-        result = await self.db.execute(select(WorkspaceInvite).where(WorkspaceInvite.code == code))
-        return result.scalar_one_or_none()
-
     async def list_invites(self, workspace_id: UUID) -> list[WorkspaceInvite]:
         result = await self.db.execute(
             select(WorkspaceInvite)
@@ -664,8 +564,3 @@ async def get_workspace_owner(db: AsyncSession, workspace_id: UUID) -> User | No
         )
     )
     return result.scalar_one_or_none()
-
-
-async def get_workspace_owner_email(db: AsyncSession, workspace_id: UUID) -> str:
-    owner = await get_workspace_owner(db, workspace_id)
-    return owner.email if owner else ""

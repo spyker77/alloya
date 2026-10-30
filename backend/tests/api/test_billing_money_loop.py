@@ -7,6 +7,7 @@ from uuid import UUID
 
 import httpx2
 import orjson
+import pytest
 import time_machine
 from sqlalchemy import select, update
 
@@ -136,12 +137,36 @@ async def load_subscription(db_session, workspace_id) -> Subscription:
     return subscription
 
 
+@pytest.mark.parametrize(
+    "initial_status",
+    [SubscriptionStatusEnum.TRIALING, SubscriptionStatusEnum.PAST_DUE, SubscriptionStatusEnum.CANCELLED],
+)
 async def test_the_whole_money_loop_from_checkout_to_autorenewal(
-    test_client, auth_headers, db_session, test_user, create_billing_plan, monkeypatch
+    test_client,
+    auth_headers,
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+    monkeypatch,
+    initial_status,
 ):
     _configure_cloudpayments(monkeypatch)
     plan = await create_billing_plan(slug="money-loop", monthly_price=2_990_000, included_minutes=1000)
     fake = FakeCloudPayments()
+
+    if initial_status is not SubscriptionStatusEnum.TRIALING:
+        await create_subscription(
+            plan=plan,
+            status=initial_status,
+            current_period_end=utcnow() - timedelta(days=3),
+        )
+    before = await load_subscription(db_session, test_user.workspace_id)
+    subscription_id = before.id
+    assert before.status is initial_status
+    overview = await test_client.get("/billing/overview", headers=auth_headers)
+    assert overview.status_code == 200
+    assert overview.json()["can_subscribe"] is True
 
     payment_id = await subscribe_over_http(test_client, auth_headers, plan, fake)
     assert fake.orders[0]["AccountId"] == str(test_user.workspace_id)
@@ -151,6 +176,7 @@ async def test_the_whole_money_loop_from_checkout_to_autorenewal(
     assert webhook.status_code == 200
 
     subscription = await load_subscription(db_session, test_user.workspace_id)
+    assert subscription.id == subscription_id
     assert subscription.status == SubscriptionStatusEnum.ACTIVE
     assert subscription.provider_token == ISSUED_TOKEN
 

@@ -51,7 +51,7 @@ from src.services.phone_number import PhoneNumberService
 from src.services.telephony_termination import terminate_call_leg
 from src.utils.db_utils import paginate
 from src.utils.phone import normalize_to_e164
-from src.utils.time_utils import current_business_time, utcnow
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -812,14 +812,13 @@ class CallService:
                 )
             )
         )
-        can_schedule_callback, _ = await can_workspace_make_calls(self.db, snapshot.workspace_id)
+        callback_allowed, _ = await can_workspace_make_calls(self.db, snapshot.workspace_id)
         prompt = assemble_system_prompt(
             snapshot.raw_system_prompt,
             has_knowledge_base=has_knowledge_base,
             can_transfer_to_human=can_transfer_to_human(snapshot.enabled_builtin_tools, snapshot.forward_phone_number),
-            can_schedule_callback=can_schedule_callback,
+            can_schedule_callback=callback_allowed,
             voice=snapshot.voice,
-            now=current_business_time(),
         )
         return AssistantConfig(**snapshot.model_dump(), system_prompt=prompt)
 

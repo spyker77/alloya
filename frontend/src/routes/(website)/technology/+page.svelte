@@ -394,5 +394,5 @@
 	subtitle={m.website_technology_cta_subtitle()}
 	compact
 	primaryHref="/"
-	primaryLabel={m.website_testcall_submit()}
+	primaryLabel={m.website_demo_link()}
 />

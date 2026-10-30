@@ -44,7 +44,7 @@ from src.services.subscription_renewal import (
     process_wire_renewal,
 )
 from src.services.subscription_state import note_unpaid_invoice, termination_at
-from src.services.workspace import WorkspaceService
+from src.services.user import UserService
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
@@ -983,7 +983,7 @@ async def test_operator_receipt_dry_run_has_no_financial_writes(db_session, crea
 async def test_operator_receipt_for_deleted_workspace_is_recorded_for_review(db_session, test_user, create_payment):
     payment = await create_payment(payment_provider=PaymentProviderEnum.TBANK_BUSINESS)
     await db_session.commit()
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     args = Namespace(
         payment_id=payment.id,
         receipt_id="archived-bank-proof",

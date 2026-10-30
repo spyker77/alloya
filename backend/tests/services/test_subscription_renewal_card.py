@@ -16,7 +16,7 @@ from src.enums.billing import (
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
-from src.enums.common import TaskSkipReasonEnum
+from src.enums.common import TaskSkipReasonEnum, WorkspaceRoleEnum
 from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import db_context
@@ -31,7 +31,9 @@ from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import Invoice, Payment, Subscription
 from src.models.financial_archive import FinancialArchive
+from src.models.user import User
 from src.models.workspace import Workspace
+from src.models.workspace_membership import WorkspaceMembership
 from src.services.billing import resolve_entitlement
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
@@ -47,7 +49,7 @@ from src.services.subscription_state import (
     TERMINATION_FLOOR,
     termination_at,
 )
-from src.services.workspace import WorkspaceService
+from src.services.user import UserService
 from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.time_utils import utcnow
 
@@ -190,9 +192,18 @@ async def test_card_renewal_freezes_partner_attribution_before_charge(committed_
     world = committed_billing_world
     async with db_context() as db:
         partner = Workspace(name="Partner", slug=f"partner-{uuid4().hex}")
-        db.add(partner)
+        partner_owner = User(email=f"partner-{uuid4().hex}@example.com", password_hash="unused")
+        db.add_all([partner, partner_owner])
         await db.flush()
-        partner_id = partner.id
+        partner_id, partner_user_id = partner.id, partner_owner.id
+        db.add(
+            WorkspaceMembership(
+                user_id=partner_user_id,
+                workspace_id=partner_id,
+                role=WorkspaceRoleEnum.OWNER,
+                joined_at=utcnow(),
+            )
+        )
         workspace = await db.get(Workspace, world.workspace_id)
         original_partner_id = None if change == "refer_direct_customer" else partner_id
         workspace.partner_id = original_partner_id
@@ -200,7 +211,11 @@ async def test_card_renewal_freezes_partner_attribution_before_charge(committed_
         sub.provider_token = "renewal-token"
         sub.current_period_end = utcnow() + timedelta(hours=1)
         await apply_balance_delta(
-            db, sub, 200_000 - sub.credit_balance, BalanceReasonEnum.PLAN_CHANGE_CHARGE, {"fixture": "renewal"}
+            db,
+            sub,
+            200_000 - sub.credit_balance,
+            BalanceReasonEnum.PLAN_CHANGE_CHARGE,
+            {"fixture": "renewal"},
         )
         await db.commit()
     snapshots = []
@@ -214,9 +229,9 @@ async def test_card_renewal_freezes_partner_attribution_before_charge(committed_
                 workspace.partner_id = partner_id
                 await db.commit()
             else:
-                await WorkspaceService(db).delete_workspace(
-                    partner_id if change == "delete_partner" else world.workspace_id
-                )
+                assert (
+                    await UserService(db).delete_user(partner_user_id if change == "delete_partner" else world.user_id)
+                ).workspace_deleted
         return ChargeResult(ChargeOutcome.APPROVED, provider_transaction_id="renewal-attribution-paid")
 
     provider = _charging_provider(ChargeResult(ChargeOutcome.APPROVED))
@@ -1049,7 +1064,7 @@ async def test_a_card_return_after_deletion_preserves_only_financial_metadata(
 
     async def delete_before_unknown(**kwargs):
         async with db_context() as db:
-            await WorkspaceService(db).delete_workspace(workspace_id)
+            await UserService(db).delete_user(test_user.user.id)
             archive = (
                 await db.execute(select(FinancialArchive).where(FinancialArchive.workspace_id == workspace_id))
             ).scalar_one()

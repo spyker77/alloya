@@ -32,7 +32,7 @@ class RecordedCompletionStream:
             raise
         self.record["chunks"].append({"at_s": time.monotonic(), "response": chunk.model_dump(mode="json")})
         self.record["received"] = True
-        if not chunk.choices and chunk.usage is not None:
+        if chunk.usage is not None and all(choice.finish_reason is not None for choice in chunk.choices):
             self.record["usage"] = chunk.usage.model_dump(mode="json")
         return chunk
 

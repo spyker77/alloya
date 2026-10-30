@@ -13,13 +13,13 @@ from src.models.workspace import Workspace, WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
 from src.services.user import UserService
 from src.utils.time_utils import utcnow
+from tests.manual._helper import DEFAULT_EMAIL
 
 FIXTURE_EMAIL = "identity-e2e@example.com"
 ZERO_MEMBERSHIP_EMAIL = "identity-zero-e2e@example.com"
 FIXTURE_PASSWORD = "IdentityE2EPass0+"
 VALID_INVITE_CODE = "identity-e2e-valid"
 EXPIRED_INVITE_CODE = "identity-e2e-expired"
-DEMO_EMAIL = "demo@alloya.ru"
 
 
 async def _cleanup() -> None:
@@ -42,9 +42,9 @@ async def _cleanup() -> None:
 async def _setup() -> dict[str, str]:
     await _cleanup()
     async with async_session_maker() as session:
-        demo_user = (await session.execute(select(User).where(User.email == DEMO_EMAIL))).scalar_one_or_none()
+        demo_user = (await session.execute(select(User).where(User.email == DEFAULT_EMAIL))).scalar_one_or_none()
         if demo_user is None:
-            raise RuntimeError("Demo user is missing; run `make seed` before `make e2e-identity`.")
+            raise RuntimeError("QA user is missing; run `make seed` before `make e2e-identity`.")
         demo_workspace_id = (
             await session.execute(
                 select(WorkspaceMembership.workspace_id)

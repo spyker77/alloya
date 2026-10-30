@@ -16,7 +16,6 @@ from src.handlers.call_helpers.provider import tool_outcome_command, trigger_res
 from src.handlers.call_helpers.test_mode import DESTRUCTIVE_REFUSED_MESSAGE
 from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
-from src.utils.time_utils import utcnow
 
 from ._provider_socket import (
     BASELINE_REALTIME_MODEL,
@@ -56,7 +55,6 @@ SYSTEM_PROMPT = assemble_system_prompt(
     can_transfer_to_human=True,
     can_schedule_callback=True,
     voice=YandexVoiceEnum.SOFIA,
-    now=utcnow(),
 )
 
 SALON_TOOLS = [tool.to_realtime_format() for tool in registry.get(IntegrationProviderEnum.YCLIENTS).tools]

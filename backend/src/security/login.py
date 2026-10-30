@@ -12,10 +12,6 @@ class LoginComplete:
     user: User
     active_workspace_id: UUID | None
 
-    @property
-    def needs_workspace(self) -> bool:
-        return self.active_workspace_id is None
-
 
 async def start_login(
     user: User,

@@ -15,8 +15,10 @@ from openai.types.chat import ChatCompletion
 
 from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
 from src.config import CONFIG
+from src.enums.knowledge import KnowledgeDocumentStatusEnum
+from src.infrastructure.storage import save_file
 from src.services import knowledge_extraction
-from src.services.knowledge import KnowledgeService, indexable_payload
+from src.services.knowledge import indexable_payload
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.knowledge_extraction import (
     ARCHIVE_SCAN_CHUNK,
@@ -30,6 +32,7 @@ from src.services.knowledge_extraction import (
     extract,
     markdown_payload,
 )
+from src.taskiq.tasks.knowledge import process_knowledge_document_task
 
 SCAN_PDF_BYTES = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF"
 XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -214,11 +217,18 @@ async def test_the_store_receives_markdown_not_the_workbook(db_session, create_k
         )
 
     monkeypatch.setattr(CONFIGURED_KB_MODEL.client.chat.completions, "create", respond)
-    doc = await create_knowledge_document(filename="прайс.xlsx", content_type=XLSX_CONTENT_TYPE)
-    service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(
+        filename="прайс.xlsx",
+        content_type=XLSX_CONTENT_TYPE,
+        status=KnowledgeDocumentStatusEnum.PROCESSING,
+    )
+    await save_file(doc.storage_key, build_xlsx(), XLSX_CONTENT_TYPE)
 
     with kb_qualifier_agent.override(model=CONFIGURED_KB_MODEL):
-        await service.process_document(doc, build_xlsx())
+        result = await process_knowledge_document_task(str(doc.id), str(doc.workspace_id))
+    assert result == {"status": "success"}
+    await db_session.refresh(doc)
+    assert doc.status is KnowledgeDocumentStatusEnum.READY
 
     stored_name, stored_bytes = FakeKnowledgeBackend._read_file(doc.vector_store_file_id)
     condition = "- Позиция: Окрашивание; Условие: краска НЕ входит, от 1200 ₽"

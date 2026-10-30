@@ -11,7 +11,6 @@
     (dict "name" "auth-register"  "path" "/api/auth/register"  "match" "Path"       "average" 30   "period" "1h"  "burst" 10)
     (dict "name" "auth-password"  "path" "/api/auth/password"  "match" "PathPrefix" "average" 10   "period" "15m" "burst" 5)
     (dict "name" "calls-dial"     "path" "/api/calls/dial"     "match" "Path"       "average" 300  "period" "1m"  "burst" 100)
-    (dict "name" "calls-demo"     "path" "/api/calls/demo"     "match" "Path"       "average" 5    "period" "1m"  "burst" 5)
     (dict "name" "knowledge-sync" "path" "/api/knowledge/sync" "match" "Path"       "average" 1    "period" "1m"  "burst" 1)
     (dict "name" "contact"        "path" "/api/contact"        "match" "Path"       "average" 10   "period" "1h"  "burst" 5)
     (dict "name" "billing-topup"  "path" "/api/billing/topup"  "match" "PathPrefix" "average" 10   "period" "1m"  "burst" 10)

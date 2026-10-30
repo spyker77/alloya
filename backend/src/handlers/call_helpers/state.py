@@ -39,7 +39,6 @@ class TurnLatency:
 @dataclass
 class TurnLatencyTracker:
     turns: list[TurnLatency] = field(default_factory=list)
-    tool_timings: dict[int, dict] = field(default_factory=dict)
     vad_window_ms: float = float(CALL_VAD_SILENCE_MS)
     _awaiting_answer: TurnLatency | None = None
 
@@ -65,10 +64,6 @@ class TurnLatencyTracker:
         turn.inference_ms = round(inference_ms, 1)
         turn.felt_ms = round(inference_ms + self.vad_window_ms, 1)
         return turn
-
-    def record_tool_timing(self, timing: dict) -> None:
-        turn_index = self._awaiting_answer.turn_index if self._awaiting_answer is not None else len(self.turns)
-        self.tool_timings[turn_index] = timing
 
     @staticmethod
     def _stats(values: list[float]) -> dict:
@@ -108,8 +103,6 @@ class TurnLatencyTracker:
                 for t in self.turns
             ],
         }
-        if self.tool_timings:
-            base["tool_timings"] = self.tool_timings
         return base
 
 
@@ -208,9 +201,3 @@ class TaskState:
                 and not (keep_session_heartbeat and task is self.session_heartbeat)
             ):
                 task.cancel()
-
-
-def settled_result[T](task: asyncio.Future[T] | None) -> T | None:
-    if task is None or not task.done() or task.cancelled() or task.exception() is not None:
-        return None
-    return task.result()

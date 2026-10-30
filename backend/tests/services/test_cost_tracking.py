@@ -1,6 +1,3 @@
-from datetime import timedelta
-from uuid import uuid4
-
 import pytest
 from sqlalchemy import select
 
@@ -9,8 +6,8 @@ from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.models.cost_event import CostEvent
-from src.services.cost_tracking import CostService, VendorSpend, record_rental_cost
-from src.utils.time_utils import utcnow
+from src.models.workspace import Workspace
+from src.services.cost_tracking import CostService
 from tests.conftest import TEST_USD_TO_RUB
 
 CHAT_MODEL = "gpt-6-sol"
@@ -197,196 +194,6 @@ async def test_record_chat_completion_swallows_unknown_model(create_call, test_u
     assert any("Failed to record playground cost" in r.message for r in caplog.records)
 
 
-@pytest.mark.parametrize(
-    "category,has_call",
-    [
-        (CostCategoryEnum.TELEPHONY_VOICE, True),
-        (CostCategoryEnum.TELEPHONY_SMS, True),
-        (CostCategoryEnum.FRAUD_DETECTION, False),
-    ],
-)
-async def test_record_external_usd_converts_to_rub(category, has_call, create_call, test_user, db_session):
-    call = await create_call() if has_call else None
-    await db_session.commit()
-
-    amount_usd = 0.123
-    await CostService.record_external_usd(
-        workspace_id=test_user.workspace_id,
-        category=category,
-        source="test-provider",
-        amount_usd=amount_usd,
-        call_id=call.id if has_call else None,
-        detail={"trace": "x"},
-    )
-
-    result = await db_session.execute(
-        select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id, CostEvent.category == category)
-    )
-    event = result.scalar_one()
-    assert event.amount_minor == round(amount_usd * TEST_USD_TO_RUB * 100)
-    assert event.source == "test-provider"
-    assert event.detail["trace"] == "x"
-    assert event.detail["provider_cost_usd"] == pytest.approx(amount_usd)
-    assert (event.call_id is None) is (not has_call)
-
-
-@pytest.mark.parametrize("amount", [0.0, -0.5])
-async def test_record_external_usd_skips_non_positive(amount, create_call, test_user, db_session):
-    call = await create_call()
-    await db_session.commit()
-
-    await CostService.record_external_usd(
-        workspace_id=test_user.workspace_id,
-        call_id=call.id,
-        category=CostCategoryEnum.TELEPHONY_VOICE,
-        source="exolve",
-        amount_usd=amount,
-    )
-
-    result = await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))
-    assert result.scalar_one_or_none() is None
-
-
-@pytest.mark.parametrize("amount", [0.0, -0.01])
-async def test_record_external_usd_workspace_scope_skips_non_positive(amount, test_user, db_session):
-    await CostService.record_external_usd(
-        workspace_id=test_user.workspace_id,
-        category=CostCategoryEnum.FRAUD_DETECTION,
-        source="openai",
-        amount_usd=amount,
-    )
-
-    result = await db_session.execute(select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id))
-    assert result.scalar_one_or_none() is None
-
-
-async def test_vendor_spend_by_category_groups_by_category(create_call, test_user, db_session):
-    call_a = await create_call()
-    call_b = await create_call()
-    await db_session.commit()
-
-    await CostService.record_external_usd(
-        workspace_id=test_user.workspace_id,
-        call_id=call_a.id,
-        category=CostCategoryEnum.TELEPHONY_VOICE,
-        source="exolve",
-        amount_usd=0.10,
-    )
-    await CostService.record_external_usd(
-        workspace_id=test_user.workspace_id,
-        call_id=call_b.id,
-        category=CostCategoryEnum.TELEPHONY_VOICE,
-        source="exolve",
-        amount_usd=0.20,
-    )
-    await CostService.record_external_usd(
-        workspace_id=test_user.workspace_id,
-        category=CostCategoryEnum.FRAUD_DETECTION,
-        source="openai",
-        amount_usd=0.05,
-    )
-
-    agg = await CostService.vendor_spend_by_category(test_user.workspace_id)
-
-    expected_voice = round(0.10 * TEST_USD_TO_RUB * 100) + round(0.20 * TEST_USD_TO_RUB * 100)
-    amounts = {row.category: row.amount_minor for row in agg}
-    assert amounts[CostCategoryEnum.TELEPHONY_VOICE.value] == expected_voice
-    assert amounts[CostCategoryEnum.FRAUD_DETECTION.value] == round(0.05 * TEST_USD_TO_RUB * 100)
-    assert all(row.currency is CurrencyEnum.RUB for row in agg)
-
-
-async def test_record_external_usd_dedups_voice_on_unique_violation(create_call, test_user, db_session, caplog):
-    call = await create_call()
-    await db_session.commit()
-
-    await CostService.record_external_usd(
-        workspace_id=test_user.workspace_id,
-        call_id=call.id,
-        category=CostCategoryEnum.TELEPHONY_VOICE,
-        source="exolve",
-        amount_usd=0.10,
-        detail={"call_sid": "CA1"},
-    )
-    with caplog.at_level("INFO", logger="src.services.cost_tracking"):
-        await CostService.record_external_usd(
-            workspace_id=test_user.workspace_id,
-            call_id=call.id,
-            category=CostCategoryEnum.TELEPHONY_VOICE,
-            source="exolve",
-            amount_usd=0.10,
-            detail={"call_sid": "CA1"},
-        )
-
-    assert any("Skipping duplicate telephony_voice" in r.message for r in caplog.records)
-
-
-async def test_record_external_usd_dedups_sms_per_message_sid(create_call, test_user, db_session, caplog):
-    call = await create_call()
-    await db_session.commit()
-
-    await CostService.record_external_usd(
-        workspace_id=test_user.workspace_id,
-        call_id=call.id,
-        category=CostCategoryEnum.TELEPHONY_SMS,
-        source="exolve",
-        amount_usd=0.01,
-        detail={"message_sid": "SM_a"},
-    )
-    with caplog.at_level("INFO", logger="src.services.cost_tracking"):
-        await CostService.record_external_usd(
-            workspace_id=test_user.workspace_id,
-            call_id=call.id,
-            category=CostCategoryEnum.TELEPHONY_SMS,
-            source="exolve",
-            amount_usd=0.01,
-            detail={"message_sid": "SM_a"},
-        )
-
-    assert any("Skipping duplicate telephony_sms" in r.message and "SM_a" in r.message for r in caplog.records)
-
-
-async def test_vendor_spend_by_category_respects_period_bounds(create_call, test_user, db_session):
-    call_old = await create_call()
-    call_recent = await create_call()
-
-    now = utcnow()
-    old_event = CostEvent(
-        workspace_id=test_user.workspace_id,
-        call_id=call_old.id,
-        category=CostCategoryEnum.TELEPHONY_VOICE,
-        amount_minor=10_000,
-        currency=CurrencyEnum.RUB,
-        source="exolve",
-        created_at=now - timedelta(days=30),
-    )
-    recent_event = CostEvent(
-        workspace_id=test_user.workspace_id,
-        call_id=call_recent.id,
-        category=CostCategoryEnum.TELEPHONY_VOICE,
-        amount_minor=5_000,
-        currency=CurrencyEnum.RUB,
-        source="exolve",
-        created_at=now - timedelta(hours=1),
-    )
-    db_session.add_all([old_event, recent_event])
-    await db_session.commit()
-
-    full = await CostService.vendor_spend_by_category(test_user.workspace_id)
-    assert full[0].amount_minor == 15_000
-
-    scoped = await CostService.vendor_spend_by_category(
-        test_user.workspace_id,
-        period_start=now - timedelta(days=1),
-        period_end=now + timedelta(minutes=1),
-    )
-    assert scoped[0].amount_minor == 5_000
-
-
-async def test_vendor_spend_by_category_empty_returns_empty_list(test_user):
-    agg = await CostService.vendor_spend_by_category(uuid4())
-    assert agg == []
-
-
 async def test_a_dead_fx_rate_still_records_rub_priced_usage(create_call, test_user, db_session, monkeypatch):
     call = await create_call()
     await db_session.commit()
@@ -476,72 +283,6 @@ async def test_synthesis_is_priced_per_started_250_character_request(create_call
     assert event.call_id == call.id
 
 
-async def test_vendor_spend_excludes_the_customer_charge(create_call, test_user, db_session):
-    call = await create_call()
-    db_session.add_all(
-        [
-            CostEvent(
-                workspace_id=test_user.workspace_id,
-                call_id=call.id,
-                category=CostCategoryEnum.SPEECH_SYNTHESIS.value,
-                amount_minor=1_000,
-                currency=CurrencyEnum.RUB,
-            ),
-            CostEvent(
-                workspace_id=test_user.workspace_id,
-                call_id=call.id,
-                category=CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
-                amount_minor=9_999,
-                currency=CurrencyEnum.RUB,
-            ),
-        ]
-    )
-    await db_session.commit()
-
-    spend = await CostService.vendor_spend_by_category(test_user.workspace_id)
-
-    assert spend == [VendorSpend(CostCategoryEnum.SPEECH_SYNTHESIS.value, CurrencyEnum.RUB, 1_000, None, 0, 0, 1)]
-
-
-async def test_the_same_telephony_cost_is_recorded_once_under_cron_overlap(create_call, test_user, db_session):
-    call = await create_call()
-    detail = {"call_sid": "CA-duplicate-under-overlap"}
-
-    first = await CostService.record_external_usd(
-        test_user.workspace_id,
-        CostCategoryEnum.TELEPHONY_VOICE,
-        "exolve",
-        0.05,
-        call_id=call.id,
-        detail=detail,
-    )
-    second = await CostService.record_external_usd(
-        test_user.workspace_id,
-        CostCategoryEnum.TELEPHONY_VOICE,
-        "exolve",
-        0.05,
-        call_id=call.id,
-        detail=detail,
-    )
-
-    assert first is True
-    assert second is False
-
-    rows = (
-        (
-            await db_session.execute(
-                select(CostEvent).where(
-                    CostEvent.call_id == call.id,
-                    CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE.value,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert len(rows) == 1
-
-
 @pytest.mark.parametrize("currency", [CurrencyEnum.BYN, CurrencyEnum.KZT])
 async def test_shared_rub_provider_cost_never_becomes_local_currency(currency, create_call, db_session, monkeypatch):
     monkeypatch.setattr(CONFIG, "DEFAULT_CURRENCY", currency)
@@ -553,62 +294,6 @@ async def test_shared_rub_provider_cost_never_becomes_local_currency(currency, c
     assert event.amount_minor == round(price_usage(YANDEX_REALTIME, units) * 100)
     assert event.detail["provider_currency"] == CurrencyEnum.RUB.value
     assert event.detail["estimated"] is True
-
-
-async def test_vendor_spend_preserves_currencies_and_unknown_coverage(create_call, db_session):
-    call = await create_call()
-    rows = [
-        (CostCategoryEnum.TELEPHONY_VOICE, CurrencyEnum.RUB, 176, {"estimated": True, "cost_known": True}),
-        (CostCategoryEnum.TELEPHONY_VOICE, CurrencyEnum.RUB, 0, {"estimated": True, "cost_known": False}),
-        (CostCategoryEnum.TELEPHONY_VOICE, CurrencyEnum.BYN, 5, {"estimated": True, "cost_known": True}),
-        (CostCategoryEnum.PHONE_NUMBER_RENTAL, CurrencyEnum.RUB, 21000, {}),
-    ]
-    for category, currency, amount, detail in rows:
-        db_session.add(
-            CostEvent(
-                workspace_id=call.workspace_id,
-                category=category,
-                currency=currency,
-                amount_minor=amount,
-                detail=detail,
-            )
-        )
-    await db_session.commit()
-    spend = await CostService.vendor_spend_by_category(call.workspace_id)
-    by_category_currency = {(row.category, row.currency): row for row in spend}
-    assert len(spend) == 3
-    rub_voice = by_category_currency[CostCategoryEnum.TELEPHONY_VOICE.value, CurrencyEnum.RUB]
-    byn_voice = by_category_currency[CostCategoryEnum.TELEPHONY_VOICE.value, CurrencyEnum.BYN]
-    rental = by_category_currency[CostCategoryEnum.PHONE_NUMBER_RENTAL.value, CurrencyEnum.RUB]
-    assert rub_voice.amount_minor == 176 and rub_voice.unknown_events == 1
-    assert byn_voice.amount_minor == 5 and byn_voice.unknown_events == 0
-    assert rub_voice.proxy_amount_minor is byn_voice.proxy_amount_minor is None
-    assert rental.amount_minor is None and rental.proxy_amount_minor == 21_000
-    assert rental.unknown_events == rental.unclassified_events == 1
-    assert sum(row.unclassified_events for row in spend) == 1
-
-
-@pytest.mark.parametrize("amounts", [(21_000,), (21_000, -21_000), (-21_000,)])
-async def test_rental_proxy_stays_unknown_even_when_net_zero_or_negative(test_user, db_session, amounts):
-    phone_id = uuid4()
-    for amount in amounts:
-        record_rental_cost(
-            db_session,
-            test_user.workspace_id,
-            phone_id,
-            amount,
-            "rental_attach_provisional" if amount > 0 else "rental_attach_compensation",
-            "exolve",
-        )
-    await db_session.commit()
-
-    spend = await CostService.vendor_spend_by_category(test_user.workspace_id)
-    assert len(spend) == 1
-    assert spend[0].category == CostCategoryEnum.PHONE_NUMBER_RENTAL.value
-    assert spend[0].currency == CONFIG.DEFAULT_CURRENCY
-    assert spend[0].amount_minor is None
-    assert spend[0].proxy_amount_minor == sum(amounts)
-    assert spend[0].unknown_events == spend[0].unclassified_events == len(amounts)
 
 
 async def test_unknown_estimate_is_not_a_reconciled_zero(create_call, db_session):
@@ -629,17 +314,47 @@ async def test_unknown_estimate_is_not_a_reconciled_zero(create_call, db_session
     assert event.detail["reconciled_zero"] is False
 
 
-async def test_marking_estimate_insert_is_idempotent(create_call, db_session):
-    call = await create_call()
-    results = [
-        await CostService.record_estimate(
-            call.workspace_id, call.id, CostCategoryEnum.TELEPHONY_MARKING, "exolve", 0.30, CurrencyEnum.RUB, {}
+async def test_estimates_preserve_native_currency_and_known_zero(create_call, db_session):
+    for currency in CurrencyEnum:
+        for amount in (0, 1.76):
+            call = await create_call()
+            assert await CostService.record_estimate(
+                call.workspace_id, call.id, CostCategoryEnum.TELEPHONY_VOICE, "carrier", amount, currency, {}
+            )
+            event = (await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))).scalar_one()
+            assert event.currency is currency
+            assert event.amount_minor == round(amount * 100)
+            assert event.detail["provider_amount"] == amount
+            assert event.detail["provider_currency"] == currency.value
+            assert event.detail["estimated"] is True
+            assert event.detail["cost_known"] is True
+            assert event.detail["reconciled_zero"] is (amount == 0)
+
+
+async def test_estimate_replay_preserves_one_cost_and_unrelated_work(create_call, db_session):
+    for category in (
+        CostCategoryEnum.TELEPHONY_VOICE,
+        CostCategoryEnum.TELEPHONY_TRANSFER,
+        CostCategoryEnum.TELEPHONY_MARKING,
+    ):
+        call = await create_call(call_sid=f"LK_{category.value}")
+        detail = {"call_sid": call.call_sid}
+        assert await CostService.record_estimate(
+            call.workspace_id, call.id, category, "exolve", 0.30, CurrencyEnum.RUB, detail
         )
-        for _ in range(2)
-    ]
-    assert results == [True, False]
-    event = (await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))).scalar_one()
-    assert event.amount_minor == 30
+        workspace = await db_session.get(Workspace, call.workspace_id)
+        workspace.name = category.value
+        await db_session.flush()
+
+        assert not await CostService.record_estimate(
+            call.workspace_id, call.id, category, "exolve", 0.30, CurrencyEnum.RUB, detail
+        )
+
+        await db_session.refresh(workspace)
+        assert workspace.name == category.value
+        event = (await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))).scalar_one()
+        assert event.category == category.value
+        assert event.amount_minor == 30
 
 
 async def test_failed_estimate_write_surfaces_for_retry(create_call, monkeypatch):

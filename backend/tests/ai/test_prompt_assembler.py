@@ -1,5 +1,4 @@
 import re
-from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -19,7 +18,6 @@ from src.ai.prompt_assembler import (
     TOOL_RESULT_OPEN,
     TTS_FORMAT_RULES,
     VOICE_DATA_CAPTURE_RULES,
-    _build_current_moment,
     _build_precedence_guardrail,
     _build_voice_contract,
     assemble_system_prompt,
@@ -33,7 +31,6 @@ from src.ai.prompt_assembler import (
 from src.ai.self_improve import build_enhanced_prompt
 from src.ai.tool_definitions import SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
 
-NOW = datetime(2026, 6, 2, 14, 30, tzinfo=timezone(timedelta(hours=3)))
 SALON_POLICY = "Ты администратор салона красоты. Перед ценой окрашивания узнай длину волос."
 ASSISTANT_SHAPES = {
     "knowledge_only": (True, False, False),
@@ -61,7 +58,6 @@ MESSAGE_REFUSAL = re.compile(
 
 def _assemble(
     *args,
-    now=NOW,
     can_transfer_to_human=True,
     can_schedule_callback=True,
     **kwargs,
@@ -70,37 +66,8 @@ def _assemble(
         *args,
         can_transfer_to_human=can_transfer_to_human,
         can_schedule_callback=can_schedule_callback,
-        now=now,
         **kwargs,
     )
-
-
-def test_build_current_moment_renders_full_russian_grounding():
-    now = datetime(2026, 6, 2, 14, 30, tzinfo=timezone(timedelta(hours=3)))
-    text = _build_current_moment(now)
-    assert text.startswith("## Текущий момент\n")
-    assert "Сейчас вторник, 2 июня 2026 г., 14:30 (UTC+3)." in text
-    assert "должны быть в будущем" in text
-
-
-@pytest.mark.parametrize(
-    ("now", "expected"),
-    [
-        (datetime(2026, 6, 2, 14, 30, tzinfo=timezone(timedelta(hours=3))), "вторник, 2 июня 2026 г., 14:30 (UTC+3)"),
-        (datetime(2026, 12, 5, 9, 5, tzinfo=UTC), "суббота, 5 декабря 2026 г., 09:05 (UTC+0)"),
-        (datetime(2026, 1, 1, 23, 0, tzinfo=timezone(timedelta(hours=-5))), "четверг, 1 января 2026 г., 23:00 (UTC-5)"),
-        (datetime(2026, 6, 2, 14, 30, tzinfo=timezone(timedelta(hours=5, minutes=30))), "14:30 (UTC+5:30)"),
-        (datetime(2026, 6, 2, 14, 30, tzinfo=timezone(timedelta(hours=-3, minutes=-30))), "14:30 (UTC-3:30)"),
-    ],
-)
-def test_build_current_moment_offset_and_calendar_formatting(now, expected):
-    assert expected in _build_current_moment(now)
-
-
-def test_current_moment_is_last_section_for_prefix_cacheability():
-    result = _assemble("Be helpful.", has_knowledge_base=False, voice="sofia")
-    assert result.index("## Текущий момент") > result.index(CONVERSATIONAL_RULES)
-    assert result.rstrip().endswith("относительно указанного момента.")
 
 
 def test_fence_tool_result_wraps_and_neutralizes_embedded_markers():
@@ -497,7 +464,6 @@ def _session_prompt(
         can_transfer_to_human=can_transfer_to_human,
         can_schedule_callback=True,
         voice="sofia",
-        now=NOW,
     )
     return with_tool_capabilities(prompt, has_external_writes)
 

@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, select
-from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
     LegalEntityProfileStatusEnum,
@@ -15,13 +14,7 @@ from src.enums.billing import (
 from src.infrastructure.payments.base import CardProvider, CheckoutResult, WebhookEvent, WebhookEventType
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import Payment, Subscription
-from src.services.billing import (
-    CallUsage,
-    can_workspace_make_calls,
-    price_running_total,
-    renewal_credit_applied,
-    renewal_price,
-)
+from src.services.billing import CallUsage, can_workspace_make_calls, price_running_total
 from src.services.payment import PaymentService
 from src.services.payment_errors import (
     CardPaymentUnsupported,
@@ -297,67 +290,6 @@ async def test_topup_webhook_without_subscription_mints_no_money(db_session, tes
     assert payment.status == PaymentStatusEnum.SUCCEEDED
     entries = await db_session.execute(select(BalanceEntry).where(BalanceEntry.workspace_id == test_user.workspace_id))
     assert entries.scalars().all() == []
-
-
-async def test_renewal_preview_wire_partial_credit_stays_untouched(
-    db_session,
-    test_user,
-    test_billing_plan,
-    create_subscription,
-):
-    await create_subscription(
-        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
-        credit_balance=test_billing_plan.monthly_price // 3,
-    )
-    sub = (
-        await db_session.execute(
-            select(Subscription)
-            .options(joinedload(Subscription.plan))
-            .where(Subscription.workspace_id == test_user.workspace_id)
-        )
-    ).scalar_one()
-
-    assert renewal_price(sub) == test_billing_plan.monthly_price
-    assert renewal_credit_applied(sub) == 0
-
-
-async def test_renewal_preview_full_credit_covers_everything(
-    db_session,
-    test_user,
-    test_billing_plan,
-    create_subscription,
-):
-    await create_subscription(
-        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
-        credit_balance=test_billing_plan.monthly_price + 5_000,
-    )
-    sub = (
-        await db_session.execute(
-            select(Subscription)
-            .options(joinedload(Subscription.plan))
-            .where(Subscription.workspace_id == test_user.workspace_id)
-        )
-    ).scalar_one()
-
-    assert renewal_credit_applied(sub) == test_billing_plan.monthly_price
-
-
-async def test_renewal_preview_card_partial_credit_splits(
-    db_session,
-    test_user,
-    test_billing_plan,
-    create_subscription,
-):
-    await create_subscription(credit_balance=test_billing_plan.monthly_price // 3)
-    sub = (
-        await db_session.execute(
-            select(Subscription)
-            .options(joinedload(Subscription.plan))
-            .where(Subscription.workspace_id == test_user.workspace_id)
-        )
-    ).scalar_one()
-
-    assert renewal_credit_applied(sub) == test_billing_plan.monthly_price // 3
 
 
 async def test_admit_allows_when_bundle_has_space(db_session, test_user, create_subscription, create_call):

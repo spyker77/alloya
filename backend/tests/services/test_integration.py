@@ -6,9 +6,6 @@ from src.integrations import registry
 from src.integrations.base import (
     ConnectResult,
     IntegrationAuthError,
-    IntegrationConfigError,
-    IntegrationError,
-    IntegrationTransientError,
     MarketplaceInstall,
 )
 from src.services.integration import IntegrationService
@@ -45,36 +42,6 @@ async def test_create_connection_validates_and_persists(
     assert connection.encryption_key_version == 1
     decrypted = service.decrypt_credentials(connection)
     assert decrypted == {"user_token": "secret-token"}
-
-
-@pytest.mark.parametrize(
-    "validator_error,expected_status",
-    [
-        (IntegrationAuthError("bad token"), 401),
-        (IntegrationConfigError("missing field"), 400),
-        (IntegrationTransientError("boom"), 503),
-        (IntegrationError("opaque upstream"), 502),
-    ],
-)
-async def test_create_connection_maps_validator_errors(
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
-    validator_error,
-    expected_status,
-):
-    registry.register(fake_integration_spec_factory(validator_result=validator_error))
-    service = IntegrationService(db_session)
-    with pytest.raises(HTTPException) as e:
-        await service.create_connection(
-            workspace_id=test_user.workspace_id,
-            provider=IntegrationProviderEnum.YCLIENTS,
-            display_name="X",
-            credentials={"user_token": "wrong"},
-        )
-    assert e.value.status_code == expected_status
 
 
 async def test_create_unknown_provider_400(db_session, test_user, integration_crypto_keys, clean_integration_registry):
@@ -422,40 +389,6 @@ async def test_install_from_marketplace_refuses_non_marketplace_provider(
             query_params={"salon_id": "42"},
         )
     assert e.value.status_code == 400
-
-
-@pytest.mark.parametrize(
-    "installer_error,expected_status",
-    [
-        (IntegrationAuthError("partner token rejected"), 401),
-        (IntegrationConfigError("salon_id missing"), 400),
-        (IntegrationTransientError("upstream slow"), 503),
-        (IntegrationError("opaque marketplace error"), 502),
-    ],
-)
-async def test_install_from_marketplace_maps_installer_errors(
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
-    installer_error,
-    expected_status,
-):
-    registry.register(
-        fake_integration_spec_factory(
-            auth_type=IntegrationAuthTypeEnum.MARKETPLACE_INSTALL,
-            marketplace_install_result=installer_error,
-        )
-    )
-    service = IntegrationService(db_session)
-    with pytest.raises(HTTPException) as e:
-        await service.install_from_marketplace(
-            workspace_id=test_user.workspace_id,
-            provider=IntegrationProviderEnum.YCLIENTS,
-            query_params={"salon_id": "42"},
-        )
-    assert e.value.status_code == expected_status
 
 
 async def test_delete_connection_runs_marketplace_uninstaller(

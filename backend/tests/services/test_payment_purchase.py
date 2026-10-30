@@ -17,7 +17,7 @@ from src.enums.billing import (
     SubscriptionStatusEnum,
     TaxIdKindEnum,
 )
-from src.enums.common import CurrencyEnum
+from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.payments.base import (
     CardProvider,
@@ -31,7 +31,9 @@ from src.infrastructure.payments.base import (
 from src.middleware import setup_exception_handlers
 from src.models.billing import LegalEntityProfile, Payment, Subscription
 from src.models.financial_archive import FinancialArchive
+from src.models.user import User
 from src.models.workspace import Workspace
+from src.models.workspace_membership import WorkspaceMembership
 from src.services.payment import PaymentService
 from src.services.payment_errors import (
     BillingPlanNotFound,
@@ -44,7 +46,8 @@ from src.services.payment_errors import (
     SbpProviderError,
 )
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY
-from src.services.workspace import WorkspaceNotFound, WorkspaceService
+from src.services.user import UserService
+from src.services.workspace import WorkspaceNotFound
 from src.utils.time_utils import utcnow
 
 
@@ -171,13 +174,13 @@ async def test_purchase_and_deletion_serialize_without_creating_post_deletion_in
         async with async_session_maker() as db:
             return await _purchase_for_rail(db, purchase_world, rail)
 
-    async def delete_workspace():
+    async def delete_account():
         async with async_session_maker() as db:
-            await WorkspaceService(db).delete_workspace(purchase_world.workspace_id)
+            assert (await UserService(db).delete_user(purchase_world.user_id)).workspace_deleted
 
     async with asyncio.timeout(10):
         if delete_first:
-            await delete_workspace()
+            await delete_account()
             with pytest.raises(WorkspaceNotFound):
                 await purchase()
             assert provider.mock_calls == []
@@ -185,7 +188,7 @@ async def test_purchase_and_deletion_serialize_without_creating_post_deletion_in
             task = asyncio.create_task(purchase())
             try:
                 await started.wait()
-                await delete_workspace()
+                await delete_account()
             finally:
                 finish.set()
                 await task
@@ -209,9 +212,18 @@ async def test_purchase_freezes_partner_attribution_before_bank_io(purchase_worl
     world = purchase_world
     async with async_session_maker() as db:
         partner = Workspace(name="Partner", slug=f"partner-{uuid4().hex}")
-        db.add(partner)
+        partner_owner = User(email=f"partner-{uuid4().hex}@example.com", password_hash="unused")
+        db.add_all([partner, partner_owner])
         await db.flush()
-        partner_id = partner.id
+        partner_id, partner_user_id = partner.id, partner_owner.id
+        db.add(
+            WorkspaceMembership(
+                user_id=partner_user_id,
+                workspace_id=partner_id,
+                role=WorkspaceRoleEnum.OWNER,
+                joined_at=utcnow(),
+            )
+        )
         workspace = await db.get(Workspace, world.workspace_id)
         original_partner_id = None if change == "refer_direct_customer" else partner_id
         workspace.partner_id = original_partner_id
@@ -227,9 +239,9 @@ async def test_purchase_freezes_partner_attribution_before_bank_io(purchase_worl
                 workspace.partner_id = partner_id
                 await db.commit()
             else:
-                await WorkspaceService(db).delete_workspace(
-                    partner_id if change == "delete_partner" else world.workspace_id
-                )
+                assert (
+                    await UserService(db).delete_user(partner_user_id if change == "delete_partner" else world.user_id)
+                ).workspace_deleted
             await PaymentService(db).process_payment_webhook(
                 WebhookEvent(
                     WebhookEventType.PAYMENT_SUCCEEDED,
@@ -715,7 +727,7 @@ async def test_checkout_setup_after_workspace_deletion_keeps_the_archive_minimiz
 
     async def delete_before_return(**kwargs):
         payment_ids.append(UUID(kwargs["order_id"]))
-        await WorkspaceService(db_session).delete_workspace(workspace_id)
+        await UserService(db_session).delete_user(test_user.user.id)
         archive = (
             await db_session.execute(select(FinancialArchive).where(FinancialArchive.workspace_id == workspace_id))
         ).scalar_one()
@@ -784,7 +796,7 @@ async def test_wire_setup_return_respects_settlement_and_financial_retention(
         payment = (await db_session.execute(select(Payment).where(Payment.workspace_id == workspace_id))).scalar_one()
         payment_ids.append(payment.id)
         if archive_before_return:
-            await WorkspaceService(db_session).delete_workspace(workspace_id)
+            await UserService(db_session).delete_user(test_user.user.id)
             archive = (
                 await db_session.execute(select(FinancialArchive).where(FinancialArchive.workspace_id == workspace_id))
             ).scalar_one()

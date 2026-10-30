@@ -1,4 +1,4 @@
-from src.infrastructure.speechkit import SpeechWord, SpokenLineCache, SpokenLineKey, SynthesizedSpeech, join_speech
+from src.infrastructure.speechkit import SpokenLineCache, SpokenLineKey, SynthesizedSpeech
 
 
 def key(text: str, rate: int = 24000) -> SpokenLineKey:
@@ -51,17 +51,3 @@ def test_replacing_a_line_keeps_the_byte_count_honest():
     cache.clear()
     assert cache.size_bytes == 0
     assert cache.get(key("a")) is None
-
-
-def test_joined_speech_keeps_both_clips_with_a_gap_and_offsets_the_second_words():
-    first = SynthesizedSpeech(b"\x01\x01" * 2400, (SpeechWord("раз", 0, 100),))
-    second = SynthesizedSpeech(b"\x02\x02" * 2400, (SpeechWord("два", 0, 100),))
-
-    joined = join_speech(first, second, 24000, 200)
-
-    assert joined.data[: len(first.data)] == first.data
-    assert joined.data[len(first.data) : len(first.data) + 9600] == bytes(9600)
-    assert joined.data[len(first.data) + 9600 :] == second.data
-    assert [word.text for word in joined.words] == ["раз", "два"]
-    assert joined.words[1].start_ms == 100 + 200
-    assert joined.words[1].end_ms == 200 + 200

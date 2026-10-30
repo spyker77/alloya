@@ -21,7 +21,9 @@ async def member_headers(db_session, create_test_user, owner):
     )
     member = await create_test_user()
     await workspace_service.accept_invite(invite.code, member.user)
-    return {"Authorization": f"Bearer {create_access_token(member.user.id, owner.workspace_id)}"}
+    return {
+        "Authorization": f"Bearer {create_access_token(member.user.id, member.user.token_version, owner.workspace_id)}"
+    }
 
 
 async def test_endpoints_require_auth(test_client):
@@ -30,7 +32,10 @@ async def test_endpoints_require_auth(test_client):
 
 
 async def test_the_secret_is_shown_once_at_creation_and_never_again(
-    test_client, auth_headers, db_session, resolvable_webhook_urls
+    test_client,
+    auth_headers,
+    db_session,
+    resolvable_webhook_urls,
 ):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
 
@@ -51,7 +56,10 @@ async def test_the_secret_is_shown_once_at_creation_and_never_again(
 
 
 async def test_an_http_url_is_refused_before_it_can_be_stored(
-    test_client, auth_headers, db_session, resolvable_webhook_urls
+    test_client,
+    auth_headers,
+    db_session,
+    resolvable_webhook_urls,
 ):
     resp = await test_client.post(
         "/webhooks/endpoints",
@@ -98,7 +106,10 @@ async def test_rotating_the_secret_issues_a_new_one_and_keeps_the_old_one_signin
 
 
 async def test_disabling_and_re_enabling_clears_the_failure_streak(
-    test_client, auth_headers, db_session, resolvable_webhook_urls
+    test_client,
+    auth_headers,
+    db_session,
+    resolvable_webhook_urls,
 ):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
     assert created.status_code == 201, created.text

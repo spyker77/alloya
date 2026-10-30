@@ -21,7 +21,6 @@ from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.session import wire_tools
 from src.handlers.call_helpers.tool_classification import WRITES_EXTERNAL_KEY, classify_tools
 from src.infrastructure.yandex import YANDEX_DATA_LOGGING_OFF
-from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 BASELINE_REALTIME_MODEL = "speech-realtime-max-tts-live"
@@ -447,7 +446,6 @@ def production_prompt(has_knowledge_base: bool) -> str:
         can_transfer_to_human=True,
         can_schedule_callback=True,
         voice="sofia",
-        now=utcnow(),
     )
 
 

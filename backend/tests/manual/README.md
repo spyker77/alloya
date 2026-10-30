@@ -19,6 +19,15 @@ make manual M=<harness> [ARGS="..."]
 
 `make manual` with no `M` prints a pointer back here. Output is unbuffered, so long runs stream.
 
+The local seed login is `demo@alloya.ru` / `DemoPass0+` for a newly created account.
+`make seed` uses `CONFIG.EMAIL_DEMO` and the account's first workspace, matching ordinary login.
+It preserves existing passwords and refuses production before storage or database writes.
+Existing `get_auth_headers` and `AuthHeaders` accept explicit credentials; `select_workspace`
+selects a specific accessible workspace and retains that choice after token refresh.
+Use that selection when a check needs isolation or the canonical public demo. No separate QA
+identity or QA credential environment variables are required. Previously seeded data and phone
+links remain in their original workspace; they are not transferred to the demo account.
+
 `make vitals` bundles callback extraction, the native handler-chain qualification,
 unavailable-booking, callback and compound-question cases, and two actual live data-capture calls.
 Native artifacts are retained under `backend/output/vitals.*/bank`. There is no application-engine
@@ -206,7 +215,7 @@ Historical Max protocol and endpointing investigations were retired from active 
 Their sources remain at Git `5db8e3bd` (`check_realtime_conformance` and `probe_yandex_endpointing`),
 with dated observations in `PROVIDER_FACTS.md` and original source snapshots in retained runs.
 Reconstruct that isolated baseline only to reconsider STS. Its wire behavior is not native
-application evidence; current turns, actions and handoffs use the native handler banks below.
+application evidence; current turns, actions and handoffs use the native handler banks below. Direct-provider baselines using the shared prompt assembler do not receive the native per-turn clock; supply an explicit scenario date before any date-sensitive baseline reuse.
 
 The 2026-10-06 consolidation also retires `probe_control_latency`,
 `probe_generation_streaming`, `probe_greeting_fidelity`, `sweep_transcript_fidelity`
@@ -1288,8 +1297,10 @@ python -m tests.manual.bench_call_load --mode serve-profile --port 8001 \
 
 Drive that exact server using `--api-base-url http://127.0.0.1:8001`, an already seeded
 `--assistant-id` and optionally `--caller-pcm` (raw PCM16 mono, 24 kHz, at most 60 seconds).
-The CLI uses the existing demo credentials; the selected assistant must belong to that identity.
-For a different isolated seed, call the existing `run_concurrency` helper with its `AuthHeaders`.
+The CLI uses the fixed local QA seed account; the selected assistant must belong to that identity's
+workspace. Public-demo bootstrap never changes that account's password. For changed credentials,
+use the existing `run_concurrency` helper with explicit `AuthHeaders`.
+Do not point ordinary dialing banks at the public demo workspace: keep their data and paid calls isolated.
 The ordinary client mode still supports paid providers; the profiler changes no pool or
 thread settings. Use the same seeded identity/account and caller audio in the uninstrumented
 control; an unfinished or unrecognized conversation is not a successful load sample.
@@ -1488,7 +1499,29 @@ accumulated caller history. Earlier-word revision, echo and reconnect orderings 
 
 ### Demo knowledge QA
 
+This is a product-fact gate, not proof of a convincing sales experience. Pair it with complete canonical-demo
+conversations through the existing conversation runner: business supplied/corrected/withheld, price first,
+setup-dependent booking, interest in trying, declined registration and a final question before goodbye.
+Review every heard claim, repeated explanations, useful-answer onset and listening time; two grammatical
+sentences can still contain a long feature list. A natural ending does not clear an invented staff promise.
+Registration/activation evidence remains separate from model scoring; shared-number clicks are not attributed calls.
+The marketing criteria and rejected 30 October prompt/context experiments are linked from `MARKETING.md`.
+
+For knowledge-only comparisons, index both the unchanged document and the candidate through the same
+ingestion/attachment owners; compare actual indexed bytes and returned passages. A fresh index is not
+equivalent to the older serving index. Reuse identical caller PCM and hold the prompt, greeting, models,
+permissions and deadlines fixed. Review complete heard answers separately from mechanical completion.
+The 30 October comparison did not qualify the shorter, question-organized document: longer replies and
+unsupported staff behavior remained. Attempts, playback measurements and cleanup are retained in
+`backend/output/demo-knowledge-20261030/RESULTS.txt`; the canonical demo knowledge remains unchanged.
+
 `check_demo_truthfulness` uses the configured demo assistant, not an empty provider session or a canned answer.
+Bootstrap grants the configured demo owner access to the canonical demo workspace. The bank explicitly
+switches to that workspace before calling the canonical assistant; missing membership fails with a credentials
+error instead of measuring a different assistant. For another environment,
+supply explicit credentials belonging to the demo workspace. Its subscription and canonical KB must already
+be configured. Local seed targets the account's default workspace, which may be the canonical demo;
+it can populate that workspace's billing and knowledge. Use explicit workspace selection for isolated checks.
 After changing its prompt, restart the development backend. Upload the current `about-alloya.md` through the
 normal knowledge service, wait for READY and verify the demo's attached provider file before measuring.
 `services/demo.py:ensure_demo_assistant` updates the prompt but does not upload that file; a code deployment
@@ -1500,6 +1533,16 @@ a confirmed booking. Correct ancillary billing facts are not hallucinations simp
 Demo rubrics include the canonical KB as evidence without relaxing the shared closed-world action judge.
 The report pins the demo's external connection scope: the product demo denies integration and MCP tools;
 it must not inherit test or customer connections added to its workspace.
+
+For the shared inbound number, qualify complete industry conversations with
+`_conversation_runner.py:run_scenario` and retained caller recordings. Include the canonical greeting,
+a relevant business example, a requested real booking/change, and a neutral goodbye; separately retain
+business correction and refusal-to-disclose controls. The greeting asks about the business once. Skipping
+that question must not prevent an answer or trigger repeated qualification. Review all heard claims against
+the attached knowledge, not just the last refusal. A mechanical completion is not a semantic pass.
+The recorded runner retains the response deadline while allowing the existing bounded playback drain;
+long speech, recovery repetition and missing answers must remain distinguishable. See
+`backend/output/demo-industries-20261027/RESULTS.txt` for the retained October bank and its limitations.
 
 Demo pronunciation guidance belongs in `services/demo.py:DEMO_ASSISTANT_SYSTEM_PROMPT`, not rewritten
 identifiers or a speech filter. Inventory spoken terms, compare realistic LiveTTS sentences with anonymous
@@ -1580,9 +1623,8 @@ local contract prices. Enter local carrier/payment costs from that deployment's 
 `--marking-rub-per-attempt`, `--payment-fee-pct`, `--number-cost-rub` and `--number-revenue`.
 bePaid/TipTopPay availability does not establish their fees or that the RU carrier tariff applies there.
 
-Production telemetry has the same boundary: `CostService.vendor_spend_by_category` returns one `VendorSpend`
-per category/currency, with estimated, unknown and unclassified-event counts. Rental groups have
-`amount_minor=None` and retain their signed recorded total separately as `proxy_amount_minor`: wallet-driven
+Production telemetry has the same boundary: `services/cost_tracking.py:CostService` stores provider
+amount/currency and available FX provenance. `record_rental_cost` stores signed proxies: wallet-driven
 billing cadence is not a supplier invoice, and a zero net proxy does not establish free rental.
 A zero-amount row with
 `cost_known=false` is an unpriced verdict, never `reconciled_zero=true`; it keeps unknown inbound calls from

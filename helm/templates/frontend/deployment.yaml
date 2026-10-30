@@ -53,13 +53,6 @@ spec:
           env:
             - name: NODE_ENV
               value: "production"
-            - name: BACKEND_URL
-              value: "http://{{ .Release.Name }}-backend:{{ .Values.backend.servicePort }}"
-            - name: INTERNAL_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Release.Name }}-backend
-                  key: INTERNAL_API_KEY
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
           securityContext:

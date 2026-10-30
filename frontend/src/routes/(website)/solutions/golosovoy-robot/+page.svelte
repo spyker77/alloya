@@ -64,7 +64,7 @@
 
 	<HeroHeading title={m.website_voicerobot_hero_title()} subtitle={m.website_voicerobot_hero_subtitle()} />
 
-	<LiveDemoCall context="voice-robot" />
+	<LiveDemoCall />
 </HeroSection>
 
 <TrustBar

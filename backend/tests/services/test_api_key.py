@@ -1,17 +1,20 @@
 from datetime import timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
-from redis.exceptions import RedisError
 
+from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.db import db_context
-from src.services.api_key import API_KEY_CACHE_PREFIX, API_KEY_CACHE_TTL, APIKeyService
+from src.models.api_key import APIKey
+from src.models.user import User
+from src.models.workspace import Workspace
+from src.services.api_key import APIKeyService
 from src.utils.time_utils import utcnow
 
 
-async def test_create_api_key(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_create_api_key(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Test Key",
@@ -27,8 +30,8 @@ async def test_create_api_key(db_session, redis_client, test_user):
     assert api_key.key_prefix == plain_key[:8]
 
 
-async def test_create_api_key_with_expiry(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_create_api_key_with_expiry(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, _ = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Expiring Key",
@@ -41,8 +44,8 @@ async def test_create_api_key_with_expiry(db_session, redis_client, test_user):
     assert abs((api_key.expires_at - expected_expiry).total_seconds()) < 60
 
 
-async def test_validate_api_key_success(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_validate_api_key_success(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Validate Me",
@@ -56,13 +59,22 @@ async def test_validate_api_key_success(db_session, redis_client, test_user):
     assert validated.last_used_at is not None
 
 
-async def test_validate_api_key_cache_hit(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_validate_api_key_uses_one_database_lookup(db_session, redis_client, test_user, monkeypatch):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Cache Test",
         created_by_user_id=test_user.user.id,
     )
+
+    execute = AsyncMock(wraps=db_session.execute)
+    commit = AsyncMock(wraps=db_session.commit)
+    cache_read = Mock(wraps=redis_client.get)
+    cache_write = Mock(wraps=redis_client.set)
+    monkeypatch.setattr(db_session, "execute", execute)
+    monkeypatch.setattr(db_session, "commit", commit)
+    monkeypatch.setattr(redis_client, "get", cache_read)
+    monkeypatch.setattr(redis_client, "set", cache_write)
 
     validated1 = await api_key_service.validate_api_key(plain_key)
     assert validated1 is not None
@@ -71,10 +83,14 @@ async def test_validate_api_key_cache_hit(db_session, redis_client, test_user):
     validated2 = await api_key_service.validate_api_key(plain_key)
     assert validated2 is not None
     assert validated2.id == api_key.id
+    assert execute.await_count == 2
+    assert commit.await_count == 1
+    cache_read.assert_not_called()
+    cache_write.assert_not_called()
 
 
-async def test_validate_api_key_throttles_recent_last_used(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_validate_api_key_throttles_recent_last_used(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Throttle Recent",
@@ -90,8 +106,8 @@ async def test_validate_api_key_throttles_recent_last_used(db_session, redis_cli
     assert validated.last_used_at < utcnow() - timedelta(seconds=1)
 
 
-async def test_validate_api_key_updates_stale_last_used(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_validate_api_key_updates_stale_last_used(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Stale Update",
@@ -106,15 +122,15 @@ async def test_validate_api_key_updates_stale_last_used(db_session, redis_client
     assert validated.last_used_at > utcnow() - timedelta(seconds=10)
 
 
-async def test_validate_api_key_invalid(db_session, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_validate_api_key_invalid(db_session):
+    api_key_service = APIKeyService(db_session)
     validated = await api_key_service.validate_api_key("invalid_key")
 
     assert validated is None
 
 
-async def test_validate_api_key_deactivated(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_validate_api_key_deactivated(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Deactivated Key",
@@ -127,17 +143,17 @@ async def test_validate_api_key_deactivated(db_session, redis_client, test_user)
     assert validated is None
 
 
-@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("previously_used", [False, True])
 @pytest.mark.parametrize("elapsed", [timedelta(), timedelta(days=1)])
-async def test_validate_api_key_expired(redis_client, test_user, db_session, monkeypatch, cached, elapsed):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_validate_api_key_expired(test_user, db_session, monkeypatch, previously_used, elapsed):
+    api_key_service = APIKeyService(db_session)
     api_key, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Expired Key",
         expires_in_days=1,
         created_by_user_id=test_user.user.id,
     )
-    if cached:
+    if previously_used:
         assert await api_key_service.validate_api_key(plain_key) is not None
     now = api_key.expires_at + elapsed
     monkeypatch.setattr("src.services.api_key.utcnow", lambda: now)
@@ -146,8 +162,8 @@ async def test_validate_api_key_expired(redis_client, test_user, db_session, mon
     assert api_key.is_active is False
 
 
-async def test_get_api_key_by_id(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_get_api_key_by_id(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, _ = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Find Me",
@@ -170,8 +186,8 @@ async def test_get_api_key_by_id(db_session, redis_client, test_user):
     ],
     ids=["get", "rotate", "deactivate"],
 )
-async def test_not_found(db_session, redis_client, test_user, method, expected):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_not_found(db_session, test_user, method, expected):
+    api_key_service = APIKeyService(db_session)
     result = await getattr(api_key_service, method)(uuid4(), test_user.workspace_id)
 
     assert result is expected
@@ -186,8 +202,8 @@ async def test_not_found(db_session, redis_client, test_user, method, expected):
     ],
     ids=["get", "rotate", "deactivate"],
 )
-async def test_wrong_workspace(db_session, redis_client, test_user, create_test_user, method, expected):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_wrong_workspace(db_session, test_user, create_test_user, method, expected):
+    api_key_service = APIKeyService(db_session)
     other_user = await create_test_user()
     api_key, _ = await api_key_service.create_api_key(
         other_user.workspace_id,
@@ -200,8 +216,8 @@ async def test_wrong_workspace(db_session, redis_client, test_user, create_test_
     assert result is expected
 
 
-async def test_list_api_keys(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_list_api_keys(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     for i in range(5):
         await api_key_service.create_api_key(
             test_user.workspace_id,
@@ -215,8 +231,8 @@ async def test_list_api_keys(db_session, redis_client, test_user):
     assert len(keys) == 5
 
 
-async def test_list_api_keys_pagination(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_list_api_keys_pagination(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     for i in range(5):
         await api_key_service.create_api_key(
             test_user.workspace_id,
@@ -230,8 +246,8 @@ async def test_list_api_keys_pagination(db_session, redis_client, test_user):
     assert len(keys) == 2
 
 
-async def test_list_api_keys_only_active(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_list_api_keys_only_active(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     key1, _ = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Active",
@@ -250,8 +266,8 @@ async def test_list_api_keys_only_active(db_session, redis_client, test_user):
     assert keys[0].id == key1.id
 
 
-async def test_list_api_keys_user_isolation(db_session, redis_client, test_user, create_test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_list_api_keys_user_isolation(db_session, test_user, create_test_user):
+    api_key_service = APIKeyService(db_session)
     other_user = await create_test_user()
     await api_key_service.create_api_key(
         test_user.workspace_id,
@@ -270,8 +286,8 @@ async def test_list_api_keys_user_isolation(db_session, redis_client, test_user,
     assert keys[0].name == "My Key"
 
 
-async def test_rotate_api_key(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_rotate_api_key(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, old_plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Rotate Me",
@@ -288,8 +304,8 @@ async def test_rotate_api_key(db_session, redis_client, test_user):
     assert rotated_key.rotated_at is not None
 
 
-async def test_rotate_api_key_invalidates_old_key(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_rotate_api_key_invalidates_old_key(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, old_plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Rotate Me",
@@ -302,8 +318,8 @@ async def test_rotate_api_key_invalidates_old_key(db_session, redis_client, test
     assert validated is None
 
 
-async def test_deactivate_api_key(db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_deactivate_api_key(db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, _ = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Delete Me",
@@ -315,56 +331,71 @@ async def test_deactivate_api_key(db_session, redis_client, test_user):
     assert success is True
 
 
+async def _committed_key():
+    async with db_context() as db:
+        workspace = Workspace(name="Key authority", slug=f"key-{uuid4().hex}")
+        user = User(email=f"key-{uuid4().hex}@example.com", password_hash="unused")
+        db.add_all([workspace, user])
+        await db.flush()
+        key, secret = await APIKeyService(db).create_api_key(
+            workspace.id, "Independent validation", user.id, expires_in_days=1, role=WorkspaceRoleEnum.ADMIN
+        )
+        return key.id, workspace.id, secret
+
+
 @pytest.mark.parametrize("rotate", [False, True])
-async def test_key_retirement_survives_cache_failure(
-    db_session,
-    redis_client,
-    test_user,
-    monkeypatch,
-    fresh_session_db,
-    rotate,
-):
-    service = APIKeyService(db_session, redis_client)
-    key, secret = await service.create_api_key(test_user.workspace_id, "Cache failure", test_user.user.id)
-    assert await service.validate_api_key(secret) is not None
-    monkeypatch.setattr(redis_client, "delete", AsyncMock(side_effect=RedisError("Cache unavailable")))
-    if rotate:
-        result = await service.rotate_api_key(key.id, test_user.workspace_id)
-        assert result is not None
-        replacement = result[1]
-    else:
-        assert await service.deactivate_api_key(key.id, test_user.workspace_id)
-    async with db_context() as independent:
-        validator = APIKeyService(independent, redis_client)
+async def test_key_retirement_reaches_existing_and_fresh_sessions(committed_billing_database, rotate):
+    key_id, workspace_id, secret = await _committed_key()
+    async with db_context() as reader:
+        validator = APIKeyService(reader)
+        admitted = await validator.validate_api_key(secret)
+        assert admitted is not None
+        await reader.commit()
+        async with db_context() as writer:
+            service = APIKeyService(writer)
+            if rotate:
+                result = await service.rotate_api_key(key_id, workspace_id)
+                assert result is not None
+                replacement = result[1]
+            else:
+                assert await service.deactivate_api_key(key_id, workspace_id)
+        assert await validator.validate_api_key(secret) is None
+        if rotate:
+            assert await validator.validate_api_key(replacement) is not None
+    async with db_context() as fresh:
+        validator = APIKeyService(fresh)
         assert await validator.validate_api_key(secret) is None
         if rotate:
             assert await validator.validate_api_key(replacement) is not None
 
 
-async def test_a_rotated_secret_cannot_reenter_through_late_cache_repopulation(
-    db_session,
-    redis_client,
-    test_user,
-    fresh_session_db,
-):
-    service = APIKeyService(db_session, redis_client)
-    key, secret = await service.create_api_key(test_user.workspace_id, "Rotation ordering", test_user.user.id)
-    assert await service.validate_api_key(secret) is not None
-    cache_key = f"{API_KEY_CACHE_PREFIX}{service.hash_key(secret)}"
-    cached = await redis_client.get(cache_key)
-    assert cached is not None
-    result = await service.rotate_api_key(key.id, test_user.workspace_id)
-    assert result is not None
-    async with db_context() as independent:
-        validator = APIKeyService(independent, redis_client)
+async def test_validation_refreshes_permissions_and_expiry(committed_billing_database):
+    key_id, workspace_id, secret = await _committed_key()
+    async with db_context() as reader:
+        validator = APIKeyService(reader)
+        admitted = await validator.validate_api_key(secret)
+        assert admitted.role is WorkspaceRoleEnum.ADMIN
+        await reader.commit()
+        async with db_context() as writer:
+            key = await writer.get(APIKey, key_id)
+            key.role = WorkspaceRoleEnum.VIEWER
+            await writer.commit()
+        admitted = await validator.validate_api_key(secret)
+        assert admitted.workspace_id == workspace_id
+        assert admitted.role is WorkspaceRoleEnum.VIEWER
+        await reader.commit()
+        async with db_context() as writer:
+            key = await writer.get(APIKey, key_id)
+            key.expires_at = utcnow()
+            await writer.commit()
         assert await validator.validate_api_key(secret) is None
-        await redis_client.set(cache_key, cached, ex=API_KEY_CACHE_TTL)
-        assert await validator.validate_api_key(secret) is None
-        assert await validator.validate_api_key(result[1]) is not None
+    async with db_context() as fresh:
+        key = await fresh.get(APIKey, key_id)
+        assert key.is_active is False
 
 
-async def test_hash_key_consistency(db_session, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_hash_key_consistency(db_session):
+    api_key_service = APIKeyService(db_session)
     key = "test_key_12345"
     hash1 = api_key_service.hash_key(key)
     hash2 = api_key_service.hash_key(key)
@@ -372,8 +403,8 @@ async def test_hash_key_consistency(db_session, redis_client):
     assert hash1 == hash2
 
 
-async def test_get_prefix(db_session, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_get_prefix(db_session):
+    api_key_service = APIKeyService(db_session)
     key = "abcdefghij1234567890"
     prefix = api_key_service.get_prefix(key)
 
@@ -381,8 +412,8 @@ async def test_get_prefix(db_session, redis_client):
     assert len(prefix) == 8
 
 
-async def test_generate_api_key_uniqueness(db_session, redis_client):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_generate_api_key_uniqueness(db_session):
+    api_key_service = APIKeyService(db_session)
     key1 = api_key_service.generate_api_key()
     key2 = api_key_service.generate_api_key()
 

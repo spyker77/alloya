@@ -109,14 +109,6 @@ export function formatMinorAsMajor(kopecks: number): string {
 	return formatNumber(rubles, hasFraction ? 2 : 0);
 }
 
-export function formatRuPhone(e164: string): string {
-	const d = e164.replace(/\D/g, '');
-	if (d.length === 11 && (d[0] === '7' || d[0] === '8')) {
-		return `+7 ${d.slice(1, 4)} ${d.slice(4, 7)}-${d.slice(7, 9)}-${d.slice(9, 11)}`;
-	}
-	return e164;
-}
-
 export interface SignaturePresentation {
 	variant: BadgeVariant;
 	icon: IconComponent;

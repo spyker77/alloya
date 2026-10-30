@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { formatRuPhone } from '#lib/utils/format.js';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import { CallSignatureStatus } from '#lib/constants.js';
 	import { Dialog } from '#lib/components/ui/dialog/index.js';
@@ -7,7 +8,7 @@
 	import { Phone } from '@lucide/svelte';
 	import * as m from '#lib/i18n/messages-dashboard.js';
 	import type { CallSignatureResponse } from '#lib/api/generated/index.js';
-	import { formatRuPhone, signaturePresentation } from './helpers';
+	import { signaturePresentation } from './helpers';
 
 	interface Props {
 		signature: CallSignatureResponse;

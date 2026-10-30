@@ -21,7 +21,6 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.services.call_session import HANDLER_ID, CallSessionService
 from src.services.compliance import ActiveCallsPreventDeletion, ComplianceService, retry_pending_external_deletions
 from src.services.user import UserService
-from src.services.workspace import WorkspaceService
 from src.utils.time_utils import utcnow
 from tests.handlers._factories import make_call_handler
 from tests.handlers.call_helpers._recording_audio import CALLER_HZ, OURS_HZ, decode_channels, sine, tone_level
@@ -61,8 +60,6 @@ async def _erase_recording_owner(handler, entrypoint, user_id):
         with pytest.raises(ActiveCallsPreventDeletion):
             if entrypoint == "phone":
                 await ComplianceService(db).erase_by_phone(phone, workspace_id)
-            elif entrypoint == "workspace":
-                await WorkspaceService(db).delete_workspace(workspace_id)
             else:
                 await UserService(db).delete_user(user_id)
         assert (await db.execute(select(Call.recording_key).where(Call.id == call_id))).scalar_one() == recording_key
@@ -84,8 +81,6 @@ async def _erase_recording_owner(handler, entrypoint, user_id):
             erased = await ComplianceService(db).erase_by_phone(phone, workspace_id)
             assert erased.calls_deleted == 1
             return erased
-        elif entrypoint == "workspace":
-            assert await WorkspaceService(db).delete_workspace(workspace_id)
         else:
             assert (await UserService(db).delete_user(user_id)).workspace_deleted
 
@@ -114,7 +109,7 @@ async def test_a_finished_call_keeps_a_stereo_recording_and_its_waveform(db_sess
     assert tone_level(right, OURS_HZ) > 30 * tone_level(right, CALLER_HZ)
 
 
-@pytest.mark.parametrize("entrypoint", ["phone", "workspace", "account"])
+@pytest.mark.parametrize("entrypoint", ["phone", "account"])
 @pytest.mark.parametrize("erasure_first", [True, False])
 async def test_erasure_during_upload_cannot_leave_an_orphan_recording(
     committed_handler,

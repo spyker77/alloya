@@ -13,7 +13,6 @@ from src.ai.tool_call_parsing import (
     extract_inline_tool_calls,
     extract_realtime_tool_leak,
     heal_excision_seam,
-    is_unoffered_tool_error,
     strip_code_fences,
     strip_narrated_tags,
     strip_spoken_json_blobs,
@@ -258,13 +257,6 @@ def test_realtime_leak_target_ignored_when_transfer_not_available():
     text = '{"target":"Эмма"}'
     _, call = extract_realtime_tool_leak(text, frozenset({"end_call"}))
     assert call is None
-
-
-def test_is_unoffered_tool_error_matches_yandex_grammar():
-    assert is_unoffered_tool_error("Model called unexpected tool file_search")
-    assert is_unoffered_tool_error("UNEXPECTED TOOL whatever")
-    assert not is_unoffered_tool_error("rate limit exceeded")
-    assert not is_unoffered_tool_error("")
 
 
 def test_visible_prefix_holds_back_code_fence():

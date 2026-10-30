@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx2
+import orjson
 import pytest
 from openai import AsyncOpenAI, BadRequestError
 
@@ -220,7 +221,7 @@ async def test_search_stops_at_the_budget_instead_of_cutting_a_later_hit():
 
     packed = pack_whole_hits([first, second])
 
-    assert packed == first
+    assert orjson.loads(packed) == [first]
 
 
 async def test_the_fake_search_only_returns_files_attached_to_that_store():
@@ -258,7 +259,7 @@ async def test_provider_search_preserves_untrusted_evidence_and_whole_hits(mock_
         ]
     )
 
-    assert await VectorStoreBackend().search("vs-1", "прайс") == first
+    assert orjson.loads(await VectorStoreBackend().search("vs-1", "прайс")) == [first]
     mock_vs_client.vector_stores.search.assert_awaited_once_with(vector_store_id="vs-1", query="прайс")
 
 
@@ -271,4 +272,4 @@ async def test_fake_search_preserves_original_evidence_without_answer_cleanup():
     await backend.attach(store, file_id)
 
     assert backend._read_file(file_id) == ("kb.md", original)
-    assert await backend.search(store, "мастерах") == text
+    assert orjson.loads(await backend.search(store, "мастерах")) == [text]

@@ -123,7 +123,7 @@ def test_every_yandex_model_client_asks_yandex_not_to_log_requests():
 
 
 @pytest.mark.parametrize("peer_closed", [False, True], ids=["reuse", "peer-closed"])
-async def test_retrieval_reuses_idle_connections_and_reopens_closed_peers(monkeypatch, peer_closed):
+async def test_retrieval_and_agents_reuse_idle_connections_and_reopen_closed_peers(monkeypatch, peer_closed):
     connections = []
     requests = []
     handlers = []
@@ -139,7 +139,8 @@ async def test_retrieval_reuses_idle_connections_and_reopens_closed_peers(monkey
                     for line in headers.split(b"\r\n")
                     if line.lower().startswith(b"content-length:")
                 )
-                query = orjson.loads(await reader.readexactly(length))["query"]
+                body = orjson.loads(await reader.readexactly(length))
+                query = body.get("query") or body["messages"][-1]["content"]
                 requests.append(query)
                 payload = orjson.dumps(
                     {
@@ -148,6 +149,8 @@ async def test_retrieval_reuses_idle_connections_and_reopens_closed_peers(monkey
                         "has_more": False,
                         "search_query": [query],
                     }
+                    if "query" in body
+                    else tool_call_completion('{"finished":true}', None)
                 )
                 writer.write(
                     f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {len(payload)}\r\nConnection: keep-alive\r\n\r\n".encode()
@@ -167,15 +170,24 @@ async def test_retrieval_reuses_idle_connections_and_reopens_closed_peers(monkey
         monkeypatch.setattr(CONFIG, "YANDEX_BASE_URL", f"http://127.0.0.1:{port}/v1")
         try:
             async with yandex.get_yandex_vector_store_client.__wrapped__() as client:
+                monkeypatch.setattr(yandex, "get_yandex_vector_store_client", lambda: client)
                 assert client.max_retries == 0
                 assert client.timeout == httpx2.Timeout(connect=5, read=30, write=30, pool=5)
                 assert client.default_headers["x-data-logging-enabled"] == "false"
-                for query in ("Сколько стоит?", "Сколько длится?"):
-                    if requests:
-                        await asyncio.sleep(6)
-                    result = await client.vector_stores.search(vector_store_id="vs-test", query=query)
-                    assert result.search_query == [query]
-            assert requests == ["Сколько стоит?", "Сколько длится?"]
+                result = await client.vector_stores.search(vector_store_id="vs-test", query="Сколько стоит?")
+                assert result.search_query == ["Сколько стоит?"]
+                await asyncio.sleep(6)
+                async with yandex.get_yandex_provider.__wrapped__().client as agent_client:
+                    assert agent_client.max_retries == 0
+                    assert agent_client.timeout == client.timeout
+                    assert agent_client.default_headers["x-data-logging-enabled"] == "false"
+                    assert agent_client.default_headers["OpenAI-Project"] == CONFIG.YANDEX_FOLDER_ID
+                    result = await agent_client.chat.completions.create(
+                        model=yandex.yandex_model_uri(ENDING_MODEL),
+                        messages=[{"role": "user", "content": "Спасибо, до свидания"}],
+                    )
+                    assert result.choices[0].message.tool_calls[0].function.arguments == '{"finished":true}'
+            assert requests == ["Сколько стоит?", "Спасибо, до свидания"]
             assert len(connections) == (2 if peer_closed else 1)
         finally:
             await asyncio.gather(*handlers)

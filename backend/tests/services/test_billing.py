@@ -141,30 +141,6 @@ async def test_record_chat_completion_extra_detail(test_user):
     assert event.amount_minor == round((200 * 2.0 + 50 * 10.0) / 1e6 * TEST_USD_TO_RUB * 100)
 
 
-async def test_record_external_usd_telephony(test_user):
-    await CostService.record_external_usd(
-        test_user.workspace_id,
-        CostCategoryEnum.TELEPHONY_VOICE,
-        "exolve",
-        0.042,
-        detail={"call_sid": "CA123"},
-    )
-
-    event = await _get_single_cost_event(test_user.workspace_id)
-    assert event.category == CostCategoryEnum.TELEPHONY_VOICE
-    assert event.amount_minor == round(0.042 * TEST_USD_TO_RUB * 100)
-    assert event.currency == CurrencyEnum.RUB
-    assert event.source == "exolve"
-    assert event.detail["call_sid"] == "CA123"
-    assert event.detail["provider_cost_usd"] == 0.042
-    assert event.detail["usd_to_rub"] == TEST_USD_TO_RUB
-
-
-async def test_record_external_usd_zero_amount_skipped(test_user):
-    await CostService.record_external_usd(test_user.workspace_id, CostCategoryEnum.TELEPHONY_SMS, "exolve", 0.0)
-    assert await _count_cost_events(test_user.workspace_id) == 0
-
-
 async def test_record_cost_none_call_id(test_user):
     await CostService.record_cost(
         test_user.workspace_id,
@@ -223,21 +199,6 @@ async def test_record_chat_completion_error_logged_not_raised(monkeypatch, test_
             "gpt-6-sol",
             100,
             50,
-        )
-    assert any("Failed to record" in r.message for r in caplog.records)
-
-
-async def test_record_external_usd_error_logged_not_raised(monkeypatch, test_user, caplog):
-    monkeypatch.setattr(
-        "src.services.cost_tracking.db_context",
-        MagicMock(side_effect=RuntimeError("db connection failed")),
-    )
-    with caplog.at_level("WARNING"):
-        await CostService.record_external_usd(
-            test_user.workspace_id,
-            CostCategoryEnum.TELEPHONY_VOICE,
-            "exolve",
-            0.05,
         )
     assert any("Failed to record" in r.message for r in caplog.records)
 

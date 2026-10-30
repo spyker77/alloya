@@ -23,6 +23,7 @@ CONFIRMATION_TURNS = {
     "accepted-callback-offer": 1,
     "keep-callback-cancel-order": 2,
     "readback-confirmed-then-goodbye": 2,
+    "relative-time-readback-keeps-agreed-instant": 2,
     "readback-with-number-confirmed": 2,
     "greeting-led-same-number-confirmation": 3,
     "greeting-led-same-number-confirmation-goodbye": 3,
@@ -76,6 +77,18 @@ CASES = [
         None,
         "named",
         (1, time(15, 0)),
+        CallbackDestinationEnum.CURRENT_LINE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "relative-time-readback-keeps-agreed-instant",
+        "собеседник: Перезвоните через час на этот номер.\n"
+        "ассистент: Сегодня, 9 октября, в 10:58 на этот номер, верно?\n"
+        "собеседник: Да, верно, спасибо, до свидания.",
+        None,
+        "named",
+        (0, time(10, 58)),
         CallbackDestinationEnum.CURRENT_LINE,
         None,
     ),

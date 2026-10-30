@@ -1213,7 +1213,7 @@ export const settings_notifications_continue = (): string => 'Продолжит
 export const settings_notifications_check_failed = (): string => 'Не удалось проверить подключение';
 export const settings_notifications_title = (): string => 'Личные каналы уведомлений';
 export const settings_overagerate = (): string => 'Стоимость дополнительной минуты';
-export const settings_passwordupdated = (): string => 'Пароль обновлён';
+export const settings_passwordupdated = (): string => 'Пароль обновлён. Войдите снова';
 export const settings_paymentamount = (): string => 'Сумма';
 export const settings_paymentdate = (): string => 'Дата';
 export const settings_paymenthistory = (): string => 'История операций';

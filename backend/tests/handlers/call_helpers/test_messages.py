@@ -10,13 +10,14 @@ from src.handlers.call_helpers.messages import (
     CallerTranscription,
     MessageBuilder,
     MessageInput,
+    TranscriptAction,
     _rewind_offset,
     caller_transcript_delta,
     echoes_our_words,
     is_meaningful_transcript,
     is_self_echo,
-    revises_last_caller,
     revises_open_transcript,
+    transcript_action,
 )
 from src.integrations.base import IntegrationOutcome
 
@@ -167,21 +168,21 @@ def test_message_input_immutable():
 @pytest.mark.parametrize(
     "last_speaker,last_content,new_content,expected",
     [
-        (SpeakerEnum.CALLER, "привет", "привет я не знаю", True),
-        (SpeakerEnum.CALLER, "привет", "привет", False),
-        (SpeakerEnum.CALLER, "привет я не знаю", "привет", False),
-        (SpeakerEnum.CALLER, "да", "нет, спасибо", False),
-        (SpeakerEnum.ASSISTANT, "Здравствуйте", "Здравствуйте, чем помочь", False),
-        (SpeakerEnum.CALLER, "а давай короче", "а а давай короче", True),
-        (SpeakerEnum.CALLER, "запишите меня", "запишите меня пожалуйста на пятницу", True),
-        (SpeakerEnum.CALLER, "хочу записаться", "я хочу записаться", True),
-        (SpeakerEnum.CALLER, "да", "да, конечно, давайте", True),
-        (SpeakerEnum.CALLER, "нет", "да", False),
-        (SpeakerEnum.CALLER, "и ещё вопрос", "да", False),
-        (SpeakerEnum.CALLER, "Привет", "привет ещё раз", True),
-        (SpeakerEnum.CALLER, "да", "да, конечно", True),
-        (SpeakerEnum.CALLER, "да,", "ну да конечно", True),
-        (SpeakerEnum.CALLER, "…", "Отвечает новый специалист", False),
+        (SpeakerEnum.CALLER, "привет", "привет я не знаю", TranscriptAction.REPLACE),
+        (SpeakerEnum.CALLER, "привет", "привет", TranscriptAction.DROP),
+        (SpeakerEnum.CALLER, "привет я не знаю", "привет", TranscriptAction.APPEND),
+        (SpeakerEnum.CALLER, "да", "нет, спасибо", TranscriptAction.APPEND),
+        (SpeakerEnum.ASSISTANT, "Здравствуйте", "Здравствуйте, чем помочь", TranscriptAction.APPEND),
+        (SpeakerEnum.CALLER, "а давай короче", "а а давай короче", TranscriptAction.REPLACE),
+        (SpeakerEnum.CALLER, "запишите меня", "запишите меня пожалуйста на пятницу", TranscriptAction.REPLACE),
+        (SpeakerEnum.CALLER, "хочу записаться", "я хочу записаться", TranscriptAction.REPLACE),
+        (SpeakerEnum.CALLER, "да", "да, конечно, давайте", TranscriptAction.REPLACE),
+        (SpeakerEnum.CALLER, "нет", "да", TranscriptAction.APPEND),
+        (SpeakerEnum.CALLER, "и ещё вопрос", "да", TranscriptAction.APPEND),
+        (SpeakerEnum.CALLER, "Привет", "привет ещё раз", TranscriptAction.REPLACE),
+        (SpeakerEnum.CALLER, "да", "да, конечно", TranscriptAction.REPLACE),
+        (SpeakerEnum.CALLER, "да,", "ну да конечно", TranscriptAction.REPLACE),
+        (SpeakerEnum.CALLER, "…", "Отвечает новый специалист", TranscriptAction.APPEND),
     ],
     ids=[
         "growing_prefix",
@@ -201,14 +202,14 @@ def test_message_input_immutable():
         "wordless_marker",
     ],
 )
-def test_revises_last_caller(last_speaker, last_content, new_content, expected):
+def test_caller_transcript_revision(last_speaker, last_content, new_content, expected):
     last = MessageInput(speaker=last_speaker, content=last_content)
 
-    assert revises_last_caller(last, new_content) is expected
+    assert transcript_action(last, SpeakerEnum.CALLER, new_content) is expected
 
 
-def test_revises_last_caller_handles_empty():
-    assert revises_last_caller(None, "привет") is False
+def test_caller_transcript_appends_to_empty_history():
+    assert transcript_action(None, SpeakerEnum.CALLER, "привет") is TranscriptAction.APPEND
 
 
 @pytest.mark.parametrize(

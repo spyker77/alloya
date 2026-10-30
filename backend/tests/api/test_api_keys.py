@@ -37,8 +37,8 @@ async def test_create_api_key_unauthenticated(test_client):
     assert response.status_code == 401
 
 
-async def test_list_api_keys(test_client, auth_headers, db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_list_api_keys(test_client, auth_headers, db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     await api_key_service.create_api_key(test_user.workspace_id, "Key 1", created_by_user_id=test_user.user.id)
     await api_key_service.create_api_key(test_user.workspace_id, "Key 2", created_by_user_id=test_user.user.id)
 
@@ -54,8 +54,8 @@ async def test_list_api_keys(test_client, auth_headers, db_session, redis_client
         assert "key_prefix" in item
 
 
-async def test_list_api_keys_pagination(test_client, auth_headers, db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_list_api_keys_pagination(test_client, auth_headers, db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     for i in range(5):
         await api_key_service.create_api_key(test_user.workspace_id, f"Key {i}", created_by_user_id=test_user.user.id)
 
@@ -75,8 +75,8 @@ async def test_list_api_keys_unauthenticated(test_client):
     assert response.status_code == 401
 
 
-async def test_get_api_key(test_client, auth_headers, db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_get_api_key(test_client, auth_headers, db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, _ = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Single Key",
@@ -98,8 +98,8 @@ async def test_get_api_key_not_found(test_client, auth_headers):
     assert response.status_code == 404
 
 
-async def test_get_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_get_api_key_wrong_user(test_client, auth_headers, db_session, create_test_user):
+    api_key_service = APIKeyService(db_session)
     other_user = await create_test_user()
     api_key, _ = await api_key_service.create_api_key(
         other_user.workspace_id,
@@ -112,8 +112,8 @@ async def test_get_api_key_wrong_user(test_client, auth_headers, db_session, red
     assert response.status_code == 404
 
 
-async def test_rotate_api_key(test_client, auth_headers, db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_rotate_api_key(test_client, auth_headers, db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, old_plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Rotate Me",
@@ -136,8 +136,8 @@ async def test_rotate_api_key_not_found(test_client, auth_headers):
     assert response.status_code == 404
 
 
-async def test_rotate_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_rotate_api_key_wrong_user(test_client, auth_headers, db_session, create_test_user):
+    api_key_service = APIKeyService(db_session)
     other_user = await create_test_user()
     api_key, _ = await api_key_service.create_api_key(
         other_user.workspace_id,
@@ -150,8 +150,8 @@ async def test_rotate_api_key_wrong_user(test_client, auth_headers, db_session, 
     assert response.status_code == 404
 
 
-async def test_deactivate_api_key(test_client, auth_headers, db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_deactivate_api_key(test_client, auth_headers, db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     api_key, _ = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Delete Me",
@@ -173,8 +173,8 @@ async def test_deactivate_api_key_not_found(test_client, auth_headers):
     assert response.status_code == 404
 
 
-async def test_deactivate_api_key_wrong_user(test_client, auth_headers, db_session, redis_client, create_test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_deactivate_api_key_wrong_user(test_client, auth_headers, db_session, create_test_user):
+    api_key_service = APIKeyService(db_session)
     other_user = await create_test_user()
     api_key, _ = await api_key_service.create_api_key(
         other_user.workspace_id,
@@ -187,8 +187,8 @@ async def test_deactivate_api_key_wrong_user(test_client, auth_headers, db_sessi
     assert response.status_code == 404
 
 
-async def test_auth_with_api_key(test_client, db_session, redis_client, test_user):
-    api_key_service = APIKeyService(db_session, redis_client)
+async def test_auth_with_api_key(test_client, db_session, test_user):
+    api_key_service = APIKeyService(db_session)
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Auth Key",
@@ -238,11 +238,10 @@ async def test_create_api_key_empty_name(test_client, auth_headers):
 async def test_the_two_auth_schemes_are_deliberately_not_equivalent_on_a_person(
     test_client,
     db_session,
-    redis_client,
     test_user,
     auth_headers,
 ):
-    api_key_service = APIKeyService(db_session, redis_client)
+    api_key_service = APIKeyService(db_session)
     _, plain_key = await api_key_service.create_api_key(
         test_user.workspace_id,
         "Parity Key",

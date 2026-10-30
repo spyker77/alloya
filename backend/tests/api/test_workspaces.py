@@ -349,7 +349,7 @@ async def test_existing_account_invite_acceptance_rotates_both_tokens_once(
     assert replay.status_code == 200
     assert replay.json()["active_workspace_id"] == str(test_user.workspace_id)
 
-    refreshed_invite = await workspace_service.get_invite_by_code(invite.code)
+    await db_session.refresh(invite)
     events = (
         await db_session.execute(
             select(WorkspaceMembershipEvent).where(
@@ -359,8 +359,7 @@ async def test_existing_account_invite_acceptance_rotates_both_tokens_once(
             )
         )
     ).scalars()
-    assert refreshed_invite is not None
-    assert refreshed_invite.uses == 1
+    assert invite.uses == 1
     assert len(list(events)) == 1
 
 

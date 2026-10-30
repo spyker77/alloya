@@ -138,15 +138,6 @@ class KnowledgeService:
         await self.db.commit()
         return doc
 
-    async def process_document(self, doc: KnowledgeDocument, file_data: bytes) -> list[UUID]:
-        if not doc.vector_store_file_id:
-            await self.db.commit()
-            payload = await indexable_payload(doc.filename, doc.content_type, doc.id, file_data)
-            file_id = await self.backend.upload_file(payload.filename, payload.data, payload.content_type)
-            await self.record_indexed(doc, file_id)
-
-        return await self.linked_assistant_ids(doc)
-
     async def record_indexed(self, doc: KnowledgeDocument, file_id: str) -> None:
         doc_id, workspace_id = doc.id, doc.workspace_id
         try:
@@ -351,19 +342,6 @@ class KnowledgeService:
                 row.vector_store_file_id,
             )
         )
-
-    async def unlink_document_from_assistant(self, assistant: Assistant, doc: KnowledgeDocument) -> bool:
-        if not assistant.vector_store_id or not doc.vector_store_file_id:
-            return False
-        target = KnowledgeAttachmentTarget(
-            assistant.id,
-            doc.id,
-            assistant.workspace_id,
-            assistant.vector_store_id,
-            doc.vector_store_file_id,
-        )
-        await self.db.commit()
-        return await self.reconcile_attachment(target)
 
     async def reconcile_removed_documents(
         self,

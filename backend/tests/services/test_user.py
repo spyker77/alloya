@@ -9,7 +9,6 @@ from src.enums.common import WorkspaceRoleEnum
 from src.enums.identity import WorkspaceMembershipEventTypeEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.phone_number import PhoneNumber
-from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.models.workspace_membership_event import WorkspaceMembershipEvent
@@ -126,13 +125,6 @@ async def test_update_user_password_hashes(db_session, create_test_user):
     assert updated.password_hash != old_hash
 
 
-async def test_update_user_fields(db_session, test_user):
-    user_service = UserService(db_session)
-    updated_user = await user_service.update_user_fields(test_user.user, is_active=False)
-
-    assert updated_user.is_active is False
-
-
 async def test_update_user_not_found(db_session):
     user_service = UserService(db_session)
     result = await user_service.update_user(UUID(int=1), UserUpdate(email="missing@example.com"))
@@ -155,68 +147,6 @@ async def test_delete_user_not_found(db_session):
     result = await user_service.delete_user(uuid4())
 
     assert result is None
-
-
-async def test_deactivate_user(db_session, test_user):
-    user_service = UserService(db_session)
-    deactivated_user = await user_service.deactivate_user(test_user.user.id)
-
-    assert deactivated_user is not None
-    assert deactivated_user.is_active is False
-
-
-async def test_reactivate_user(db_session, test_user):
-    user_service = UserService(db_session)
-    await user_service.deactivate_user(test_user.user.id)
-
-    reactivated_user = await user_service.reactivate_user(test_user.user.id)
-
-    assert reactivated_user is not None
-    assert reactivated_user.is_active is True
-
-
-@pytest.mark.parametrize(
-    "method,expected_result",
-    [
-        ("deactivate_user", None),
-        ("reactivate_user", None),
-    ],
-)
-async def test_activation_operations_user_not_found(db_session, method, expected_result):
-    user_service = UserService(db_session)
-    result = await getattr(user_service, method)(uuid4())
-
-    assert result == expected_result
-
-
-async def test_list_users(db_session, create_test_user):
-    user_service = UserService(db_session)
-    for _ in range(5):
-        await create_test_user()
-
-    users, total = await user_service.list_users(page=1, page_size=3)
-
-    assert len(users) == 3
-    assert total >= 5
-
-
-async def test_list_users_pagination(db_session, create_test_user):
-    await db_session.execute(delete(User))
-    await db_session.flush()
-
-    user_service = UserService(db_session)
-    for _ in range(5):
-        await create_test_user()
-
-    page1_users, _ = await user_service.list_users(page=1, page_size=3)
-    page2_users, _ = await user_service.list_users(page=2, page_size=3)
-
-    assert len(page1_users) == 3
-    assert len(page2_users) == 2
-
-    page1_ids = {u.id for u in page1_users}
-    page2_ids = {u.id for u in page2_users}
-    assert len(page1_ids.intersection(page2_ids)) == 0
 
 
 async def test_check_email_exists(db_session, test_user):
@@ -291,6 +221,16 @@ async def test_delete_solo_owner_pools_rented_phones_before_cascade(
         country_code="RU",
     )
 
+    forwarding = await create_phone_number(
+        owner=user,
+        phone_number="+74950000700",
+        source=PhoneNumberSourceEnum.BYOC_FORWARDING,
+        sip_provider_resource_id="74950000700",
+        country_code="RU",
+        marketed_number="+74950000703",
+    )
+    forwarding_id = forwarding.id
+
     result = await user_service.delete_user(user.user.id)
 
     assert result is not None
@@ -302,6 +242,10 @@ async def test_delete_solo_owner_pools_rented_phones_before_cascade(
     pooled = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == rented.id))).scalar_one()
     assert pooled.status == PhoneNumberStatusEnum.POOLED
     assert pooled.workspace_id is None
+
+    assert (
+        await db_session.execute(select(PhoneNumber.id).where(PhoneNumber.id == forwarding_id))
+    ).scalar_one_or_none() is None
 
 
 async def test_deleting_the_account_waits_for_a_number_still_being_connected(
@@ -505,7 +449,7 @@ async def test_a_password_change_kills_outstanding_reset_links(db_session, creat
 async def test_an_access_token_is_not_a_reset_token(db_session, create_test_user):
     user_service = UserService(db_session)
     user = await create_test_user()
-    disguised = create_access_token(user.user.id, user.workspace_id)
+    disguised = create_access_token(user.user.id, user.user.token_version, user.workspace_id)
 
     assert decode_reset_token(disguised) is None
     assert await user_service.reset_password_with_token(disguised, "newpassword123") is False

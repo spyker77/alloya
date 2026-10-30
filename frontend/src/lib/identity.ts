@@ -4,6 +4,7 @@ const DOMAIN = PUBLIC_EMAIL_DOMAIN || 'alloya.ru';
 const BASE_URL = PUBLIC_BASE_URL || 'https://alloya.ru';
 
 export const CONTACTS = {
+	DEMO_PHONE: '+79011297161',
 	SUPPORT_EMAIL: `support@${DOMAIN}`,
 	PARTNERS_EMAIL: `partners@${DOMAIN}`,
 	BILLING_EMAIL: `billing@${DOMAIN}`,
@@ -20,8 +21,4 @@ export const BRAND = {
 	NAME_LATIN: PUBLIC_BRAND_NAME_LATIN || 'alloya',
 	DOMAIN,
 	URL: BASE_URL
-} as const;
-
-export const INTERNAL = {
-	DEMO_EMAIL: `demo@${DOMAIN}`
 } as const;

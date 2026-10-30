@@ -85,10 +85,6 @@ def renewal_credit_for(subscription: Subscription, price: int) -> int:
     return credit
 
 
-def renewal_credit_applied(subscription: Subscription) -> int:
-    return renewal_credit_for(subscription, renewal_price(subscription))
-
-
 async def resolve_entitlement(subscription: Subscription | None) -> Entitlement:
     return await _resolve_entitlement_at(subscription, utcnow())
 

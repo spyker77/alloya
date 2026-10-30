@@ -19,18 +19,9 @@ ALLOWED_TRANSITIONS = {
     CANCELLED: {ACTIVE},
 }
 
-RECOVERY_ROUTES = {
-    PAST_DUE: ("POST", "/api/billing/subscribe"),
-    CANCELLED: ("POST", "/api/billing/subscribe"),
-}
-
 
 class IllegalTransition(Exception):
     pass
-
-
-def recovery_route_for(status: SubscriptionStatusEnum) -> tuple[str, str] | None:
-    return RECOVERY_ROUTES.get(status)
 
 
 def transition(subscription: Subscription, to_status: SubscriptionStatusEnum, reason: str) -> bool:

@@ -50,30 +50,6 @@ DESTINATION_PREFIX_SAMPLES = {
         {"+78091234567"},
         "the premium prefix is the rejection input",
     ),
-    ("tests/api/test_calls.py", "test_demo_call_blocks_non_ru_country"): (
-        {
-            "+972541234567",
-            "+491701234567",
-            "+14155551234",
-            "+447400123456",
-            "+881623432333",
-            "+88224001234",
-            "+380441234567",
-        },
-        "each unsupported country is the rejection input",
-    ),
-    ("tests/api/test_calls.py", "test_demo_call_blocks_ru_premium_prefixes"): (
-        {"+78031234567", "+78041234567", "+78091234567"},
-        "each premium prefix is the rejection input",
-    ),
-    ("tests/api/test_calls.py", "test_demo_call_allows_ru_toll_free_800"): (
-        {"+78001234567"},
-        "the allowed toll-free prefix is under test; dial enqueue is faked",
-    ),
-    ("tests/api/test_calls.py", "test_demo_call_bot_trap_silently_drops_for_blocked_country"): (
-        {"+972541234567"},
-        "the honeypot must reject before country validation",
-    ),
 }
 
 

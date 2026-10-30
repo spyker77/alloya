@@ -15,12 +15,11 @@ from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.websocket import WebSocketCloseEnum
 from src.infrastructure.db import db_context, get_db
-from src.infrastructure.redis import redis_context
 from src.infrastructure.tenancy import bind_workspace, release_workspace
 from src.models.api_key import APIKey
 from src.models.user import User
 from src.models.workspace_membership import WorkspaceMembership
-from src.security.jwt import AccessTokenClaims, decode_demo_token, decode_token, verify_token
+from src.security.jwt import AccessTokenClaims, decode_token, verify_token
 from src.services.api_key import APIKeyService, get_api_key_service
 
 logger = logging.getLogger(__name__)
@@ -109,7 +108,7 @@ async def _authenticate(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
 
     user = await load_principal(db, claims.user_id)
-    if not user:
+    if not user or user.token_version != claims.token_version:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь неактивен")
@@ -148,7 +147,7 @@ async def _get_jwt_identity_user(
     if claims is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
     user = await load_principal(db, claims.user_id)
-    if user is None:
+    if user is None or user.token_version != claims.token_version:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь неактивен")
@@ -175,7 +174,7 @@ async def get_current_user_from_token(token: str) -> AuthContext | None:
 
     async with db_context() as db:
         user = await load_principal(db, claims.user_id)
-        if not user or not user.is_active:
+        if not user or not user.is_active or user.token_version != claims.token_version:
             return None
         if claims.active_workspace_id is None:
             return None
@@ -197,8 +196,8 @@ async def resolve_workspace_from_api_key(api_key: str | None) -> ApiKeyPrincipal
     if not api_key:
         return None
 
-    async with db_context() as db, redis_context() as redis:
-        api_key_obj = await APIKeyService(db, redis).validate_api_key(api_key)
+    async with db_context() as db:
+        api_key_obj = await APIKeyService(db).validate_api_key(api_key)
         if not api_key_obj:
             return None
         workspace_id = api_key_obj.workspace_id
@@ -353,11 +352,3 @@ async def require_verified_jwt_member(
 async def require_internal(x_internal_key: str | None = Header(None)) -> None:
     if not x_internal_key or not hmac.compare_digest(x_internal_key, CONFIG.INTERNAL_API_KEY):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недействительный внутренний API-ключ")
-
-
-def authenticate_demo_websocket(websocket: WebSocket) -> UUID | None:
-    for protocol in websocket.scope["subprotocols"]:
-        if protocol.startswith(TOKEN_SUBPROTOCOL_PREFIX):
-            token = protocol.removeprefix(TOKEN_SUBPROTOCOL_PREFIX)
-            return decode_demo_token(token)
-    return None

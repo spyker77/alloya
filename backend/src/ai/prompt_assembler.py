@@ -1,5 +1,4 @@
 import re
-from datetime import datetime, timedelta
 
 from src.enums.assistant import VoiceGenderEnum, voice_gender
 
@@ -326,26 +325,12 @@ RU_MONTHS = (
 )
 
 
-def _build_current_moment(now: datetime) -> str:
-    total_minutes = int((now.utcoffset() or timedelta()).total_seconds() // 60)
-    hh, mm = divmod(abs(total_minutes), 60)
-    utc = f"UTC{'+' if total_minutes >= 0 else '-'}{hh}" + (f":{mm:02d}" if mm else "")
-    return (
-        "## Текущий момент\n"
-        f"Сейчас {RU_WEEKDAYS[now.weekday()]}, {now.day} {RU_MONTHS[now.month - 1]} {now.year} г., "
-        f"{now:%H:%M} ({utc}). Используй это для расчёта относительных дат и времени "
-        "(«сегодня», «завтра», «через час», «в понедельник»). При планировании обратного звонка дата и "
-        "время должны быть в будущем относительно указанного момента."
-    )
-
-
 def assemble_system_prompt(
     user_prompt: str,
     has_knowledge_base: bool,
     can_transfer_to_human: bool,
     can_schedule_callback: bool,
     voice: str,
-    now: datetime,
 ) -> str:
     business_context = _wrap_business_context(user_prompt)
     capability_section = _build_capability_declarations(
@@ -361,6 +346,5 @@ def assemble_system_prompt(
         VOICE_DATA_CAPTURE_RULES,
         business_context,
         _build_precedence_guardrail() if business_context else "",
-        _build_current_moment(now),
     ]
     return "\n\n".join(section for section in sections if section)

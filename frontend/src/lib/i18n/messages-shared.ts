@@ -165,9 +165,6 @@ export const errors_failedtostarttestcall = (): string => 'Не удалось �
 export const errors_failedtoupdate = (): string => 'Не удалось обновить';
 export const errors_failedtoupdatephonenumber = (): string => 'Не удалось обновить номер телефона';
 export const errors_generic = (): string => 'Что-то пошло не так. Попробуйте снова.';
-export const errors_initiatedemocall = (): string => 'Не удалось начать демо-звонок';
-export const errors_invalidphone = (): string => 'Некорректный номер телефона';
-export const errors_invalidrequest = (): string => 'Некорректный запрос';
 export const errors_loadingdata = (): string => 'Не удалось загрузить данные';
 export const errors_connectionerror = (): string => 'Ошибка соединения';
 export const errors_networkconnect = (): string => 'Не удалось подключиться';

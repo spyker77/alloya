@@ -20,7 +20,9 @@ endpoints — `provider_shape`, `classifier_shape`, `speechkit_shape` (reset at 
 temporarily overrides the KB qualifier model with a schema-valid local result when
 the KB backend is fake, preserving real normalization and ingest without a provider
 request from the runner. The override restores on exit and is not applied to the paid
-vector-store arm. Backend and dispatcher share the explicit
+vector-store arm. The seed runs the actual ingestion task and verifies attachment; full-stack
+`e2e` tests keep committed task sessions visible to the separate backend. Ordinary tests
+retain rollback isolation. Backend and dispatcher share the explicit
 `LIVEKIT_BACKEND_BASE_URL`: Docker and Kubernetes derive it from the private backend service, while
 `PUBLIC_BASE_URL` remains the public origin used in customer-facing links.
 

@@ -75,7 +75,7 @@
 	<TagBadge icon={PhoneForwarded} label={m.website_forwarding_hero_badge()} class="mx-auto mb-6" />
 	<HeroHeading title={m.website_forwarding_hero_title()} subtitle={m.website_forwarding_hero_subtitle()} />
 
-	<LiveDemoCall context="call-forwarding" />
+	<LiveDemoCall />
 </HeroSection>
 
 <TrustBar

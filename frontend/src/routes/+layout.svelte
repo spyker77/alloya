@@ -7,6 +7,7 @@
 	import { push } from '#lib/stores/push.svelte.js';
 	import { MetrikaGoal, reachGoal } from '#lib/utils/metrika.js';
 	import { theme } from '#lib/stores/theme.svelte.js';
+	import YandexMetrika from '#lib/components/website/YandexMetrika.svelte';
 	import { Toaster } from 'svelte-sonner';
 
 	let { children } = $props();
@@ -32,5 +33,6 @@
 	<title>аллоя</title>
 </svelte:head>
 
+<YandexMetrika />
 {@render children()}
 <Toaster theme={theme.resolved} richColors />

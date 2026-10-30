@@ -1,4 +1,4 @@
-from src.security.password import get_password_hash, needs_rehash, verify_password
+from src.security.password import get_password_hash, verify_password
 
 
 def test_hash_password():
@@ -38,10 +38,3 @@ def test_verify_password_incorrect():
 
 def test_verify_password_invalid_hash():
     assert verify_password("password", "invalid_hash_format") is False
-
-
-def test_needs_rehash():
-    password = "mysecretpassword"
-    hashed = get_password_hash(password)
-
-    assert needs_rehash(hashed) is False

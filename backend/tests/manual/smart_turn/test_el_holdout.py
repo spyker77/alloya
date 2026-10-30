@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import httpx
 import numpy as np
 import pytest
+import time_machine
 
 from src.config import CONFIG
 from tests.manual.noise_bank import _mixer as mixer
@@ -95,6 +96,7 @@ def test_corpus_archive_checks_every_restored_byte_and_keeps_originals(tmp_path,
         assets.archive(root, root / "nested.tar.gz")
 
 
+@time_machine.travel("2026-10-07T12:00:00Z", tick=False)
 def test_bank_preserves_lossless_master_before_analysis_resampling(tmp_path, monkeypatch):
     attempt = holdout.planned_attempts(1.0)[0]
     manifest = {"source": {}, "output_format": "pcm_24000", "attempts": [attempt], "budget": {"max_credits": 4000}}
@@ -171,6 +173,7 @@ def test_unknown_or_enabled_overage_and_missing_quota_fail_closed():
             holdout.require_quota(quota, 100)
 
 
+@time_machine.travel("2026-10-07T12:00:00Z", tick=False)
 def test_a_failed_paid_attempt_keeps_bytes_and_unstarted_slots_and_cannot_be_retried(tmp_path, monkeypatch):
     manifest = _manifest(tmp_path, holdout.planned_attempts(1.0)[:3])
     posts = []
@@ -197,6 +200,7 @@ def test_a_failed_paid_attempt_keeps_bytes_and_unstarted_slots_and_cannot_be_ret
     assert len(posts) == 1
 
 
+@time_machine.travel("2026-10-07T12:00:00Z", tick=False)
 def test_compressed_200_preserves_charge_and_bytes_without_dispatching_next_source(tmp_path, monkeypatch):
     manifest = _manifest(tmp_path, holdout.planned_attempts(1.0)[:2])
     posts = []
@@ -217,6 +221,7 @@ def test_compressed_200_preserves_charge_and_bytes_without_dispatching_next_sour
     assert not (tmp_path / "attempts" / rows[0]["id"] / "source.pcm").exists()
 
 
+@time_machine.travel("2026-10-07T12:00:00Z", tick=False)
 def test_cached_success_is_not_regenerated_and_bad_charge_headers_stop_spend(tmp_path, monkeypatch):
     attempts = holdout.planned_attempts(1.0)[:2]
     manifest = _manifest(tmp_path, attempts)
@@ -259,6 +264,7 @@ def test_cached_success_is_not_regenerated_and_bad_charge_headers_stop_spend(tmp
             holdout.generate(directory)
 
 
+@time_machine.travel("2026-10-07T12:00:00Z", tick=False)
 def test_credit_reservations_survive_lagging_quota(tmp_path, monkeypatch):
     attempts = holdout.planned_attempts(1.0)[:2]
     attempts[0]["reserved_credits"], attempts[1]["reserved_credits"] = 3000, 1100

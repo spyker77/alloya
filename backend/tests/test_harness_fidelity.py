@@ -11,8 +11,6 @@ import pytest
 import tests.e2e
 import tests.manual
 from src.enums.billing import (
-    REVENUE_COST_CATEGORIES,
-    VENDOR_SPEND_CATEGORIES,
     CostCategoryEnum,
     PaymentProviderEnum,
 )
@@ -279,29 +277,6 @@ def test_the_handler_factory_sets_every_attribute_production_does(handler_class,
     missing = {name for name in produced if not hasattr(built, name)}
 
     assert not missing
-
-
-def test_every_cost_category_is_wired_somewhere_in_src():
-    src_root = Path(inspect.getfile(CostCategoryEnum)).parent.parent
-    referenced: set[str] = set()
-    for path in src_root.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Attribute)
-                and isinstance(node.value, ast.Name)
-                and node.value.id == "CostCategoryEnum"
-            ):
-                referenced.add(node.attr)
-
-    planned = {"TELEPHONY_SMS", "CALL_LABELING"}
-    missing = {member.name for member in CostCategoryEnum} - referenced - planned
-    assert not missing
-
-
-def test_every_cost_category_declares_whether_it_is_spend_or_revenue():
-    assert set(CostCategoryEnum) == VENDOR_SPEND_CATEGORIES | REVENUE_COST_CATEGORIES
-    assert not (VENDOR_SPEND_CATEGORIES & REVENUE_COST_CATEGORIES)
 
 
 def _unfiltered_cost_aggregates(source: str) -> list[int]:

@@ -1,14 +1,22 @@
-from unittest.mock import AsyncMock, patch
+from datetime import timedelta
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from sqlalchemy import select
 
+from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.compliance import ExternalObjectKindEnum
+from src.enums.knowledge import KnowledgeBackendEnum
 from src.enums.telephony import CallStatusEnum
 from src.models.call import Call
 from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.user import User
+from src.models.workspace import Workspace
+from src.services.knowledge_backends import FakeKnowledgeBackend, get_knowledge_backend
 from src.services.user import UserService
+from src.taskiq.tasks.maintenance import retry_pending_external_deletions_task
+from src.utils.time_utils import utcnow
 
 
 async def test_get_my_profile(test_client, test_user, auth_headers):
@@ -107,64 +115,100 @@ async def test_delete_my_account_solo_owner(test_client, auth_headers, monkeypat
     assert response.status_code == 204
 
 
+async def _indexed_knowledge(create_assistant, create_knowledge_document):
+    backend = get_knowledge_backend()
+    file_id = await backend.upload_file("facts.txt", b"private fact", "text/plain")
+    store_id = await backend.create_store("account knowledge")
+    await backend.attach(store_id, file_id)
+    assistant = await create_assistant()
+    assistant.vector_store_id = store_id
+    document = await create_knowledge_document(vector_store_file_id=file_id)
+    return file_id, store_id, document.storage_key
+
+
 async def test_delete_my_account_purges_external_stores(
     test_client,
     auth_headers,
     create_call,
     create_assistant,
-    db_session,
-    test_user,
-):
-    assistant = await create_assistant()
-    assistant.vector_store_id = "vs-stub"
-    call = await create_call(with_recording=True)
-    await db_session.commit()
-
-    mock_delete_file = AsyncMock()
-    mock_yandex_client = AsyncMock()
-    mock_yandex_client.vector_stores.delete = AsyncMock(return_value=None)
-    mock_yandex_client.files.delete = AsyncMock(return_value=None)
-
-    with (
-        patch("src.services.compliance.delete_file", mock_delete_file),
-        patch("src.services.compliance.get_yandex_vector_store_client", return_value=mock_yandex_client),
-    ):
-        response = await test_client.delete("/users/me", headers=auth_headers)
-
-    assert response.status_code == 204
-    mock_delete_file.assert_any_await(call.recording_key)
-    mock_yandex_client.vector_stores.delete.assert_any_await("vs-stub")
-
-
-async def test_delete_my_account_defers_what_storage_refuses_and_still_completes(
-    test_client,
-    auth_headers,
-    create_call,
+    create_knowledge_document,
     db_session,
     test_user,
     monkeypatch,
 ):
+    monkeypatch.setattr(CONFIG, "KNOWLEDGE_BACKEND", KnowledgeBackendEnum.FAKE)
+    file_id, store_id, document_key = await _indexed_knowledge(create_assistant, create_knowledge_document)
     call = await create_call(with_recording=True)
-    call_id, recording_key = call.id, call.recording_key
-    user_id = test_user.user.id
-    monkeypatch.setattr(
-        "src.services.compliance.delete_file",
-        AsyncMock(side_effect=RuntimeError("provider secret")),
-    )
+    user_id, workspace_id, recording_key = test_user.user.id, test_user.workspace_id, call.recording_key
+    assert FakeKnowledgeBackend._file_path(file_id).exists()
+    assert FakeKnowledgeBackend._store_path(store_id).exists()
+    delete_storage = AsyncMock()
+    monkeypatch.setattr("src.services.compliance.delete_file", delete_storage)
 
     response = await test_client.delete("/users/me", headers=auth_headers)
 
     assert response.status_code == 204
     db_session.expire_all()
     assert await db_session.get(User, user_id) is None
+    assert await db_session.get(Workspace, workspace_id) is None
+    assert not FakeKnowledgeBackend._file_path(file_id).exists()
+    assert not FakeKnowledgeBackend._store_path(store_id).exists()
+    assert list(await db_session.scalars(select(PendingExternalDeletion))) == []
+    delete_storage.assert_any_await(recording_key)
+    delete_storage.assert_any_await(document_key)
+
+
+async def test_delete_my_account_defers_what_storage_refuses_and_still_completes(
+    test_client,
+    auth_headers,
+    create_call,
+    create_assistant,
+    create_knowledge_document,
+    db_session,
+    test_user,
+    monkeypatch,
+):
+    monkeypatch.setattr(CONFIG, "KNOWLEDGE_BACKEND", KnowledgeBackendEnum.FAKE)
+    file_id, store_id, document_key = await _indexed_knowledge(create_assistant, create_knowledge_document)
+    call = await create_call(with_recording=True)
+    call_id, recording_key = call.id, call.recording_key
+    user_id, workspace_id = test_user.user.id, test_user.workspace_id
+    with monkeypatch.context() as failing:
+        for owner, name in ((FakeKnowledgeBackend, "delete_file"), (FakeKnowledgeBackend, "delete_store")):
+            failing.setattr(owner, name, AsyncMock(side_effect=RuntimeError("provider secret")))
+        failing.setattr("src.services.compliance.delete_file", AsyncMock(side_effect=RuntimeError("provider secret")))
+
+        response = await test_client.delete("/users/me", headers=auth_headers)
+
+    assert response.status_code == 204
+    db_session.expire_all()
+    assert await db_session.get(User, user_id) is None
     assert await db_session.get(Call, call_id) is None
-    queued = (
-        await db_session.execute(
-            select(PendingExternalDeletion).where(PendingExternalDeletion.reference == recording_key)
-        )
-    ).scalar_one()
-    assert queued.workspace_id == test_user.workspace_id
-    assert "provider secret" in (queued.last_error or "")
+    queued = list(await db_session.scalars(select(PendingExternalDeletion)))
+    assert {(row.kind, row.reference) for row in queued} == {
+        (ExternalObjectKindEnum.STORAGE_OBJECT, recording_key),
+        (ExternalObjectKindEnum.STORAGE_OBJECT, document_key),
+        (ExternalObjectKindEnum.VECTOR_STORE, store_id),
+        (ExternalObjectKindEnum.YANDEX_FILE, file_id),
+    }
+    assert FakeKnowledgeBackend._file_path(file_id).exists()
+    assert FakeKnowledgeBackend._store_path(store_id).exists()
+    for row in queued:
+        assert row.workspace_id == workspace_id
+        assert "provider secret" in (row.last_error or "")
+        row.next_attempt_at = utcnow() - timedelta(minutes=1)
+    await db_session.commit()
+    delete_storage = AsyncMock()
+    monkeypatch.setattr("src.services.compliance.delete_file", delete_storage)
+
+    result = await retry_pending_external_deletions_task()
+
+    assert result == {"due": 4, "finished": 4, "failed": 0, "alerted": 0}
+    assert list(await db_session.scalars(select(PendingExternalDeletion))) == []
+    assert not FakeKnowledgeBackend._file_path(file_id).exists()
+    assert not FakeKnowledgeBackend._store_path(store_id).exists()
+    delete_storage.assert_any_await(recording_key)
+    delete_storage.assert_any_await(document_key)
 
 
 async def test_delete_my_account_refuses_active_calls(test_client, auth_headers, create_call, db_session, test_user):
@@ -175,6 +219,7 @@ async def test_delete_my_account_refuses_active_calls(test_client, auth_headers,
     response = await test_client.delete("/users/me", headers=auth_headers)
 
     assert response.status_code == 409
+    assert await db_session.get(Workspace, test_user.workspace_id) is not None
     assert await db_session.get(User, user_id) is not None
     assert await db_session.get(Call, call_id) is not None
 

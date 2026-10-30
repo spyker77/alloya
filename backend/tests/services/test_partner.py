@@ -36,7 +36,6 @@ from src.services.partner_tier import (
 from src.services.payment import PaymentService
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY
 from src.services.user import UserService
-from src.services.workspace import WorkspaceService
 from src.taskiq.tasks.billing import close_partner_statements_task
 from src.utils.time_utils import utcnow
 from tests._partner import add_payment, make_workspace
@@ -1306,6 +1305,7 @@ async def test_explicitly_direct_payment_never_uses_a_later_workspace_referral(d
 @pytest.mark.parametrize("currency", [CurrencyEnum.RUB, CurrencyEnum.BYN, CurrencyEnum.KZT])
 async def test_partner_deletion_preserves_bonus_tier_and_later_refund(
     db_session,
+    member_in_workspace,
     monkeypatch,
     delete_before_close,
     currency,
@@ -1314,6 +1314,7 @@ async def test_partner_deletion_preserves_bonus_tier_and_later_refund(
     monkeypatch.setattr("src.services.partner.notify_billing_event", notification)
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
         partner = await make_workspace(db_session, "ArchivedTerms", currency=currency, enrolled_days_ago=5)
+        owner = await member_in_workspace(partner.id, WorkspaceRoleEnum.OWNER)
         partner.partner_tier = PartnerTierEnum.INTEGRATOR
         partner.partner_tier_below_since = month_start(datetime(2027, 6, 15, tzinfo=UTC), CONFIG.TIMEZONE)
         client = await make_workspace(db_session, "ArchivedTermsClient", partner_id=partner.id, currency=currency)
@@ -1334,7 +1335,7 @@ async def test_partner_deletion_preserves_bonus_tier_and_later_refund(
         db_session.add(payment)
         await db_session.commit()
         if delete_before_close:
-            assert await WorkspaceService(db_session).delete_workspace(partner_id)
+            assert (await UserService(db_session).delete_user(owner.user.id)).workspace_deleted
         service = PartnerService(db_session)
         assert await service.close_prior_month(partner_id) == 0
 
@@ -1354,7 +1355,7 @@ async def test_partner_deletion_preserves_bonus_tier_and_later_refund(
         assert (allocation.rate_percent, allocation.commission_minor) == (30, 30_000)
         assert (statement.gross_commission, statement.currency) == (30_000, currency)
         if not delete_before_close:
-            assert await WorkspaceService(db_session).delete_workspace(partner_id)
+            assert (await UserService(db_session).delete_user(owner.user.id)).workspace_deleted
         archive = (
             await db_session.scalars(select(FinancialArchive).where(FinancialArchive.workspace_id == partner_id))
         ).one()
@@ -1403,6 +1404,7 @@ async def test_partner_deletion_preserves_bonus_tier_and_later_refund(
 @pytest.mark.parametrize("customer_deleted", [False, True])
 async def test_pending_payment_settled_after_partner_deletion_closes_in_receipt_month(
     db_session,
+    member_in_workspace,
     test_user,
     create_payment,
     create_subscription,
@@ -1411,6 +1413,7 @@ async def test_pending_payment_settled_after_partner_deletion_closes_in_receipt_
 ):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
         partner = await make_workspace(db_session, "PendingPartner", enrolled_days_ago=5)
+        owner = await member_in_workspace(partner.id, WorkspaceRoleEnum.OWNER)
         partner_id = partner.id
         client = await db_session.get(Workspace, test_user.workspace_id)
         client.partner_id = partner_id
@@ -1421,7 +1424,7 @@ async def test_pending_payment_settled_after_partner_deletion_closes_in_receipt_
             payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
         )
         await db_session.commit()
-        assert await WorkspaceService(db_session).delete_workspace(partner_id)
+        assert (await UserService(db_session).delete_user(owner.user.id)).workspace_deleted
         archive = (
             await db_session.scalars(select(FinancialArchive).where(FinancialArchive.workspace_id == partner_id))
         ).one()
@@ -1429,7 +1432,7 @@ async def test_pending_payment_settled_after_partner_deletion_closes_in_receipt_
         with pytest.raises(FinancialObligationsUnresolved):
             await resolve_archive_obligations(db_session, partner_id, "payment-still-pending", utcnow())
         if customer_deleted:
-            assert await WorkspaceService(db_session).delete_workspace(client.id)
+            assert (await UserService(db_session).delete_user(test_user.user.id)).workspace_deleted
         else:
             await db_session.refresh(client)
             assert client.partner_id is None
@@ -1469,9 +1472,13 @@ async def test_pending_payment_settled_after_partner_deletion_closes_in_receipt_
         assert statement.gross_commission == 20_000
 
 
-async def test_archived_partner_empty_months_advance_the_existing_tier_protection_clock(db_session):
+async def test_archived_partner_empty_months_advance_the_existing_tier_protection_clock(
+    db_session,
+    member_in_workspace,
+):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
         partner = await make_workspace(db_session, "ArchivedProtection")
+        owner = await member_in_workspace(partner.id, WorkspaceRoleEnum.OWNER)
         partner.partner_tier = PartnerTierEnum.INTEGRATOR
         partner_id = partner.id
         client = await make_workspace(db_session, "ArchivedProtectionClient", partner_id=partner_id)
@@ -1488,7 +1495,7 @@ async def test_archived_partner_empty_months_advance_the_existing_tier_protectio
             )
         )
         await db_session.commit()
-        assert await WorkspaceService(db_session).delete_workspace(partner_id)
+        assert (await UserService(db_session).delete_user(owner.user.id)).workspace_deleted
     service = PartnerService(db_session)
     with time_machine.travel(datetime(2027, 8, 1, tzinfo=UTC), tick=False):
         assert await service.close_prior_month(partner_id) == 1
@@ -1510,12 +1517,14 @@ async def test_archived_partner_empty_months_advance_the_existing_tier_protectio
 @pytest.mark.parametrize("late_event", ["payment", "refund"])
 async def test_partner_close_progresses_across_more_than_one_batch_of_empty_months(
     db_session,
+    member_in_workspace,
     monkeypatch,
     archived,
     late_event,
 ):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
         partner = await make_workspace(db_session, "LongGapPartner", enrolled_days_ago=5)
+        owner = await member_in_workspace(partner.id, WorkspaceRoleEnum.OWNER)
         partner_id = partner.id
         customer = await make_workspace(db_session, "LongGapCustomer", partner_id=partner_id)
         original = Payment(
@@ -1556,7 +1565,7 @@ async def test_partner_close_progresses_across_more_than_one_batch_of_empty_mont
         first_id = first.id
         first_end = first.period_end
         if archived:
-            assert await WorkspaceService(db_session).delete_workspace(partner_id)
+            assert (await UserService(db_session).delete_user(owner.user.id)).workspace_deleted
             archive = (
                 await db_session.scalars(select(FinancialArchive).where(FinancialArchive.workspace_id == partner_id))
             ).one()
@@ -1672,7 +1681,7 @@ async def test_concurrent_closes_freeze_one_statement_and_one_allocation(committ
         await session.commit()
         payment_id = payment.id
         if archived:
-            await WorkspaceService(session).delete_workspace(partner_id)
+            assert (await UserService(session).delete_user(committed_billing_world.user_id)).workspace_deleted
     barrier = asyncio.Barrier(2)
 
     async def close():

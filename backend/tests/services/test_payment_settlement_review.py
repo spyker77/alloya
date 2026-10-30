@@ -7,7 +7,7 @@ from src.models.billing import Subscription
 from src.services.financial_retention import FinancialObligationsUnresolved, resolve_archive_obligations
 from src.services.payment import PaymentService
 from src.services.plan_catalog import plan_price
-from src.services.workspace import WorkspaceService
+from src.services.user import UserService
 from src.utils.time_utils import utcnow
 
 
@@ -18,7 +18,7 @@ async def test_a_refunded_review_payment_stops_holding_the_closed_accounts_archi
     hold_payment_for_review,
 ):
     payment = await hold_payment_for_review(await create_payment(), 2_000, "BYN")
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     with pytest.raises(FinancialObligationsUnresolved):
         await resolve_archive_obligations(db_session, test_user.workspace_id, "before-the-verdict", utcnow())
 
@@ -97,7 +97,7 @@ async def test_nothing_captured_releases_a_mismatch_the_bank_never_charged(
         await service.resolve_payment_review(payment.id, PaymentReviewVerdictEnum.REFUNDED, "cp-refund-0", "ticket-9")
 
     await service.resolve_payment_review(payment.id, PaymentReviewVerdictEnum.NOT_CAPTURED, "", "ticket-9")
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = await resolve_archive_obligations(db_session, test_user.workspace_id, "nothing-to-settle", utcnow())
 
     assert str(refused.value) == "nothing_was_captured"

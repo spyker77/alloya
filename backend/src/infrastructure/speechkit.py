@@ -55,21 +55,6 @@ ANSWER_PART_GAP_MS = 200
 PCM16_BYTES = 2
 
 
-def join_speech(
-    first: SynthesizedSpeech,
-    second: SynthesizedSpeech,
-    sample_rate: int,
-    gap_ms: int,
-) -> SynthesizedSpeech:
-    gap = bytes(sample_rate * PCM16_BYTES * gap_ms // 1000)
-    offset_ms = len(first.data) * 1000 // (sample_rate * PCM16_BYTES) + gap_ms
-    words = (
-        *first.words,
-        *(SpeechWord(word.text, word.start_ms + offset_ms, word.end_ms + offset_ms) for word in second.words),
-    )
-    return SynthesizedSpeech(first.data + gap + second.data, words)
-
-
 @dataclass(frozen=True)
 class SpokenLineKey:
     text: str

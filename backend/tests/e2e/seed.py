@@ -11,7 +11,6 @@ from src.enums.assistant import BuiltinToolEnum, FirstMessageModeEnum, YandexVoi
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
-from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, TelephonyProviderEnum
 from src.infrastructure.db import engine
 from src.integrations.crypto import get_default_crypto
@@ -26,6 +25,7 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.security.password import get_password_hash
 from src.services.knowledge import KnowledgeService
 from src.services.knowledge_backends import FakeKnowledgeBackend
+from src.taskiq.tasks.knowledge import process_knowledge_document_task
 from src.utils.time_utils import utcnow
 from tests._kb import require_attached_kb
 from tests.e2e.fake_vendor import VENDOR_HOST
@@ -330,9 +330,10 @@ async def attach_price_list(db: AsyncSession, workspace_id: UUID, assistant: Ass
         else nullcontext()
     )
     with normalization:
-        await service.process_document(doc, payload)
-    doc.status = KnowledgeDocumentStatusEnum.READY
-    await db.commit()
+        result = await process_knowledge_document_task(str(doc.id), str(workspace_id))
+    if result["status"] != "success":
+        raise RuntimeError(result["message"])
+    await db.refresh(doc)
     await service.link_document_to_assistant(assistant, doc)
     await db.commit()
     await db.refresh(assistant)

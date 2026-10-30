@@ -322,10 +322,6 @@ def transcript_action(last_msg, speaker: SpeakerEnum, content: str) -> Transcrip
     return TranscriptAction.APPEND
 
 
-def revises_last_caller(last_msg, content: str) -> bool:
-    return transcript_action(last_msg, SpeakerEnum.CALLER, content) is TranscriptAction.REPLACE
-
-
 def _transcript_edit_costs(previous: list[str], current: list[str], budget: int) -> dict[int, int]:
     outside = budget + 1
     row = {j: j for j in range(min(len(current), budget) + 1)}

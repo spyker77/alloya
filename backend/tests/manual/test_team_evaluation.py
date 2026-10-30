@@ -1377,7 +1377,7 @@ async def test_final_answer_drain_leaves_a_bounded_window_for_server_hangup(monk
         await socket.messages.join()
 
     async def silence(call, seconds):
-        if seconds == runner.RESPONSE_TIMEOUT:
+        if seconds == runner.RESPONSE_TIMEOUT + runner.PLAYBACK_WAIT_CAP_S:
             await asyncio.Event().wait()
         began = clock[0]
         deadline = clock[0] + seconds
@@ -1807,7 +1807,8 @@ async def test_scripted_caller_drains_speech_and_scores_late_delivery_revisions(
     ) == (True, True, True, True)
 
 
-async def test_scripted_turn_and_end_wait_for_the_paced_recorder_not_receipt_duration(monkeypatch):
+@pytest.mark.parametrize("conversation", [False, True])
+async def test_scripted_turn_and_end_wait_for_the_paced_recorder_not_receipt_duration(monkeypatch, conversation):
     socket = Socket()
     socket.messages.put_nowait({"type": "transcript", "speaker": "assistant", "text": "Здравствуйте", "sequence": 0})
     socket.messages.put_nowait(web_call.audio_frame(b"\x01\x02" * 24))
@@ -1835,7 +1836,8 @@ async def test_scripted_turn_and_end_wait_for_the_paced_recorder_not_receipt_dur
         assert call.playback_drained(clock[0])
         sent.append(clock[0])
         ticks[0] = 0
-        socket.messages.put_nowait(web_call.audio_frame(b"\x01\x02" * bridge.FRAME_BYTES * 2))
+        samples = runner.PCM_RATE * 36 if conversation else bridge.FRAME_BYTES * 2
+        socket.messages.put_nowait(web_call.audio_frame(b"\x01\x02" * samples))
         socket.messages.put_nowait(
             {
                 "type": "transcript",
@@ -1862,12 +1864,28 @@ async def test_scripted_turn_and_end_wait_for_the_paced_recorder_not_receipt_dur
     monkeypatch.setattr(web_call.WebCall, "send_silence", AsyncMock())
     monkeypatch.setattr(web_call.WebCall, "end", end)
     monkeypatch.setattr(bridge.AudioBuffer, "frame", delayed_frame)
-    for module in (scripted, web_call, bridge):
+    for module in (scripted, runner, web_call, bridge):
         monkeypatch.setattr(module, "time", fake_time)
     monkeypatch.setattr(asyncio, "sleep", advance)
     turns = [scripted.Turn("probe", "Сколько стоит?"), scripted.Turn("probe", "Повторите цену")]
-    result = await scripted.run_scripted_call("token", "assistant", "recorded", turns, False)
-    assert result.error is None and len(result.answers) == len(turns)
+    if conversation:
+        monkeypatch.setattr(runner, "BridgeRun", lambda: recorded)
+        monkeypatch.setattr(runner, "recorded_clips", lambda _scenario: [b"caller"] * len(turns))
+        scenario = runner.Scenario(
+            "recorded",
+            (),
+            [turn.text for turn in turns],
+            "",
+            lambda _result: (True, "ok"),
+            tuple(runner.RecordedCallerTurn(Path("caller.wav"), "unused", None) for _turn in turns),
+            "Здравствуйте",
+        )
+        result = await runner.run_scenario("token", "assistant", scenario, False, None)
+        assert result.errors == [] and result.sent_turns == len(turns)
+        assert result.playback_complete is True
+    else:
+        result = await scripted.run_scripted_call("token", "assistant", "recorded", turns, False)
+        assert result.error is None and len(result.answers) == len(turns)
     assert recorded.events[-1]["complete"] is True
     assert any(row["rms"] for row in recorded.audio_frames)
 
@@ -1888,7 +1906,7 @@ async def recorded_journey(monkeypatch, replacing):
         socket.messages.put_nowait({"type": "handoff", "assistant": team.SALES})
 
     async def silence(_call, seconds):
-        if seconds == runner.RESPONSE_TIMEOUT:
+        if seconds == runner.RESPONSE_TIMEOUT + runner.PLAYBACK_WAIT_CAP_S:
             sent_silence.set()
             await socket.send(json.dumps({"type": "audio", "audio": "AAA="}))
             socket.messages.put_nowait(
@@ -1980,6 +1998,54 @@ async def timed_journey(monkeypatch, events, barge_in):
     scenario = runner.Scenario("transport", ("TE-10",), ["Вопрос один", "Вопрос два"], "", runner.routed_to(team.TECH))
     result = await asyncio.wait_for(runner.run_scenario("token", "assistant", scenario, barge_in, None), 2)
     return result, sent_at, clock[0]
+
+
+@pytest.mark.parametrize("audio_seconds", [45, 130])
+def test_a_received_answer_has_a_separate_bounded_playback_budget(monkeypatch, audio_seconds):
+    audio = base64.b64encode(b"\x01\x00" * runner.PCM_RATE * audio_seconds).decode()
+    events = [
+        (1, {"type": "transcript", "speaker": "assistant", "text": "Ответ с подробным примером"}),
+        (1, {"type": "audio", "audio": audio, "item_id": "item_answer"}),
+    ]
+    result, sent_at, elapsed = asyncio.run(timed_journey(monkeypatch, events, False))
+    if audio_seconds < scripted.PLAYBACK_WAIT_CAP_S:
+        assert result.errors == []
+        assert len(sent_at) == 2
+        assert 1 + audio_seconds <= sent_at[1]
+        assert result.turn_replies[0] == ["Ответ с подробным примером"]
+    else:
+        assert result.errors == ["reply or playback incomplete after caller turn 1"]
+        assert len(sent_at) == 1
+        assert 1 + scripted.PLAYBACK_WAIT_CAP_S <= elapsed < 2 + scripted.PLAYBACK_WAIT_CAP_S
+
+
+@pytest.mark.parametrize("replacement", [False, True])
+def test_playback_budget_does_not_freeze_a_reply_replaced_by_recovery(monkeypatch, replacement):
+    audio = base64.b64encode(b"\x01\x00" * runner.PCM_RATE * 10).decode()
+    events = [
+        (1, {"type": "transcript", "speaker": "assistant", "text": "Первый ответ"}),
+        (1, {"type": "audio", "audio": audio, "item_id": "item_first"}),
+        (2, {"type": "stop_playback"}),
+        (3, {"type": "transcript", "speaker": "assistant", "text": "Секунду, уточняю."}),
+        (3, {"type": "audio", "audio": "AAA=", "injected": True}),
+    ]
+    if replacement:
+        events.extend(
+            [
+                (40, {"type": "transcript", "speaker": "assistant", "text": "Исправленный ответ"}),
+                (40, {"type": "audio", "audio": audio, "item_id": "item_replacement"}),
+            ]
+        )
+    result, sent_at, elapsed = asyncio.run(timed_journey(monkeypatch, events, False))
+    if replacement:
+        assert result.errors == []
+        assert len(sent_at) == 2 and sent_at[1] >= 50
+        assert result.turn_replies[0][-1] == "Исправленный ответ"
+        assert result.turn_replies[1] == ["Ответ на новый вопрос"]
+    else:
+        assert result.errors == ["reply or playback incomplete after caller turn 1"]
+        assert len(sent_at) == 1
+        assert 1 + runner.PLAYBACK_WAIT_CAP_S <= elapsed < 2 + runner.PLAYBACK_WAIT_CAP_S
 
 
 def test_an_ack_never_advances_past_a_pending_handoff_or_specialist_playback(monkeypatch):
@@ -2135,3 +2201,58 @@ def test_stop_playback_releases_the_estimate_but_still_requires_a_new_spoken_rep
     )
     assert not runner.turn_settled(events, 3 + runner.TOOL_GRACE - 0.1)
     assert runner.turn_settled(events, max(4, 3 + runner.TOOL_GRACE))
+
+
+def test_public_demo_auth_selects_the_same_workspace_after_refresh(monkeypatch):
+    auth = helper.AuthHeaders("initial", "http://localhost", "qa@example.com", "configured-password")
+    post = Mock(
+        side_effect=[
+            helper.httpx2.Response(200, json={"access_token": "demo", "active_workspace_id": "demo-workspace-id"}),
+            helper.httpx2.Response(200, json={"access_token": "renewed", "active_workspace_id": "qa-workspace-id"}),
+            helper.httpx2.Response(
+                200, json={"access_token": "demo-renewed", "active_workspace_id": "demo-workspace-id"}
+            ),
+        ]
+    )
+    monkeypatch.setattr(helper.httpx2, "post", post)
+    auth.select_workspace("demo-workspace-id")
+    assert auth["Authorization"] == "Bearer demo"
+    auth._obtained_at -= auth._REFRESH_AFTER_SECS
+    auth.refresh_if_needed()
+    assert auth["Authorization"] == "Bearer demo-renewed"
+    assert post.call_args_list[1].kwargs["json"] == {"email": "qa@example.com", "password": "configured-password"}
+    assert post.call_args_list[2].kwargs["headers"] == {"Authorization": "Bearer renewed"}
+    assert post.call_args_list[2].kwargs["json"] == {"workspace_id": "demo-workspace-id"}
+
+
+@pytest.mark.parametrize("status,selected", [(403, None), (200, "wrong-workspace")])
+def test_public_demo_auth_rejects_missing_membership_or_the_wrong_subject(monkeypatch, status, selected):
+    auth = helper.AuthHeaders("qa", "http://localhost", "qa@example.com", "configured-password")
+    monkeypatch.setattr(
+        helper.httpx2,
+        "post",
+        Mock(
+            return_value=helper.httpx2.Response(status, json={"access_token": "wrong", "active_workspace_id": selected})
+        ),
+    )
+    with pytest.raises(RuntimeError, match="Account cannot select"):
+        auth.select_workspace("demo-workspace-id")
+    assert auth["Authorization"] == "Bearer qa"
+
+
+def test_qa_auth_registration_uses_the_explicit_credentials_and_required_consent(monkeypatch):
+    post = Mock(
+        side_effect=[
+            helper.httpx2.Response(401),
+            helper.httpx2.Response(201, json={"access_token": "registered"}),
+        ]
+    )
+    monkeypatch.setattr(helper.httpx2, "post", post)
+    monkeypatch.setattr(helper, "ensure_email_verified", Mock())
+    auth = helper.get_auth_headers("http://localhost", "custom-qa@example.com", "custom-password")
+    assert auth["Authorization"] == "Bearer registered"
+    assert post.call_args_list[1].kwargs["json"] == {
+        "email": "custom-qa@example.com",
+        "password": "custom-password",
+        "pd_consent": True,
+    }

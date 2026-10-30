@@ -83,9 +83,11 @@
 	const updatePassword = createResource(
 		async () => {
 			await updateMyProfile({ body: { password: newPassword }, throwOnError: true });
-			toast.success(m.settings_passwordupdated());
 			newPassword = '';
 			confirmPassword = '';
+			await auth.logout();
+			toast.success(m.settings_passwordupdated());
+			await goto('/login');
 		},
 		{ onError: onApiError }
 	);

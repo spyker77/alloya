@@ -1,3 +1,5 @@
+import csv
+import io
 from datetime import UTC, datetime
 from typing import ClassVar
 from uuid import uuid4
@@ -384,3 +386,16 @@ async def test_metrica_authorization_header(db_session, monkeypatch):
 @pytest.mark.parametrize("status", [ConversionStatusEnum.PENDING, ConversionStatusEnum.UPLOADED])
 def test_status_enum_values(status):
     assert isinstance(status.value, str)
+
+
+async def test_upload_keeps_untrusted_identifiers_inside_one_csv_field(db_session, monkeypatch):
+    _mock_metrica(monkeypatch)
+    value = 'bad,"id"\nforged,first_resolved_call,1,999,RUB'
+    for attribution in ({"ym_client_id": value}, {"yclid": value}):
+        ws = await _make_workspace(db_session, attribution)
+        await emit_conversion(db_session, ws.id, ConversionGoalEnum.FIRST_RESOLVED_CALL, OCCURRED)
+    result = await upload_pending_conversions(db_session)
+    assert result["uploaded"] == 2
+    for request in _FakeClient.captured:
+        rows = list(csv.reader(io.StringIO(request["files"]["file"][1].decode())))
+        assert rows[1:] == [[value, "first_resolved_call", str(OCCURRED_TS), "", ""]]

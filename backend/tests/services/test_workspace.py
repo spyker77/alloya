@@ -7,14 +7,12 @@ from sqlalchemy.orm import selectinload
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, WorkspaceRoleEnum
-from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.enums.identity import WorkspaceMembershipEventTypeEnum
 from src.models.billing import Subscription
-from src.models.call import Call
-from src.models.phone_number import PhoneNumber
-from src.models.workspace import Workspace
+from src.models.workspace import WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
+from src.models.workspace_membership_event import WorkspaceMembershipEvent
 from src.services.billing import resolve_entitlement
-from src.services.compliance import ActiveCallsPreventDeletion
 from src.services.workspace import (
     CannotModifySelf,
     LastOwnerError,
@@ -38,10 +36,8 @@ async def test_get_workspace_by_id(db_session, test_user):
     [
         ("get_workspace_by_id", lambda: (uuid4(),), None),
         ("update_workspace", lambda: (uuid4(), "New Name"), None),
-        ("delete_workspace", lambda: (uuid4(),), False),
-        ("get_invite_by_code", lambda: ("nonexistent_code",), None),
     ],
-    ids=["get-workspace", "update-workspace", "delete-workspace", "get-invite-by-code"],
+    ids=["get-workspace", "update-workspace"],
 )
 async def test_not_found(db_session, method, args, expected):
     workspace_service = WorkspaceService(db_session)
@@ -66,54 +62,24 @@ async def test_list_workspace_users(db_session, test_user):
     assert any(u.user.id == test_user.user.id for u in users)
 
 
-async def test_update_user_role(test_user, member_in_workspace, db_session):
-    workspace_service = WorkspaceService(db_session)
-    other_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
-
-    updated = await workspace_service.update_user_role(
-        test_user.workspace_id,
-        other_user.user.id,
-        WorkspaceRoleEnum.ADMIN,
-    )
-
-    assert updated is not None
-    assert updated.role == WorkspaceRoleEnum.ADMIN
-
-
-async def test_update_user_role_not_found(db_session, test_user):
-    workspace_service = WorkspaceService(db_session)
-    result = await workspace_service.update_user_role(test_user.workspace_id, uuid4(), WorkspaceRoleEnum.ADMIN)
-    assert result is None
-
-
-async def test_update_user_role_wrong_workspace(db_session, test_user, create_test_user):
-    workspace_service = WorkspaceService(db_session)
-    other_user = await create_test_user()
-    result = await workspace_service.update_user_role(
-        test_user.workspace_id,
-        other_user.user.id,
-        WorkspaceRoleEnum.ADMIN,
-    )
-    assert result is None
-
-
-async def test_remove_user_from_workspace(test_user, member_in_workspace, db_session):
-    workspace_service = WorkspaceService(db_session)
-    other_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
-
-    success = await workspace_service.remove_user_from_workspace(test_user.workspace_id, other_user.user.id)
-
-    assert success is True
-    remaining = (
-        await db_session.execute(select(WorkspaceMembership).where(WorkspaceMembership.user_id == other_user.user.id))
-    ).scalar_one_or_none()
-    assert remaining is None
-
-
-async def test_remove_user_from_workspace_not_found(db_session, test_user):
-    workspace_service = WorkspaceService(db_session)
-    success = await workspace_service.remove_user_from_workspace(test_user.workspace_id, uuid4())
-    assert success is False
+async def test_change_member_role_cannot_reach_another_workspace(db_session, test_user, create_test_user):
+    other = await create_test_user()
+    with pytest.raises(MembershipNotFound):
+        await WorkspaceService(db_session).change_member_role(
+            test_user.workspace_id,
+            test_user.user.id,
+            WorkspaceRoleEnum.OWNER,
+            other.user.id,
+            WorkspaceRoleEnum.ADMIN,
+        )
+    assert (
+        await db_session.scalar(
+            select(WorkspaceMembership.role).where(
+                WorkspaceMembership.user_id == other.user.id,
+                WorkspaceMembership.workspace_id == other.workspace_id,
+            )
+        )
+    ) is WorkspaceRoleEnum.OWNER
 
 
 async def test_change_member_role_promotes(test_user, member_in_workspace, db_session):
@@ -127,6 +93,29 @@ async def test_change_member_role_promotes(test_user, member_in_workspace, db_se
         WorkspaceRoleEnum.ADMIN,
     )
     assert member.role == WorkspaceRoleEnum.ADMIN
+    assert (
+        await db_session.scalar(
+            select(WorkspaceMembership.role).where(
+                WorkspaceMembership.workspace_id == test_user.workspace_id,
+                WorkspaceMembership.user_id == other.user.id,
+            )
+        )
+        is WorkspaceRoleEnum.ADMIN
+    )
+    event = (
+        await db_session.scalars(
+            select(WorkspaceMembershipEvent).where(
+                WorkspaceMembershipEvent.workspace_id == test_user.workspace_id,
+                WorkspaceMembershipEvent.subject_user_id == other.user.id,
+                WorkspaceMembershipEvent.event_type == WorkspaceMembershipEventTypeEnum.ROLE_CHANGED,
+            )
+        )
+    ).one()
+    assert (event.actor_user_id, event.previous_role, event.role) == (
+        test_user.user.id,
+        WorkspaceRoleEnum.MEMBER,
+        WorkspaceRoleEnum.ADMIN,
+    )
 
 
 async def test_change_member_role_self_forbidden(test_user, db_session):
@@ -208,12 +197,6 @@ async def test_leave_workspace_sole_owner_forbidden(test_user, db_session):
         await svc.leave_workspace(test_user.workspace_id, test_user.user.id)
 
 
-async def test_count_owners(db_session, test_user):
-    workspace_service = WorkspaceService(db_session)
-    count = await workspace_service.count_owners(test_user.workspace_id)
-    assert count >= 1
-
-
 async def test_create_invite(db_session, test_user):
     workspace_service = WorkspaceService(db_session)
     invite = await workspace_service.create_invite(
@@ -242,15 +225,6 @@ async def test_create_invite_with_admin_role(db_session, test_user):
     )
 
     assert invite.role == WorkspaceRoleEnum.ADMIN
-
-
-async def test_get_invite_by_code(db_session, test_user):
-    workspace_service = WorkspaceService(db_session)
-    invite = await workspace_service.create_invite(workspace_id=test_user.workspace_id, created_by_id=test_user.user.id)
-    found = await workspace_service.get_invite_by_code(invite.code)
-
-    assert found is not None
-    assert found.id == invite.id
 
 
 async def test_list_invites(db_session, test_user):
@@ -304,9 +278,7 @@ async def test_accept_invite_increments_uses(db_session, create_test_user):
     )
 
     await workspace_service.accept_invite(invite.code, new_user.user)
-    updated_invite = await workspace_service.get_invite_by_code(invite.code)
-
-    assert updated_invite.uses == 1
+    assert await db_session.scalar(select(WorkspaceInvite.uses).where(WorkspaceInvite.id == invite.id)) == 1
 
 
 async def test_accept_invite_expired(db_session, create_test_user):
@@ -401,8 +373,7 @@ async def test_delete_invite(db_session, test_user):
 
     assert success is True
 
-    found = await workspace_service.get_invite_by_code(invite.code)
-    assert found is None
+    assert await db_session.scalar(select(WorkspaceInvite.id).where(WorkspaceInvite.id == invite.id)) is None
 
 
 async def test_delete_invite_not_found(db_session, test_user):
@@ -484,91 +455,6 @@ async def test_transfer_ownership_nonexistent_user(db_session, create_test_user)
     result = await workspace_service.transfer_ownership(owner.workspace_id, owner.user.id, uuid4())
 
     assert result is None
-
-
-async def test_count_workspace_members(create_test_user, db_session, member_in_workspace):
-    workspace_service = WorkspaceService(db_session)
-    owner = await create_test_user()
-    for _ in range(3):
-        await member_in_workspace(owner.workspace_id, WorkspaceRoleEnum.MEMBER)
-    await db_session.commit()
-
-    count = await workspace_service.count_workspace_members(owner.workspace_id)
-
-    assert count == 4
-
-
-async def test_delete_workspace(create_test_user, db_session):
-    workspace_service = WorkspaceService(db_session)
-    owner = await create_test_user()
-    workspace_id = owner.workspace_id
-
-    await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == owner.user.id))
-    await db_session.commit()
-
-    success = await workspace_service.delete_workspace(workspace_id)
-
-    assert success is True
-
-    ws = await db_session.execute(select(Workspace).where(Workspace.id == workspace_id))
-    assert ws.scalar_one_or_none() is None
-
-
-async def test_delete_workspace_refuses_active_calls(create_test_user, create_call, db_session):
-    workspace_service = WorkspaceService(db_session)
-    owner = await create_test_user()
-    workspace_id = owner.workspace_id
-    call = await create_call(owner=owner, status=CallStatusEnum.PROCESSING)
-    call_id = call.id
-    await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == owner.user.id))
-    await db_session.commit()
-
-    with pytest.raises(ActiveCallsPreventDeletion):
-        await workspace_service.delete_workspace(workspace_id)
-
-    assert await db_session.get(Workspace, workspace_id) is not None
-    assert await db_session.get(Call, call_id) is not None
-
-
-async def test_delete_workspace_pools_rented_phones_before_cascade(
-    db_session,
-    create_test_user,
-    create_phone_number,
-):
-    workspace_service = WorkspaceService(db_session)
-    owner = await create_test_user()
-    workspace_id = owner.workspace_id
-    rented = await create_phone_number(
-        owner=owner,
-        phone_number="+74950000700",
-        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
-        sip_provider_resource_id="74950000700",
-        country_code="RU",
-    )
-    forwarding = await create_phone_number(
-        owner=owner,
-        phone_number="+74950000701",
-        source=PhoneNumberSourceEnum.BYOC_FORWARDING,
-        sip_provider_resource_id="74950000701",
-        country_code="RU",
-        marketed_number="+74951234701",
-    )
-    rented_id = rented.id
-    forwarding_id = forwarding.id
-    await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == owner.user.id))
-    await db_session.commit()
-
-    success = await workspace_service.delete_workspace(workspace_id)
-
-    assert success is True
-    pooled_row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == rented_id))).scalar_one_or_none()
-    assert pooled_row is not None
-    assert pooled_row.status == PhoneNumberStatusEnum.POOLED
-    assert pooled_row.workspace_id is None
-    fwd_row = (
-        await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == forwarding_id))
-    ).scalar_one_or_none()
-    assert fwd_row is None
 
 
 async def test_a_second_workspace_by_the_same_person_starts_with_the_trial_already_spent(db_session, create_test_user):

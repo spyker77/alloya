@@ -40,6 +40,7 @@ from ._spoken import normalize_ruble_amounts, normalize_spoken, ruble_amounts, w
 from ._web_call import (
     END_TIMEOUT,
     PCM_RATE,
+    PLAYBACK_WAIT_CAP_S,
     RESPONSE_TIMEOUT,
     TOOL_GRACE,
     bearer_token,
@@ -457,7 +458,7 @@ async def run_scenario(
         result.caller_audio_sha256 = [hashlib.sha256(clip).hexdigest() for clip in clips]
         started = time.monotonic()
         connection = (
-            recorded_web_call(token, assistant_id, recording, RESPONSE_TIMEOUT, API_BASE_URL)
+            recorded_web_call(token, assistant_id, recording, PLAYBACK_WAIT_CAP_S, API_BASE_URL)
             if recording is not None
             else web_call(token, assistant_id)
         )
@@ -497,7 +498,8 @@ async def run_scenario(
                         )
                         result.continuation_windows.append(tuple(value - started for value in window))
                     deadline = time.monotonic() + RESPONSE_TIMEOUT
-                    silence = asyncio.create_task(call.linger(RESPONSE_TIMEOUT))
+                    playback_deadline = None
+                    silence = asyncio.create_task(call.linger(RESPONSE_TIMEOUT + PLAYBACK_WAIT_CAP_S))
                     interrupt = barge_in and index < len(clips) - 1
                     complete = False
                     try:
@@ -508,15 +510,17 @@ async def run_scenario(
                         else:
                             while True:
                                 now = time.monotonic()
-                                if now >= deadline:
-                                    raise TimeoutError
                                 turn_events = [
                                     e for e in fold_transcript_events(result.events) if e["caller_turn"] == index
                                 ]
+                                if now >= (playback_deadline or deadline):
+                                    raise TimeoutError
+                                if playback_deadline is None and turn_settled(turn_events, math.inf):
+                                    playback_deadline = now + PLAYBACK_WAIT_CAP_S
                                 complete = turn_settled(turn_events, now - started) and call.playback_drained(now)
                                 if complete:
                                     break
-                                if call.ended:
+                                if call.ended and not turn_settled(turn_events, math.inf):
                                     raise TimeoutError
                                 await asyncio.sleep(SETTLE_POLL_S)
                     except TimeoutError:

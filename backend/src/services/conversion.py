@@ -1,3 +1,5 @@
+import csv
+import io
 import logging
 from datetime import datetime
 from uuid import UUID
@@ -76,18 +78,22 @@ def _match_key(attribution: dict | None) -> tuple[str, str] | None:
     return None
 
 
-def _row(value: str, event: ConversionEvent) -> str:
+def _row(value: str, event: ConversionEvent) -> list[str]:
     target = event.goal.value
     dt = int(event.occurred_at.timestamp())
     if event.price_minor is not None:
         price = f"{event.price_minor / 100:.2f}"
         currency = event.currency or ""
-        return f"{value},{target},{dt},{price},{currency}"
-    return f"{value},{target},{dt},,"
+        return [value, target, str(dt), price, currency]
+    return [value, target, str(dt), "", ""]
 
 
-def _build_csv(header: str, rows: list[str]) -> str:
-    return "\n".join([header, *rows]) + "\n"
+def _build_csv(header: str, rows: list[list[str]]) -> str:
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(header.split(","))
+    writer.writerows(rows)
+    return output.getvalue()
 
 
 async def upload_pending_conversions(db: AsyncSession) -> dict:
@@ -108,8 +114,8 @@ async def upload_pending_conversions(db: AsyncSession) -> dict:
     if not events:
         return {"status": "ok", "uploaded": 0, "failed": 0, "skipped": 0}
 
-    client_id_rows: list[str] = []
-    yclid_rows: list[str] = []
+    client_id_rows: list[list[str]] = []
+    yclid_rows: list[list[str]] = []
     client_id_events: list[ConversionEvent] = []
     yclid_events: list[ConversionEvent] = []
     skipped = 0

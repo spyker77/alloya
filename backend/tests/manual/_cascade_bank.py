@@ -474,7 +474,7 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
             patches.enter_context(patch.object(cascade, "get_speech_transcriber", lambda: recognition))
             costs = {
                 name: patches.enter_context(patch.object(CostService, name, wraps=getattr(CostService, name)))
-                for name in ("record_cost", "record_estimate", "record_external_usd")
+                for name in ("record_cost", "record_estimate")
             }
             patches.enter_context(
                 patch.object(

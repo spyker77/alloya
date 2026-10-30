@@ -25,7 +25,6 @@ from src.enums.telephony import (
     SentimentEnum,
     SpeakerEnum,
 )
-from src.infrastructure.redis import redis_context
 from src.mcp_server import (
     McpPrincipal,
     _presented_api_key,
@@ -605,12 +604,11 @@ def _http_client(app, headers: dict[str, str]) -> httpx2.AsyncClient:
 
 
 async def _api_key(db_session, test_user) -> str:
-    async with redis_context() as redis:
-        _, plain = await APIKeyService(db_session, redis).create_api_key(
-            test_user.workspace_id,
-            "e2e",
-            test_user.user.id,
-        )
+    _, plain = await APIKeyService(db_session).create_api_key(
+        test_user.workspace_id,
+        "e2e",
+        test_user.user.id,
+    )
     return plain
 
 
@@ -1119,12 +1117,11 @@ async def test_mcp_reads_stay_open_for_an_unconfirmed_account(test_user):
 
 
 async def test_the_api_key_principal_carries_the_verification_fact(db_session, test_user):
-    async with redis_context() as redis:
-        _key, raw_key = await APIKeyService(db_session, redis).create_api_key(
-            test_user.workspace_id,
-            "probe",
-            test_user.user.id,
-        )
+    _key, raw_key = await APIKeyService(db_session).create_api_key(
+        test_user.workspace_id,
+        "probe",
+        test_user.user.id,
+    )
 
     resolved = await resolve_workspace_from_api_key(raw_key)
 
@@ -1134,8 +1131,7 @@ async def test_the_api_key_principal_carries_the_verification_fact(db_session, t
 
 async def test_the_api_key_principal_reports_an_unconfirmed_owner(db_session, create_test_user):
     user = await create_test_user(email_verified=False)
-    async with redis_context() as redis:
-        _key, raw_key = await APIKeyService(db_session, redis).create_api_key(user.workspace_id, "probe", user.user.id)
+    _key, raw_key = await APIKeyService(db_session).create_api_key(user.workspace_id, "probe", user.user.id)
 
     resolved = await resolve_workspace_from_api_key(raw_key)
 

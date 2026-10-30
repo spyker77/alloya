@@ -1,5 +1,4 @@
 import base64
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import orjson
@@ -103,9 +102,7 @@ async def test_native_generation_scopes_write_readback_to_the_offered_catalog(
     handler._cp_caller_turns = 1
     handler.state.waiting_for_initial_greeting = False
     handler.state.messages.append(MessageBuilder.caller_message("Сколько стоит?"))
-    handler.system_message = assemble_system_prompt(
-        "Цена 1500 рублей.", False, False, True, "sofia", datetime(2026, 10, 11, tzinfo=UTC)
-    )
+    handler.system_message = assemble_system_prompt("Цена 1500 рублей.", False, False, True, "sofia")
     if factory is make_call_handler:
         handler.system_message += DTMF_CAPTURE_HINT
     tools = [

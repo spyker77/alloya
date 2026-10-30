@@ -14,6 +14,7 @@ from src.infrastructure.storage import get_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.pending_external_deletion import PendingExternalDeletion
+from src.schemas.assistant import AssistantUpdate
 from src.services.assistant import AssistantService
 from src.services.knowledge import (
     MAX_ATTACHMENT_RECONCILIATIONS,
@@ -142,7 +143,8 @@ async def test_delete_document_detaches_from_assistant_store(
 ):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(filename="shared.txt", content_type="text/plain")
-    await service.process_document(doc, b"content for assistant store")
+    file_id = await service.backend.upload_file(doc.filename, b"content for assistant store", doc.content_type)
+    await service.record_indexed(doc, file_id)
 
     assistant = await create_assistant()
     await db_session.execute(
@@ -172,7 +174,8 @@ async def test_delete_document_never_reports_success_when_a_store_still_has_the_
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(filename="must-go.txt", content_type="text/plain")
     await save_file(doc.storage_key, b"private fact", content_type="text/plain")
-    await service.process_document(doc, b"private fact")
+    file_id = await service.backend.upload_file(doc.filename, b"private fact", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
         assistant_knowledge_documents.insert().values(
@@ -205,7 +208,8 @@ async def test_delete_document_keeps_a_retry_handle_when_source_storage_delete_f
 ):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(filename="retry.txt", content_type="text/plain")
-    await service.process_document(doc, b"private fact")
+    file_id = await service.backend.upload_file(doc.filename, b"private fact", doc.content_type)
+    await service.record_indexed(doc, file_id)
     doc_id = doc.id
     monkeypatch.setattr("src.services.knowledge.delete_file", AsyncMock(side_effect=RuntimeError("S3 down")))
 
@@ -239,7 +243,8 @@ async def test_assistant_has_documents(db_session, test_user, create_knowledge_d
 async def test_link_creates_assistant_store_lazily(db_session, create_knowledge_document, create_assistant):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(content_type="text/plain")
-    await service.process_document(doc, b"content")
+    file_id = await service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     assert assistant.vector_store_id is None
     await db_session.execute(
@@ -263,68 +268,31 @@ async def test_link_is_deferred_when_doc_has_no_file_id(db_session, create_knowl
     assert assistant.vector_store_id is None
 
 
-async def test_process_document_is_idempotent_on_retry(db_session, create_knowledge_document, monkeypatch):
-    service = KnowledgeService(db_session)
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
-
-    calls = {"n": 0}
-    real_upload = service.backend.upload_file
-
-    async def counting_upload(filename, data, content_type):
-        calls["n"] += 1
-        return await real_upload(filename, data, content_type)
-
-    monkeypatch.setattr(service.backend, "upload_file", counting_upload)
-
-    await service.process_document(doc, b"first try")
-    first_file_id = doc.vector_store_file_id
-    assert first_file_id is not None
-
-    await service.process_document(doc, b"second try")
-    assert doc.vector_store_file_id == first_file_id
-    assert calls["n"] == 1
-
-
-async def test_process_document_returns_linked_assistant_ids(
-    db_session,
-    create_knowledge_document,
-    create_assistant,
-):
-    service = KnowledgeService(db_session)
-    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
-    assistant = await create_assistant()
-    await db_session.execute(
-        assistant_knowledge_documents.insert().values(
-            assistant_id=assistant.id,
-            knowledge_document_id=doc.id,
-        )
-    )
-    await db_session.commit()
-
-    assistant_ids = await service.process_document(doc, b"content for delayed link")
-
-    assert doc.vector_store_file_id is not None
-    assert assistant_ids == [assistant.id]
-
-
-async def test_unlink_detaches_from_assistant_store(db_session, create_knowledge_document, create_assistant):
+async def test_assistant_document_removal_detaches_from_store(db_session, create_knowledge_document, create_assistant):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(content_type="text/plain")
-    await service.process_document(doc, b"content")
+    file_id = await service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
-    await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
-    )
+    assistant.knowledge_documents = [doc]
+    await db_session.commit()
     await service.link_document_to_assistant(assistant, doc)
     store_id = assistant.vector_store_id
 
-    await db_session.execute(
-        delete(assistant_knowledge_documents).where(assistant_knowledge_documents.c.assistant_id == assistant.id)
+    await AssistantService(db_session).update_assistant(
+        assistant.id,
+        AssistantUpdate(knowledge_document_ids=[]),
+        doc.workspace_id,
     )
-    await db_session.commit()
-    await service.unlink_document_from_assistant(assistant, doc)
 
     assert await service.backend.attached_file_ids(store_id) == set()
+    assert (
+        await db_session.scalars(
+            select(assistant_knowledge_documents.c.knowledge_document_id).where(
+                assistant_knowledge_documents.c.assistant_id == assistant.id
+            )
+        )
+    ).all() == []
 
 
 async def test_get_assistant_vector_store_id_returns_id_after_link(
@@ -337,9 +305,13 @@ async def test_get_assistant_vector_store_id_returns_id_after_link(
     assert await service.get_assistant_vector_store_id(assistant.id) is None
 
     doc = await create_knowledge_document(content_type="text/plain")
-    await service.process_document(doc, b"content")
+    file_id = await service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await service.record_indexed(doc, file_id)
     await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
     )
     await service.link_document_to_assistant(assistant, doc)
 
@@ -349,7 +321,8 @@ async def test_get_assistant_vector_store_id_returns_id_after_link(
 async def test_reindex_assistant_store_attaches_missing_docs(db_session, create_knowledge_document, create_assistant):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
-    await service.process_document(doc, b"content")
+    file_id = await service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
         assistant_knowledge_documents.insert().values(
@@ -386,7 +359,8 @@ async def test_purge_assistant_index_wipes_store_and_recreates_on_reindex(
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
     await save_file(doc.storage_key, b"reindex-source", content_type="text/plain")
-    await service.process_document(doc, b"reindex-source")
+    file_id = await service.backend.upload_file(doc.filename, b"reindex-source", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
         assistant_knowledge_documents.insert().values(
@@ -409,10 +383,14 @@ async def test_purge_assistant_index_wipes_store_and_recreates_on_reindex(
 async def test_purge_assistant_index_no_reindex_leaves_empty(db_session, create_knowledge_document, create_assistant):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
-    await service.process_document(doc, b"content")
+    file_id = await service.backend.upload_file(doc.filename, b"content", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
-        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
     )
     await service.link_document_to_assistant(assistant, doc)
 
@@ -438,7 +416,8 @@ async def test_reindex_skips_entirely_when_the_store_cannot_be_listed(
 ):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(filename="a.txt", content_type="text/plain")
-    await service.process_document(doc, b"body")
+    file_id = await service.backend.upload_file(doc.filename, b"body", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
         assistant_knowledge_documents.insert().values(
@@ -478,7 +457,8 @@ async def test_reindex_bounds_how_many_attaches_run_at_once(
     assistant = await create_assistant()
     for i in range(documents):
         doc = await create_knowledge_document(filename=f"doc{i}.txt", content_type="text/plain")
-        await service.process_document(doc, b"body")
+        file_id = await service.backend.upload_file(doc.filename, b"body", doc.content_type)
+        await service.record_indexed(doc, file_id)
         await db_session.execute(
             assistant_knowledge_documents.insert().values(
                 assistant_id=assistant.id,
@@ -520,7 +500,8 @@ async def test_delete_document_keeps_the_retry_handle_after_a_failed_detach(
 ):
     service = KnowledgeService(db_session)
     doc = await create_knowledge_document(filename="d.txt", content_type="text/plain")
-    await service.process_document(doc, b"body")
+    file_id = await service.backend.upload_file(doc.filename, b"body", doc.content_type)
+    await service.record_indexed(doc, file_id)
     assistant = await create_assistant()
     await db_session.execute(
         assistant_knowledge_documents.insert().values(

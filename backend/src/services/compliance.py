@@ -23,7 +23,6 @@ from src.enums.telephony import (
 )
 from src.infrastructure.db import get_db, lock_and_refresh, lock_rows
 from src.infrastructure.storage import RECORDING_PREFIX, delete_file, recording_storage_key
-from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.call_session import CallSession
@@ -38,6 +37,7 @@ from src.schemas.user import ProcessingInfo
 from src.services.assistant_learning import erase_call_guidelines
 from src.services.campaign import CampaignService
 from src.services.email import send_stuck_external_deletions_email
+from src.services.knowledge_backends import get_knowledge_backend
 from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import utcnow
 
@@ -447,10 +447,6 @@ async def collect_workspace_storage_keys(db: AsyncSession, workspace_id: UUID) -
     )
 
 
-def _is_gone(exc: Exception) -> bool:
-    return getattr(exc, "status_code", None) == 404
-
-
 def _retry_delay(attempts: int) -> timedelta:
     return EXTERNAL_DELETION_RETRY_DELAYS[min(max(attempts, 1), len(EXTERNAL_DELETION_RETRY_DELAYS)) - 1]
 
@@ -477,18 +473,15 @@ async def defer_external_deletion(
 
 
 async def delete_external_object(kind: ExternalObjectKindEnum, reference: str) -> None:
-    if kind is ExternalObjectKindEnum.STORAGE_OBJECT:
-        await delete_file(reference)
-        return
-    client = get_yandex_vector_store_client()
-    try:
-        if kind is ExternalObjectKindEnum.VECTOR_STORE:
-            await client.vector_stores.delete(reference)
-        else:
-            await client.files.delete(reference)
-    except Exception as exc:
-        if not _is_gone(exc):
-            raise
+    match kind:
+        case ExternalObjectKindEnum.STORAGE_OBJECT:
+            await delete_file(reference)
+        case ExternalObjectKindEnum.VECTOR_STORE:
+            await get_knowledge_backend().delete_store(reference)
+        case ExternalObjectKindEnum.YANDEX_FILE:
+            await get_knowledge_backend().delete_file(reference)
+        case _:
+            raise ValueError(f"Unsupported external object kind: {kind}")
 
 
 async def recording_deletion_is_blocked(db: AsyncSession, reference: str, workspace_id: UUID | None) -> bool:

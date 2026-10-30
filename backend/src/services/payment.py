@@ -6,13 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from src.enums.common import CurrencyEnum
 from src.infrastructure.db import get_db
 from src.infrastructure.payments.base import CARD_PROVIDERS, poll_wire_payment
 from src.infrastructure.payments.factory import create_card_provider, create_wire_provider
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import BillingPlan, Payment, Subscription
-from src.models.workspace import Workspace
 from src.services.payment_errors import PaymentStatusUnavailable
 from src.services.payment_plan_change import PlanChangeMixin
 from src.services.payment_purchase import PurchaseMixin
@@ -45,13 +43,6 @@ class PaymentService(PurchaseMixin, PlanChangeMixin, SettlementMixin):
             .where(Subscription.workspace_id == workspace_id)
         )
         return result.scalar_one_or_none()
-
-    async def get_workspace_currency(self, workspace_id: UUID) -> CurrencyEnum:
-        result = await self.db.execute(select(Workspace.billing_currency).where(Workspace.id == workspace_id))
-        currency = result.scalar_one_or_none()
-        if currency is None:
-            raise ValueError(f"Workspace {workspace_id} has no billing currency set")
-        return currency
 
     async def list_payments(self, workspace_id: UUID, limit: int = 50) -> list[Payment]:
         result = await self.db.execute(

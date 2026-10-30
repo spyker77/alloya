@@ -69,7 +69,23 @@ class AuthHeaders(dict):
         self._base_url = base_url
         self._email = email
         self._password = password
+        self._workspace_id: str | None = None
         self._obtained_at = time.monotonic()
+
+    def select_workspace(self, workspace_id: str) -> None:
+        response = httpx2.post(
+            f"{self._base_url}/api/auth/switch-workspace",
+            headers=dict(self),
+            json={"workspace_id": workspace_id},
+            timeout=10,
+        )
+        if response.status_code != 200 or response.json().get("active_workspace_id") != workspace_id:
+            raise RuntimeError(
+                "Account cannot select the requested workspace; run local make seed or use "
+                "explicit credentials for a member of that workspace"
+            )
+        self["Authorization"] = f"Bearer {response.json()['access_token']}"
+        self._workspace_id = workspace_id
 
     def refresh_if_needed(self) -> None:
         if time.monotonic() - self._obtained_at < self._REFRESH_AFTER_SECS:
@@ -85,6 +101,8 @@ class AuthHeaders(dict):
             return
 
         self["Authorization"] = f"Bearer {resp.json()['access_token']}"
+        if self._workspace_id is not None:
+            self.select_workspace(self._workspace_id)
         self._obtained_at = time.monotonic()
         print("  🔄 Token refreshed")
 
@@ -132,7 +150,7 @@ def get_auth_headers(base_url: str, email: str = DEFAULT_EMAIL, password: str = 
 
     register_response = httpx2.post(
         f"{base_url}/api/auth/register",
-        json={"email": email, "password": password},
+        json={"email": email, "password": password, "pd_consent": True},
         timeout=10,
     )
 

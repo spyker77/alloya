@@ -143,8 +143,8 @@ async def refresh(
     workspace_service: WorkspaceSvc,
 ) -> RefreshResponse:
     """
-    Выдаёт новый access-токен по refresh-cookie. Смена пароля инвалидирует ранее
-    выданные refresh-токены. Выход удаляет refresh-cookie текущего браузера.
+    Выдаёт новый access-токен по refresh-cookie, если версия сеанса не отозвана.
+    Выход удаляет refresh-cookie текущего браузера.
     """
     token = request.cookies.get(REFRESH_COOKIE_NAME)
     if not token:
@@ -201,7 +201,7 @@ async def switch_workspace(
 async def change_password(data: ChangePasswordRequest, current_user: IdentityUser, user_service: UserSvc) -> None:
     """
     Меняет пароль текущего пользователя. Требует ввода текущего пароля и
-    инвалидирует все ранее выданные refresh-токены.
+    инвалидирует все ранее выданные access- и refresh-токены.
     """
     success = await user_service.verify_and_update_password(
         current_user.id,

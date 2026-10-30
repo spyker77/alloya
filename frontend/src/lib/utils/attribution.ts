@@ -2,7 +2,7 @@ import type { page } from '$app/state';
 import type { WorkspaceAttribution } from '#lib/api/generated/index.js';
 
 const STORAGE_KEY = 'alloya_attribution';
-const PARAM_LIMITS = {
+export const PARAM_LIMITS = {
 	yclid: 64,
 	gclid: 128,
 	utm_source: 255,

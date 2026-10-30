@@ -15,6 +15,8 @@ import type { UserResponse } from '#lib/api/generated/index.js';
 import { clearAttribution, getRegistrationAttribution } from '#lib/utils/attribution.js';
 import { reachGoal, MetrikaGoal } from '#lib/utils/metrika.js';
 
+const REGISTRATION_GOAL_TIMEOUT_MS = 500;
+
 export type AuthStatus =
 	'loading' | 'authenticated' | 'onboarding' | 'anonymous' | 'signed_out' | 'expired' | 'unreachable';
 
@@ -145,9 +147,15 @@ async function register(input: RegisterInput) {
 		throwOnError: true
 	});
 	clearAttribution();
-	reachGoal(MetrikaGoal.Registration);
 	setToken(response.access_token);
 	setAuthenticated(response.user, response.active_workspace_id);
+	await new Promise<void>((resolve) => {
+		const timeout = setTimeout(resolve, REGISTRATION_GOAL_TIMEOUT_MS);
+		reachGoal(MetrikaGoal.Registration, () => {
+			clearTimeout(timeout);
+			resolve();
+		});
+	});
 }
 
 async function joinWorkspace(code: string) {

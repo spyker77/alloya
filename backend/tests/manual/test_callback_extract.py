@@ -221,6 +221,7 @@ async def test_callback_probe_requires_the_actual_consent_and_relative_asap_term
         ("named-consent-with-independent-question", "2026-10-10T15:00:00", 2),
         ("readback-corrected-is-not-confirmed", "2026-10-10T16:00:00", 2),
         ("same-number-in-an-hour", "2026-10-09T11:00:00", 0),
+        ("relative-time-readback-keeps-agreed-instant", "2026-10-09T10:58:00", 2),
     ],
 )
 async def test_callback_probe_checks_exact_local_terms_against_the_caller_clock(

@@ -36,7 +36,6 @@ from src.services.financial_retention import stage_financial_archive
 from src.services.partner import start_starter_bonus_window
 from src.services.phone_number import PhoneNumberService
 from src.services.workspace import LastOwnerError, WorkspaceService
-from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -191,6 +190,7 @@ class UserService:
 
         if "password" in update_data:
             update_data["password_hash"] = get_password_hash(update_data.pop("password"))
+            update_data["token_version"] = User.token_version + 1
 
         if update_data:
             await self.db.execute(update(User).where(User.id == user_id).values(**update_data))
@@ -198,13 +198,6 @@ class UserService:
 
         user = await self.get_user_by_id_with_memberships(user_id)
         logger.info(f"User {user_id} has been updated")
-        return user
-
-    async def update_user_fields(self, user: User, **fields) -> User:
-        for field, value in fields.items():
-            setattr(user, field, value)
-
-        await self.db.commit()
         return user
 
     async def delete_user(self, user_id: UUID) -> AccountDeletionResult | None:
@@ -307,31 +300,6 @@ class UserService:
             .where(WorkspaceMembership.workspace_id == workspace_id)
         )
         return result.scalar() or 0
-
-    async def deactivate_user(self, user_id: UUID) -> User | None:
-        user = await self.get_user_by_id(user_id)
-        if not user:
-            return None
-
-        user.is_active = False
-        await self.db.commit()
-
-        logger.info(f"User {user_id} has been deactivated")
-        return user
-
-    async def reactivate_user(self, user_id: UUID) -> User | None:
-        user = await self.get_user_by_id(user_id)
-        if not user:
-            return None
-
-        user.is_active = True
-        await self.db.commit()
-
-        logger.info(f"User {user_id} has been reactivated")
-        return user
-
-    async def list_users(self, page: int = 1, page_size: int = 10) -> tuple[list[User], int]:
-        return await paginate(self.db, select(User), page=page, page_size=page_size)
 
     async def verify_and_update_password(self, user_id: UUID, current_password: str, new_password: str) -> bool:
         user = await self.get_user_by_id(user_id)

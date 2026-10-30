@@ -90,7 +90,7 @@ async def test_confirming_never_returns_a_session(test_client, db_session, creat
 
 async def test_an_access_token_cannot_confirm_an_address(test_client, create_test_user):
     user = await create_test_user(email_verified=False)
-    disguised = create_access_token(user.user.id, user.workspace_id)
+    disguised = create_access_token(user.user.id, user.user.token_version, user.workspace_id)
 
     response = await test_client.post("/auth/verify-email", json={"token": disguised})
 

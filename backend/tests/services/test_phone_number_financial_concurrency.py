@@ -32,7 +32,7 @@ from src.services.payment_metadata import RENTAL_COMPENSATION_PENDING_KEY
 from src.services.phone_number import PhoneNumberService
 from src.services.subscription_period import grant_period
 from src.services.subscription_state import transition
-from src.services.workspace import WorkspaceService
+from src.services.user import UserService
 from src.taskiq.tasks.billing import (
     process_phone_renewal_task,
     reconcile_provisioning_phones_task,
@@ -350,7 +350,7 @@ async def test_provider_return_respects_cancellation_and_keeps_acquired_asset(
                             await PaymentService(other).cancel_subscription(world.workspace_id)
                     else:
                         with pytest.raises(RentalInFlightPreventsDeletion):
-                            await WorkspaceService(other).delete_workspace(world.workspace_id)
+                            await UserService(other).delete_user(world.user_id)
                 return await super().attach(spec)
 
         manager = EventDuringAttach(quote=RentalQuote(monthly_fee_minor=37_000), attach=attached)

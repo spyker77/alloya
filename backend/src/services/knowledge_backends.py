@@ -31,7 +31,7 @@ def pack_whole_hits(hits: Iterable[str]) -> str:
             break
         packed.append(text)
         used += len(text)
-    return "\n\n".join(packed)
+    return orjson.dumps(packed).decode() if packed else ""
 
 
 class KnowledgeBackend(Protocol):

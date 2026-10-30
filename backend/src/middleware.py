@@ -10,6 +10,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.integrations.base import (
+    IntegrationAuthError,
+    IntegrationConfigError,
+    IntegrationError,
+    IntegrationTransientError,
+)
 from src.services.call import CallSearchTimeout
 from src.services.knowledge import KnowledgeDeletionError
 from src.services.numbers import (
@@ -89,6 +95,23 @@ def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(PaymentRequestError)
     async def payment_request_error_handler(request: Request, exc: PaymentRequestError) -> JSONResponse:
         return error_response(status.HTTP_400_BAD_REQUEST, exc.detail)
+
+    @app.exception_handler(IntegrationError)
+    async def integration_error_handler(request: Request, exc: IntegrationError) -> JSONResponse:
+        match exc:
+            case IntegrationAuthError():
+                status_code, message = status.HTTP_401_UNAUTHORIZED, "integration_auth_failed"
+            case IntegrationConfigError():
+                status_code, message = status.HTTP_400_BAD_REQUEST, "integration_config_invalid"
+            case IntegrationTransientError():
+                status_code, message = status.HTTP_503_SERVICE_UNAVAILABLE, "integration_transient"
+            case _:
+                status_code, message = status.HTTP_502_BAD_GATEWAY, "integration_error"
+        logger.log(
+            logging.ERROR if status_code >= 500 else logging.INFO,
+            f"Integration request failed: {type(exc).__name__} ({request.method} {request.url.path})",
+        )
+        return error_response(status_code, message)
 
     @app.exception_handler(KnowledgeDeletionError)
     async def knowledge_deletion_error_handler(request: Request, exc: KnowledgeDeletionError) -> JSONResponse:

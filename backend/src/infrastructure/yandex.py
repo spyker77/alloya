@@ -66,15 +66,7 @@ class YandexChatModel(OpenAIChatModel):
 
 @cache
 def get_yandex_provider() -> OpenAIProvider:
-    return OpenAIProvider(
-        openai_client=AsyncOpenAI(
-            api_key=CONFIG.YANDEX_API_KEY,
-            base_url=CONFIG.YANDEX_BASE_URL,
-            timeout=YANDEX_TIMEOUT,
-            max_retries=YANDEX_MAX_RETRIES,
-            default_headers=YANDEX_DATA_LOGGING_OFF,
-        )
-    )
+    return OpenAIProvider(openai_client=get_yandex_vector_store_client())
 
 
 @cache

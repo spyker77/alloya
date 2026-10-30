@@ -51,7 +51,6 @@ from src.services.partner_tier import add_months, month_start
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY, retain_financial_metadata
 from src.services.retention import MAX_DELETE_FAILURES, PURGE_BATCH_SIZE, RetentionService
 from src.services.user import UserService
-from src.services.workspace import WorkspaceService
 from src.utils.time_utils import utcnow
 
 
@@ -730,7 +729,6 @@ async def test_demo_purge_is_a_noop_before_the_demo_workspace_exists(db_session,
     mock_delete_file.assert_not_awaited()
 
 
-@pytest.mark.parametrize("entrypoint", ["workspace", "account"])
 async def test_operational_erasure_retains_only_financial_identity_and_obligations(
     db_session,
     test_user,
@@ -738,7 +736,6 @@ async def test_operational_erasure_retains_only_financial_identity_and_obligatio
     create_payment,
     create_legal_entity_profile,
     create_call,
-    entrypoint,
 ):
     subscription = await create_subscription(credit_balance=12_345)
     payment = await create_payment(
@@ -816,10 +813,7 @@ async def test_operational_erasure_retains_only_financial_identity_and_obligatio
     ]
     async with db_context() as deletion_db:
         with pytest.raises(ActiveCallsPreventDeletion):
-            if entrypoint == "workspace":
-                await WorkspaceService(deletion_db).delete_workspace(workspace_id)
-            else:
-                await UserService(deletion_db).delete_user(user_id)
+            await UserService(deletion_db).delete_user(user_id)
 
     for model, record_id in [
         (Workspace, workspace_id),
@@ -837,10 +831,7 @@ async def test_operational_erasure_retains_only_financial_identity_and_obligatio
     ended = await CallSessionService(db_session).end_session(call_id)
     assert ended is not None and ended.status == CallSessionStatusEnum.ENDED
 
-    if entrypoint == "workspace":
-        assert await WorkspaceService(db_session).delete_workspace(workspace_id)
-    else:
-        assert (await UserService(db_session).delete_user(user_id)).workspace_deleted
+    assert (await UserService(db_session).delete_user(user_id)).workspace_deleted
 
     archive = (
         await db_session.execute(select(FinancialArchive).where(FinancialArchive.workspace_id == workspace_id))
@@ -860,20 +851,21 @@ async def test_operational_erasure_retains_only_financial_identity_and_obligatio
         assert (await db_session.execute(select(model.id).where(model.id == record_id))).scalar_one() == record_id
     for model, record_id in erased_records:
         assert (await db_session.execute(select(model.id).where(model.id == record_id))).scalar_one_or_none() is None
-    if entrypoint == "account":
-        assert (await db_session.execute(select(User.id).where(User.id == user_id))).scalar_one_or_none() is None
+    assert (await db_session.execute(select(User.id).where(User.id == user_id))).scalar_one_or_none() is None
 
 
 async def test_archive_failure_rolls_back_operational_deletion(db_session, test_user, create_payment, monkeypatch):
+    user_id = test_user.user.id
     await create_payment(status=PaymentStatusEnum.SUCCEEDED)
     await db_session.commit()
     monkeypatch.setattr(
-        "src.services.workspace.stage_financial_archive",
+        "src.services.user.stage_financial_archive",
         AsyncMock(side_effect=RuntimeError("write failed")),
     )
     with pytest.raises(RuntimeError, match="write failed"):
-        await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+        await UserService(db_session).delete_user(user_id)
     await db_session.rollback()
+    assert (await db_session.execute(select(User.id).where(User.id == user_id))).scalar_one() == user_id
     assert (await db_session.execute(select(Workspace.id).where(Workspace.id == test_user.workspace_id))).scalar_one()
     assert (
         await db_session.execute(
@@ -918,7 +910,7 @@ async def test_the_archive_holds_only_a_shortfall_that_is_still_owed(
     )
     await db_session.commit()
 
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -929,7 +921,7 @@ async def test_the_archive_holds_only_a_shortfall_that_is_still_owed(
 
 
 async def test_empty_trial_does_not_create_a_financial_identity_archive(db_session, test_user):
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     assert (
         await db_session.execute(
             select(FinancialArchive.id).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -937,17 +929,13 @@ async def test_empty_trial_does_not_create_a_financial_identity_archive(db_sessi
     ).scalar_one_or_none() is None
 
 
-@pytest.mark.parametrize("entrypoint", ["workspace", "account"])
-async def test_enrolled_partner_terms_survive_deletion_before_the_first_order(db_session, test_user, entrypoint):
+async def test_enrolled_partner_terms_survive_deletion_before_the_first_order(db_session, test_user):
     workspace = await db_session.get(Workspace, test_user.workspace_id)
     enrolled_at = utcnow() - timedelta(days=10)
     workspace.partner_enrolled_at = enrolled_at
     await db_session.commit()
 
-    if entrypoint == "workspace":
-        assert await WorkspaceService(db_session).delete_workspace(workspace.id)
-    else:
-        assert (await UserService(db_session).delete_user(test_user.user.id)).workspace_deleted
+    assert (await UserService(db_session).delete_user(test_user.user.id)).workspace_deleted
 
     archive = (
         await db_session.scalars(
@@ -962,8 +950,7 @@ async def test_enrolled_partner_terms_survive_deletion_before_the_first_order(db
     assert archive.obligations_resolved_at is not None
 
 
-@pytest.mark.parametrize("entrypoint", ["workspace", "account"])
-async def test_closed_empty_partner_month_survives_operational_deletion(db_session, test_user, entrypoint):
+async def test_closed_empty_partner_month_survives_operational_deletion(db_session, test_user):
     start = month_start(utcnow() - timedelta(days=35), CONFIG.TIMEZONE)
     end = add_months(start, 1, CONFIG.TIMEZONE)
     assert await PartnerService(db_session)._close_one_month(test_user.workspace_id, start, end, utcnow()) == 0
@@ -973,10 +960,7 @@ async def test_closed_empty_partner_month_survives_operational_deletion(db_sessi
         )
     ).all() == []
 
-    if entrypoint == "workspace":
-        assert await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
-    else:
-        assert (await UserService(db_session).delete_user(test_user.user.id)).workspace_deleted
+    assert (await UserService(db_session).delete_user(test_user.user.id)).workspace_deleted
 
     archive = (
         await db_session.scalars(
@@ -1014,7 +998,7 @@ async def test_customer_payment_evidence_holds_the_deleted_partner_archive(
             )
         )
     await db_session.commit()
-    assert await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    assert await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.scalars(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1093,7 +1077,7 @@ async def test_expired_archive_purges_the_whole_closed_financial_chain_not_activ
     )
     db_session.add(active_entry)
     await db_session.commit()
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1123,7 +1107,7 @@ async def test_expired_archive_purges_the_whole_closed_financial_chain_not_activ
 
 async def test_pending_value_blocks_purge_and_manual_resolution(db_session, test_user, create_payment):
     payment = await create_payment()
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1148,7 +1132,7 @@ async def test_late_financial_event_reopens_resolved_archive_and_extends_retenti
     create_payment,
 ):
     await create_payment(status=PaymentStatusEnum.SUCCEEDED)
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1172,7 +1156,7 @@ async def test_cleanup_rechecks_late_refund_retention_even_if_resolution_marker_
     create_payment,
 ):
     payment = await create_payment(status=PaymentStatusEnum.SUCCEEDED, wallet_credit_minor=990_000)
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1229,7 +1213,7 @@ async def test_partner_evidence_expires_only_after_both_workspaces_are_closed(
     )
     db_session.add(allocation)
     await db_session.commit()
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1237,7 +1221,7 @@ async def test_partner_evidence_expires_only_after_both_workspaces_are_closed(
     ).scalar_one()
 
     if partner_closed:
-        await WorkspaceService(db_session).delete_workspace(partner.workspace_id)
+        await UserService(db_session).delete_user(partner.user.id)
         results = [await FinancialRetentionService(db_session).purge_closed_archives(archive.retain_until)]
         results.append(
             await FinancialRetentionService(db_session).purge_closed_archives(archive.retain_until + timedelta(days=1))
@@ -1338,7 +1322,7 @@ async def test_failed_wrong_currency_receipt_remains_an_explicit_obligation(db_s
             "expected_currency": "RUB",
         },
     )
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1384,7 +1368,7 @@ async def test_unallocated_cash_opens_review_but_external_proof_can_close_it(
         service_period_start=now - timedelta(days=60) if service_mapped else None,
         service_period_end=now - timedelta(days=30) if service_mapped else None,
     )
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1419,7 +1403,7 @@ async def test_an_unresolved_bank_receipt_cannot_be_erased_by_resolving_the_arch
         resolved_at=None,
     )
     db_session.add(receipt)
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1446,7 +1430,7 @@ async def test_receipt_resolution_extends_retention_even_without_changing_the_pa
     create_payment,
 ):
     payment = await create_payment(status=PaymentStatusEnum.SUCCEEDED, wallet_credit_minor=990_000)
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
@@ -1487,7 +1471,7 @@ async def test_payment_review_holds_the_archive_even_without_an_unresolved_recei
         reconciliation_required=True,
         provider_data={},
     )
-    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    await UserService(db_session).delete_user(test_user.user.id)
     archive = (
         await db_session.execute(
             select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)

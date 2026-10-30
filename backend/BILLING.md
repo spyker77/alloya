@@ -288,7 +288,8 @@ confirmed cash or an outstanding rental-compensation review.
 
 ## Renewal, access and tariff changes
 
-`services/billing.py:renewal_price` and `renewal_credit_applied` supply the backend and overview.
+`services/billing.py:renewal_price` supplies the current price; `renewal_credit_for` applies the
+payment-method policy to the selected renewal price, including a scheduled tariff in the overview.
 Card renewals can combine wallet credit with a saved-token charge; the wallet portion is reserved
 before provider I/O through `reserve_renewal_credit`. Wire renewal uses the wallet only if it covers
 the whole price; otherwise it issues a full-price invoice and leaves the wallet available for usage.
@@ -467,8 +468,8 @@ not customer access or promotion notifications. The agreement and versioned
 
 ## Financial deletion and release cutover
 
-`services/financial_retention.py:stage_financial_archive` runs inside both workspace/account deletion transactions after the
-active-call gate. Operational PII is erased; minimal financial identity, a closing wallet snapshot,
+`services/financial_retention.py:stage_financial_archive` runs inside `services/user.py:UserService.delete_user` for each solo-owned workspace, after the
+active-call gate. Account deletion is the only serving owner of workspace erasure. Operational PII is erased; minimal financial identity, a closing wallet snapshot,
 service evidence and durable UUID histories remain. Pending payments, receipt/payment anomalies,
 unclaimed wallet value and partner obligations require explicit reconciliation. Late activity
 reopens obligations without granting customer access to retained rows.
@@ -550,13 +551,12 @@ no further fiscal document simply because the top-up was receipted.
 [FNS: VAT under USN](https://www.nalog.gov.ru/rn77/taxation/taxes/nds_usn/);
 [refund accounting procedure](../legal/wire-refund-runbook.md).
 
-`CostService.vendor_spend_by_category` groups by category and currency and excludes customer call
-charges. Rental events remain visible as proxies: `amount_minor=None`, the signed recorded total
-in `proxy_amount_minor`, and every row counted as unknown supplier cost. Legacy rows without
-provenance also remain in `unclassified_events`. Their wallet-driven renewal, pool-claim and revival
-cadence does not establish a carrier invoice or its billing period; even a zero net proxy is not
-proof of free rental. Customer rental charges and refunds come from `BalanceEntry`, not a historical
-category reclassification. Do not present a complete margin while rental cost remains unknown.
+`services/cost_tracking.py:CostService` stores cost events with their category and currency;
+customer call charges are not supplier expenses. `record_rental_cost` stores signed proxies.
+Their wallet-driven renewal, pool-claim and revival cadence does not establish a carrier invoice
+or its billing period; even a zero net proxy is not proof of free rental. Customer rental charges
+and refunds come from `BalanceEntry`, not a historical category reclassification. Historical rows
+without provenance remain unverified. Do not present a complete margin while rental cost remains unknown.
 Provider amount/currency and available FX provenance remain in cost detail;
 unknown cost is not free cost. `TelephonyCostReconciler` records voice, transfer and original-dial
 marking independently, including zero/unknown verdicts so unpriceable calls do not starve the sweep.
@@ -586,7 +586,7 @@ the actual merchant's carrier invoice; no fixed historical ₽/minute table here
 
 Behavioral coverage lives in `backend/tests/billing/` and `backend/tests/services/`:
 money conservation, call capture/cycle crossing, receipt/refund arrival order, stale renewals,
-tariff changes, partner reversals and both deletion entrypoints. `tests/billing/test_dunning_horizon.py`
+tariff changes, partner reversals and account deletion. `tests/billing/test_dunning_horizon.py`
 drives the real sweeps day by day for months under `time_machine` and asserts the horizon
 properties directly (served-unpaid days, admission flips, invoices issued, sweep reachability).
 The money UI is rendered per state by `frontend/scripts/audit-billing-states.mjs`, which stubs the
