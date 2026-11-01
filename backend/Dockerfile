@@ -1,4 +1,4 @@
-FROM python:3.14.10-slim AS builder
+FROM python:3.15.0-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -29,7 +29,7 @@ RUN chmod 0644 /usr/local/share/alloya/silero-vad.onnx
 
 FROM mwader/static-ffmpeg:9.0.1 AS ffmpeg
 
-FROM python:3.14.10-slim AS runner
+FROM python:3.15.0-slim AS runner
 
 ARG APP_VERSION=0.0.0-dev
 ENV DEBIAN_FRONTEND=noninteractive \
