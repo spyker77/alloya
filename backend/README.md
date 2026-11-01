@@ -35,6 +35,8 @@ make shell           # Shell into backend container
 
 ### Dependency management (uv)
 
+Docker uses Python 3.14.10. Dependencies are installed from `uv.lock` in the builder; the serving image omits pip, ensurepip and pre-commit/virtualenv tooling. Local development retains these tools through uv. Rebuild the image to change dependencies.
+
 ```bash
 # From backend repo
 uv venv                       # Create .venv (first time)

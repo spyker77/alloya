@@ -1,4 +1,4 @@
-FROM python:3.14.7-slim AS builder
+FROM python:3.14.10-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -29,7 +29,7 @@ RUN chmod 0644 /usr/local/share/alloya/silero-vad.onnx
 
 FROM mwader/static-ffmpeg:9.0.1 AS ffmpeg
 
-FROM python:3.14.7-slim AS runner
+FROM python:3.14.10-slim AS runner
 
 ARG APP_VERSION=0.0.0-dev
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -51,6 +51,9 @@ RUN apt-get update && \
 
 COPY --from=builder /usr/local /usr/local
 COPY --from=ffmpeg /ffmpeg /usr/local/bin/ffmpeg
+
+RUN python -m pip uninstall --yes pre-commit virtualenv pip && \
+    rm -rf /usr/local/lib/python3.14/ensurepip
 
 COPY --chown=app:app . ./
 

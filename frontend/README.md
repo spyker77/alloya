@@ -14,6 +14,8 @@ SvelteKit frontend for the Alloya platform.
 
 ## Development
 
+Use Node.js 26 LTS (`nvm use` in `frontend/`). `.nvmrc` pins the CI version; keep both Docker stages and `make frontend-relock` aligned with it.
+
 ### The four commands you need day-to-day
 
 ```bash
