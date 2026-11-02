@@ -17,7 +17,7 @@ from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
 from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
-from src.handlers.call_helpers.speech_gate import SpeechGate, admitted_onset, speech_gate_model
+from src.handlers.call_helpers.telephony.caller_presence import CallerPresence
 from src.handlers.call_helpers.telephony.livekit_backend import livekit_backend_url
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
@@ -72,7 +72,13 @@ def _is_sip_participant(p: rtc.RemoteParticipant) -> bool:
 
 
 def start_event(stream_id: str) -> dict:
-    return {"event": "start", "stream_id": stream_id, "voice_events": True, "echo_free_input": False}
+    return {
+        "event": "start",
+        "stream_id": stream_id,
+        "voice_events": True,
+        "echo_free_input": False,
+        "reference_voice": True,
+    }
 
 
 def mark_name(msg: dict) -> str:
@@ -298,7 +304,9 @@ async def run_bridge(
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
         caller_vad = CallerVad()
-        speech_gate = SpeechGate(SAMPLE_RATE, speech_gate_model())
+        presence = CallerPresence()
+        reference = rtc.AudioStream(out_track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
+        await stack.enter_async_context(contextlib.aclosing(reference))
         playout_active = False
         playout_generation = 0
         caller_frames = 0
@@ -309,18 +317,19 @@ async def run_bridge(
             async for ev in stream:
                 caller_frames += 1
                 near = bytes(ev.frame.data)
-                frame, voiced = suppressor.process_with_voice(near)
-                speech_gate.observe(near)
+                frame, voice = suppressor.process_with_voice(near)
+                onset = presence.observe(near)
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
-                for is_speech in voiced:
-                    event = caller_vad.observe(
-                        admitted_onset(is_speech, speech_gate.open, caller_vad.speaking and not playout_active),
-                        APM_CHUNK_MS,
-                    )
+                for is_speech in voice:
+                    event = caller_vad.observe(onset or (caller_vad.speaking and is_speech), APM_CHUNK_MS)
                     if event is VadEvent.SILENCE_STARTED:
                         await ws.send(orjson.dumps(silence_began_event()).decode())
                     elif event is not None:
                         await ws.send(orjson.dumps(voice_event(event is VadEvent.SPEECH_STARTED)).decode())
+
+        async def observe_playback() -> None:
+            async for ev in reference:
+                presence.reference(bytes(ev.frame.data))
 
         async def operator_to_ws() -> None:
             track = await operator_track
@@ -402,6 +411,7 @@ async def run_bridge(
         workers = [
             asyncio.create_task(c)
             for c in (
+                observe_playback(),
                 room_to_ws(),
                 operator_to_ws(),
                 ws_to_room(),

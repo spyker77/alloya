@@ -22,6 +22,7 @@ def test_start_event_shape():
         "stream_id": "room-1",
         "voice_events": True,
         "echo_free_input": False,
+        "reference_voice": True,
     }
 
 

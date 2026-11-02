@@ -63,6 +63,7 @@ class LiveKitProvider:
                     stream_id=self._stream_id,
                     voice_events=bool(data.get("voice_events")),
                     echo_free_input=bool(data.get("echo_free_input")),
+                    reference_voice=bool(data.get("reference_voice")),
                 )
             case "mark":
                 return TelephonyMarkReceived(name=data.get("name", ""))

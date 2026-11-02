@@ -280,7 +280,7 @@ async def test_resumed_injection_binds_client_positions_to_its_suffix(quiet_hand
             stopped = True
 
     clock.on_wait = resume
-    await handler._cp_resume_cut_clip(cut)
+    await handler._cp_resume_cut_clip(cut, handler._cp_caller_turns, handler._cp_playback_generation)
     await handler._cp_drain_history()
     frames = [c.args[0] for c in handler.send_to_browser.await_args_list if c.args[0].get("type") == "audio"]
     assert {frame["item_id"] for frame in frames} == {old_item, origin.item_id}

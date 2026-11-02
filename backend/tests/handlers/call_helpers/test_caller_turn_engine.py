@@ -55,10 +55,11 @@ class FakeClock:
         self.now += ms / 1000
 
 
-def engine(clock=None, echo_free_input=True):
+def engine(clock=None, echo_free_input=True, reference_voice=False):
     return CallerTurnEngine(
         clock=clock or FakeClock(),
         echo_free_input=echo_free_input,
+        reference_voice=reference_voice,
     )
 
 
@@ -706,7 +707,7 @@ def test_a_turn_that_began_through_our_clip_stays_provisional_after_the_clip_end
     assert e.state is CallerTurnState.LISTENING
 
 
-def test_an_onset_after_our_playout_closed_is_a_real_turn_even_while_a_suspect_onset_is_still_endpointing():
+def test_an_uncommitted_carrier_utterance_keeps_its_origin_when_resuming_after_playback():
     clock = FakeClock()
     e = engine(clock, echo_free_input=False)
     e.playout_started()
@@ -718,11 +719,11 @@ def test_an_onset_after_our_playout_closed_is_a_real_turn_even_while_a_suspect_o
 
     started = e.voice_started()
 
-    assert kinds(started) == [NotifyCallerSpeaking]
+    assert started == []
     assert e.state is CallerTurnState.SPEAKING
     assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)
     committed = _commit_after(e)
-    assert take(committed, CommitCallerTurn)[0].provisional is False
+    assert take(committed, CommitCallerTurn)[0].provisional is True
     assert take(committed, RequestReply)
 
 
@@ -791,7 +792,7 @@ def test_a_second_onset_while_a_provisional_turn_awaits_its_transcript_is_the_ca
 
 def test_an_echo_free_leg_never_commits_provisionally():
     clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
+    e = engine(clock, echo_free_input=True, reference_voice=False)
     e.self_speech_started()
     e.voice_started()
     e.caller_audio(FRAME, RATE)
@@ -840,7 +841,7 @@ def test_a_carrier_leg_never_cuts_its_own_clip_on_sound_alone():
 
 def test_an_echo_free_leg_still_cuts_its_clip_for_a_caller_who_talks_over_it():
     clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
+    e = engine(clock, echo_free_input=True, reference_voice=False)
     e.self_speech_started()
     e.voice_started()
     e.caller_audio(FRAME, RATE)
@@ -852,7 +853,7 @@ def test_an_echo_free_leg_still_cuts_its_clip_for_a_caller_who_talks_over_it():
 
 def test_a_backchannel_over_our_clip_lets_it_finish_even_on_an_echo_free_leg():
     clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
+    e = engine(clock, echo_free_input=True, reference_voice=False)
     e.self_speech_started()
     e.voice_started()
     e.caller_audio(FRAME, RATE)
@@ -897,7 +898,7 @@ def test_audio_during_our_clip_is_discarded_but_continuing_speech_starts_cleanly
 
 
 def test_a_caller_who_stays_silent_through_our_clip_keeps_audio_withheld_until_onset():
-    e = engine(echo_free_input=False)
+    e = engine(echo_free_input=False, reference_voice=False)
     e.self_speech_started()
     e.caller_audio(FRAME, RATE)
 
@@ -1396,7 +1397,7 @@ def test_an_onset_inside_our_playout_on_a_carrier_leg_is_provisional_and_cuts_no
 
 def test_our_reply_on_an_echo_free_leg_is_barge_able_but_never_by_a_blip():
     clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
+    e = engine(clock, echo_free_input=True, reference_voice=False)
     e.reply_started()
     e.playout_started()
     assert e.state is CallerTurnState.SELF_SPEAKING
@@ -1617,7 +1618,7 @@ def test_the_end_of_our_playout_never_drops_an_open_turn():
 
 
 def test_a_clip_that_ends_while_the_line_still_plays_our_backlog_stays_parked_until_the_playout_ends():
-    e = engine(FakeClock(), echo_free_input=False)
+    e = engine(FakeClock(), echo_free_input=False, reference_voice=False)
     e.self_speech_started()
     e.playout_started()
     assert e.self_speech_finished() == []
@@ -1769,7 +1770,7 @@ def test_a_confirmed_barge_on_the_echo_free_leg_keeps_the_extension():
 
 def test_a_resume_within_the_extension_after_a_cap_is_the_same_turn():
     clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
+    e = engine(clock, echo_free_input=True, reference_voice=False)
     _pause_scored(e, clock, 0.2)
     clock.advance_ms(CALL_VAD_SILENCE_MS + CALL_VAD_SILENCE_EXTENSION_MS + 50)
     assert take(e.caller_audio(FRAME, RATE), CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
@@ -1784,7 +1785,7 @@ def test_a_resume_within_the_extension_after_a_cap_is_the_same_turn():
 
 def test_a_resume_after_the_extension_following_a_cap_is_a_new_turn():
     clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
+    e = engine(clock, echo_free_input=True, reference_voice=False)
     _pause_scored(e, clock, 0.2)
     clock.advance_ms(CALL_VAD_SILENCE_MS + CALL_VAD_SILENCE_EXTENSION_MS + 50)
     assert take(e.caller_audio(FRAME, RATE), CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
@@ -1796,7 +1797,7 @@ def test_a_resume_after_the_extension_following_a_cap_is_a_new_turn():
 
 def test_a_resume_forgets_the_last_verdict_so_the_next_pause_starts_from_the_plain_window():
     clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
+    e = engine(clock, echo_free_input=True, reference_voice=False)
     _pause_scored(e, clock, 0.2)
     e.voice_started()
     e.caller_audio(FRAME, RATE)
@@ -1896,3 +1897,33 @@ def test_a_provisional_turn_gets_a_fresh_wait_in_the_new_session():
     assert e.provisional_pending
     clock.advance_ms(MANUAL_PROVISIONAL_WAIT_MS)
     assert take(e.tick(), ProvisionalTurnLapsed)
+
+
+def test_acoustic_yield_keeps_the_input_provisional_through_playback_end_and_reconnect():
+    for clip in (False, True):
+        for reconnect in (False, True):
+            clock = FakeClock()
+            e = engine(clock, echo_free_input=False, reference_voice=True)
+            if clip:
+                e.self_speech_started()
+            else:
+                e.playout_started()
+            pcm = b"\x01\x20" * 160
+            assert e.caller_audio(pcm, RATE) == []
+            assert kinds(e.voice_started()) == [YieldOwnSpeech]
+            assert e.voice_started() == []
+            if reconnect:
+                e.session_replaced()
+            assert (e.self_speech_finished() if clip else e.playout_finished()) == []
+            assert e.voice_through_own_speech
+            e.voice_ended()
+            e.voice_started()
+            assert e.voice_through_own_speech
+            assert not e.echo_free_input
+            intents = e.caller_audio(pcm, RATE)
+            assert any(isinstance(i, ForwardCallerAudio) and pcm in i.frames for i in intents)
+            assert not any(isinstance(i, (NotifyCallerSpeaking, RequestReply)) for i in intents)
+            committed = e._commit(EndpointReasonEnum.CAP, 1.0)
+            assert next(i for i in committed if isinstance(i, CommitCallerTurn)).provisional
+            assert e.provisional_pending
+            assert e.void_provisional_turn() == []

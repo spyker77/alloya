@@ -419,7 +419,7 @@ async def test_a_cascade_carrier_leg_rejects_missing_voice_events_before_opening
     handler.provider_ws = None
     handler.realtime = CascadeProvider()
     with pytest.raises(RuntimeError, match="voice events"):
-        await handler._cp_negotiate_caller_voice_source(False, False)
+        await handler._cp_negotiate_caller_voice_source(False, False, False)
     assert handler.provider_ws is None
 
 
@@ -1483,6 +1483,142 @@ async def test_a_reply_that_goes_stale_mid_synthesis_stops_its_speech_stream(
             assert len(costs) == 1 and costs[0][4] is None
     finally:
         await session.close()
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("proposal", ["healthy", "recover", "exhausted", "answer"])
+async def test_native_callback_recovers_a_pre_readback_citation_without_repeating_terms(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    silent_line_synthesis,
+    proposal,
+    create_call,
+    create_subscription,
+    test_user,
+    db_session,
+):
+    requests, _, synthesized = _providers(monkeypatch, "response.completed", "", None)
+    await create_subscription()
+    owner = _owner(partial(factory, clock=DrivenClock()), quiet_handler)
+    owner.state.waiting_for_initial_greeting = False
+    owner.assistant_config.workspace_id = test_user.workspace_id
+    if factory is make_call_handler:
+        owner.call = await create_call()
+        owner.call_id = str(owner.call.id)
+    terms = callback_terms("2099-01-02T12:00:00+00:00|")
+    line = "Перезвонить 2 января в 15:00 на текущий номер, всё верно?"
+    owner.state.messages = [
+        MessageInput(SpeakerEnum.ASSISTANT, "Здравствуйте, чем могу помочь?"),
+        MessageInput(SpeakerEnum.CALLER, "Перезвоните 2 января 2099 года в три часа дня"),
+        MessageInput(SpeakerEnum.ASSISTANT, line),
+        MessageInput(SpeakerEnum.CALLER, "Да, всё верно"),
+    ]
+    owner._cp_callback_readback = control_plane.CallbackReadback(terms, None, 2, line)
+    owner._cp_callback_request_sequence = 1
+    playback = SpeechPlayback(owner._cp_audio_rate, queued_until=owner.clock.now() - 1)
+    playback.sent(bytes(owner._cp_audio_rate * 2), owner.clock.now() - 1)
+    playback.stop(owner.clock.now())
+    owner._cp_response_origins = {}
+    owner._cp_response_origins["resp_terms"] = ResponseOrigin(
+        owner._cp_tool_generation(),
+        owner._cp_caller_turns,
+        owner._cp_tools,
+        ResponsePurposeEnum.CONTROL,
+        history=owner.state.messages[2],
+        history_sequence=2,
+        playback=playback,
+        audio_admitted=True,
+    )
+    owner._cp_conversation_context().caller_started_at[3] = owner.clock.now()
+    owner._cp_create_callback = AsyncMock(wraps=owner._cp_create_callback)
+    owner.update_call_messages.side_effect = owner.state.messages.append
+    owner._cp_commit_assistant_turn = AsyncMock(wraps=type(owner)._cp_commit_assistant_turn.__get__(owner))
+    del owner._cp_spawn_control_tail
+    session = _session(owner)
+    if proposal == "exhausted":
+        owner.debt.reconnects = control_plane.LIMITS.MAX_CONSECUTIVE_RECONNECTS
+
+    async def create(**request):
+        requests.append(request)
+        corrected = proposal == "healthy" or (
+            proposal == "recover" and "Исправь формат" in request["messages"][0]["content"]
+        )
+        return completion_response(
+            _completion(
+                {
+                    "action": "stay",
+                    "actions": ["schedule_callback"],
+                    "callback": CALLBACK | {"request_state": "confirmed", "request_turn": 3 if corrected else 1},
+                    "intent": "question" if proposal == "answer" else "other",
+                    "speech": "Стрижка стоит 1500 рублей." if proposal == "answer" else "",
+                },
+                None,
+                "tool_calls",
+            ),
+            request,
+        )
+
+    monkeypatch.setattr(
+        cascade,
+        "get_yandex_vector_store_client",
+        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+    )
+    pump = asyncio.create_task(owner._cp_pump_provider())
+    try:
+        await owner._cp_send_provider(session, {"type": "response.create"})
+        async with asyncio.timeout(3):
+            while not (
+                (
+                    owner._cp_callback_result_notice is not None
+                    and owner._cp_callback_result_notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
+                )
+                or owner._cp_ending
+                or (
+                    proposal == "answer"
+                    and owner._cp_current_callback_readback() is not None
+                    and owner._cp_current_callback_readback().after_sequence > 2
+                )
+            ):
+                await asyncio.sleep(0)
+        await owner._cp_await_tail()
+        await owner._cp_drain_history()
+        if factory is make_call_handler:
+            children = (await db_session.scalars(select(Call).where(Call.parent_call_id == owner.call.id))).all()
+            assert len(children) == int(proposal in ("healthy", "recover"))
+            if children:
+                assert children[0].status is CallStatusEnum.SCHEDULED
+                assert children[0].scheduled_at == terms.callback_dt
+        else:
+            simulations = [
+                c.args[0] for c in owner.send_to_browser.await_args_list if c.args[0].get("type") == "test_mode"
+            ]
+            assert len(simulations) == int(proposal in ("healthy", "recover"))
+        if proposal in ("exhausted", "answer"):
+            assert owner._cp_callback_result_notice is None
+            owner._cp_create_callback.assert_not_awaited()
+            assert len(requests) == (1 if proposal == "answer" else 4)
+            if proposal == "answer":
+                assert synthesized == ["Стрижка стоит 1500 рублей."]
+                assert len(requests) == 1
+            else:
+                assert not synthesized
+                assert owner._cp_current_callback_readback().after_sequence == 2
+            return
+        assert len(requests) == (1 if proposal == "healthy" else 2)
+        if proposal == "recover":
+            assert "Consent must cite a caller turn after read-back turn 2" in requests[1]["messages"][0]["content"]
+        assert owner._cp_create_callback.await_count == 1
+        assert owner._cp_create_callback.await_args.args[0] == terms.callback_dt
+        assert not synthesized
+        assert [row.content for row in owner.state.messages[4:] if row.speaker is SpeakerEnum.ASSISTANT] == [
+            owner._cp_callback_result_notice.line
+        ]
+        assert owner._cp_callback_confirmation_ask is None
+    finally:
+        await session.close()
+        pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
@@ -5925,7 +6061,7 @@ async def test_pending_continuation_frames_reach_native_recognition_without_exce
     _recognizer(monkeypatch, Recognizer)
     owner = _owner(make_web_handler, quiet_handler)
     session = _session(owner)
-    turn = CallerTurnEngine(lambda: 1000.0, False)
+    turn = CallerTurnEngine(lambda: 1000.0, False, False)
     turn.voice_started()
     turn.caller_audio(bytes(320), 8000)
     turn.voice_ended()

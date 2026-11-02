@@ -45,7 +45,7 @@ class NativeHost:
         return None
 
     def _cp_composed_action_state(self):
-        return {"callback_confirmation": None, "callback_awaiting_caller": False}
+        return {"callback_confirmation": None, "callback_awaiting_caller": False, "callback_read_back": None}
 
     def _cp_history_length(self):
         return len(self.history)

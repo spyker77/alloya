@@ -199,7 +199,8 @@ async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answ
     caller_transcripts = [event for event in provider["transcripts"] if event["caller"]]
     confirmations = [event["at"] for event in caller_transcripts if event["at"] >= caller_started]
     assert confirmations, "no non-echo caller transcript confirmed the interruption"
-    assert confirmations[0] - PLAYOUT_SAMPLE_TOLERANCE_S <= clips[0][1] <= confirmations[0] + CONFIRM_LAG_S
+    assert caller_started - PLAYOUT_SAMPLE_TOLERANCE_S <= clips[0][1] <= caller_started + 0.9
+    assert clips[0][1] < confirmations[0]
     assert confirmations[-1] <= caller_finished + CONFIRM_LAG_S
     assert answers, "the caller received no answer audio"
     assert answers[0][0] >= caller_finished - PLAYOUT_SAMPLE_TOLERANCE_S, "answer talked over the caller"

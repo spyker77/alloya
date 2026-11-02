@@ -1209,6 +1209,7 @@ class CascadeSession:
         return {
             "speech_permission": self.speech_permission(actions),
             "tool_names": frozenset(tool["name"] for tool in self.configuration["tools"]),
+            "callback_read_back": actions["callback_read_back"],
         }
 
     def speech_permission(self, actions: dict) -> ConversationSpeechEnum:

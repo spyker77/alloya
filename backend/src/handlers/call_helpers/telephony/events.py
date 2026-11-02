@@ -8,6 +8,7 @@ class TelephonyStreamStarted:
     stream_id: str
     voice_events: bool = False
     echo_free_input: bool = False
+    reference_voice: bool = False
 
 
 @dataclass(frozen=True)

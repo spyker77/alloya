@@ -73,7 +73,7 @@ def test_endpoint_simulation_matches_runtime_cap_at_the_threshold_boundary(monke
     policy = (0.99, 0.96)
     monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", policy)
     for probability in (0.0, 0.73, 0.959, 0.96):
-        engine = CallerTurnEngine(lambda: 0.0, echo_free_input=True)
+        engine = CallerTurnEngine(lambda: 0.0, echo_free_input=True, reference_voice=False)
         engine.state = CallerTurnState.ENDPOINTING
         engine._cap_at = POLICY_CAP_MS / 1000
         engine._last_probability = probability

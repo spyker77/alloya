@@ -129,11 +129,13 @@ async def _acm(obj):
     yield obj
 
 
-def _patch_sdk(monkeypatch, room: _FakeRoom, source: MagicMock, stream, ws: _FakeWS) -> None:
+def _patch_sdk(monkeypatch, room: _FakeRoom, source: MagicMock, stream, ws: _FakeWS) -> _QueuedStream:
     monkeypatch.setattr(lb.rtc, "Room", lambda *a, **k: room)
     monkeypatch.setattr(lb.rtc, "AudioSource", lambda *a, **k: source)
-    monkeypatch.setattr(lb.rtc, "LocalAudioTrack", MagicMock())
-    monkeypatch.setattr(lb.rtc, "AudioStream", lambda *a, **k: stream)
+    local_track = MagicMock()
+    reference = _QueuedStream(asyncio.Queue())
+    monkeypatch.setattr(lb.rtc, "LocalAudioTrack", MagicMock(create_audio_track=MagicMock(return_value=local_track)))
+    monkeypatch.setattr(lb.rtc, "AudioStream", lambda track, **k: reference if track is local_track else stream)
     monkeypatch.setattr(lb.rtc, "AudioFrame", MagicMock())
     monkeypatch.setattr(lb.websockets, "connect", lambda *a, **k: _acm(ws))
     token = MagicMock()
@@ -142,6 +144,7 @@ def _patch_sdk(monkeypatch, room: _FakeRoom, source: MagicMock, stream, ws: _Fak
     token.to_jwt.return_value = "jwt"
     monkeypatch.setattr(lb.api, "AccessToken", lambda *a, **k: token)
     monkeypatch.setattr(lb.api, "VideoGrants", lambda *a, **k: MagicMock())
+    return reference
 
 
 async def _run(room: _FakeRoom, *, fire_track: bool, **kwargs):
@@ -175,6 +178,7 @@ async def test_forwards_media_then_releases_every_resource(monkeypatch):
         "stream_id": "room-1",
         "voice_events": True,
         "echo_free_input": False,
+        "reference_voice": True,
     }
     assert sum("media" in orjson.loads(s) for s in ws.sent) == 2
     stream.aclose.assert_awaited()
@@ -334,31 +338,39 @@ async def test_own_playout_and_clear_preserve_caller_frames_before_suppression(m
             original.append(pcm)
             return output, [False, False]
 
+    references = []
+
     class Gate:
-        open = True
+        def reference(self, pcm):
+            references.append(pcm)
 
         def observe(self, pcm):
             observed.append(pcm)
+            return False
 
     room = _FakeRoom({"sip": _sip_participant()})
     source = _fake_source()
     source.queued_duration = 1.0
     ws = _QueuedWS(controls)
-    _patch_sdk(monkeypatch, room, source, _QueuedStream(incoming), ws)
+    reference = _patch_sdk(monkeypatch, room, source, _QueuedStream(incoming), ws)
     monkeypatch.setattr(lb, "build_noise_suppressor", Suppressor)
-    monkeypatch.setattr(lb, "SpeechGate", lambda *args: Gate())
-    monkeypatch.setattr(lb, "speech_gate_model", lambda: None)
+    monkeypatch.setattr(lb, "CallerPresence", Gate)
     task = await _start(room)
     frames = [b"\x21\x00" * 160, b"\x32\x00" * 160]
     try:
         payload = lb.encode_media_for_ws(b"\x65\x00" * 160, lb.TRACK_CALLER)
         await controls.put(orjson.dumps({"event": "media", "media": payload["media"]}).decode())
         await _until(lambda: source.capture_frame.await_count == 1)
+        assert references == []
+        await reference._incoming.put(_Frame(b"\x10\x00" * 160))
+        await _until(lambda: len(references) == 1)
         await _until(lambda: any(orjson.loads(row).get("event") == "playout" for row in ws.sent))
         await incoming.put(_Frame(frames[0]))
         await _until(lambda: len(original) == 1)
         await controls.put(orjson.dumps({"event": "clear"}).decode())
         await _until(lambda: source.clear_queue.call_count == 1)
+        await reference._incoming.put(_Frame(b"\x11\x00" * 160))
+        await _until(lambda: len(references) == 2)
         source.queued_duration = 0
         await _until(lambda: lb.playout_event(False) in [orjson.loads(row) for row in ws.sent])
         await incoming.put(_Frame(frames[1]))
@@ -366,6 +378,8 @@ async def test_own_playout_and_clear_preserve_caller_frames_before_suppression(m
     finally:
         await _hangup(room, task)
 
+    reference.aclose.assert_awaited()
+    assert references == [b"\x10\x00" * 160, b"\x11\x00" * 160]
     assert original == observed == frames
     wire = [orjson.loads(row) for row in ws.sent]
     assert wire[0]["echo_free_input"] is False
@@ -388,7 +402,7 @@ async def test_own_playout_cannot_latch_voice_activity_or_discard_the_caller_tai
         open = True
 
         def observe(self, pcm):
-            pass
+            return self.open and any(pcm)
 
     room = _FakeRoom({"sip": _sip_participant()})
     source = _fake_source()
@@ -397,8 +411,7 @@ async def test_own_playout_cannot_latch_voice_activity_or_discard_the_caller_tai
     gate = Gate()
     _patch_sdk(monkeypatch, room, source, _QueuedStream(incoming), ws)
     monkeypatch.setattr(lb, "build_noise_suppressor", Suppressor)
-    monkeypatch.setattr(lb, "SpeechGate", lambda *args: gate)
-    monkeypatch.setattr(lb, "speech_gate_model", lambda: None)
+    monkeypatch.setattr(lb, "CallerPresence", lambda: gate)
     task = await _start(room)
     frames = []
 
@@ -423,13 +436,13 @@ async def test_own_playout_cannot_latch_voice_activity_or_discard_the_caller_tai
             await _until(lambda: lb.playout_event(False) in wire())
         gate.open = False
         await feed(15, 5)
-        assert (lb.voice_event(False) in wire()) is (not playout_ends_first)
+        assert lb.voice_event(False) not in wire()
         if not playout_ends_first:
             source.queued_duration = 0.0
             await _until(lambda: lb.playout_event(False) in wire())
         gate.open = True
         await feed(7, 3)
-        assert sum(row == lb.voice_event(True) for row in wire()) == (1 if playout_ends_first else 2)
+        assert sum(row == lb.voice_event(True) for row in wire()) == 1
         await feed(0, 5)
     finally:
         await _hangup(room, task)
@@ -437,9 +450,9 @@ async def test_own_playout_cannot_latch_voice_activity_or_discard_the_caller_tai
     assert processed == frames
     source.clear_queue.assert_not_called()
     rows = wire()
-    assert (rows.index(lb.playout_event(False)) < rows.index(lb.voice_event(False))) is playout_ends_first
+    assert rows.index(lb.playout_event(False)) < rows.index(lb.voice_event(False))
     clock = [0.0]
-    engine = CallerTurnEngine(clock=lambda: clock[0], echo_free_input=False)
+    engine = CallerTurnEngine(clock=lambda: clock[0], echo_free_input=False, reference_voice=False)
     forwarded = []
     for row in wire():
         intents = []

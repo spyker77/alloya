@@ -12,7 +12,13 @@ from src.ai.tool_call_parsing import (
     contains_tool_result_tag,
     has_speakable_content,
 )
-from src.enums.telephony import CallerIntentEnum, ControlAction, ConversationSpeechEnum, SideActionEnum
+from src.enums.telephony import (
+    CallbackRequestEnum,
+    CallerIntentEnum,
+    ControlAction,
+    ConversationSpeechEnum,
+    SideActionEnum,
+)
 
 REASONING_MARKERS = ("<think>", "</think>", "<｜", "<ds_safety>")
 CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
@@ -175,6 +181,16 @@ class ConversationDecision(ConversationTurn):
             return None
         if not callback_action and callback is not None:
             raise ValueError("Only callback actions may carry interpreted terms")
+        readback = (info.context or {}).get("callback_read_back")
+        if (
+            readback is not None
+            and callback is not None
+            and not info.data.get("speech")
+            and callback.request_state is CallbackRequestEnum.CONFIRMED
+            and callback.request_turn is not None
+            and callback.request_turn <= readback["turn"]
+        ):
+            raise ValueError(f"Consent must cite a caller turn after read-back turn {readback['turn']}")
         return callback
 
 

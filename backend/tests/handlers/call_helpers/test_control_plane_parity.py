@@ -78,6 +78,7 @@ from src.handlers.call_helpers.lines import (
     CALLBACK_TIME_LINE,
     CALLBACK_UNAVAILABLE_LINE,
     CALLBACK_UNVERIFIED_LINE,
+    CALLER_REPEAT_LINE,
     GOODBYE_LINE,
     IDLE_FAREWELL_LINE,
     IDLE_REENGAGE_LINE,
@@ -413,18 +414,22 @@ async def test_parity_the_call_length_cap_is_spoken_before_the_line_is_cut(make_
     assert leg.audio_emitted() is True
 
 
+@pytest.mark.parametrize("reference_voice", [False, True])
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_native_raw_voice_cuts_only_echo_free_playback_after_sustained_speech(make_leg):
+async def test_parity_native_raw_voice_cuts_only_echo_free_playback_after_sustained_speech(make_leg, reference_voice):
     leg = make_leg(clock=DrivenClock())
     h = leg.h
+    h.caller_turn.reference_voice = reference_voice
     h._cp_self_speech = IDLE_REENGAGE_LINE
     await h._cp_caller_turns_self_speech(True)
     await h._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
-    assert not leg.playback_cut()
+    assert leg.playback_cut() is (reference_voice and leg.name == "telephony")
+    assert h.caller_turn.echo_free_input is (leg.name == "web")
     h.clock.advance((MANUAL_BARGE_IN_MIN_VOICE_MS + 20) / 1000)
     await h._cp_caller_turns_frame(bytes(320), 8000)
-    assert leg.playback_cut() is (leg.name == "web")
+    assert leg.playback_cut() is (reference_voice or leg.name == "web")
     assert not leg.caller_lines()
+    assert h.caller_turn.voice_through_own_speech is (leg.name == "telephony")
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -925,6 +930,12 @@ async def test_parity_injected_drain_rechecks_early_wakes_without_promoting_cut_
                         h._cp_playback_generation += 1
                     elif change == "stop":
                         h._cp_stop_self_speech()
+                    elif change == "acoustic":
+                        h.caller_turn.echo_free_input = False
+                        h.caller_turn.reference_voice = True
+                        await h._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+                        assert h.caller_turn.voice_through_own_speech
+                        assert not leg.caller_lines()
             else:
                 clock.advance(seconds)
             await asyncio.sleep(0)
@@ -952,7 +963,7 @@ async def test_parity_injected_drain_rechecks_early_wakes_without_promoting_cut_
         await h._cp_drain_history()
 
     for duration_ms in (40, 12000):
-        for change in ("complete", "cancel", "caller", "assistant", "playback", "stop"):
+        for change in ("complete", "cancel", "caller", "assistant", "playback", "stop", "acoustic"):
             with subtests.test(duration_ms=duration_ms, change=change):
                 await scenario(duration_ms, change)
 
@@ -2542,11 +2553,21 @@ async def test_an_end_with_incomplete_callback_terms_asks_once_without_reinterpr
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 def test_native_action_state_distinguishes_delivered_readback_and_a_receipt(make_leg):
-    leg = _attach_callback(make_leg())
+    leg = make_leg()
+    leg.seed_messages(
+        [
+            MessageInput(SpeakerEnum.ASSISTANT, ""),
+            MessageInput(SpeakerEnum.ASSISTANT, "Служебная запись", kind=MessageKindEnum.INTERNAL),
+            MessageInput(SpeakerEnum.ASSISTANT, "Результат инструмента", kind=MessageKindEnum.ACTION),
+        ]
+    )
+    leg = _attach_callback(leg)
     readback = leg.h._cp_callback_readback
     state = leg.h._cp_composed_action_state()
     assert state["callback_request_open"]
-    assert state["callback_read_back"] == readback.line
+    assert state["callback_read_back"] == {"turn": 2, "line": readback.line}
+    projected = leg.h._cp_composed_context(leg.h._cp_tool_generation(), ())
+    assert next(item["turn"] for item in projected if item.get("content") == readback.line) == 2
     assert not state["completed"]
     message = leg.h.state.messages[readback.after_sequence]
     leg.h.state.messages[readback.after_sequence] = replace(message, interrupted=True)
@@ -10022,3 +10043,161 @@ async def test_parity_a_caller_who_resumes_during_goodbye_synthesis_is_not_hung_
     assert (await leg.assistant_lines()) == ([GOODBYE_LINE] if replacement == "none" else [])
     cancelled = (h._cp_compensations or {}).get(CompensationEnum.END_CANCELLED_BY_CALLER.value, 0)
     assert cancelled == (0 if replacement == "none" else 1)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_acoustic_readback_recovery_preserves_delivery_and_new_caller_authority(make_leg, monkeypatch, subtests):
+    async def scenario(resolution):
+        leg = _attach_callback(make_leg(clock=DrivenClock()))
+        h = leg.h
+        h.caller_turn.echo_free_input = False
+        h.caller_turn.reference_voice = True
+        terms = h._cp_callback_readback.terms
+        line = h._cp_callback_readback.line
+        h._cp_callback_readback = None
+        h._cp_response_origins = {}
+        leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "Перезвоните завтра в три")])
+        speech = SynthesizedSpeech(
+            b"\x01\x20" * h._cp_audio_rate * 2,
+            (SpeechWord("Перезвонить", 0, 500), SpeechWord("завтра в 15:00, верно?", 500, 2000)),
+        )
+        cut_once = False
+
+        async def wait(seconds):
+            nonlocal cut_once
+            h.clock.advance(seconds)
+            if h._cp_injected_playback is not None and not cut_once and h.clock.now() - started >= 0.6:
+                cut_once = True
+                await h._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+            await asyncio.sleep(0)
+
+        monkeypatch.setattr(h.clock, "wait", wait)
+        started = h.clock.now()
+        origin, delivered = await h._cp_play_injected(
+            line,
+            speech,
+            h._cp_caller_turns,
+            HeardSourceEnum.NOTICE,
+            ResponsePurposeEnum.CONTROL,
+        )
+        await h._cp_drain_history()
+        assert not delivered and cut_once and origin.history.interrupted
+        h._cp_callback_readback = control_plane.CallbackReadback(terms, None, origin.history_sequence, line)
+        assert h._cp_current_callback_readback() is None
+        assert h._cp_cut_clip is not None
+        await h._cp_caller_turns_frame(b"\x10\x00" * 4000, 8000)
+        await h._cp_run_caller_intents(h.caller_turn._commit(EndpointReasonEnum.CAP, 1.0))
+        assert h.caller_turn.provisional_pending
+        before = len(leg.audio_bytes())
+
+        async def new_input():
+            h.state.messages.append(
+                MessageInput(SpeakerEnum.CALLER, "В пять" if "correction" in resolution else "Не надо звонить")
+            )
+            h._cp_conversation_context().caller_started_at[len(h.state.messages) - 1] = h.clock.now()
+            h._cp_on_caller_speech()
+
+        expired = resolution.startswith("expired-")
+        changed = resolution not in ("empty", "echo", "expired-empty", "expired-incomplete")
+        if resolution.startswith("during-"):
+            original = h._cp_void_provisional_turn
+
+            async def void(reason):
+                await original(reason)
+                await new_input()
+
+            monkeypatch.setattr(h, "_cp_void_provisional_turn", void)
+        if expired:
+            h.clock.advance(MANUAL_PROVISIONAL_WAIT_MS / 1000 + 0.01)
+            await h._cp_tick_caller_turns()
+            assert not h.caller_turn.provisional_pending
+            assert h._cp_words_owed
+            assert len(leg.audio_bytes()) == before
+            assert h._cp_current_callback_readback() is None
+            transcript = (
+                "В пять"
+                if resolution == "expired-correction"
+                else "Не надо звонить"
+                if resolution == "expired-withdrawal"
+                else ""
+            )
+            await h._cp_ingest_caller_transcript(
+                {"transcript": transcript, "incomplete": resolution == "expired-incomplete"}
+            )
+            if resolution == "expired-incomplete":
+                await h._cp_tail_task
+        else:
+            await h._cp_drop_caller_turn(
+                WordlessReasonEnum.SELF_ECHO if resolution == "echo" else WordlessReasonEnum.EMPTY
+            )
+        if changed and not expired and not resolution.startswith("during-"):
+            await new_input()
+        while pending := [t for t in (h._caller_side_tasks or ()) if not t.done()]:
+            await asyncio.gather(*pending)
+        await h._cp_drain_history()
+        h._cp_create_callback.assert_not_awaited()
+        if resolution == "expired-incomplete":
+            assert CALLER_REPEAT_LINE in await leg.assistant_lines()
+            assert h._cp_current_callback_readback() is None
+            return
+        if changed:
+            assert len(leg.audio_bytes()) == before
+            assert h._cp_current_callback_readback() is None
+            correction = "correction" in resolution
+            extracted = _timed_callback(
+                monkeypatch,
+                17,
+                CallbackRequestEnum.ACTIVE if correction else CallbackRequestEnum.WITHDRAWN,
+                len(control_plane.callback_transcript(h.state.messages)) - 1,
+            )
+            await _consent_tail(
+                leg,
+                ControlOutcome(
+                    ControlAction.STAY,
+                    None,
+                    None,
+                    actions=[SideActionEnum.SCHEDULE_CALLBACK if correction else SideActionEnum.CANCEL_CALLBACK],
+                    callback=extracted,
+                ),
+            )
+            h._cp_create_callback.assert_not_awaited()
+            if correction:
+                assert (
+                    h._cp_current_callback_readback().terms.callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE)).hour == 17
+                )
+                assert "17:00" in h._cp_current_callback_readback().line
+            else:
+                assert h._cp_callback_request_sequence is None
+        else:
+            assert len(leg.audio_bytes()) > before
+            assert h._cp_current_callback_readback() is not None
+            assert origin.history.content == line and not origin.history.interrupted
+            assert not h._cp_caller_after_readback(h._cp_current_callback_readback(), 0)
+            for after_delivery in (False, True):
+                h.state.messages.append(MessageInput(SpeakerEnum.CALLER, "Да, верно"))
+                h._cp_conversation_context().caller_started_at[len(h.state.messages) - 1] = (
+                    h.clock.now() if after_delivery else started + 0.6
+                )
+                _timed_callback(
+                    monkeypatch,
+                    15,
+                    CallbackRequestEnum.CONFIRMED,
+                    len(control_plane.callback_transcript(h.state.messages)) - 1,
+                )
+                assert await h._cp_commit_consented_callback() is after_delivery
+                assert h._cp_create_callback.await_count == int(after_delivery)
+
+    for resolution in (
+        "empty",
+        "echo",
+        "expired-empty",
+        "expired-incomplete",
+        "expired-correction",
+        "expired-withdrawal",
+        "correction",
+        "withdrawal",
+        "during-correction",
+        "during-withdrawal",
+    ):
+        with subtests.test(resolution=resolution):
+            await scenario(resolution)

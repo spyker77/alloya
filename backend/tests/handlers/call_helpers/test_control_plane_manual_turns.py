@@ -554,7 +554,7 @@ async def _speak_over_our_clip(handler):
     await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
     await handler._cp_caller_vad_event(VadEvent.SILENCE_STARTED)
     await settle(handler)
-    assert not clip.done()
+    assert clip.done() is handler.caller_turn.reference_voice
     return clip, release
 
 
@@ -576,12 +576,15 @@ async def test_a_carrier_talk_over_commits_audio_without_requesting_an_answer_be
     await clip
 
 
+@pytest.mark.parametrize("reference_voice", [False, True])
 @pytest.mark.parametrize("duplicate_words", [False, True], ids=["words-once", "duplicate-recognition"])
 async def test_a_caller_talking_over_our_clip_requests_one_answer_only_after_validated_words(
     monkeypatch,
     duplicate_words,
+    reference_voice,
 ):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
+    handler.caller_turn.reference_voice = reference_voice
     quiet_caller_turn_side_effects(handler)
     handler._cp_mark_turn_answered(handler._cp_caller_turns, None)
     clip, release_clip = await _speak_over_our_clip(handler)
@@ -589,7 +592,9 @@ async def test_a_caller_talking_over_our_clip_requests_one_answer_only_after_val
         assert "response.create" not in sent(handler)
         assert handler._words_task is None
         assert not handler._cp_reply_awaits_words
-        handler.telephony.send_clear.assert_not_awaited()
+        assert bool(handler.telephony.send_clear.await_count) is reference_voice
+        assert handler.caller_turn.provisional_pending
+        assert not handler.caller_turn.echo_free_input
         words = {
             "item_id": "input_caller_through_clip",
             "content_index": 0,
@@ -968,7 +973,11 @@ async def test_a_media_leg_without_a_voice_source_fails_closed(monkeypatch, make
     echo_free_input = handler.caller_turn.echo_free_input
 
     with pytest.raises(RuntimeError, match="requires media-leg caller voice events"):
-        await handler._cp_negotiate_caller_voice_source(voice_events=False, echo_free_input=not echo_free_input)
+        await handler._cp_negotiate_caller_voice_source(
+            voice_events=False,
+            echo_free_input=not echo_free_input,
+            reference_voice=False,
+        )
 
     assert handler.caller_turn.echo_free_input is echo_free_input
     handler.provider_ws.send.assert_not_awaited()
@@ -979,7 +988,11 @@ async def test_a_media_leg_without_a_voice_source_fails_closed(monkeypatch, make
 async def test_a_media_leg_with_a_voice_source_preserves_its_echo_capability(monkeypatch, make, echo_free_input):
     handler = manual_handler(monkeypatch, complete=True, make=make)
 
-    await handler._cp_negotiate_caller_voice_source(voice_events=True, echo_free_input=echo_free_input)
+    await handler._cp_negotiate_caller_voice_source(
+        voice_events=True,
+        echo_free_input=echo_free_input,
+        reference_voice=False,
+    )
 
     assert handler.caller_turn.echo_free_input is echo_free_input
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
@@ -2653,3 +2666,71 @@ async def test_racing_opt_outs_confirm_only_once_after_storage(monkeypatch):
     assert sorted(results) == [False, True]
     handler._cp_play_reengagement.assert_awaited_once()
     handler._cp_apply_end.assert_not_awaited()
+
+
+async def test_rejected_acoustic_input_recovers_the_original_native_answer(
+    monkeypatch,
+    lifecycle_leg,
+    db_session,
+    subtests,
+):
+    async def scenario(completed_first, empty):
+        leg = await lifecycle_leg(
+            lambda clock: ParityLeg(
+                "telephony",
+                manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=clock)),
+            )
+        )
+        h = leg.h
+        h._cp_launch_kb_prefetch = MagicMock()
+        h._cp_launch_tool_prefetch = MagicMock()
+        h.caller_turn.reference_voice = True
+        question = "Сколько бесплатных минут после регистрации?"
+        answer = "После регистрации получите шестьдесят минут."
+        await speak_and_stop(h)
+        await h._cp_ingest_caller_transcript({"transcript": question})
+        await h._cp_drain_history()
+        audio = _lifecycle_audio("resp_acoustic_cut")
+        audio["delta"] = base64.b64encode(b"\x10\x27" * 24000 * 4).decode()
+        await provider_sends(h, native_response_created(h, "resp_acoustic_cut"), audio)
+        if completed_first:
+            await provider_sends(h, _lifecycle_done("resp_acoustic_cut", answer))
+            await h._cp_await_tail()
+        h._cp_reply_text = answer
+        await h._cp_own_playout(True)
+        await speak_and_stop(h, ms=1000)
+        await h._cp_own_playout(False)
+        assert h.caller_turn.provisional_pending
+        assert h._cp_response_origins["resp_acoustic_cut"].retired
+        if not completed_first:
+            await provider_sends(h, _lifecycle_done("resp_acoustic_cut", answer))
+        assert sent(h).count("response.create") == 1
+        await h._cp_ingest_caller_transcript({"transcript": "" if empty else answer})
+        await h._cp_flush_history()
+        assert sent(h).count("response.create") == 2
+        assert not h.caller_turn.provisional_pending
+        response = "resp_acoustic_recovered"
+        await provider_sends(
+            h,
+            native_response_created(h, response),
+            _lifecycle_audio(response),
+            _lifecycle_done(response, answer),
+        )
+        await h._cp_await_tail()
+        await h._cp_drain_history()
+        assert h.debt.answered_by is h._cp_response_origins[response]
+        assert not h.debt.owed
+        assert (await leg.assistant_lines())[-1] == answer
+        assert (
+            await db_session.scalars(
+                select(Message.content).where(
+                    Message.call_id == h.call.id,
+                    Message.speaker == SpeakerEnum.CALLER,
+                )
+            )
+        ).all() == [question]
+        assert not any(origin.dispatched_tool for origin in h._cp_response_origins.values())
+
+    for completed_first, empty in product((False, True), repeat=2):
+        with subtests.test(completed_first=completed_first, empty=empty):
+            await scenario(completed_first, empty)

@@ -676,7 +676,14 @@ class ControlPlaneMixin(ABC):
                 and not self._cp_callback_ineligible
                 and (booked is None or readback is not None or self._cp_callback_confirmation_ask is not None)
             ),
-            "callback_read_back": readback.line if readback is not None else None,
+            "callback_read_back": (
+                {
+                    "turn": len(callback_transcript(self.state.messages[: readback.after_sequence + 1])) - 1,
+                    "line": readback.line,
+                }
+                if readback is not None
+                else None
+            ),
             "callback_awaiting_caller": (
                 readback is not None and not self._cp_caller_after_readback(readback, caller_sequence)
             ),
@@ -1365,6 +1372,9 @@ class ControlPlaneMixin(ABC):
         return joined, TurnPlacementEnum.OPEN_TURN
 
     async def _cp_drop_caller_turn(self, reason: WordlessReasonEnum) -> None:
+        owed_before = self._cp_owed_before_onset and not self._cp_last_accepted_answered
+        caller_turn = self._cp_caller_turns
+        playback_generation = self._cp_playback_generation
         if self.state.waiting_for_initial_greeting and self.realtime.can_adopt_current_input(
             self.provider_ws, self._cp_active_response_id
         ):
@@ -1373,6 +1383,17 @@ class ControlPlaneMixin(ABC):
             self._cp_sent_reply = None
             self.debt.resume_wait(self.clock.now())
         await self._cp_void_provisional_turn(reason)
+        if caller_turn != self._cp_caller_turns or playback_generation != self._cp_playback_generation:
+            return
+        self._cp_owed_before_onset = False
+        cut = self._cp_take_cut_clip()
+        if cut is not None and cut.source is not HeardSourceEnum.FILLER:
+            self._cp_track_caller_side_task(
+                asyncio.create_task(self._cp_resume_cut_clip(cut, caller_turn, playback_generation))
+            )
+            return
+        if owed_before and not self._cp_call_over:
+            await self._cp_redrive_owed_reply()
 
     def _cp_note_caller_onset(self) -> None:
         self._cp_onset_outran_words = self._cp_words_owed
@@ -1398,14 +1419,20 @@ class ControlPlaneMixin(ABC):
             discarded = self.turn.discard_reply()
             self.turn.on_response_done()
             self._cp_mark_turn_answered(self._cp_caller_turns, None)
+            caller_turn = self._cp_caller_turns
+            playback_generation = self._cp_playback_generation
             await self._cp_run_caller_intents(self.caller_turn.reply_finished())
         await self._cp_discard_queued_playback()
         for intent in discarded:
             await send_truncate(ws, intent, self._cp_label, self.realtime.send)
         await self._cp_amend_interrupted_history(origin)
+        if caller_turn != self._cp_caller_turns or playback_generation != self._cp_playback_generation:
+            return
         cut = self._cp_take_cut_clip()
         if cut is not None and cut.source is not HeardSourceEnum.FILLER:
-            self._cp_track_caller_side_task(asyncio.create_task(self._cp_resume_cut_clip(cut)))
+            self._cp_track_caller_side_task(
+                asyncio.create_task(self._cp_resume_cut_clip(cut, caller_turn, playback_generation))
+            )
             return
         if owed_before and (not self._cp_call_over):
             await self._cp_redrive_owed_reply()
@@ -1427,7 +1454,9 @@ class ControlPlaneMixin(ABC):
             return None
         return cut
 
-    async def _cp_resume_cut_clip(self, cut: CutClip) -> None:
+    async def _cp_resume_cut_clip(self, cut: CutClip, caller_turn: int, playback_generation: int) -> None:
+        if caller_turn != self._cp_caller_turns or playback_generation != self._cp_playback_generation:
+            return
         if cut.resumes >= CLIP_RESUME_LIMIT:
             self._cp_compensate(CompensationEnum.CLIP_RESUME_SKIPPED, f"cut_ms={cut.played_ms} reason=limit")
             return
@@ -2121,6 +2150,14 @@ class ControlPlaneMixin(ABC):
             self._cp_stop_superseded_playback(active)
             await self._cp_discard_queued_playback()
             return
+        if (
+            active is not None
+            and active.purpose is ResponsePurposeEnum.ANSWER
+            and self._cp_response_origin_is_current(active)
+            and self._cp_playback_may_be_audible(active)
+        ):
+            self._cp_reopen_answer(active.caller_turn)
+            self._cp_owed_before_onset = True
         self._cp_retire_response()
         await self._cp_supersede_playback()
 
@@ -2169,6 +2206,7 @@ class ControlPlaneMixin(ABC):
         self.caller_turn = CallerTurnEngine(
             clock=self.clock.now,
             echo_free_input=self._cp_leg_echo_free_input,
+            reference_voice=False,
         )
         self._cp_provisional_reply = ProvisionalReplyEnum.NONE
         if self._caller_side_tasks is None:
@@ -2424,10 +2462,16 @@ class ControlPlaneMixin(ABC):
                 self._cp_pending_reply = None
         return True
 
-    async def _cp_negotiate_caller_voice_source(self, voice_events: bool, echo_free_input: bool) -> None:
+    async def _cp_negotiate_caller_voice_source(
+        self,
+        voice_events: bool,
+        echo_free_input: bool,
+        reference_voice: bool,
+    ) -> None:
         if not voice_events:
             raise RuntimeError("Cascade requires media-leg caller voice events")
         self.caller_turn.echo_free_input = echo_free_input
+        self.caller_turn.reference_voice = reference_voice
 
     @abstractmethod
     async def _cp_leg_speech_started(self) -> None: ...

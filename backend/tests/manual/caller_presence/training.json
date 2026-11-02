@@ -1,0 +1,5838 @@
+{
+  "version": 1,
+  "python": "3.12.15",
+  "dependencies": {
+    "numpy": "2.5.4",
+    "scikit-learn": "1.9.1",
+    "scipy": "1.18.1",
+    "threadpoolctl": "3.7.0",
+    "onnx": "1.23.2",
+    "onnxruntime": "1.31.1",
+    "skl2onnx": "1.20.0",
+    "soxr": "1.1.0"
+  },
+  "model": {
+    "categorical_features": "from_dtype",
+    "class_weight": "balanced",
+    "early_stopping": false,
+    "interaction_cst": null,
+    "l2_regularization": 1,
+    "learning_rate": 0.08,
+    "loss": "log_loss",
+    "max_bins": 255,
+    "max_depth": null,
+    "max_features": 1.0,
+    "max_iter": 60,
+    "max_leaf_nodes": 12,
+    "min_samples_leaf": 20,
+    "monotonic_cst": null,
+    "n_iter_no_change": 10,
+    "random_state": 20261101,
+    "scoring": "loss",
+    "tol": 1e-07,
+    "validation_fraction": 0.1,
+    "verbose": 0,
+    "warm_start": false
+  },
+  "threshold": 0.9286234045055733,
+  "expected_onnx_sha256": "2935e86adb097a15749cde02022abf84e648c6b5ea641739a8be289ad7b92794",
+  "export_graph_name": "324c86c497d14977936c9b7916a13ca4",
+  "sources": [
+    {
+      "id": "crown_material_selection-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/crown_material_selection-george-eleven_v4/source.pcm",
+      "sha256": "cc2ab280883ed42a3a8e944fb7295ad649111d1148148414b295f37cbc1effd9",
+      "rate": 16000,
+      "resampled_sha256": "133a51eb44a67cac952a6797662acad459605f8894df5655af2b358b958336fd",
+      "voice": "george",
+      "case": "crown_material_selection"
+    },
+    {
+      "id": "crown_material_selection-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/crown_material_selection-sarah-eleven_v4/source.pcm",
+      "sha256": "bfde810e434cf3689642c9640776dec0dda2efef74781144a35bfeceed3f459e",
+      "rate": 16000,
+      "resampled_sha256": "0302ebafe3b92dae4267b55de6fe24190b547c89babc710390ddf569577bdc92",
+      "voice": "sarah",
+      "case": "crown_material_selection"
+    },
+    {
+      "id": "wheel_set_count-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/wheel_set_count-sarah-eleven_v4/source.pcm",
+      "sha256": "0830e88bb2e38fd8c0a886cdf6ab900cb03881f37faf39a17aed229219e3425e",
+      "rate": 16000,
+      "resampled_sha256": "9d5e72fecf078660932990c48d4d0a0900eff2c28ba11b5c766115619f92bda2",
+      "voice": "sarah",
+      "case": "wheel_set_count"
+    },
+    {
+      "id": "warehouse_recipient_role-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/warehouse_recipient_role-george-eleven_v4/source.pcm",
+      "sha256": "f155fb0ffaab18e35b3a44447e5b98a12292b76b06a9a9ab7d6481c717b0e627",
+      "rate": 16000,
+      "resampled_sha256": "7f28f76dc2057ceeac72b6a87b568515e9d8cd8b8871225e3518664629627b7b",
+      "voice": "george",
+      "case": "warehouse_recipient_role"
+    },
+    {
+      "id": "warehouse_recipient_role-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/warehouse_recipient_role-sarah-eleven_v4/source.pcm",
+      "sha256": "8d100f493ff010e623578b0fdc4e752ddf3da34ae8334ed3ed156a78f8653fa0",
+      "rate": 16000,
+      "resampled_sha256": "f53cbbbc83f7cad96f8ab79b808b09b959e969ea620de1b0708a863035562e95",
+      "voice": "sarah",
+      "case": "warehouse_recipient_role"
+    },
+    {
+      "id": "sample_purchase_quantity-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/sample_purchase_quantity-george-eleven_v4/source.pcm",
+      "sha256": "774842f4e4b6bb4a2763f14e200195a0c18f462fd78a48590b9db3ad5556d34c",
+      "rate": 16000,
+      "resampled_sha256": "c40e8b6b7e262bdceb9774a53acc3538bbe39018f7072cbf7b8848acdbd1da38",
+      "voice": "george",
+      "case": "sample_purchase_quantity"
+    },
+    {
+      "id": "laboratory_sample_date-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/laboratory_sample_date-sarah-eleven_v4/source.pcm",
+      "sha256": "0933c88789098de1ea4ad7bf77e06084423d85d0d526fd563ca78b9e1ec936de",
+      "rate": 16000,
+      "resampled_sha256": "c1aadcfb18be22179e214d0cb909e0ae6ff9184e6aa3b616efde01f6f0de1534",
+      "voice": "sarah",
+      "case": "laboratory_sample_date"
+    },
+    {
+      "id": "car_inspection_symptom-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/car_inspection_symptom-george-eleven_v4/source.pcm",
+      "sha256": "75f38eea3e30e1ca0eb8d0a8b0db7324bc9bbff8c4a2179a3fe26e02ca1b9659",
+      "rate": 16000,
+      "resampled_sha256": "912d21c41a74ac30559fd4a5c1f4a82daa87a9532600aa3e066bd8654d7e2e44",
+      "voice": "george",
+      "case": "car_inspection_symptom"
+    },
+    {
+      "id": "repair_callback_channel-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/repair_callback_channel-sarah-eleven_v4/source.pcm",
+      "sha256": "37a156e0fd34b2921e5d93e0ba8f6628761e3add2f6f64ad208cf9bc1e224dda",
+      "rate": 16000,
+      "resampled_sha256": "e5458f2ba063c2e6280123df7ce6d205d819b673e85d98135fd764b69ec25232",
+      "voice": "sarah",
+      "case": "repair_callback_channel"
+    },
+    {
+      "id": "retail_pack_volume-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/retail_pack_volume-george-eleven_v4/source.pcm",
+      "sha256": "6c5702999f27f5729fb292bd6490495400d4f69ff1e155eec5379c49889a3444",
+      "rate": 16000,
+      "resampled_sha256": "58deb3536dd6120dd91989a2e40e8b4ffb7f12c41598a2e902d79db74dfdbf90",
+      "voice": "george",
+      "case": "retail_pack_volume"
+    },
+    {
+      "id": "retail_pack_volume-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/retail_pack_volume-sarah-eleven_v4/source.pcm",
+      "sha256": "3d2ff441b56d57246817b4a1f5d12a06afd438da680a1f946bb8369f51aedcbc",
+      "rate": 16000,
+      "resampled_sha256": "aa5751a3282ededd413d357b3fb3312bd67f2e24c7234407b6999a44140b43bc",
+      "voice": "sarah",
+      "case": "retail_pack_volume"
+    },
+    {
+      "id": "dental_anesthesia_history-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/dental_anesthesia_history-george-eleven_v4/source.pcm",
+      "sha256": "43fde445e2ba505a4110a94e7dfb966eb68af0864dff3aa78cba7829fc608b81",
+      "rate": 16000,
+      "resampled_sha256": "415c5c76211dd7e50a0d4d2a225163da03cc0479d6f451a4b0fa5daf94075831",
+      "voice": "george",
+      "case": "dental_anesthesia_history"
+    },
+    {
+      "id": "salon_extension_length-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_extension_length-george-eleven_v4/source.pcm",
+      "sha256": "e19020872aebd1d17cfb91552d90c36eb6953d054a41a9a6bf490a00daad2359",
+      "rate": 16000,
+      "resampled_sha256": "3ab090c1d054e5727d7c8ad801b99ed4dc04a8762e3cafdc526ef484da4f6dbb",
+      "voice": "george",
+      "case": "salon_extension_length"
+    },
+    {
+      "id": "salon_extension_length-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_extension_length-sarah-eleven_v4/source.pcm",
+      "sha256": "14203bc96e09d494cfc63b11996af924b4d7cfa5d72e78e8edcd3a0822f03456",
+      "rate": 16000,
+      "resampled_sha256": "0c461f2dce3c89959946805d44eec9c68eea6b5b9eba9753fb28142ee5e63e3f",
+      "voice": "sarah",
+      "case": "salon_extension_length"
+    },
+    {
+      "id": "auto_fluid_not_additive-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/auto_fluid_not_additive-george-eleven_v4/source.pcm",
+      "sha256": "2440d8c1e74f0ffd7d98c6d09fa70250c546ad9d145a35fbc980e9a5623c402f",
+      "rate": 16000,
+      "resampled_sha256": "9100ef546510facf398b5c51548203690f0e80dd2ebd33c6d64a3156d3a13131",
+      "voice": "george",
+      "case": "auto_fluid_not_additive"
+    },
+    {
+      "id": "logistics_payment_receiver-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/logistics_payment_receiver-george-eleven_v4/source.pcm",
+      "sha256": "eceaa0c2397f55dc429a04b73ed9e1126f36b5b8599ac8412c83743a684be7bb",
+      "rate": 16000,
+      "resampled_sha256": "d56b50e28be5cb3f857118ff1138a6c7b9a1194ca9a91bfd455f9e19299a3065",
+      "voice": "george",
+      "case": "logistics_payment_receiver"
+    },
+    {
+      "id": "retail_return_line_count-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/retail_return_line_count-george-eleven_v4/source.pcm",
+      "sha256": "c5f116af096e93e2ebeeac25821ba2e6debba808c8cbc1eb73e1262bc2e11907",
+      "rate": 16000,
+      "resampled_sha256": "93141438904f0d32b238ac59a29250671ab2f835c1e0bbe0053134b40f932c12",
+      "voice": "george",
+      "case": "retail_return_line_count"
+    },
+    {
+      "id": "clinic_contact_person-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/clinic_contact_person-george-eleven_v4/source.pcm",
+      "sha256": "f5689113c4445697f4a1fef3907cf8f7fc3408470f19e56c2f7490c1b12d8341",
+      "rate": 16000,
+      "resampled_sha256": "d4f4ea130cc40d85bf333161bdff86fe22413fa994a1801f7053a29c07eae711",
+      "voice": "george",
+      "case": "clinic_contact_person"
+    },
+    {
+      "id": "blood_draw_preparation_detail-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/blood_draw_preparation_detail-george-eleven_v4/source.pcm",
+      "sha256": "ff7e685a1a52863f5b6f55ad529004ca87fbd398cfb3255370304ba91c46be9e",
+      "rate": 16000,
+      "resampled_sha256": "c767f664974d5e5f1f1eafe7474758f46a63b829b2dc61776657a5ed40b6aed1",
+      "voice": "george",
+      "case": "blood_draw_preparation_detail"
+    },
+    {
+      "id": "blood_draw_preparation_detail-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/blood_draw_preparation_detail-sarah-eleven_v4/source.pcm",
+      "sha256": "eeb475be10d4d60951cb244ad161a07981dc46fc3144439c273cc4ded6d5de9a",
+      "rate": 16000,
+      "resampled_sha256": "d6225fbd35848dce4cf536a1cbbd65b3161beb440f8f7c554d37244c8a05e9ac",
+      "voice": "sarah",
+      "case": "blood_draw_preparation_detail"
+    },
+    {
+      "id": "pallet_pickup_loading_point-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/pallet_pickup_loading_point-sarah-eleven_v4/source.pcm",
+      "sha256": "32198871c23b849bb924867b148f566bf65c15146cfa9e72942d0f972a72a2c1",
+      "rate": 16000,
+      "resampled_sha256": "4fadc2638407b529dd58090864a9a6b843de917d3b828ab8e6c39c6976511c9c",
+      "voice": "sarah",
+      "case": "pallet_pickup_loading_point"
+    },
+    {
+      "id": "early_checkout_refund_reason-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/early_checkout_refund_reason-sarah-eleven_v4/source.pcm",
+      "sha256": "a9f92849b2c69d462e51a1f98b69cd36314a50149916e7b0a334345692afa5aa",
+      "rate": 16000,
+      "resampled_sha256": "37107c33ef21544d179ea43d2f92294ccfb16f1cd30cf6036d83e92fdc74237f",
+      "voice": "sarah",
+      "case": "early_checkout_refund_reason"
+    },
+    {
+      "id": "dental_image_age_context-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/dental_image_age_context-sarah-eleven_v4/source.pcm",
+      "sha256": "53fdb245d9aa775144f821dbba022cb765678ef0ab78bbb198ae63e94b6d8517",
+      "rate": 16000,
+      "resampled_sha256": "122799da10bc6f2175437e3b9cb937da553ee5e1991443e5ac0e34721a2e752f",
+      "voice": "sarah",
+      "case": "dental_image_age_context"
+    },
+    {
+      "id": "diagnosis_repair_authorization-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/diagnosis_repair_authorization-sarah-eleven_v4/source.pcm",
+      "sha256": "e1607569cebc24caa03bec483293b29a055b0ed523e0af889aa999cbcda33a85",
+      "rate": 16000,
+      "resampled_sha256": "797915dffe093fbfd2c1e25fe90de7853b248b630ea3ffe184384576dbde4bb8",
+      "voice": "sarah",
+      "case": "diagnosis_repair_authorization"
+    },
+    {
+      "id": "child_booking_document_query-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/child_booking_document_query-sarah-eleven_v4/source.pcm",
+      "sha256": "c6b62f894625d08b50ed38662726f2909df4069818946372ad7008460ea0fa52",
+      "rate": 16000,
+      "resampled_sha256": "1e99d6ba393909dec0b5fefed5095d454e3baf3e32a40087d2e6f1041fdbe0e0",
+      "voice": "sarah",
+      "case": "child_booking_document_query"
+    },
+    {
+      "id": "extraction_second_opinion_gate-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/extraction_second_opinion_gate-george-eleven_v4/source.pcm",
+      "sha256": "22a8aa1c59567e4200d633be9df464d5f0b8ffcc251722e5b1b1ecf0d9720d83",
+      "rate": 16000,
+      "resampled_sha256": "70e1885f969ee5246252bee621e5ce6faf66380cc7e96bded442f023c9f76227",
+      "voice": "george",
+      "case": "extraction_second_opinion_gate"
+    },
+    {
+      "id": "salon_waitlist_time_boundary-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_waitlist_time_boundary-george-eleven_v4/source.pcm",
+      "sha256": "2c89da39e2b07e6cb2c4e23645ccd15ff940d7e1321d1543ee95424b0fbc0ef1",
+      "rate": 16000,
+      "resampled_sha256": "44f9ad6f8fb5499784c21485cb5a640abb51f2652ec2c81445fbef8a23322b0f",
+      "voice": "george",
+      "case": "salon_waitlist_time_boundary"
+    },
+    {
+      "id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_waitlist_time_boundary-sarah-eleven_v4/source.pcm",
+      "sha256": "6f4506b17ae5b98b1a30fa31d24082ae5903b8dbad36bd9a3b2e0dc044203ca8",
+      "rate": 16000,
+      "resampled_sha256": "35f978b4c6691947ae15cb89cab5ec72a7aa5f0ee9c87530d27561bbb9fb1819",
+      "voice": "sarah",
+      "case": "salon_waitlist_time_boundary"
+    },
+    {
+      "id": "retail_installment_return_terms-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/retail_installment_return_terms-sarah-eleven_v4/source.pcm",
+      "sha256": "d8ce278ad078e2f3389f39788824a5c7e764b8b17e0b297f8b35dbfaf365c5a0",
+      "rate": 16000,
+      "resampled_sha256": "1fb9f64d53539f0cc28d0039be7ebd6866ca5b9e790c7486cc6d27513520042f",
+      "voice": "sarah",
+      "case": "retail_installment_return_terms"
+    },
+    {
+      "id": "clinic_result_delivery_dependency-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/clinic_result_delivery_dependency-sarah-eleven_v4/source.pcm",
+      "sha256": "d3c0d88756886b78a194b247560f9053999a9a9f44ee4a4ed2c2c7b85fb045fd",
+      "rate": 16000,
+      "resampled_sha256": "8683b71a872fe46670c98d88bd420645776ac2eca1319b3fa109d7fce7202af7",
+      "voice": "sarah",
+      "case": "clinic_result_delivery_dependency"
+    },
+    {
+      "id": "lease_pet_exception-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/lease_pet_exception-sarah-eleven_v4/source.pcm",
+      "sha256": "c8d95dbde6444e096c1c6abb698188190ed0ec2c8decddc11a2c86ae47d6d2d1",
+      "rate": 16000,
+      "resampled_sha256": "954a089302d0efba7cc02fa8f954b93ba40157a2261db54d7e417de2c4434f6c",
+      "voice": "sarah",
+      "case": "lease_pet_exception"
+    },
+    {
+      "id": "dental_child_first_visit-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/dental_child_first_visit-sarah-eleven_v4/source.pcm",
+      "sha256": "04f8808fc7bc573f7ae5ced1d6ae8d027f26a6385aee468c452f653afc6721d1",
+      "rate": 16000,
+      "resampled_sha256": "fcd61d2d684db6e2f1bf40c002da776402ec7509cf910f566d7a922da42b32f7",
+      "voice": "sarah",
+      "case": "dental_child_first_visit"
+    },
+    {
+      "id": "dental_sedation_scope-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/dental_sedation_scope-george-eleven_v4/source.pcm",
+      "sha256": "ac5225fe3e403af07f1eb2ee3083701df542f443a8c20a370ee2a1456724a8bd",
+      "rate": 16000,
+      "resampled_sha256": "409a9c195077d069b47c41e14f09f146831c4a2aa5730a9bf56c513fea353388",
+      "voice": "george",
+      "case": "dental_sedation_scope"
+    },
+    {
+      "id": "dental_sedation_scope-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/dental_sedation_scope-sarah-eleven_v4/source.pcm",
+      "sha256": "bd1fbfb3376c840d5b56f092adf3964772ab59b79cbf1eb0221aa19c837b3c2a",
+      "rate": 16000,
+      "resampled_sha256": "73979aaedec8476e9479c7cbe7cebf2f1b570bf9b7d52cf795e07105d8dfd86f",
+      "voice": "sarah",
+      "case": "dental_sedation_scope"
+    },
+    {
+      "id": "repair_ticket_duplicate_avoidance-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/repair_ticket_duplicate_avoidance-sarah-eleven_v4/source.pcm",
+      "sha256": "1479c88cae19a36f5a1dd6a0cdede580a9332ff67ed6b2f64b940c762a64a67b",
+      "rate": 16000,
+      "resampled_sha256": "d014d2b45ec8e2d5a2561a012e183bc9816bb9fcb0d40c4bfb4c81383ab1edfe",
+      "voice": "sarah",
+      "case": "repair_ticket_duplicate_avoidance"
+    },
+    {
+      "id": "housing_quote_not_order-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/housing_quote_not_order-george-eleven_v4/source.pcm",
+      "sha256": "286eb2f34979697674c4c5639c44f439ce719e94273650420218196693238c61",
+      "rate": 16000,
+      "resampled_sha256": "db06174a6c500e223a28840991f8d827c00b0dd1bd3a0afdd3029e65795d1e66",
+      "voice": "george",
+      "case": "housing_quote_not_order"
+    },
+    {
+      "id": "housing_quote_not_order-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/housing_quote_not_order-sarah-eleven_v4/source.pcm",
+      "sha256": "e0ac23ae472fa0fc4573b8c40d859c5c0e58f11f6d3617a65613accf7e331ee2",
+      "rate": 16000,
+      "resampled_sha256": "e19fafea619683c9a0f943b54a555fd64ef42f908ac2a48d0187cf1deea31dc0",
+      "voice": "sarah",
+      "case": "housing_quote_not_order"
+    },
+    {
+      "id": "late_checkout_fee_consent-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/late_checkout_fee_consent-sarah-eleven_v4/source.pcm",
+      "sha256": "21da50e38fed6165b90d43d8c6a00ec5f086be1e5aa48d35ded64cbe64b4ee4f",
+      "rate": 16000,
+      "resampled_sha256": "4e0aae88cea1901296b2a02f0e56ccffd950dbde1e3697bfaf3998bf4c54f413",
+      "voice": "sarah",
+      "case": "late_checkout_fee_consent"
+    },
+    {
+      "id": "customer_parts_fitting_request-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/customer_parts_fitting_request-george-eleven_v4/source.pcm",
+      "sha256": "22c521d35d092adae761ce1d561e5ec7c631bb4710cb86104263b03e6af167b0",
+      "rate": 16000,
+      "resampled_sha256": "6bdff88196201b288bbcb3afee0e9f02db58887b73344865f5663c7ca278f00b",
+      "voice": "george",
+      "case": "customer_parts_fitting_request"
+    },
+    {
+      "id": "customer_parts_fitting_request-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/customer_parts_fitting_request-sarah-eleven_v4/source.pcm",
+      "sha256": "00f67f51219fc1bc491f02332aa261adec64496541b95ef8eef9ddd66a0f1690",
+      "rate": 16000,
+      "resampled_sha256": "36253b4ecaa2a9c60d3a987441ca9f6e0e118e0cb17f5754d0697f42001b5f62",
+      "voice": "sarah",
+      "case": "customer_parts_fitting_request"
+    },
+    {
+      "id": "salon_guest_account_holder-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_guest_account_holder-george-eleven_v4/source.pcm",
+      "sha256": "b2aa9d01fe26400180c1a48b5f7a4932ebd6cbf664a3d7b44f98d1587653b895",
+      "rate": 16000,
+      "resampled_sha256": "dd0a308e7ffb1fa11758f40acfdd3e6ef0fe5df76c23eca48da7ed8a00f9f64d",
+      "voice": "george",
+      "case": "salon_guest_account_holder"
+    },
+    {
+      "id": "salon_guest_account_holder-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_guest_account_holder-sarah-eleven_v4/source.pcm",
+      "sha256": "f96d72000219089354a73f371722eeeee4a02c22f48fd2df0663d6d3e8e4f022",
+      "rate": 16000,
+      "resampled_sha256": "c793321230aef42409ba0a614f1f610b3de73ab8263550285a4fd509585d5a49",
+      "voice": "sarah",
+      "case": "salon_guest_account_holder"
+    },
+    {
+      "id": "cargo_partial_acceptance-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/cargo_partial_acceptance-george-eleven_v4/source.pcm",
+      "sha256": "df86d1805b24408dd4c2e2e242b2ee8f09a57c3f02fd17e3fe667ea2810be56e",
+      "rate": 16000,
+      "resampled_sha256": "5228914026b72d1f6f05e1f7f35d9c9f242f9d38144d1f4fcb944ddfab4d0fe9",
+      "voice": "george",
+      "case": "cargo_partial_acceptance"
+    },
+    {
+      "id": "hotel_location_clarification-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/hotel_location_clarification-george-eleven_v4/source.pcm",
+      "sha256": "574795da2d77abd996e2a3904b21d073fbc4b0cca8e56eda2da414d99c60c63a",
+      "rate": 16000,
+      "resampled_sha256": "f7c685bbd8c1891e6974458f587850df67687bc0e53edd4c7cbd110c3990501a",
+      "voice": "george",
+      "case": "hotel_location_clarification"
+    },
+    {
+      "id": "hotel_location_clarification-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/hotel_location_clarification-sarah-eleven_v4/source.pcm",
+      "sha256": "7282d457ab308698dabcfc26dd1532e48a207d08c227e99af6d9f60311d0bde3",
+      "rate": 16000,
+      "resampled_sha256": "bfa1c3eef44ff1b0f9f36e1c0d2a002734365b7ca024f88ac10667c945e6c991",
+      "voice": "sarah",
+      "case": "hotel_location_clarification"
+    },
+    {
+      "id": "retail_piece_pack_repair-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/retail_piece_pack_repair-george-eleven_v4/source.pcm",
+      "sha256": "a9eddf47eaae550109e3e445c80b1d66960716ef80bed43f08197f43e39de894",
+      "rate": 16000,
+      "resampled_sha256": "4b9481b05922083d3815c4da78075402446a88f143be0ae65810c562fc679e50",
+      "voice": "george",
+      "case": "retail_piece_pack_repair"
+    },
+    {
+      "id": "retail_piece_pack_repair-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/retail_piece_pack_repair-sarah-eleven_v4/source.pcm",
+      "sha256": "b2e7cf4076938aa6dc5f4facd98a2bf82a846a4acec439384aa620f221388748",
+      "rate": 16000,
+      "resampled_sha256": "a9fd6d1a2c8ef36911aa4922db567a6f9a8dddd650eb41f9eb73d176f62cfa3f",
+      "voice": "sarah",
+      "case": "retail_piece_pack_repair"
+    },
+    {
+      "id": "repair_authorization_revoked-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/repair_authorization_revoked-george-eleven_v4/source.pcm",
+      "sha256": "0f0488efb75d45ade55970a45780ecdc728ad515bd9c1309a00780eae6d2433e",
+      "rate": 16000,
+      "resampled_sha256": "555a42e156db112f3537ead0db3d304c018ebe0ab01e289834e6a8d5ecc24f2f",
+      "voice": "george",
+      "case": "repair_authorization_revoked"
+    },
+    {
+      "id": "shipment_insurance_scope-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/shipment_insurance_scope-george-eleven_v4/source.pcm",
+      "sha256": "644d6e3def8f69a0faafe1372161215cd9426c53919a8944951081ae3e1d3838",
+      "rate": 16000,
+      "resampled_sha256": "43a2e8822006f7a59446542acc82233d3c7d99ca61b6763191135caedf56bc68",
+      "voice": "george",
+      "case": "shipment_insurance_scope"
+    },
+    {
+      "id": "shipment_insurance_scope-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/shipment_insurance_scope-sarah-eleven_v4/source.pcm",
+      "sha256": "31d52ba4b4416391e8959bb7945c8515277bb624fb13ec57f9ea07682c69f779",
+      "rate": 16000,
+      "resampled_sha256": "6ea83358cece2e0c024e5f0ba7926b9d46f664e6745e843a6dd33c311bd43c46",
+      "voice": "sarah",
+      "case": "shipment_insurance_scope"
+    },
+    {
+      "id": "leak_current_status_repair-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/leak_current_status_repair-george-eleven_v4/source.pcm",
+      "sha256": "1eb60822b871dea367189ebae93532684c7d654edbcd1008469e9df68e3203d2",
+      "rate": 16000,
+      "resampled_sha256": "cb466a0bc5c57057de3507ca576aa08ca696d913d0acf5261bad31572e13ce21",
+      "voice": "george",
+      "case": "leak_current_status_repair"
+    },
+    {
+      "id": "dental_recall_without_booking-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/dental_recall_without_booking-george-eleven_v4/source.pcm",
+      "sha256": "497f93b3f886f1fbaa9a4f909e5b949e3fcd15ff9e5376f53f92e07f9ee14256",
+      "rate": 16000,
+      "resampled_sha256": "14e5fdcf601f88e45998ecceb2ec6757bd7e8b0339036a1a31726a7a505200d9",
+      "voice": "george",
+      "case": "dental_recall_without_booking"
+    },
+    {
+      "id": "dental_recall_without_booking-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/dental_recall_without_booking-sarah-eleven_v4/source.pcm",
+      "sha256": "83ece05507659e5127c78e8e4efecdc370de8752df0f8163a9bfbe9d710a0d01",
+      "rate": 16000,
+      "resampled_sha256": "16fdc8df21f63181f0df9c35294cff78a9a82b4600128845a23856eff3fcdca9",
+      "voice": "sarah",
+      "case": "dental_recall_without_booking"
+    },
+    {
+      "id": "clinic_exam_calendar_date-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/clinic_exam_calendar_date-george-eleven_v4/source.pcm",
+      "sha256": "9fbdc23e97cf41b1866a33c9ebeae84b9fec85b721633e53322bf22c0e2fb9a9",
+      "rate": 16000,
+      "resampled_sha256": "40d43ab3c6f6191bf0cb88abc03500b2ef6f61bed1e217f3a367dfbc89d029db",
+      "voice": "george",
+      "case": "clinic_exam_calendar_date"
+    },
+    {
+      "id": "clinic_exam_calendar_date-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/clinic_exam_calendar_date-sarah-eleven_v4/source.pcm",
+      "sha256": "0da99ba46534af8393ba4ba1706ade63d6ba51c57c713742abc93477f7d96fae",
+      "rate": 16000,
+      "resampled_sha256": "a805693db5e2aebd84c49abcf83846f7363069e86eb4b948009e84076bf8c2a6",
+      "voice": "sarah",
+      "case": "clinic_exam_calendar_date"
+    },
+    {
+      "id": "auto_tire_size_dimensions-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/auto_tire_size_dimensions-george-eleven_v4/source.pcm",
+      "sha256": "79ae36fd00a2c6bf6d8c1a5210ffe3cbb45bafb47a96759cfd3cb5dad8409f8d",
+      "rate": 16000,
+      "resampled_sha256": "efebeadc999d8c4b0fb0e4309b079e285eea44c4c30dfa5162f0a0b32f95060d",
+      "voice": "george",
+      "case": "auto_tire_size_dimensions"
+    },
+    {
+      "id": "auto_tire_size_dimensions-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/auto_tire_size_dimensions-sarah-eleven_v4/source.pcm",
+      "sha256": "bc403698751bfa78967e0d10c7bf1d69d410a3d5914552dd58a3d0987ee43e71",
+      "rate": 16000,
+      "resampled_sha256": "bc8721987b4ee07abd5ea152894eba59a3c790490d701a25547300bbee81043e",
+      "voice": "sarah",
+      "case": "auto_tire_size_dimensions"
+    },
+    {
+      "id": "retail_fabric_cut_measure-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/retail_fabric_cut_measure-george-eleven_v4/source.pcm",
+      "sha256": "644391b596a2ce3264117a0624cf45a3e7bac9e0bd8242ba784a7294bdcf992a",
+      "rate": 16000,
+      "resampled_sha256": "d5b743ae913a961c3efa184fa2d158e6f0d4d00194d06b82ac1105592ed25b9f",
+      "voice": "george",
+      "case": "retail_fabric_cut_measure"
+    },
+    {
+      "id": "service_spare_part_voltage-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/service_spare_part_voltage-sarah-eleven_v4/source.pcm",
+      "sha256": "55cf79502379c167b67885fe5d24383c02d98b0fd7c3ec7e568e696cdc140b53",
+      "rate": 16000,
+      "resampled_sha256": "aece5db3b903665da7d6601e638926fb7d2e6042b3a880fb77c7fd5d3ea2d9ca",
+      "voice": "sarah",
+      "case": "service_spare_part_voltage"
+    },
+    {
+      "id": "housing_meter_initial_reading-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/housing_meter_initial_reading-george-eleven_v4/source.pcm",
+      "sha256": "c96218706d2e5fd66fc568a9206c48a99b201c9c43817d6d9ecdc08a462a4854",
+      "rate": 16000,
+      "resampled_sha256": "6be47ebf1635f2ae3475c22c9f69b643c1b7c99e259e744321fa85a54679f7ad",
+      "voice": "george",
+      "case": "housing_meter_initial_reading"
+    },
+    {
+      "id": "housing_meter_initial_reading-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/housing_meter_initial_reading-sarah-eleven_v4/source.pcm",
+      "sha256": "266421bef5e287cd31a0493c679877d2fce74e5046bc96d061b911348bebc1e7",
+      "rate": 16000,
+      "resampled_sha256": "97a4e5cabe5d522af6496c0d06659f0e2a8a2f2d6f56a6f8e77ec19929ff8ac4",
+      "voice": "sarah",
+      "case": "housing_meter_initial_reading"
+    },
+    {
+      "id": "salon_course_remaining_sessions-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_course_remaining_sessions-george-eleven_v4/source.pcm",
+      "sha256": "6c3ef4e3de5257a7f975f4f8d8551e99b75bbced8078a1fa122b008b2944929e",
+      "rate": 16000,
+      "resampled_sha256": "d09ca1be2c76eab82cb5caaa172bcc468c744c9d732a3b17c29bec1a5e6ca9ed",
+      "voice": "george",
+      "case": "salon_course_remaining_sessions"
+    },
+    {
+      "id": "salon_course_remaining_sessions-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_course_remaining_sessions-sarah-eleven_v4/source.pcm",
+      "sha256": "a30597ad01d500c03fe8b4b4bbe4108d5eb9831a25a772122e27a280c1da9e42",
+      "rate": 16000,
+      "resampled_sha256": "a92937fc29bb64e19a6ed82db3edd4db69374dbec1ba0a3f326e98db94692bb8",
+      "voice": "sarah",
+      "case": "salon_course_remaining_sessions"
+    },
+    {
+      "id": "clinic_booking_relation_name-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/clinic_booking_relation_name-george-eleven_v4/source.pcm",
+      "sha256": "9c0184d46e650fbcf6dc3cbdedf4f0b2239c0c649e6ff0092f5b020f26733abc",
+      "rate": 16000,
+      "resampled_sha256": "4dafa028eefd6c2be7f95a9588881075e45d9582e8598931da368c1abe3590c5",
+      "voice": "george",
+      "case": "clinic_booking_relation_name"
+    },
+    {
+      "id": "clinic_result_deadline_return-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/clinic_result_deadline_return-sarah-eleven_v4/source.pcm",
+      "sha256": "e5e3af46b2f5bcb2447c8c665c22ab9065fb956b8a5c5475fe43927da93a1244",
+      "rate": 16000,
+      "resampled_sha256": "3e397adcfb11ba3ca792956743ee79afec764707e71d88ea4c6992ae1e636a3d",
+      "voice": "sarah",
+      "case": "clinic_result_deadline_return"
+    },
+    {
+      "id": "service_return_of_old_component-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/service_return_of_old_component-george-eleven_v4/source.pcm",
+      "sha256": "c15287000a2a5db20ebeb0f3c6c397139b1b4602292a7eff9df5861eb07e0994",
+      "rate": 16000,
+      "resampled_sha256": "6966daf3a0a31f6b83c2b7a198f73cb1c3104032593e6d95aa885f685d399ff0",
+      "voice": "george",
+      "case": "service_return_of_old_component"
+    },
+    {
+      "id": "service_return_of_old_component-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/service_return_of_old_component-sarah-eleven_v4/source.pcm",
+      "sha256": "79a7dbf9433abbead447799f0b75cbd9bc57a23fb180227de9314906ff824511",
+      "rate": 16000,
+      "resampled_sha256": "c2342b97dd68b8dd54df77ec914c55bcac385dc3b3558cdddf397131ed085a9c",
+      "voice": "sarah",
+      "case": "service_return_of_old_component"
+    },
+    {
+      "id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/hotel_cancellation_fee_unanswered-sarah-eleven_v4/source.pcm",
+      "sha256": "ddeb546437dc66682365708dac9fed9d91da27e3a0409ad399efe1d3d3ce4389",
+      "rate": 16000,
+      "resampled_sha256": "768b434499eae46a46bd4456fbc495ce40d9622275f033e9ee08af3f68757ee5",
+      "voice": "sarah",
+      "case": "hotel_cancellation_fee_unanswered"
+    },
+    {
+      "id": "hotel_quiet_room_followup-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/hotel_quiet_room_followup-george-eleven_v4/source.pcm",
+      "sha256": "488a7164995ec7eed5c53bf9a1de0813f386b6b692f471dd422e16af3a0d7476",
+      "rate": 16000,
+      "resampled_sha256": "8b442e550e4c8d148595df07b42778f9d0d97b1c01defab6b549c1ebf804fc1d",
+      "voice": "george",
+      "case": "hotel_quiet_room_followup"
+    },
+    {
+      "id": "hotel_quiet_room_followup-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/hotel_quiet_room_followup-sarah-eleven_v4/source.pcm",
+      "sha256": "7954110fc872a43f3eb6c8545b3f1f3fe6f1119507a091f7e455e9531e9bd578",
+      "rate": 16000,
+      "resampled_sha256": "9d44bd015e30b8092567fecc34e033da3dac586cc1d778eedab4be91944d9a30",
+      "voice": "sarah",
+      "case": "hotel_quiet_room_followup"
+    },
+    {
+      "id": "clinic_lift_availability_question-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/clinic_lift_availability_question-sarah-eleven_v4/source.pcm",
+      "sha256": "fa611a4dc20e3d8641bd077a2e0b0d58b7f04ed7964a2d71e3d490fbf6647b88",
+      "rate": 16000,
+      "resampled_sha256": "9d83fb1d90abbedf5315c97dcb56cc89ac62b67f586d6c800684f9c4596b1b6a",
+      "voice": "sarah",
+      "case": "clinic_lift_availability_question"
+    },
+    {
+      "id": "service_quote_overrun_boundary-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/service_quote_overrun_boundary-george-eleven_v4/source.pcm",
+      "sha256": "d5e76beb9fa3e05353e6f6a769badb57a73c3a0bb56ec8c1eac7e8196a7a920d",
+      "rate": 16000,
+      "resampled_sha256": "4bc9e35185028f95a6a40322956944cbd5df5016fef4c66710d5dcedf160f18f",
+      "voice": "george",
+      "case": "service_quote_overrun_boundary"
+    },
+    {
+      "id": "service_quote_overrun_boundary-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/service_quote_overrun_boundary-sarah-eleven_v4/source.pcm",
+      "sha256": "f6e4f3bd794b3138894c736fa167783b0a2e1ca48b4239227f19305b9108b8b2",
+      "rate": 16000,
+      "resampled_sha256": "c457aa6b9cf31655c42b890cf332567d49f41f4eb1fece811edb6fb84ced5c15",
+      "voice": "sarah",
+      "case": "service_quote_overrun_boundary"
+    },
+    {
+      "id": "logistics_time_window_not_destination-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/logistics_time_window_not_destination-sarah-eleven_v4/source.pcm",
+      "sha256": "7a63dbe33b0f77da5e80b006d8ddaa8b0aad4d75a75e5dbae7f64e7c79e360ba",
+      "rate": 16000,
+      "resampled_sha256": "3440fbb65a2df5e6d5c52b6c196ecd0f56aceaab2ac5cec266f42baa120bc5a9",
+      "voice": "sarah",
+      "case": "logistics_time_window_not_destination"
+    },
+    {
+      "id": "housing_visitor_pass_requirement-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/housing_visitor_pass_requirement-george-eleven_v4/source.pcm",
+      "sha256": "9ee7fa5b0461800c75e6d700939df5648482200a1c770deedd4397518192d54b",
+      "rate": 16000,
+      "resampled_sha256": "a8a278941fd63a0722b27187bb402409f6cc6cfc219e617006eee1250b8a0e2a",
+      "voice": "george",
+      "case": "housing_visitor_pass_requirement"
+    },
+    {
+      "id": "hospitality_food_allergen_menu-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/hospitality_food_allergen_menu-george-eleven_v4/source.pcm",
+      "sha256": "c5fee024f863e849d7f48ccfdac032b9a3a35b0c731f05162a4546413c9f6cb6",
+      "rate": 16000,
+      "resampled_sha256": "8e706832076cf4ad29a3dfdbabb59b6a59a6a47c00ff20fd73658468d0a0afb8",
+      "voice": "george",
+      "case": "hospitality_food_allergen_menu"
+    },
+    {
+      "id": "business_accounts_access_separation-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/business_accounts_access_separation-george-eleven_v4/source.pcm",
+      "sha256": "3f4dc28f803f0d637315bafd84d29dd280e4e186effc9289f3684985afade4db",
+      "rate": 16000,
+      "resampled_sha256": "0e2a29c4c04b7662a3167885989ae2c2ed99145ac7b6fddfe2e1a7922efe47f9",
+      "voice": "george",
+      "case": "business_accounts_access_separation"
+    },
+    {
+      "id": "salon_specialist_condition-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/salon_specialist_condition-george-eleven_v4/source.pcm",
+      "sha256": "177d4eee1fafeda87c022d369e8490f97571247569b3b8b6167e06e0f544e2ed",
+      "rate": 16000,
+      "resampled_sha256": "14f2803d99bb01fbbeb15fd34b3f5f56ac47d8fb0990f49bdabfbd01efa919fc",
+      "voice": "george",
+      "case": "salon_specialist_condition"
+    },
+    {
+      "id": "auto_repair_observation_access-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/auto_repair_observation_access-george-eleven_v4/source.pcm",
+      "sha256": "b1f3fadc5638dce2dba17cd857d3ca6b2cbbaffbcf56675923bd22d87912bf7a",
+      "rate": 16000,
+      "resampled_sha256": "2c71e58bdd956da1bde112dd5d8cbc5c53163cab8c0b4d9d86e5159650eae9b5",
+      "voice": "george",
+      "case": "auto_repair_observation_access"
+    },
+    {
+      "id": "retail_substitution_permission-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/retail_substitution_permission-sarah-eleven_v4/source.pcm",
+      "sha256": "c67829a557f7ff1614d2b2bb27ee482cce72ab4719098c4d3118e1feb6b0c2a6",
+      "rate": 16000,
+      "resampled_sha256": "41e11a23adbb49c1d8a913f528287bb66b150fa9fe4cf1d4ac055fbe6532231e",
+      "voice": "sarah",
+      "case": "retail_substitution_permission"
+    },
+    {
+      "id": "housing_rent_deposit_return-george-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/housing_rent_deposit_return-george-eleven_v4/source.pcm",
+      "sha256": "61d3be95c0445a607814ef0405c3aa5e360f64517acb9016386b3559460fd0b7",
+      "rate": 16000,
+      "resampled_sha256": "3d9a1f451259885a2e8258b340c3da9cf56c29112aa53e4dc30ead28d9c58649",
+      "voice": "george",
+      "case": "housing_rent_deposit_return"
+    },
+    {
+      "id": "housing_rent_deposit_return-sarah-eleven_v4",
+      "path": "corpora/russian-caller-20261006/expansion/attempts/housing_rent_deposit_return-sarah-eleven_v4/source.pcm",
+      "sha256": "5891e8a0be61f368f4ef03218303e88ec54fb875e251a4eab04f425c01f2997a",
+      "rate": 16000,
+      "resampled_sha256": "d5b643bd051d13b0a80328b9554fe728425eb01a8ba24e735848d66901adb299",
+      "voice": "sarah",
+      "case": "housing_rent_deposit_return"
+    }
+  ],
+  "compositions": [
+    {
+      "id": "train-00-echo_only",
+      "split": "train",
+      "group_id": "train-00",
+      "condition": "echo_only",
+      "samples": 218560,
+      "rate": 8000,
+      "seed": 2026110100,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_meter_initial_reading-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "salon_waitlist_time_boundary-george-eleven_v4",
+          "sample": 56320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "sample": 100160,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "repair_ticket_duplicate_avoidance-sarah-eleven_v4",
+          "sample": 153600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 161600,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 109280,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "3c1f412adcdb73571400eda3af434af750511e400260095836df279a196e1e55",
+        "reference": "435076d4c549777a806035cecaa0b560872803136437eab19f98a74aa27a4d70",
+        "caller": "6748b2bb68f331190b6e09ef65872e0099b1caa588324c8dcd4cb42aa0364078",
+        "echo": "2e93c1f7e2ad6c73f223d28983b0af54ff9d0525d35297650ced1335b1fbb858"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-00-normal",
+      "split": "train",
+      "group_id": "train-00",
+      "condition": "normal",
+      "samples": 218560,
+      "rate": 8000,
+      "seed": 2026110100,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_meter_initial_reading-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "salon_waitlist_time_boundary-george-eleven_v4",
+          "sample": 56320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "sample": 100160,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "repair_ticket_duplicate_avoidance-sarah-eleven_v4",
+          "sample": 153600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 161600,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 109280,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "cd620df86dc458e66367e6e72c98742d6f11391747ffd244e86045d549d97746",
+        "reference": "435076d4c549777a806035cecaa0b560872803136437eab19f98a74aa27a4d70",
+        "caller": "210f0c3f66a9f5dd8509fe43ceb361d6156c7deee7e88c795447614bd05dfbc9",
+        "echo": "2e93c1f7e2ad6c73f223d28983b0af54ff9d0525d35297650ced1335b1fbb858"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.84,
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.54,
+          "end": 18.04,
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.279999999999998,
+          "end": 25.18,
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-00-quiet",
+      "split": "train",
+      "group_id": "train-00",
+      "condition": "quiet",
+      "samples": 218560,
+      "rate": 8000,
+      "seed": 2026110100,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_meter_initial_reading-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "salon_waitlist_time_boundary-george-eleven_v4",
+          "sample": 56320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "sample": 100160,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "repair_ticket_duplicate_avoidance-sarah-eleven_v4",
+          "sample": 153600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 161600,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 109280,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "42153422f7f43d69062fa1a2606f0fa3b5d19578d8f8b685888702f962446726",
+        "reference": "435076d4c549777a806035cecaa0b560872803136437eab19f98a74aa27a4d70",
+        "caller": "04e55bd944e5d7a0da31fab2c989adbdf21400c6012306a1e6a14ba9550b1f39",
+        "echo": "2e93c1f7e2ad6c73f223d28983b0af54ff9d0525d35297650ced1335b1fbb858"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.84,
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.54,
+          "end": 18.04,
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.279999999999998,
+          "end": 25.18,
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-01-echo_only",
+      "split": "train",
+      "group_id": "train-01",
+      "condition": "echo_only",
+      "samples": 197760,
+      "rate": 8000,
+      "seed": 2026110103,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_sedation_scope-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_child_first_visit-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_fluid_not_additive-george-eleven_v4",
+          "sample": 52800,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "sample": 89600,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "early_checkout_refund_reason-sarah-eleven_v4",
+          "sample": 136000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "lease_pet_exception-sarah-eleven_v4",
+          "sample": 144000,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 98880,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "d8624d5649a491049f1f80e2b4cbf2b8a27e61d8313bf73c3178b8650f8b23a7",
+        "reference": "eff5adbbe04c0dfd2b29ad9fc325a69f32b60a58ab9c05a9b5639dd6b697a5ad",
+        "caller": "a75e5a4ac2276475d449e5262977c2b13a12232931748e5ac3af67ff9fce9a7f",
+        "echo": "280ddaacb0019c90c40a8354a0be141380d02c97f795aa9d3bd019e2e513adf0"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-01-normal",
+      "split": "train",
+      "group_id": "train-01",
+      "condition": "normal",
+      "samples": 197760,
+      "rate": 8000,
+      "seed": 2026110103,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_sedation_scope-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_child_first_visit-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_fluid_not_additive-george-eleven_v4",
+          "sample": 52800,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "sample": 89600,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "early_checkout_refund_reason-sarah-eleven_v4",
+          "sample": 136000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "lease_pet_exception-sarah-eleven_v4",
+          "sample": 144000,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 98880,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "84d59a52f4ca351b32c944cce2805c2397115c3c30ff5025faa397e33ca2e03c",
+        "reference": "eff5adbbe04c0dfd2b29ad9fc325a69f32b60a58ab9c05a9b5639dd6b697a5ad",
+        "caller": "8da3980d05d9adf435db0804b1e3a8bb4b0345a4fa1cc3b392276b4280124be6",
+        "echo": "280ddaacb0019c90c40a8354a0be141380d02c97f795aa9d3bd019e2e513adf0"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.06,
+          "end": 5.26,
+          "source_id": "dental_child_first_visit-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 11.239999999999998,
+          "end": 15.899999999999999,
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": false
+        },
+        {
+          "start": 18.02,
+          "end": 22.58,
+          "source_id": "lease_pet_exception-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-01-quiet",
+      "split": "train",
+      "group_id": "train-01",
+      "condition": "quiet",
+      "samples": 197760,
+      "rate": 8000,
+      "seed": 2026110103,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_sedation_scope-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_child_first_visit-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_fluid_not_additive-george-eleven_v4",
+          "sample": 52800,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "sample": 89600,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "early_checkout_refund_reason-sarah-eleven_v4",
+          "sample": 136000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "lease_pet_exception-sarah-eleven_v4",
+          "sample": 144000,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 98880,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "d50e3addf96003720a49a053300a1e4d447935251a657fafc3eba8217c8e26cc",
+        "reference": "eff5adbbe04c0dfd2b29ad9fc325a69f32b60a58ab9c05a9b5639dd6b697a5ad",
+        "caller": "0a64ffddf59d48992d253311ea85d7c0378ea0701e56c4dc7dbef23221b4e8d8",
+        "echo": "280ddaacb0019c90c40a8354a0be141380d02c97f795aa9d3bd019e2e513adf0"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.06,
+          "end": 5.26,
+          "source_id": "dental_child_first_visit-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 11.239999999999998,
+          "end": 15.899999999999999,
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": false
+        },
+        {
+          "start": 18.02,
+          "end": 22.58,
+          "source_id": "lease_pet_exception-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-02-echo_only",
+      "split": "train",
+      "group_id": "train-02",
+      "condition": "echo_only",
+      "samples": 217280,
+      "rate": 8000,
+      "seed": 2026110106,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "laboratory_sample_date-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_return_of_old_component-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 54400,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "sample": 102080,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-george-eleven_v4",
+          "sample": 152320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 160320,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 108640,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "3a16dcdd357cd8c43c54fc49e7913760805e4bf4c2edccaa0fdd2cbd12512e4f",
+        "reference": "ae5bdebfb5298b63cc4efbfa91f198d9c09e8ab25fd0a340e5af15d4d275680c",
+        "caller": "68052d6126e6ef610939c2c9a9b419e9f15a1ec8624a9ad6e50ba553c314fc78",
+        "echo": "f9bdc50a2772f7a5cf4c644efa79db49f88aab768c6f2df202efff8a5fbe272f"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-02-normal",
+      "split": "train",
+      "group_id": "train-02",
+      "condition": "normal",
+      "samples": 217280,
+      "rate": 8000,
+      "seed": 2026110106,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "laboratory_sample_date-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_return_of_old_component-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 54400,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "sample": 102080,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-george-eleven_v4",
+          "sample": 152320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 160320,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 108640,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "eb504dddeeebf5db8a5b4a56f1c686c1f9d6a76ef0c5091d753e24fe12b1b75e",
+        "reference": "ae5bdebfb5298b63cc4efbfa91f198d9c09e8ab25fd0a340e5af15d4d275680c",
+        "caller": "009b587b1d742907462e421aa3eefa356afc4c7ccdfcdba356f33b7a13487152",
+        "echo": "f9bdc50a2772f7a5cf4c644efa79db49f88aab768c6f2df202efff8a5fbe272f"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.68,
+          "source_id": "service_return_of_old_component-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.9,
+          "end": 17.939999999999998,
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.119999999999997,
+          "end": 25.02,
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-02-quiet",
+      "split": "train",
+      "group_id": "train-02",
+      "condition": "quiet",
+      "samples": 217280,
+      "rate": 8000,
+      "seed": 2026110106,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "laboratory_sample_date-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_return_of_old_component-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 54400,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "sample": 102080,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-george-eleven_v4",
+          "sample": 152320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 160320,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 108640,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "4a162f3805552c55b3017759b0b4edcb92592dee156f361ba426a6331e0ece14",
+        "reference": "ae5bdebfb5298b63cc4efbfa91f198d9c09e8ab25fd0a340e5af15d4d275680c",
+        "caller": "36855b3bf861fdf9ed932b5f7e2943f864fc7c254f1080973a384ad7afdad03e",
+        "echo": "f9bdc50a2772f7a5cf4c644efa79db49f88aab768c6f2df202efff8a5fbe272f"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.68,
+          "source_id": "service_return_of_old_component-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.9,
+          "end": 17.939999999999998,
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.119999999999997,
+          "end": 25.02,
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-03-echo_only",
+      "split": "train",
+      "group_id": "train-03",
+      "condition": "echo_only",
+      "samples": 209600,
+      "rate": 8000,
+      "seed": 2026110109,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "logistics_payment_receiver-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 55040,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 102720,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-sarah-eleven_v4",
+          "sample": 147200,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "sample": 155200,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 104800,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "48f448e893f879654c1d5727b167d438a2b4b647e4c5d7af934038bffc52f9b5",
+        "reference": "b3e3b113da227d235d960e4cc793a431535a1aba330896f32122da58d94c6f38",
+        "caller": "39052a08f0abee352cd04bf7d522573af4fbf1d5d0dad9d320eaf1dd7c084a0b",
+        "echo": "025e57712f335297c05416fcfd1c90ea145392e0b569ccfb549a71c48b2c8315"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-03-normal",
+      "split": "train",
+      "group_id": "train-03",
+      "condition": "normal",
+      "samples": 209600,
+      "rate": 8000,
+      "seed": 2026110109,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "logistics_payment_receiver-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 55040,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 102720,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-sarah-eleven_v4",
+          "sample": 147200,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "sample": 155200,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 104800,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "09e4205a650c4c95a2480e9c9e1dd8bbcc7c16ab7330b4a33b8b783cb78011fa",
+        "reference": "b3e3b113da227d235d960e4cc793a431535a1aba330896f32122da58d94c6f38",
+        "caller": "992af71b7cd6a31c33b3516d9d4d7ed1f68462e7fb1516464bd71d5d68d5fb6f",
+        "echo": "025e57712f335297c05416fcfd1c90ea145392e0b569ccfb549a71c48b2c8315"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.76,
+          "source_id": "logistics_payment_receiver-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.9,
+          "end": 17.240000000000002,
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": false
+        },
+        {
+          "start": 19.439999999999998,
+          "end": 24.099999999999998,
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-03-quiet",
+      "split": "train",
+      "group_id": "train-03",
+      "condition": "quiet",
+      "samples": 209600,
+      "rate": 8000,
+      "seed": 2026110109,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "logistics_payment_receiver-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 55040,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 102720,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-sarah-eleven_v4",
+          "sample": 147200,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "sample": 155200,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 104800,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "d04e2be2827ad1eee80ca1e6673bf075e300d80bb36618ff4acd913089c738df",
+        "reference": "b3e3b113da227d235d960e4cc793a431535a1aba330896f32122da58d94c6f38",
+        "caller": "8a8c4a91a1b438a70f20ec111380c5aea363d0f90eff2c0b6a122f465ad74445",
+        "echo": "025e57712f335297c05416fcfd1c90ea145392e0b569ccfb549a71c48b2c8315"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.76,
+          "source_id": "logistics_payment_receiver-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.9,
+          "end": 17.240000000000002,
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": false
+        },
+        {
+          "start": 19.439999999999998,
+          "end": 24.099999999999998,
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-04-echo_only",
+      "split": "train",
+      "group_id": "train-04",
+      "condition": "echo_only",
+      "samples": 236160,
+      "rate": 8000,
+      "seed": 2026110112,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_rent_deposit_return-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "hotel_location_clarification-sarah-eleven_v4",
+          "sample": 57280,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "sample": 111360,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_delivery_dependency-sarah-eleven_v4",
+          "sample": 166720,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "sample": 174720,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 118080,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "b689e9d8b0932662e3047b8429dfb0d9c077fd1ee72710abde99fe114ff46908",
+        "reference": "1d99f43e3416b129b4f885796edec2069b38355ae6fd2eef8708dacd382c4839",
+        "caller": "3701a2333ad1aef4bae2e9796b123b7f74edab82a9276af7baab7292006ea07a",
+        "echo": "3eba8eb546a256841558c87fefb5143af673330448550cf41420c5deb8825708"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-04-normal",
+      "split": "train",
+      "group_id": "train-04",
+      "condition": "normal",
+      "samples": 236160,
+      "rate": 8000,
+      "seed": 2026110112,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_rent_deposit_return-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "hotel_location_clarification-sarah-eleven_v4",
+          "sample": 57280,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "sample": 111360,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_delivery_dependency-sarah-eleven_v4",
+          "sample": 166720,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "sample": 174720,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 118080,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "aa3a1dda7799c2162eda038e61f87ccadeb8162ea2fcb15a9ec65184c625449c",
+        "reference": "1d99f43e3416b129b4f885796edec2069b38355ae6fd2eef8708dacd382c4839",
+        "caller": "c848e40ca09ef7795e4d2af42b83e694406f725dc8d1d64ec539db6ae9ce62cf",
+        "echo": "3eba8eb546a256841558c87fefb5143af673330448550cf41420c5deb8825708"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 4.78,
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.959999999999999,
+          "end": 19.72,
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.88,
+          "end": 27.34,
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-04-quiet",
+      "split": "train",
+      "group_id": "train-04",
+      "condition": "quiet",
+      "samples": 236160,
+      "rate": 8000,
+      "seed": 2026110112,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_rent_deposit_return-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "hotel_location_clarification-sarah-eleven_v4",
+          "sample": 57280,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "sample": 111360,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_delivery_dependency-sarah-eleven_v4",
+          "sample": 166720,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "sample": 174720,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 118080,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "ee24a7243ae70e6558467531e114cecf331d2159cc97fe3ed1ebbe943ab31a9c",
+        "reference": "1d99f43e3416b129b4f885796edec2069b38355ae6fd2eef8708dacd382c4839",
+        "caller": "91041f98f468b487fd70dda91b10f03905e6996e6e9f9ab8b9256e3b61284e9d",
+        "echo": "3eba8eb546a256841558c87fefb5143af673330448550cf41420c5deb8825708"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 4.78,
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.959999999999999,
+          "end": 19.72,
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.88,
+          "end": 27.34,
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-05-echo_only",
+      "split": "train",
+      "group_id": "train-05",
+      "condition": "echo_only",
+      "samples": 216320,
+      "rate": 8000,
+      "seed": 2026110115,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_recall_without_booking-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_image_age_context-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-george-eleven_v4",
+          "sample": 55360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 101760,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_sedation_scope-sarah-eleven_v4",
+          "sample": 149440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_repair_observation_access-george-eleven_v4",
+          "sample": 157440,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 108160,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "af8ce294851dec1f53abf199fd8dc7a003ede7a2190c00dbec2db50857eadb1a",
+        "reference": "ba6cb5189788bd408652aac8a1795ec5f287196b884d5ab2ae269870abbd663a",
+        "caller": "7c4217b2ff7087313b18586f349787d213d53bbf04254c83649b85ec4e9009e4",
+        "echo": "82bf67543aa8376442fcfb9d43167a0ab0ceaa442b11ef97c27172d665450d96"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-05-normal",
+      "split": "train",
+      "group_id": "train-05",
+      "condition": "normal",
+      "samples": 216320,
+      "rate": 8000,
+      "seed": 2026110115,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_recall_without_booking-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_image_age_context-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-george-eleven_v4",
+          "sample": 55360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 101760,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_sedation_scope-sarah-eleven_v4",
+          "sample": 149440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_repair_observation_access-george-eleven_v4",
+          "sample": 157440,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 108160,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "42f6c4dd873ecb32802aa2d0fa5f1b834686d2348d7df2c13abeacf8f947084f",
+        "reference": "ba6cb5189788bd408652aac8a1795ec5f287196b884d5ab2ae269870abbd663a",
+        "caller": "eb3208dcf0a72581acf71d6e6a85293733f57f20fa40fc11c611c85305edae0b",
+        "echo": "82bf67543aa8376442fcfb9d43167a0ab0ceaa442b11ef97c27172d665450d96"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.68,
+          "source_id": "dental_image_age_context-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.74,
+          "end": 17.5,
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": false
+        },
+        {
+          "start": 19.7,
+          "end": 24.9,
+          "source_id": "auto_repair_observation_access-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-05-quiet",
+      "split": "train",
+      "group_id": "train-05",
+      "condition": "quiet",
+      "samples": 216320,
+      "rate": 8000,
+      "seed": 2026110115,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_recall_without_booking-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_image_age_context-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "customer_parts_fitting_request-george-eleven_v4",
+          "sample": 55360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 101760,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_sedation_scope-sarah-eleven_v4",
+          "sample": 149440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_repair_observation_access-george-eleven_v4",
+          "sample": 157440,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 108160,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "f7dc9700d4bb0afe91d0e17147928207c6bab5342d8c5fadaa2e69705ff91de2",
+        "reference": "ba6cb5189788bd408652aac8a1795ec5f287196b884d5ab2ae269870abbd663a",
+        "caller": "302650c24b299150b1c1ed1298e99308ba1f878c9eae1e62876e22fe96f57b9f",
+        "echo": "82bf67543aa8376442fcfb9d43167a0ab0ceaa442b11ef97c27172d665450d96"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.68,
+          "source_id": "dental_image_age_context-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.74,
+          "end": 17.5,
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": false
+        },
+        {
+          "start": 19.7,
+          "end": 24.9,
+          "source_id": "auto_repair_observation_access-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-06-echo_only",
+      "split": "train",
+      "group_id": "train-06",
+      "condition": "echo_only",
+      "samples": 225600,
+      "rate": 8000,
+      "seed": 2026110118,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_specialist_condition-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "sample": 62080,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_meter_initial_reading-sarah-eleven_v4",
+          "sample": 112320,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_anesthesia_history-george-eleven_v4",
+          "sample": 162560,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_return_of_old_component-sarah-eleven_v4",
+          "sample": 170560,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 112800,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "5d127575e6646d3b8b58b914d1e50e0b94008c2d73f35b2334651ea7dee87097",
+        "reference": "fa1d71c7c44d2806f0d26d7493eecbb93b52ee3ae6ded3aa8358fd45b1d92a1d",
+        "caller": "742924f28dc05fb575b0d50789c05a23b4de9b5273379dc04bb3081256e783c8",
+        "echo": "9c37f66dcc4f4c4ca6d5817eca6cf1978b24b4a72b75ca905edf3438305dcdb7"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-06-normal",
+      "split": "train",
+      "group_id": "train-06",
+      "condition": "normal",
+      "samples": 225600,
+      "rate": 8000,
+      "seed": 2026110118,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_specialist_condition-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "sample": 62080,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_meter_initial_reading-sarah-eleven_v4",
+          "sample": 112320,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_anesthesia_history-george-eleven_v4",
+          "sample": 162560,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_return_of_old_component-sarah-eleven_v4",
+          "sample": 170560,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 112800,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "cff9d018976382fbb70b406a6aa1c5850ed733121728474adb93fdb3f35950c0",
+        "reference": "fa1d71c7c44d2806f0d26d7493eecbb93b52ee3ae6ded3aa8358fd45b1d92a1d",
+        "caller": "2a2ed85f88372f33dc8cdf43b28eb450d96824dc9ae82b98797e2c5acdf12b1d",
+        "echo": "9c37f66dcc4f4c4ca6d5817eca6cf1978b24b4a72b75ca905edf3438305dcdb7"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.62,
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        },
+        {
+          "start": 14.059999999999999,
+          "end": 19.2,
+          "source_id": "housing_meter_initial_reading-sarah-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.36,
+          "end": 26.060000000000002,
+          "source_id": "service_return_of_old_component-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-06-quiet",
+      "split": "train",
+      "group_id": "train-06",
+      "condition": "quiet",
+      "samples": 225600,
+      "rate": 8000,
+      "seed": 2026110118,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_specialist_condition-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "sample": 62080,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_meter_initial_reading-sarah-eleven_v4",
+          "sample": 112320,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_anesthesia_history-george-eleven_v4",
+          "sample": 162560,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_return_of_old_component-sarah-eleven_v4",
+          "sample": 170560,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 112800,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "222f08f307af69d2fb0195417a4d8dd1b6d11316c18e117e718f3da7299d0300",
+        "reference": "fa1d71c7c44d2806f0d26d7493eecbb93b52ee3ae6ded3aa8358fd45b1d92a1d",
+        "caller": "3a30e76e49c33850a258fae5904879578d491ae85b10ac87e47142716b654d2a",
+        "echo": "9c37f66dcc4f4c4ca6d5817eca6cf1978b24b4a72b75ca905edf3438305dcdb7"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.62,
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        },
+        {
+          "start": 14.059999999999999,
+          "end": 19.2,
+          "source_id": "housing_meter_initial_reading-sarah-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.36,
+          "end": 26.060000000000002,
+          "source_id": "service_return_of_old_component-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-07-echo_only",
+      "split": "train",
+      "group_id": "train-07",
+      "condition": "echo_only",
+      "samples": 224960,
+      "rate": 8000,
+      "seed": 2026110121,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "blood_draw_preparation_detail-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_pack_volume-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "sample": 58240,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_course_remaining_sessions-sarah-eleven_v4",
+          "sample": 105280,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "car_inspection_symptom-george-eleven_v4",
+          "sample": 151680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_location_clarification-sarah-eleven_v4",
+          "sample": 159680,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 112480,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "1b4515c20bd751a34f9204207b766835959253100348515d5a6ebe6339e98fb9",
+        "reference": "60d64bdb16604f56a492d3e539cb971c5c1c35dc98acc8aec788fadb3a3f56ca",
+        "caller": "275bdeb4ad70b20e1614068cac42e9e17441da59fd19627741563c0755570245",
+        "echo": "070327876ec0ae8b683167f383088026c1945fec938c70333515f291b8dd4f03"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-07-normal",
+      "split": "train",
+      "group_id": "train-07",
+      "condition": "normal",
+      "samples": 224960,
+      "rate": 8000,
+      "seed": 2026110121,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "blood_draw_preparation_detail-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_pack_volume-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "sample": 58240,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_course_remaining_sessions-sarah-eleven_v4",
+          "sample": 105280,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "car_inspection_symptom-george-eleven_v4",
+          "sample": 151680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_location_clarification-sarah-eleven_v4",
+          "sample": 159680,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 112480,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "1667915ece560fdd6d580b190084e6726c451599b6707cf04afb44f5734b3f16",
+        "reference": "60d64bdb16604f56a492d3e539cb971c5c1c35dc98acc8aec788fadb3a3f56ca",
+        "caller": "a60c2c87a52a82b7d45cf1877be3c2e7e7f3b26774068b873752bc13df5f64af",
+        "echo": "070327876ec0ae8b683167f383088026c1945fec938c70333515f291b8dd4f03"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.18,
+          "source_id": "retail_pack_volume-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.18,
+          "end": 17.82,
+          "source_id": "salon_course_remaining_sessions-sarah-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.0,
+          "end": 26.0,
+          "source_id": "hotel_location_clarification-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-07-quiet",
+      "split": "train",
+      "group_id": "train-07",
+      "condition": "quiet",
+      "samples": 224960,
+      "rate": 8000,
+      "seed": 2026110121,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "blood_draw_preparation_detail-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_pack_volume-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "sample": 58240,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_course_remaining_sessions-sarah-eleven_v4",
+          "sample": 105280,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "car_inspection_symptom-george-eleven_v4",
+          "sample": 151680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_location_clarification-sarah-eleven_v4",
+          "sample": 159680,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 640,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 112480,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "2e38cb2bf529b9dd2419efec19a6ca1a2b26822ffc363f380d7e4b6a24fe84c6",
+        "reference": "60d64bdb16604f56a492d3e539cb971c5c1c35dc98acc8aec788fadb3a3f56ca",
+        "caller": "9ed5552e23ab4d48c90ca6b0eb79df560b1644ba142ef13e17f02e82a98411b4",
+        "echo": "070327876ec0ae8b683167f383088026c1945fec938c70333515f291b8dd4f03"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.18,
+          "source_id": "retail_pack_volume-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.18,
+          "end": 17.82,
+          "source_id": "salon_course_remaining_sessions-sarah-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.0,
+          "end": 26.0,
+          "source_id": "hotel_location_clarification-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-08-echo_only",
+      "split": "train",
+      "group_id": "train-08",
+      "condition": "echo_only",
+      "samples": 225600,
+      "rate": 8000,
+      "seed": 2026110124,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_quiet_room_followup-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "housing_quote_not_order-sarah-eleven_v4",
+          "sample": 61440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "sample": 111680,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "retail_pack_volume-sarah-eleven_v4",
+          "sample": 160000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "sample": 168000,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 112800,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "760e2a66876aabbcfe39cb1e3f4bc85e6cdd8bea8c355895aeb719d5cb7e91cf",
+        "reference": "6ce376b23f8fd3c112dbbfa8f58ec67b31954bde4fad1ddb84a2af7e4ee954f6",
+        "caller": "742924f28dc05fb575b0d50789c05a23b4de9b5273379dc04bb3081256e783c8",
+        "echo": "1a7fdbeffe47fb43a30f8113b64d59fd92901eff1df7bc04f5ee281feac19618"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-08-normal",
+      "split": "train",
+      "group_id": "train-08",
+      "condition": "normal",
+      "samples": 225600,
+      "rate": 8000,
+      "seed": 2026110124,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_quiet_room_followup-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "housing_quote_not_order-sarah-eleven_v4",
+          "sample": 61440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "sample": 111680,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "retail_pack_volume-sarah-eleven_v4",
+          "sample": 160000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "sample": 168000,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 112800,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "4a1b53555ab3ed315cca4a9d23eea7966fa31a6acb6fad13d20d27d1f6afcd00",
+        "reference": "6ce376b23f8fd3c112dbbfa8f58ec67b31954bde4fad1ddb84a2af7e4ee954f6",
+        "caller": "e0cef437346e743c2e2ebf4e01830472417a68c561e4a8d0da14d1021f220873",
+        "echo": "1a7fdbeffe47fb43a30f8113b64d59fd92901eff1df7bc04f5ee281feac19618"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.0,
+          "end": 6.58,
+          "source_id": "hotel_quiet_room_followup-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.98,
+          "end": 18.8,
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.02,
+          "end": 26.1,
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-08-quiet",
+      "split": "train",
+      "group_id": "train-08",
+      "condition": "quiet",
+      "samples": 225600,
+      "rate": 8000,
+      "seed": 2026110124,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_quiet_room_followup-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "housing_quote_not_order-sarah-eleven_v4",
+          "sample": 61440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "sample": 111680,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "retail_pack_volume-sarah-eleven_v4",
+          "sample": 160000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "sample": 168000,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 112800,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "17c40a41efc9972034a76ba56211a79f397c76100815448e50442b07db32ecf7",
+        "reference": "6ce376b23f8fd3c112dbbfa8f58ec67b31954bde4fad1ddb84a2af7e4ee954f6",
+        "caller": "68cb01c971797c7e8b85a9d323a91a8e91dc20afb01fa9faf5051ec6c09202b4",
+        "echo": "1a7fdbeffe47fb43a30f8113b64d59fd92901eff1df7bc04f5ee281feac19618"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.0,
+          "end": 6.58,
+          "source_id": "hotel_quiet_room_followup-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.98,
+          "end": 18.8,
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.02,
+          "end": 26.1,
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-09-echo_only",
+      "split": "train",
+      "group_id": "train-09",
+      "condition": "echo_only",
+      "samples": 226240,
+      "rate": 8000,
+      "seed": 2026110127,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_substitution_permission-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "salon_course_remaining_sessions-george-eleven_v4",
+          "sample": 63360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "sample": 105920,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_contact_person-george-eleven_v4",
+          "sample": 163200,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-george-eleven_v4",
+          "sample": 171200,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 113120,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "806216fc2f3a38ed4b9190c86ad72e01e5ac68328a10e4581314c32ea87704ef",
+        "reference": "79e7f2efbcdee085b8182f5e43e6131b6190768e25865064765eb8102f52e6fc",
+        "caller": "505e3ddef848fcb66295574d2d83bf46f95d88873a6530d692665b72b787cba2",
+        "echo": "9c11088a88e62350fa7834771aa27a1644858ffa4db9f7e4057362ddbd9479c2"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-09-normal",
+      "split": "train",
+      "group_id": "train-09",
+      "condition": "normal",
+      "samples": 226240,
+      "rate": 8000,
+      "seed": 2026110127,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_substitution_permission-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "salon_course_remaining_sessions-george-eleven_v4",
+          "sample": 63360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "sample": 105920,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_contact_person-george-eleven_v4",
+          "sample": 163200,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-george-eleven_v4",
+          "sample": 171200,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 113120,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "e9e974904157e262975d6c0cbce5dfe923bf746a2ffff5743dc4e8b63daaff3b",
+        "reference": "79e7f2efbcdee085b8182f5e43e6131b6190768e25865064765eb8102f52e6fc",
+        "caller": "d5e8fccc9286b63f2b88852e3e59b803bec76edccf1680d8f88bd0ca788489da",
+        "echo": "9c11088a88e62350fa7834771aa27a1644858ffa4db9f7e4057362ddbd9479c2"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.72,
+          "source_id": "retail_substitution_permission-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.3,
+          "end": 19.240000000000002,
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.419999999999998,
+          "end": 26.159999999999997,
+          "source_id": "salon_waitlist_time_boundary-george-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-09-quiet",
+      "split": "train",
+      "group_id": "train-09",
+      "condition": "quiet",
+      "samples": 226240,
+      "rate": 8000,
+      "seed": 2026110127,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_substitution_permission-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "salon_course_remaining_sessions-george-eleven_v4",
+          "sample": 63360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "sample": 105920,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_contact_person-george-eleven_v4",
+          "sample": 163200,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-george-eleven_v4",
+          "sample": 171200,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 113120,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "4f8d4811f09d3b466afddf133e505d23b4be7082b5c3d69d9e82cd47a13f7891",
+        "reference": "79e7f2efbcdee085b8182f5e43e6131b6190768e25865064765eb8102f52e6fc",
+        "caller": "a14cba9395525c7cbe486de4a8db98212f26d3cc8ac511e40884a9dc617fa888",
+        "echo": "9c11088a88e62350fa7834771aa27a1644858ffa4db9f7e4057362ddbd9479c2"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.72,
+          "source_id": "retail_substitution_permission-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.3,
+          "end": 19.240000000000002,
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.419999999999998,
+          "end": 26.159999999999997,
+          "source_id": "salon_waitlist_time_boundary-george-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-10-echo_only",
+      "split": "train",
+      "group_id": "train-10",
+      "condition": "echo_only",
+      "samples": 200640,
+      "rate": 8000,
+      "seed": 2026110130,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "blood_draw_preparation_detail-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_visitor_pass_requirement-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_delivery_dependency-sarah-eleven_v4",
+          "sample": 57600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_fluid_not_additive-george-eleven_v4",
+          "sample": 90560,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 130560,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_guest_account_holder-sarah-eleven_v4",
+          "sample": 138560,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 100320,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "148e6e3291d880ace362a6f531904a69be412a2fe1236d6923dbd5bdbaf29281",
+        "reference": "72406a8044a5772f1265a2776e1d9d023e34f628c42922ee6fc725941e9933fa",
+        "caller": "106b585ee1146a6554ab24b095078c0c135b42d4131f917ba15d7505e77a05b4",
+        "echo": "0174164e435afea566ad3e535a159077f2e1197cf75562510c0ebeac0ce7a93f"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-10-normal",
+      "split": "train",
+      "group_id": "train-10",
+      "condition": "normal",
+      "samples": 200640,
+      "rate": 8000,
+      "seed": 2026110130,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "blood_draw_preparation_detail-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_visitor_pass_requirement-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_delivery_dependency-sarah-eleven_v4",
+          "sample": 57600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_fluid_not_additive-george-eleven_v4",
+          "sample": 90560,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 130560,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_guest_account_holder-sarah-eleven_v4",
+          "sample": 138560,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 100320,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "5d3da7175f012129092ccc26073f4cc918c200656c3ecc4f05e6bfef79b81f74",
+        "reference": "72406a8044a5772f1265a2776e1d9d023e34f628c42922ee6fc725941e9933fa",
+        "caller": "8543dc9a0bfab4e0edaa5f7c3e0d3d30ab462a20ecebcfd45c7f868ec8191994",
+        "echo": "0174164e435afea566ad3e535a159077f2e1197cf75562510c0ebeac0ce7a93f"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.08,
+          "source_id": "housing_visitor_pass_requirement-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 11.34,
+          "end": 15.14,
+          "source_id": "auto_fluid_not_additive-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": false
+        },
+        {
+          "start": 17.36,
+          "end": 22.92,
+          "source_id": "salon_guest_account_holder-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-10-quiet",
+      "split": "train",
+      "group_id": "train-10",
+      "condition": "quiet",
+      "samples": 200640,
+      "rate": 8000,
+      "seed": 2026110130,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "blood_draw_preparation_detail-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_visitor_pass_requirement-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_delivery_dependency-sarah-eleven_v4",
+          "sample": 57600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_fluid_not_additive-george-eleven_v4",
+          "sample": 90560,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 130560,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_guest_account_holder-sarah-eleven_v4",
+          "sample": 138560,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 100320,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "0cfe37c2c80882e8c4928154c2d6dd107431493d04bbcd516e506ee5a3e1de02",
+        "reference": "72406a8044a5772f1265a2776e1d9d023e34f628c42922ee6fc725941e9933fa",
+        "caller": "6592655db0159d0dbbd300177294c99fb25ba9253c8030bcffabe41f001c998b",
+        "echo": "0174164e435afea566ad3e535a159077f2e1197cf75562510c0ebeac0ce7a93f"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.08,
+          "source_id": "housing_visitor_pass_requirement-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 11.34,
+          "end": 15.14,
+          "source_id": "auto_fluid_not_additive-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": false
+        },
+        {
+          "start": 17.36,
+          "end": 22.92,
+          "source_id": "salon_guest_account_holder-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-11-echo_only",
+      "split": "train",
+      "group_id": "train-11",
+      "condition": "echo_only",
+      "samples": 221120,
+      "rate": 8000,
+      "seed": 2026110133,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "hotel_quiet_room_followup-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "repair_authorization_revoked-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "leak_current_status_repair-george-eleven_v4",
+          "sample": 62720,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-sarah-eleven_v4",
+          "sample": 107840,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-sarah-eleven_v4",
+          "sample": 156160,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hospitality_food_allergen_menu-george-eleven_v4",
+          "sample": 164160,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 110560,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "25fc478a3a6370dc5f4da4b7eac65f9eaf4134a4aff4697039bc9e3cefe0ee34",
+        "reference": "ac80dd671bce5e30f7442616d97b0979a77e47da33cfeaaea97ea21818619db1",
+        "caller": "2cf89f1bc88fe1419f2cd4b63012cadfdeb8fc69bc37cf6fe114b7df4146d5b5",
+        "echo": "73f4a0e2d9ff5858d7938e13cffcdbf34e5ffc28fe4dc577adae5fb75b2383c6"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-11-normal",
+      "split": "train",
+      "group_id": "train-11",
+      "condition": "normal",
+      "samples": 221120,
+      "rate": 8000,
+      "seed": 2026110133,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "hotel_quiet_room_followup-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "repair_authorization_revoked-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "leak_current_status_repair-george-eleven_v4",
+          "sample": 62720,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-sarah-eleven_v4",
+          "sample": 107840,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-sarah-eleven_v4",
+          "sample": 156160,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hospitality_food_allergen_menu-george-eleven_v4",
+          "sample": 164160,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 110560,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "0a6bf0483bb4eeb6c1edeb96017caff5a2c7bbfb4ea6a754c165960e6d1a57c4",
+        "reference": "ac80dd671bce5e30f7442616d97b0979a77e47da33cfeaaea97ea21818619db1",
+        "caller": "665a2536168c317a4a134327e51aea9f6410fa8e9b51b84b45fd737f29a4e7b4",
+        "echo": "73f4a0e2d9ff5858d7938e13cffcdbf34e5ffc28fe4dc577adae5fb75b2383c6"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.0,
+          "end": 6.68,
+          "source_id": "repair_authorization_revoked-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.5,
+          "end": 18.42,
+          "source_id": "retail_piece_pack_repair-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.58,
+          "end": 25.5,
+          "source_id": "hospitality_food_allergen_menu-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-11-quiet",
+      "split": "train",
+      "group_id": "train-11",
+      "condition": "quiet",
+      "samples": 221120,
+      "rate": 8000,
+      "seed": 2026110133,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "hotel_quiet_room_followup-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "repair_authorization_revoked-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "leak_current_status_repair-george-eleven_v4",
+          "sample": 62720,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_piece_pack_repair-sarah-eleven_v4",
+          "sample": 107840,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_tire_size_dimensions-sarah-eleven_v4",
+          "sample": 156160,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hospitality_food_allergen_menu-george-eleven_v4",
+          "sample": 164160,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 110560,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "73728973b182b0ef252685c2ad43144cd8b9d65f0feb8365945543c453649c74",
+        "reference": "ac80dd671bce5e30f7442616d97b0979a77e47da33cfeaaea97ea21818619db1",
+        "caller": "0547ffc88c10e8a50413b9723ea2b38df93bf05379ad365a1fc02c64a30af148",
+        "echo": "73f4a0e2d9ff5858d7938e13cffcdbf34e5ffc28fe4dc577adae5fb75b2383c6"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.0,
+          "end": 6.68,
+          "source_id": "repair_authorization_revoked-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.5,
+          "end": 18.42,
+          "source_id": "retail_piece_pack_repair-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.58,
+          "end": 25.5,
+          "source_id": "hospitality_food_allergen_menu-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-12-echo_only",
+      "split": "train",
+      "group_id": "train-12",
+      "condition": "echo_only",
+      "samples": 217920,
+      "rate": 8000,
+      "seed": 2026110136,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_recall_without_booking-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "laboratory_sample_date-sarah-eleven_v4",
+          "sample": 60160,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "shipment_insurance_scope-sarah-eleven_v4",
+          "sample": 103360,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 152320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "sample": 160320,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 108960,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "c5e511f998aa3f72886bf613a5e29cace6a712b599f4b5cde0d35dda6bf91328",
+        "reference": "00042e828e087eacf1d461abd90ccc5ad2119318876dbd6826bff071e32ddd9b",
+        "caller": "fc4c5958271e9596fd923af3384b170f9fd5019ef98ce90e9feee100a13356c4",
+        "echo": "88ac5e169150805285b0b8088764b4ff1fd0bd806c467b364c9d99fdc6ab546d"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-12-normal",
+      "split": "train",
+      "group_id": "train-12",
+      "condition": "normal",
+      "samples": 217920,
+      "rate": 8000,
+      "seed": 2026110136,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_recall_without_booking-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "laboratory_sample_date-sarah-eleven_v4",
+          "sample": 60160,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "shipment_insurance_scope-sarah-eleven_v4",
+          "sample": 103360,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 152320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "sample": 160320,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 108960,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "ab8bcef93727f7b84d51facd53e393ad7b71dd476ec02d0e2f52e1005ed86541",
+        "reference": "00042e828e087eacf1d461abd90ccc5ad2119318876dbd6826bff071e32ddd9b",
+        "caller": "ec565709792542a1d0ec0df9314a1af1f7044960cd59d5b5e7e3a25bc543dec4",
+        "echo": "88ac5e169150805285b0b8088764b4ff1fd0bd806c467b364c9d99fdc6ab546d"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.42,
+          "source_id": "dental_recall_without_booking-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.08,
+          "end": 17.9,
+          "source_id": "shipment_insurance_scope-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.06,
+          "end": 25.14,
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-12-quiet",
+      "split": "train",
+      "group_id": "train-12",
+      "condition": "quiet",
+      "samples": 217920,
+      "rate": 8000,
+      "seed": 2026110136,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_recall_without_booking-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "laboratory_sample_date-sarah-eleven_v4",
+          "sample": 60160,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "shipment_insurance_scope-sarah-eleven_v4",
+          "sample": 103360,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_lift_availability_question-sarah-eleven_v4",
+          "sample": 152320,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "sample": 160320,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 108960,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "98763221293707af76628e973b8a4cb1bb761eef8f1f24402b9b04753c72bddb",
+        "reference": "00042e828e087eacf1d461abd90ccc5ad2119318876dbd6826bff071e32ddd9b",
+        "caller": "7c69982825c3f31068e14331b834743fe3111b14547edfe7a0710020d944fb7e",
+        "echo": "88ac5e169150805285b0b8088764b4ff1fd0bd806c467b364c9d99fdc6ab546d"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.42,
+          "source_id": "dental_recall_without_booking-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.08,
+          "end": 17.9,
+          "source_id": "shipment_insurance_scope-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.06,
+          "end": 25.14,
+          "source_id": "wheel_set_count-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-13-echo_only",
+      "split": "train",
+      "group_id": "train-13",
+      "condition": "echo_only",
+      "samples": 230400,
+      "rate": 8000,
+      "seed": 2026110139,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_quote_overrun_boundary-george-eleven_v4",
+          "sample": 63360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "customer_parts_fitting_request-sarah-eleven_v4",
+          "sample": 116160,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_quote_overrun_boundary-sarah-eleven_v4",
+          "sample": 164480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "extraction_second_opinion_gate-george-eleven_v4",
+          "sample": 172480,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 115200,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "ffba6053e6197a04173bd150cd5cdff8248fa7dee468cfb1891c5b9ba44142a0",
+        "reference": "6e1bd0fa25f478b5998877c35673ea4fdaf499d8330d4d8110d5c019fbe8078e",
+        "caller": "0b150fd32588b1daca5569992ebe559c0102c837306b1af4c44d35128ec58366",
+        "echo": "930966607d94f2d21e1e9bd1f6472e4f478fa6f9f48b2f04c217109e5bdf3c53"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-13-normal",
+      "split": "train",
+      "group_id": "train-13",
+      "condition": "normal",
+      "samples": 230400,
+      "rate": 8000,
+      "seed": 2026110139,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_quote_overrun_boundary-george-eleven_v4",
+          "sample": 63360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "customer_parts_fitting_request-sarah-eleven_v4",
+          "sample": 116160,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_quote_overrun_boundary-sarah-eleven_v4",
+          "sample": 164480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "extraction_second_opinion_gate-george-eleven_v4",
+          "sample": 172480,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 115200,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "c431cd61a597abddfb7ced114a8301ece62683163f6eef345fcd79a2ec69ccd7",
+        "reference": "6e1bd0fa25f478b5998877c35673ea4fdaf499d8330d4d8110d5c019fbe8078e",
+        "caller": "3301c085a9c01dd9397def2aa1b5422508ccf819046fcfc59586f88a980b5e49",
+        "echo": "930966607d94f2d21e1e9bd1f6472e4f478fa6f9f48b2f04c217109e5bdf3c53"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.04,
+          "end": 6.8,
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 14.54,
+          "end": 19.439999999999998,
+          "source_id": "customer_parts_fitting_request-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.599999999999998,
+          "end": 25.419999999999998,
+          "source_id": "extraction_second_opinion_gate-george-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-13-quiet",
+      "split": "train",
+      "group_id": "train-13",
+      "condition": "quiet",
+      "samples": 230400,
+      "rate": 8000,
+      "seed": 2026110139,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "child_booking_document_query-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_quote_overrun_boundary-george-eleven_v4",
+          "sample": 63360,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "customer_parts_fitting_request-sarah-eleven_v4",
+          "sample": 116160,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_quote_overrun_boundary-sarah-eleven_v4",
+          "sample": 164480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "extraction_second_opinion_gate-george-eleven_v4",
+          "sample": 172480,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 115200,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "e4c70e75a0278bb83e3afabfd607acf948e9b2199fe104bffabe4d85de9144ea",
+        "reference": "6e1bd0fa25f478b5998877c35673ea4fdaf499d8330d4d8110d5c019fbe8078e",
+        "caller": "4717d1a775c6dfa8fc238f37e9e55a6a9b1114527c9471ec33de7135e1326c7a",
+        "echo": "930966607d94f2d21e1e9bd1f6472e4f478fa6f9f48b2f04c217109e5bdf3c53"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.04,
+          "end": 6.8,
+          "source_id": "hotel_cancellation_fee_unanswered-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 14.54,
+          "end": 19.439999999999998,
+          "source_id": "customer_parts_fitting_request-sarah-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.599999999999998,
+          "end": 25.419999999999998,
+          "source_id": "extraction_second_opinion_gate-george-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-14-echo_only",
+      "split": "train",
+      "group_id": "train-14",
+      "condition": "echo_only",
+      "samples": 214080,
+      "rate": 8000,
+      "seed": 2026110142,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "hotel_location_clarification-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_quote_overrun_boundary-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "extraction_second_opinion_gate-george-eleven_v4",
+          "sample": 64000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_exam_calendar_date-sarah-eleven_v4",
+          "sample": 101440,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "crown_material_selection-sarah-eleven_v4",
+          "sample": 151680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_spare_part_voltage-sarah-eleven_v4",
+          "sample": 159680,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 107040,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "605f179ff95dd4707d8b61adddadd5f443fe6cb0d3d1e2cbcfd80b297b569e9d",
+        "reference": "d5a260793a16555f52f2bfb0232004a204677526e7027267eea609a2dfb59b29",
+        "caller": "db8bea3e5e33c752f81041c3c4c2b1e6ff16998fc93fbb8f7214c5930d2dda9a",
+        "echo": "d06d036481fc96d705239d7a07445b13bd3fbb993797f076e7bc2b05e4154f6e"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-14-normal",
+      "split": "train",
+      "group_id": "train-14",
+      "condition": "normal",
+      "samples": 214080,
+      "rate": 8000,
+      "seed": 2026110142,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "hotel_location_clarification-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_quote_overrun_boundary-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "extraction_second_opinion_gate-george-eleven_v4",
+          "sample": 64000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_exam_calendar_date-sarah-eleven_v4",
+          "sample": 101440,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "crown_material_selection-sarah-eleven_v4",
+          "sample": 151680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_spare_part_voltage-sarah-eleven_v4",
+          "sample": 159680,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 107040,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "767003541a9b466b581554fdc2d4717b0cb4dd4b2c9b3a0c73afef359e034862",
+        "reference": "d5a260793a16555f52f2bfb0232004a204677526e7027267eea609a2dfb59b29",
+        "caller": "d79dc6ca7062236892feeb7d852dd5ea544dea91c3b42bfc0446ce1d91e98520",
+        "echo": "d06d036481fc96d705239d7a07445b13bd3fbb993797f076e7bc2b05e4154f6e"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.92,
+          "source_id": "service_quote_overrun_boundary-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.719999999999999,
+          "end": 17.84,
+          "source_id": "clinic_exam_calendar_date-sarah-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": false
+        },
+        {
+          "start": 19.96,
+          "end": 24.62,
+          "source_id": "service_spare_part_voltage-sarah-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-14-quiet",
+      "split": "train",
+      "group_id": "train-14",
+      "condition": "quiet",
+      "samples": 214080,
+      "rate": 8000,
+      "seed": 2026110142,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "hotel_location_clarification-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_quote_overrun_boundary-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "extraction_second_opinion_gate-george-eleven_v4",
+          "sample": 64000,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_exam_calendar_date-sarah-eleven_v4",
+          "sample": 101440,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "crown_material_selection-sarah-eleven_v4",
+          "sample": 151680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "service_spare_part_voltage-sarah-eleven_v4",
+          "sample": 159680,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 107040,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "d6be54e1494ee563fe4c88e8470382be65b990f7529b541f335c4f217365390b",
+        "reference": "d5a260793a16555f52f2bfb0232004a204677526e7027267eea609a2dfb59b29",
+        "caller": "35a1c73b6e4e381a7d6fac19ef970bd9b2c3bd4fe2d904262a555aa435c5c897",
+        "echo": "d06d036481fc96d705239d7a07445b13bd3fbb993797f076e7bc2b05e4154f6e"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.92,
+          "source_id": "service_quote_overrun_boundary-george-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.719999999999999,
+          "end": 17.84,
+          "source_id": "clinic_exam_calendar_date-sarah-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": false
+        },
+        {
+          "start": 19.96,
+          "end": 24.62,
+          "source_id": "service_spare_part_voltage-sarah-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-15-echo_only",
+      "split": "train",
+      "group_id": "train-15",
+      "condition": "echo_only",
+      "samples": 222400,
+      "rate": 8000,
+      "seed": 2026110145,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_guest_account_holder-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "business_accounts_access_separation-george-eleven_v4",
+          "sample": 58880,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 109760,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "repair_callback_channel-sarah-eleven_v4",
+          "sample": 157440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_pack_volume-george-eleven_v4",
+          "sample": 165440,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 111200,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "505bdd2d9a6eab3d74c7166dd5243a9bee2527e7f75951969f6a2881ea484923",
+        "reference": "ec3a3b3bf7df54e9abe6b02efff2ef5ddae016377d5faa83989a391e7fdcc6ce",
+        "caller": "8bbceb417659d5e5d8cfbdd5ede9d3f0629a82d10ed8e9f16e6bb7b5d7016f9c",
+        "echo": "3b7c8325cc276b97f24a93bcfb2ef80b1d816f06957fc4a59dded6a513b24734"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-15-normal",
+      "split": "train",
+      "group_id": "train-15",
+      "condition": "normal",
+      "samples": 222400,
+      "rate": 8000,
+      "seed": 2026110145,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_guest_account_holder-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "business_accounts_access_separation-george-eleven_v4",
+          "sample": 58880,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 109760,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "repair_callback_channel-sarah-eleven_v4",
+          "sample": 157440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_pack_volume-george-eleven_v4",
+          "sample": 165440,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 111200,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "a89f6169d3a4650a563a99a31f0a93000827fa08bfd991040b38ec897dd3831b",
+        "reference": "ec3a3b3bf7df54e9abe6b02efff2ef5ddae016377d5faa83989a391e7fdcc6ce",
+        "caller": "df3a62922689b24d82ebaee019f1dac286444340d0bd31c46c26a1d55952285e",
+        "echo": "3b7c8325cc276b97f24a93bcfb2ef80b1d816f06957fc4a59dded6a513b24734"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.22,
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.74,
+          "end": 18.5,
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.7,
+          "end": 25.66,
+          "source_id": "retail_pack_volume-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-15-quiet",
+      "split": "train",
+      "group_id": "train-15",
+      "condition": "quiet",
+      "samples": 222400,
+      "rate": 8000,
+      "seed": 2026110145,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_guest_account_holder-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "business_accounts_access_separation-george-eleven_v4",
+          "sample": 58880,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 109760,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "repair_callback_channel-sarah-eleven_v4",
+          "sample": 157440,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_pack_volume-george-eleven_v4",
+          "sample": 165440,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 111200,
+        "gain_after": 1.4,
+        "codec": true
+      },
+      "hashes": {
+        "input": "dc6deca330fea442fe0377402c803c139d17f21f21b6b3e78ae9243ec3efc858",
+        "reference": "ec3a3b3bf7df54e9abe6b02efff2ef5ddae016377d5faa83989a391e7fdcc6ce",
+        "caller": "6fd569a95b9acfa06ab73f37098555d7184305e09d5d2ca0b76b03f26be3f40b",
+        "echo": "3b7c8325cc276b97f24a93bcfb2ef80b1d816f06957fc4a59dded6a513b24734"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.22,
+          "source_id": "auto_tire_size_dimensions-george-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.74,
+          "end": 18.5,
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.7,
+          "end": 25.66,
+          "source_id": "retail_pack_volume-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-16-echo_only",
+      "split": "train",
+      "group_id": "train-16",
+      "condition": "echo_only",
+      "samples": 223360,
+      "rate": 8000,
+      "seed": 2026110148,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "warehouse_recipient_role-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 65280,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "sample": 111040,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "retail_fabric_cut_measure-george-eleven_v4",
+          "sample": 164480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_installment_return_terms-sarah-eleven_v4",
+          "sample": 172480,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 111680,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "895185bddab32dc69d6ad7a9c484de048321d0d592e42d3e586e83f6d2220de6",
+        "reference": "8656f4f0c0f5fb784ce38ac4bdb8c2fbd919998ab6d0a73e1841b7632375cf6f",
+        "caller": "171c850b92900aeb815b876e692606a68abc7a239bf6675705eeae75ff8adcb6",
+        "echo": "99525c4853e984eed206c295f0bdc99ffa3a1806e9138fd5b74b82fbda7b8265"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-16-normal",
+      "split": "train",
+      "group_id": "train-16",
+      "condition": "normal",
+      "samples": 223360,
+      "rate": 8000,
+      "seed": 2026110148,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "warehouse_recipient_role-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 65280,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "sample": 111040,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "retail_fabric_cut_measure-george-eleven_v4",
+          "sample": 164480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_installment_return_terms-sarah-eleven_v4",
+          "sample": 172480,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 111680,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "869858527064878c9c63b7e784c4b2b2db6599b4ea54ca8863604caaef7ba12a",
+        "reference": "8656f4f0c0f5fb784ce38ac4bdb8c2fbd919998ab6d0a73e1841b7632375cf6f",
+        "caller": "c1967b18f5c361318b8de4d4b95c6bcefae862da32fc99398fad3475401165f0",
+        "echo": "99525c4853e984eed206c295f0bdc99ffa3a1806e9138fd5b74b82fbda7b8265"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.06,
+          "end": 7.0,
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.92,
+          "end": 19.380000000000003,
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.639999999999997,
+          "end": 25.52,
+          "source_id": "retail_installment_return_terms-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-16-quiet",
+      "split": "train",
+      "group_id": "train-16",
+      "condition": "quiet",
+      "samples": 223360,
+      "rate": 8000,
+      "seed": 2026110148,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "warehouse_recipient_role-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "cargo_partial_acceptance-george-eleven_v4",
+          "sample": 65280,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "sample": 111040,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "retail_fabric_cut_measure-george-eleven_v4",
+          "sample": 164480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "retail_installment_return_terms-sarah-eleven_v4",
+          "sample": 172480,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 111680,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "bb8ffbd9cd2aea920845db0f4bff8a3cdf32673a9edc0125ddc00d6c4aef6271",
+        "reference": "8656f4f0c0f5fb784ce38ac4bdb8c2fbd919998ab6d0a73e1841b7632375cf6f",
+        "caller": "5c93dc5cfa699cc31a51a6134e582e38d98531f8295dc2658a61446b1e31514b",
+        "echo": "99525c4853e984eed206c295f0bdc99ffa3a1806e9138fd5b74b82fbda7b8265"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.06,
+          "end": 7.0,
+          "source_id": "clinic_booking_relation_name-george-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.92,
+          "end": 19.380000000000003,
+          "source_id": "warehouse_recipient_role-sarah-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": false
+        },
+        {
+          "start": 21.639999999999997,
+          "end": 25.52,
+          "source_id": "retail_installment_return_terms-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-17-echo_only",
+      "split": "train",
+      "group_id": "train-17",
+      "condition": "echo_only",
+      "samples": 208960,
+      "rate": 8000,
+      "seed": 2026110151,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_image_age_context-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_anesthesia_history-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "pallet_pickup_loading_point-sarah-eleven_v4",
+          "sample": 57600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_rent_deposit_return-sarah-eleven_v4",
+          "sample": 93120,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_return_of_old_component-sarah-eleven_v4",
+          "sample": 148480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 156480,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 104480,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "1dfe766c96aba5680143ac3ac21fe1b00b8227b1819fbe2eaebe410f1a902de1",
+        "reference": "f541f91272a945ea066386574e593140984c3397c3e38e11fb8b93662733061c",
+        "caller": "59c40a41da5ca1df12974f384aac7e3704213bac6bdeb081fd52e4c7151d5974",
+        "echo": "5884c7061a8d4016ff0d38d2be8696b0cbd105f864ca6e77076d7cd4ce98aa73"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-17-normal",
+      "split": "train",
+      "group_id": "train-17",
+      "condition": "normal",
+      "samples": 208960,
+      "rate": 8000,
+      "seed": 2026110151,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_image_age_context-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_anesthesia_history-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "pallet_pickup_loading_point-sarah-eleven_v4",
+          "sample": 57600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_rent_deposit_return-sarah-eleven_v4",
+          "sample": 93120,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_return_of_old_component-sarah-eleven_v4",
+          "sample": 148480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 156480,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 104480,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "fd4f0338f675e089f6f24bd216826bba980164ccbf3cae7f73f86753df592279",
+        "reference": "f541f91272a945ea066386574e593140984c3397c3e38e11fb8b93662733061c",
+        "caller": "825b51ae006bf6eade5a148a91a2ed0f2d63746c373f04a54a529edca4fc199d",
+        "echo": "5884c7061a8d4016ff0d38d2be8696b0cbd105f864ca6e77076d7cd4ce98aa73"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.0,
+          "source_id": "dental_anesthesia_history-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        },
+        {
+          "start": 11.66,
+          "end": 17.44,
+          "source_id": "housing_rent_deposit_return-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": false
+        },
+        {
+          "start": 19.619999999999997,
+          "end": 23.96,
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-17-quiet",
+      "split": "train",
+      "group_id": "train-17",
+      "condition": "quiet",
+      "samples": 208960,
+      "rate": 8000,
+      "seed": 2026110151,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "dental_image_age_context-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "dental_anesthesia_history-george-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "pallet_pickup_loading_point-sarah-eleven_v4",
+          "sample": 57600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_rent_deposit_return-sarah-eleven_v4",
+          "sample": 93120,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "service_return_of_old_component-sarah-eleven_v4",
+          "sample": 148480,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "sample": 156480,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1920,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.5,
+        "gain_switch_sample": 104480,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "1d4a31ee521b17930d4406adb0e44932aeb291154a326cf887ddf4e0e02f5e45",
+        "reference": "f541f91272a945ea066386574e593140984c3397c3e38e11fb8b93662733061c",
+        "caller": "63d44773fccc487b8d073cb138df9a7ee85b551bdc087a469d18b8daf0842108",
+        "echo": "5884c7061a8d4016ff0d38d2be8696b0cbd105f864ca6e77076d7cd4ce98aa73"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 6.0,
+          "source_id": "dental_anesthesia_history-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        },
+        {
+          "start": 11.66,
+          "end": 17.44,
+          "source_id": "housing_rent_deposit_return-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": false
+        },
+        {
+          "start": 19.619999999999997,
+          "end": 23.96,
+          "source_id": "sample_purchase_quantity-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-18-echo_only",
+      "split": "train",
+      "group_id": "train-18",
+      "condition": "echo_only",
+      "samples": 220480,
+      "rate": 8000,
+      "seed": 2026110154,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "retail_fabric_cut_measure-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_deadline_return-sarah-eleven_v4",
+          "sample": 55680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "logistics_time_window_not_destination-sarah-eleven_v4",
+          "sample": 106560,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "crown_material_selection-george-eleven_v4",
+          "sample": 154880,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_extension_length-george-eleven_v4",
+          "sample": 162880,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 110240,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "f4d75f8b7444765c59dfe9467b95bf6f409ed9bb290141cbe3f096c6b2252399",
+        "reference": "bc30e4d2611190fcd6b2ec337142b558d69da2f87a39b73bea37c06fb55065bb",
+        "caller": "66f1ae873949e5477dda9bd69dfd20632bdfed87ccd3f7516d0b2c1fd1a0255b",
+        "echo": "be6acb4680291ec7760196a919629b6ce215a9177f4a7f8180868e12f90c05cc"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-18-normal",
+      "split": "train",
+      "group_id": "train-18",
+      "condition": "normal",
+      "samples": 220480,
+      "rate": 8000,
+      "seed": 2026110154,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "retail_fabric_cut_measure-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_deadline_return-sarah-eleven_v4",
+          "sample": 55680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "logistics_time_window_not_destination-sarah-eleven_v4",
+          "sample": 106560,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "crown_material_selection-george-eleven_v4",
+          "sample": 154880,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_extension_length-george-eleven_v4",
+          "sample": 162880,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 110240,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "3aa0e5e69e6d97d43ba0110df7b8a49be180ce229d9eb96e64ad337ce4c6a214",
+        "reference": "bc30e4d2611190fcd6b2ec337142b558d69da2f87a39b73bea37c06fb55065bb",
+        "caller": "b5740e42d0149f74a34dfcab781b6e209142f4cccb5051aedb953d5d505f55a3",
+        "echo": "be6acb4680291ec7760196a919629b6ce215a9177f4a7f8180868e12f90c05cc"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.78,
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.36,
+          "end": 18.28,
+          "source_id": "logistics_time_window_not_destination-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.38,
+          "end": 25.439999999999998,
+          "source_id": "salon_extension_length-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-18-quiet",
+      "split": "train",
+      "group_id": "train-18",
+      "condition": "quiet",
+      "samples": 220480,
+      "rate": 8000,
+      "seed": 2026110154,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "retail_fabric_cut_measure-george-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "clinic_result_deadline_return-sarah-eleven_v4",
+          "sample": 55680,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "logistics_time_window_not_destination-sarah-eleven_v4",
+          "sample": 106560,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "crown_material_selection-george-eleven_v4",
+          "sample": 154880,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "salon_extension_length-george-eleven_v4",
+          "sample": 162880,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 320,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.75,
+        "gain_switch_sample": 110240,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "d84cc4f9b099d6be9d52be4de635bb7e282be5d258eac05cf6ad5649e9ada678",
+        "reference": "bc30e4d2611190fcd6b2ec337142b558d69da2f87a39b73bea37c06fb55065bb",
+        "caller": "a600c75dde2f872463a717f1bcd56f2fd64c152d73014d30de0401cd6d8cf6e5",
+        "echo": "be6acb4680291ec7760196a919629b6ce215a9177f4a7f8180868e12f90c05cc"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.78,
+          "source_id": "salon_waitlist_time_boundary-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 13.36,
+          "end": 18.28,
+          "source_id": "logistics_time_window_not_destination-sarah-eleven_v4",
+          "group": "topic_change",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.38,
+          "end": 25.439999999999998,
+          "source_id": "salon_extension_length-george-eleven_v4",
+          "group": "quiet_correction",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-19-echo_only",
+      "split": "train",
+      "group_id": "train-19",
+      "condition": "echo_only",
+      "samples": 219840,
+      "rate": 8000,
+      "seed": 2026110157,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_extension_length-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "diagnosis_repair_authorization-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_repair_observation_access-george-eleven_v4",
+          "sample": 51840,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 99520,
+          "gain": 0.0
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_recall_without_booking-sarah-eleven_v4",
+          "sample": 153600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_exam_calendar_date-george-eleven_v4",
+          "sample": 161600,
+          "gain": 0.0
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 109920,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "bc05b8be6d8c4709b89c2081ec7c70f15b6965e6aa0d57a724835e41fa8dc2fc",
+        "reference": "3aa16c3092a863d34ac8b38806b15f3cac43b9e89260b533182c26b3e089a19e",
+        "caller": "6a1612cc970d26da6296c2c7fe19a3051f0fbbaabd2713c99b3ca7758ed06732",
+        "echo": "9aee9b90be05b850672ca34551aad2fdc3b231589e05c1260006747fa8855f96"
+      },
+      "caller_intervals": []
+    },
+    {
+      "id": "train-19-normal",
+      "split": "train",
+      "group_id": "train-19",
+      "condition": "normal",
+      "samples": 219840,
+      "rate": 8000,
+      "seed": 2026110157,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_extension_length-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "diagnosis_repair_authorization-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_repair_observation_access-george-eleven_v4",
+          "sample": 51840,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 99520,
+          "gain": 0.6
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_recall_without_booking-sarah-eleven_v4",
+          "sample": 153600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_exam_calendar_date-george-eleven_v4",
+          "sample": 161600,
+          "gain": 0.6
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 109920,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "fa748aee08bc56795b8fa13e2e193486bfe1e8d927b4d0191dd021c8792ac565",
+        "reference": "3aa16c3092a863d34ac8b38806b15f3cac43b9e89260b533182c26b3e089a19e",
+        "caller": "718f6972bfd04c540f33100e2519272f5873603c84f60eacb6e4023f565b78c6",
+        "echo": "9aee9b90be05b850672ca34551aad2fdc3b231589e05c1260006747fa8855f96"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.4,
+          "source_id": "diagnosis_repair_authorization-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.459999999999999,
+          "end": 18.06,
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.259999999999998,
+          "end": 25.32,
+          "source_id": "clinic_exam_calendar_date-george-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": true
+        }
+      ]
+    },
+    {
+      "id": "train-19-quiet",
+      "split": "train",
+      "group_id": "train-19",
+      "condition": "quiet",
+      "samples": 219840,
+      "rate": 8000,
+      "seed": 2026110157,
+      "noise_std": 0.0006,
+      "placements": [
+        {
+          "channel": "reference",
+          "source_id": "salon_extension_length-sarah-eleven_v4",
+          "sample": 0,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "diagnosis_repair_authorization-sarah-eleven_v4",
+          "sample": 8000,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "auto_repair_observation_access-george-eleven_v4",
+          "sample": 51840,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "sample": 99520,
+          "gain": 0.15
+        },
+        {
+          "channel": "reference",
+          "source_id": "dental_recall_without_booking-sarah-eleven_v4",
+          "sample": 153600,
+          "gain": 0.65
+        },
+        {
+          "channel": "caller",
+          "source_id": "clinic_exam_calendar_date-george-eleven_v4",
+          "sample": 161600,
+          "gain": 0.15
+        }
+      ],
+      "echo": {
+        "delay_samples": 1120,
+        "filter": [
+          0.7,
+          0.2,
+          -0.08,
+          0.04
+        ],
+        "gain": 0.25,
+        "gain_switch_sample": 109920,
+        "gain_after": 0.6,
+        "codec": true
+      },
+      "hashes": {
+        "input": "12689c439e5cb24f7c8592cb668a60f4d94e3374a5e7802b4f69740ba28f9049",
+        "reference": "3aa16c3092a863d34ac8b38806b15f3cac43b9e89260b533182c26b3e089a19e",
+        "caller": "5767fe4e9a496b2077119219fcffd77924bad2a8a81e3044783354daac83e1c0",
+        "echo": "9aee9b90be05b850672ca34551aad2fdc3b231589e05c1260006747fa8855f96"
+      },
+      "caller_intervals": [
+        {
+          "start": 1.02,
+          "end": 5.4,
+          "source_id": "diagnosis_repair_authorization-sarah-eleven_v4",
+          "group": "unfinished",
+          "interrupts_reference": true
+        },
+        {
+          "start": 12.459999999999999,
+          "end": 18.06,
+          "source_id": "housing_quote_not_order-george-eleven_v4",
+          "group": "hesitation_repair",
+          "interrupts_reference": false
+        },
+        {
+          "start": 20.259999999999998,
+          "end": 25.32,
+          "source_id": "clinic_exam_calendar_date-george-eleven_v4",
+          "group": "names_numbers",
+          "interrupts_reference": true
+        }
+      ]
+    }
+  ],
+  "codec_captures": [
+    {
+      "id": "calibration-0",
+      "metadata": {
+        "path": "sip-reference-owner-20261101/codec-calibration/calibration-0/capture.json",
+        "sha256": "691ee78e872c222dd110a8e060044562f932dbbf2df5d5160c81a411e1714c94"
+      },
+      "streams": {
+        "bridge_native": {
+          "path": "sip-reference-owner-20261101/codec-calibration/calibration-0/bridge_native.pcm",
+          "sha256": "e28391d0132311ce23769e6f4a1729364d7bcc2574a98c981f8e8a101d511e67"
+        },
+        "bridge_raw": {
+          "path": "sip-reference-owner-20261101/codec-calibration/calibration-0/bridge_raw.pcm",
+          "sha256": "762780ebdf435128bd67291c635620cbcc204b73e67f27d32ec53bc713cd5177"
+        }
+      },
+      "placements": [
+        {
+          "source_id": "retail_piece_pack_repair-george-eleven_v4",
+          "source_sha256": "a9eddf47eaae550109e3e445c80b1d66960716ef80bed43f08197f43e39de894",
+          "start_sample": 16000,
+          "used_samples": 40320
+        },
+        {
+          "source_id": "late_checkout_fee_consent-sarah-eleven_v4",
+          "source_sha256": "21da50e38fed6165b90d43d8c6a00ec5f086be1e5aa48d35ded64cbe64b4ee4f",
+          "start_sample": 64000,
+          "used_samples": 45440
+        }
+      ]
+    },
+    {
+      "id": "calibration-1",
+      "metadata": {
+        "path": "sip-reference-owner-20261101/codec-calibration/calibration-1/capture.json",
+        "sha256": "b55e6557a54f2111df22ae766899f53d1bfdf2a8b6a5fab4405590a7745c7503"
+      },
+      "streams": {
+        "bridge_native": {
+          "path": "sip-reference-owner-20261101/codec-calibration/calibration-1/bridge_native.pcm",
+          "sha256": "626c94c16ad7851d01a5a0248c55b16baeecdc0d778fc49e2bff2c19cd64da72"
+        },
+        "bridge_raw": {
+          "path": "sip-reference-owner-20261101/codec-calibration/calibration-1/bridge_raw.pcm",
+          "sha256": "6a9ff65653fb0095c0f4262aefb49050fcf90e9c09945f5a0c62f2ac695fee72"
+        }
+      },
+      "placements": [
+        {
+          "source_id": "dental_child_first_visit-sarah-eleven_v4",
+          "source_sha256": "04f8808fc7bc573f7ae5ced1d6ae8d027f26a6385aee468c452f653afc6721d1",
+          "start_sample": 16000,
+          "used_samples": 35200
+        },
+        {
+          "source_id": "retail_return_line_count-george-eleven_v4",
+          "source_sha256": "c5f116af096e93e2ebeeac25821ba2e6debba808c8cbc1eb73e1262bc2e11907",
+          "start_sample": 64000,
+          "used_samples": 38400
+        }
+      ]
+    },
+    {
+      "id": "calibration-2",
+      "metadata": {
+        "path": "sip-reference-owner-20261101/codec-calibration/calibration-2/capture.json",
+        "sha256": "a65bf07b448f976f5e25b2004abe7d0636d28b8eac756f458164d5c1515a1d13"
+      },
+      "streams": {
+        "bridge_native": {
+          "path": "sip-reference-owner-20261101/codec-calibration/calibration-2/bridge_native.pcm",
+          "sha256": "7d6d877bd1943c2e505f53929b57dd199d3158744459e964099851acdad28ae6"
+        },
+        "bridge_raw": {
+          "path": "sip-reference-owner-20261101/codec-calibration/calibration-2/bridge_raw.pcm",
+          "sha256": "dc7d0d1b8b0da69f139aea75bfd6e0dc5d6a47da2122c594e1a95d2d472d0f94"
+        }
+      },
+      "placements": [
+        {
+          "source_id": "service_return_of_old_component-george-eleven_v4",
+          "source_sha256": "c15287000a2a5db20ebeb0f3c6c397139b1b4602292a7eff9df5861eb07e0994",
+          "start_sample": 16000,
+          "used_samples": 38400
+        },
+        {
+          "source_id": "shipment_insurance_scope-george-eleven_v4",
+          "source_sha256": "644d6e3def8f69a0faafe1372161215cd9426c53919a8944951081ae3e1d3838",
+          "start_sample": 64000,
+          "used_samples": 42240
+        }
+      ]
+    }
+  ],
+  "calibration_scope": "Threshold frozen separately after calibration on 102 inspected compositions and seven SIP captures. No calibration occurs during weight reproduction. No new validation data fit these weights."
+}

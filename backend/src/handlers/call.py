@@ -568,7 +568,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.state.call_start_time = started_at
         self.call.status = CallStatusEnum.PROCESSING
         await persist_call_record(self.call)
-        await self._cp_negotiate_caller_voice_source(event.voice_events, event.echo_free_input)
+        await self._cp_negotiate_caller_voice_source(event.voice_events, event.echo_free_input, event.reference_voice)
         await kick_webhook_dispatch()
 
         try:

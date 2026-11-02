@@ -205,7 +205,8 @@ def test_carrier_tones_separate_adjacent_clips_after_codec_without_a_silence_gap
         "adjacent_answer",
         "shifted_reply",
         "wrong_input",
-        "raw_onset",
+        "before_caller",
+        "late_cut",
         "no_answer_audio",
         "notice_only",
         "talks_over",
@@ -224,11 +225,12 @@ async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journ
     async def pcm(*args, **kwargs):
         nonlocal now, sends
         sends += 1
-        now += 4.0
+        now += 1.1 if fault == "adjacent_answer" and sends == 2 else 4.0
 
-    heard_pcm = _audio_frames(110.0, 5.9 if fault == "adjacent_answer" else 2.7, INJECTED_VOICE_HZ)
+    clip_seconds = 1.5 if fault == "before_caller" else 4.0 if fault == "late_cut" else 2.7
+    heard_pcm = _audio_frames(110.0, clip_seconds, INJECTED_VOICE_HZ)
     if fault != "no_answer_audio":
-        answer_at = 113.0 if fault == "talks_over" else 115.9 if fault == "adjacent_answer" else 116.0
+        answer_at = 113.0 if fault == "talks_over" else 112.7 if fault == "adjacent_answer" else 116.0
         heard_pcm += _audio_frames(
             answer_at,
             12.0 if fault == "notice_only" else 1.5,
@@ -251,7 +253,7 @@ async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journ
 
     transcripts = [
         {"at": 108.0, "text": carrier.ORDER_TURNS[0], "caller": True},
-        {"at": 113.5 if fault == "raw_onset" else 112.65, "text": carrier.ORDER_TURNS[1], "caller": True},
+        {"at": 112.8, "text": carrier.ORDER_TURNS[1], "caller": True},
         {"at": 115.8, "text": carrier.ORDER_TURNS[2], "caller": True},
     ]
     for index, event in enumerate(transcripts):
@@ -265,8 +267,8 @@ async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journ
         }
     ]
     if fault == "adjacent_answer":
-        transcripts[1]["at"] = 115.85
-        transcripts[2]["at"] = 115.87
+        transcripts[1]["at"] = 112.685
+        transcripts[2]["at"] = 112.69
     if cumulative:
         for index, event in enumerate(transcripts):
             event["text"] = " ".join(carrier.ORDER_TURNS[: index + 1])

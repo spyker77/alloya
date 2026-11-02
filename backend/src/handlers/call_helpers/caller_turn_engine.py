@@ -131,6 +131,7 @@ HOLDING_STATES = frozenset({CallerTurnState.AWAITING_REPLY, CallerTurnState.SELF
 class CallerTurnEngine:
     clock: Callable[[], float]
     echo_free_input: bool
+    reference_voice: bool
     state: CallerTurnState = CallerTurnState.LISTENING
     rate: int = 0
     rescores: int = 0
@@ -312,11 +313,8 @@ class CallerTurnEngine:
             onset = self._onset_frames()
             self._held.clear()
             self._held.extend((self.clock(), frame, False) for frame in onset)
-            return []
+            return [YieldOwnSpeech()] if self.reference_voice else []
         now = self.clock()
-        if self._began_through_clip and not self.own_speech_open:
-            self._began_through_clip = False
-            self._invalidate_endpointing()
         pending = self._release_held_continuation()
         resumed = self._note_resume(now)
         self.state = CallerTurnState.SPEAKING
