@@ -61,6 +61,39 @@ def test_recording_rejects_sustained_echo_and_invalid_coverage(tmp_path, monkeyp
     assert not result["presence_events"]["passed"]
     assert result["presence_events"]["false_positive_runs_samples"]
     assert not result["bridge_still_speaking_at_end"]
+    monkeypatch.setattr(
+        evaluate,
+        "build_noise_suppressor",
+        lambda: SimpleNamespace(process_with_voice=lambda pcm: (pcm, (True, True))),
+    )
+    probabilities = iter(np.r_[np.zeros(50), np.ones(50), np.zeros(100)])
+    result = evaluate_recording(row, tmp_path, session, 0.9)
+    assert result["presence_events"]["passed"]
+    assert result["bridge_still_speaking_at_end"]
+    assert not result["bridge_events"]["passed"]
+    voice = iter([True] * 175 + [False] * 25)
+    monkeypatch.setattr(
+        evaluate,
+        "build_noise_suppressor",
+        lambda: SimpleNamespace(process_with_voice=lambda pcm: (pcm, [next(voice)] * 2)),
+    )
+    probabilities = iter(np.r_[np.zeros(50), np.ones(50), np.zeros(100)])
+    result = evaluate_recording(row, tmp_path, session, 0.9)
+    assert not result["bridge_still_speaking_at_end"]
+    assert result["bridge_events"]["longest_negative_speech_ms"] > row["max_delay_ms"]
+    assert not result["bridge_events"]["passed"]
+    monkeypatch.setattr(
+        evaluate,
+        "build_noise_suppressor",
+        lambda: SimpleNamespace(process_with_voice=lambda pcm: (pcm, [next(voice), next(voice)])),
+    )
+    for duration_ms in (900, 910, 920):
+        voiced_chunks = (2000 + duration_ms) // 10
+        voice = iter([True] * voiced_chunks + [False] * (400 - voiced_chunks))
+        probabilities = iter(np.r_[np.zeros(50), np.ones(50), np.zeros(100)])
+        result = evaluate_recording(row, tmp_path, session, 0.9)
+        assert result["bridge_events"]["longest_negative_speech_ms"] == duration_ms
+        assert result["bridge_events"]["passed"] == (duration_ms <= row["max_delay_ms"])
     for invalid in ([], [{"start_sample": 8000, "end_sample": 40000}]):
         if not invalid:
             (tmp_path / "audio.pcm").write_bytes(b"")

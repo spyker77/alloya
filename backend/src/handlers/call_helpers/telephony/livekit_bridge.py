@@ -321,7 +321,9 @@ async def run_bridge(
                 onset = presence.observe(near)
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
                 for is_speech in voice:
-                    event = caller_vad.observe(onset or (caller_vad.speaking and is_speech), APM_CHUNK_MS)
+                    event = caller_vad.observe(
+                        onset or (caller_vad.speaking and not caller_vad.speculated and is_speech), APM_CHUNK_MS
+                    )
                     if event is VadEvent.SILENCE_STARTED:
                         await ws.send(orjson.dumps(silence_began_event()).decode())
                     elif event is not None:

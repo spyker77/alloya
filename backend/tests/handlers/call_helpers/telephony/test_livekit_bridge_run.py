@@ -474,6 +474,62 @@ async def test_own_playout_cannot_latch_voice_activity_or_discard_the_caller_tai
     assert b"".join(forwarded) == b"".join(lb.ulaw2lin(lb.lin2ulaw(frame)) for frame in frames)
 
 
+@pytest.mark.parametrize("reset", [False, True])
+async def test_echo_cannot_resume_caller_after_an_acoustic_pause(monkeypatch, reset):
+    incoming, controls = asyncio.Queue(), asyncio.Queue()
+    processed = []
+
+    class Suppressor:
+        def process_with_voice(self, pcm):
+            processed.append(pcm)
+            return pcm, [any(pcm)] * 2
+
+    class Gate:
+        def observe(self, pcm):
+            return pcm[0] == 31
+
+    room = _FakeRoom({"sip": _sip_participant()})
+    ws = _QueuedWS(controls)
+    _patch_sdk(monkeypatch, room, _fake_source(), _QueuedStream(incoming), ws)
+    monkeypatch.setattr(lb, "build_noise_suppressor", Suppressor)
+    monkeypatch.setattr(lb, "CallerPresence", Gate)
+    task = await _start(room)
+    frames = []
+
+    def wire():
+        return [orjson.loads(row) for row in ws.sent]
+
+    async def feed(level, count):
+        for _ in range(count):
+            frame = bytes([level, 0]) * 160
+            frames.append(frame)
+            await incoming.put(_Frame(frame))
+        await _until(lambda: len(processed) == len(frames))
+
+    try:
+        await feed(31, 3)
+        await feed(7, 8)
+        assert lb.silence_began_event() not in wire()
+        await feed(0, 3)
+        assert lb.silence_began_event() in wire()
+        if reset:
+            await controls.put(orjson.dumps({"event": "reset_vad"}).decode())
+            await _until(controls.empty)
+        await feed(15, 8)
+        assert sum(row == lb.voice_event(True) for row in wire()) == 1
+        await feed(31, 3)
+        assert sum(row == lb.voice_event(True) for row in wire()) == 2
+        await feed(7, 8)
+        await feed(0, 5)
+    finally:
+        await _hangup(room, task)
+
+    assert processed == frames
+    assert [row for row in wire() if "media" in row] == [
+        lb.encode_media_for_ws(frame, lb.TRACK_CALLER) for frame in frames
+    ]
+
+
 def test_the_rejection_asset_is_committed_playable_pcm():
     pcm = lb.rejection_pcm()
 

@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import wave
 from pathlib import Path
 
@@ -66,6 +67,16 @@ def compose_validation(row: dict, sources: dict[str, np.ndarray]) -> tuple[bytes
         if not 0 <= delay < count:
             raise ValueError("Invalid echo delay")
         echo[delay:] += reference[: count - delay].astype(np.float64) * gain
+    for change in recipe.get("echo_path_changes", []):
+        start, end = change["start_sample"], change["end_sample"]
+        if not 0 <= start < end <= count:
+            raise ValueError("Invalid echo path interval")
+        changed = np.zeros(count, np.float64)
+        for delay, gain in change["taps"]:
+            if not 0 <= delay < count:
+                raise ValueError("Invalid echo path delay")
+            changed[delay:] += reference[: count - delay].astype(np.float64) * gain
+        echo[start:end] = changed[start:end]
     echo = echo.astype(np.float32) * recipe["echo_gain"]
     echo[recipe["gain_switch_sample"] :] *= recipe["gain_after"]
     raw = np.rint(echo * 32768).clip(-32768, 32767).astype("<i2").tobytes()
@@ -79,6 +90,67 @@ def compose_validation(row: dict, sources: dict[str, np.ndarray]) -> tuple[bytes
         intervals = [{"start_sample": onset + int(active[0]) * HOP, "end_sample": onset + (int(active[-1]) + 1) * HOP}]
     if abs(user).max() >= 1:
         raise ValueError("Validation composition clips")
+    previous_end = 0
+    for segment in recipe.get("input_segments", []):
+        start, end = segment["start_sample"], segment["end_sample"]
+        if not previous_end <= start < end <= count or not 0 < segment["clip_amplitude"] <= 1 or segment["gain"] <= 0:
+            raise ValueError("Invalid input segment")
+        previous_end = end
+        samples = np.clip(user[start:end] * segment["gain"], -segment["clip_amplitude"], segment["clip_amplitude"])
+        raw = np.rint(samples * 32768).clip(-32768, 32767).astype("<i2").tobytes()
+        match segment["codec"]:
+            case "pcm":
+                pass
+            case "ulaw":
+                raw = ulaw2lin(lin2ulaw(raw))
+            case "alaw":
+                encoded = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-f",
+                        "s16le",
+                        "-ar",
+                        str(RATE),
+                        "-ac",
+                        "1",
+                        "-i",
+                        "pipe:0",
+                        "-f",
+                        "alaw",
+                        "pipe:1",
+                    ],
+                    input=raw,
+                    capture_output=True,
+                    check=True,
+                ).stdout
+                raw = subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-f",
+                        "alaw",
+                        "-ar",
+                        str(RATE),
+                        "-ac",
+                        "1",
+                        "-i",
+                        "pipe:0",
+                        "-f",
+                        "s16le",
+                        "pipe:1",
+                    ],
+                    input=encoded,
+                    capture_output=True,
+                    check=True,
+                ).stdout
+            case _:
+                raise ValueError("Unknown validation codec")
+        if len(raw) != (end - start) * 2:
+            raise ValueError("Codec changed input duration")
+        user[start:end] = np.frombuffer(raw, "<i2").astype(np.float32) / 32768
     pcm = [np.rint(samples * 32768).clip(-32768, 32767).astype("<i2").tobytes() for samples in (user, reference)]
     return pcm[0], pcm[1], intervals
 

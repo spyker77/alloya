@@ -89,6 +89,7 @@ def evaluate_recording(row: dict, root: Path, session: ort.InferenceSession, thr
     owner = CallerVad()
     probabilities = []
     starts = []
+    negative_speech_ms = longest_negative_speech_ms = 0
     for start in range(0, len(user), HOP * 2):
         raw = user[start : start + HOP * 2]
         features.reference(np.frombuffer(reference[start : start + HOP * 2], "<i2").astype(np.float32) / 32768)
@@ -96,21 +97,34 @@ def evaluate_recording(row: dict, root: Path, session: ort.InferenceSession, thr
         probability = float(session.run(None, {"input": values[None, :]})[1][0, 1])
         probabilities.append(probability)
         _, voice = suppressor.process_with_voice(raw)
-        for is_speech in voice:
-            event = owner.observe(probability >= threshold or (owner.speaking and is_speech), APM_CHUNK_MS)
+        for index, is_speech in enumerate(voice):
+            was_speaking = owner.speaking
+            event = owner.observe(
+                probability >= threshold or (owner.speaking and not owner.speculated and is_speech), APM_CHUNK_MS
+            )
             if event is VadEvent.SPEECH_STARTED:
                 starts.append(start // 2 + HOP)
+            sample = start // 2 + (index + 1) * RATE * APM_CHUNK_MS // 1000
+            negative = not any(
+                interval["start_sample"] <= sample <= interval["end_sample"] + RATE // 10
+                for interval in row["intervals"]
+            )
+            negative_speech_ms = negative_speech_ms + APM_CHUNK_MS if negative and was_speaking else 0
+            longest_negative_speech_ms = max(longest_negative_speech_ms, negative_speech_ms)
     presence_starts = onset_events(np.asarray(probabilities), threshold)
     presence_score = score_events(presence_starts, row["intervals"], row["max_delay_ms"])
     false_runs = false_presence_runs(probabilities, threshold, row["intervals"])
     presence_score["false_positive_runs_samples"] = false_runs
     presence_score["passed"] &= not false_runs
+    bridge_score = score_events(starts, row["intervals"], row["max_delay_ms"])
+    bridge_score["longest_negative_speech_ms"] = longest_negative_speech_ms
+    bridge_score["passed"] &= not owner.speaking and longest_negative_speech_ms <= row["max_delay_ms"]
     return {
         "id": row["id"],
         "group": row["group"],
         "condition": row["condition"],
         "presence_events": presence_score,
-        "bridge_events": score_events(starts, row["intervals"], row["max_delay_ms"]),
+        "bridge_events": bridge_score,
         "presence_starts": presence_starts,
         "bridge_starts": starts,
         "probabilities": probabilities,
