@@ -528,7 +528,8 @@ async def test_call_details_preserve_safe_recorded_actions_without_exposing_priv
     db_session,
 ):
     config = assistant_config_factory(name="Продажи", system_prompt="private prompt").model_dump(mode="json")
-    call = await create_call(assistant_config=config)
+    extracted = {"appointment_time": "завтра после трёх", "appointment_type": "диагностика подвески"}
+    call = await create_call(assistant_config=config, outcome_extracted_data=extracted)
     plain = await create_call()
     receipt = {
         "assistant_id": None,
@@ -572,6 +573,8 @@ async def test_call_details_preserve_safe_recorded_actions_without_exposing_priv
     for endpoint in (f"/calls/{call.id}", f"/calls/{call.id}/status"):
         detail = await test_client.get(endpoint, headers=auth_headers)
         assert detail.status_code == 200
+        if endpoint == f"/calls/{call.id}":
+            assert detail.json()["outcome_extracted_data"] == extracted
         messages = detail.json()["messages"]
         assert [message["sequence"] for message in messages] == [4, 6, 7, 9]
         assert messages[0]["action_outcome"] == receipt

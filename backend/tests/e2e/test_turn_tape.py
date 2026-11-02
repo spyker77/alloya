@@ -79,46 +79,52 @@ async def test_caller_pacing_preserves_quiet_audio_and_echo_without_catching_up_
     quiet = [value.to_bytes(2, "little", signed=True) * samples for value in (16, 32, 48, 64, 80, 96)]
     echo = [value.to_bytes(2, "little", signed=True) * samples for value in (8, 24)]
 
-    async def exercise(phase, queued_before_stall):
+    async def exercise(stall, queued_before_stall):
         clock = SimpleNamespace(now=100.0)
         captured = []
         echo_at = []
+        final_pending = []
 
         async def capture(frame):
             captured.append((clock.now, bytes(frame.data)))
-            clock.now += 0.005
-            if len(captured) == 3 and phase == "capture":
+            if len(captured) == (6 if queued_before_stall else 9):
+                waiter = asyncio.create_task(line.drained())
+                await asyncio.sleep(0)
+                final_pending.append(not waiter.done())
+                waiter.cancel()
+                await asyncio.gather(waiter, return_exceptions=True)
+            clock.now += step
+            if len(captured) == 3 and stall:
                 clock.now += 0.4
-            if len(captured) == 12:
-                raise asyncio.CancelledError()
-
-        async def advance(seconds):
-            clock.now += seconds
             if len(captured) in (1, 2) and queued_before_stall:
                 line.hear(echo[len(captured) - 1])
                 echo_at.append(clock.now + 0.04)
-            if len(captured) == 3:
-                if phase == "sleep":
-                    clock.now += 0.4
-                if not queued_before_stall:
-                    line.enqueue(b"".join(quiet))
+            if len(captured) == 3 and not queued_before_stall:
+                line.enqueue(b"".join(quiet))
             if len(captured) in (3, 4) and not queued_before_stall:
                 line.hear(echo[len(captured) - 3])
                 echo_at.append(clock.now + 0.04)
+            if len(captured) == 12:
+                raise asyncio.CancelledError()
+
+        async def extra_schedule(seconds):
+            clock.now += seconds + 0.0008
 
         line = participant.CallerLine(SimpleNamespace(capture_frame=capture), 0.5, 40)
         if queued_before_stall:
             line.enqueue(b"".join(quiet))
         with monkeypatch.context() as patch:
             patch.setattr(participant, "time", SimpleNamespace(monotonic=lambda: clock.now))
-            patch.setattr(participant, "asyncio", SimpleNamespace(sleep=advance))
+            patch.setattr(participant, "asyncio", SimpleNamespace(sleep=extra_schedule))
             with pytest.raises(asyncio.CancelledError):
                 await line.pace()
 
         intervals = [right[0] - left[0] for left, right in pairwise(captured)]
-        assert min(intervals) >= step - 1e-9, (phase, queued_before_stall, intervals)
-        if phase == "none":
-            assert intervals == pytest.approx([step] * len(intervals))
+        expected_intervals = [step] * len(intervals)
+        if stall:
+            expected_intervals[2] += 0.4
+        assert intervals == pytest.approx(expected_intervals)
+        assert final_pending == [True]
         expected = ([] if queued_before_stall else [participant.SILENT_FRAME] * 3) + quiet
         expected.extend([participant.SILENT_FRAME] * (len(captured) - len(expected)))
         echo_index = -1
@@ -129,9 +135,22 @@ async def test_caller_pacing_preserves_quiet_audio_and_echo_without_catching_up_
         assert line.echoed_frames == 2 and line.pending_frames() == 0
         await line.drained()
 
-    for phase in ("none", "sleep", "capture"):
+    for stall in (False, True):
         for queued_before_stall in (False, True):
-            await exercise(phase, queued_before_stall)
+            await exercise(stall, queued_before_stall)
+
+    class SourceReady(Exception):
+        pass
+
+    def native_source(sample_rate, channels, queue_size_ms=1000):
+        assert sample_rate == SAMPLE_RATE and channels == 1
+        assert queue_size_ms <= FRAME_MS
+        raise SourceReady()
+
+    monkeypatch.setattr(participant.rtc, "AudioSource", native_source)
+    with pytest.raises(SourceReady):
+        async with participant.speaking_participant("ws://127.0.0.1", "test", "test" * 8, "room", "caller"):
+            pytest.fail("Source configuration was not exercised")
 
 
 @pytest.mark.parametrize("codec", [False, True], ids=["uniform", "codec-envelope"])

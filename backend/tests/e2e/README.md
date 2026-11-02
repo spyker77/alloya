@@ -58,12 +58,13 @@ inside that caller-send window; an earlier greeting, transcript persistence or s
 alone cannot establish it. Missing answer audio fails setup rather than relabelling
 a late answer as the check-in.
 
-`speaking_participant.py:CallerLine.pace` times each frame from its current submission,
-without catching up an old schedule after a stall. Otherwise overdue silence can fill
-the native source queue and delay later corrections. The pacing keeper retains quiet
-PCM, due echo and normal cadence across capture/scheduling stalls; submission time is
-still not physical playout. Historical captures keep their original latency/failure
-verdicts rather than receiving a blanket timing subtraction.
+`speaking_participant.py:CallerLine.pace` uses the native source's one-frame queue
+for backpressure, without a second sleep clock. Relative scheduling overshoot stretched
+quiet PCM and accumulated echo delay. The keeper retains exact caller/echo samples,
+source-owned cadence across stalls and drain after the final capture completes.
+Submission and native output remain distinct from remote or physical playout.
+Historical captures keep their original latency/failure verdicts rather than receiving
+a blanket timing subtraction.
 Overdue echo frames likewise retain their order, one per outgoing frame: a stall
 must not compress an utterance into the sum of its samples. Queueing may lengthen
 the observed echo delay; capture that delay instead of claiming a fixed physical path.

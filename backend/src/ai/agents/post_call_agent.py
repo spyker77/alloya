@@ -11,6 +11,7 @@ from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.ai.models import POST_CALL_MODEL
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SideActionEnum
 from src.infrastructure.yandex import build_yandex_agent_model
+from src.schemas.call import ExtractedData
 
 AnalyzedOutcome = Literal[
     CallOutcomeEnum.RESOLVED,
@@ -29,30 +30,6 @@ class MoodPoint(BaseModel):
     )
     caller_turn_index: int = Field(
         description="Номер реплики собеседника — ровно тот, что напечатан в расшифровке как «Собеседник #N»"
-    )
-
-
-class ExtractedData(BaseModel):
-    callback_time: str | None = Field(
-        default=None,
-        max_length=120,
-        description="Когда перезвонить — СЛОВАМИ собеседника, например «в следующий понедельник в 15:00»",
-    )
-    appointment_time: str | None = Field(
-        default=None,
-        max_length=120,
-        description="Время желаемого или существующего приёма — дословно из разговора, не доказательство новой записи",
-    )
-    appointment_type: str | None = Field(
-        default=None,
-        max_length=120,
-        description="Вид желаемого или существующего приёма — дословно из разговора, не доказательство новой записи",
-    )
-    email: str | None = Field(default=None, max_length=254, description="Почта, названная в разговоре")
-    promised_payment_amount: str | None = Field(
-        default=None,
-        max_length=60,
-        description="Сумма, которую собеседник сам обещал оплатить — его словами, не предложение ассистента или сотрудника",
     )
 
 

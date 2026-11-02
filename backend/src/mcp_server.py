@@ -255,7 +255,7 @@ async def get_call(
         ),
     ] = None,
 ) -> CallDetail | None:
-    """Fetch one call's status, metadata, typed action receipts, summary, outcome, and sentiment; null if not found.
+    """Fetch one call's status, metadata, typed action receipts, extracted conversation details, summary, outcome, and sentiment; null if not found.
     Receipts describe recorded integration/MCP operations, not inferred booking success or caller authorization. Set
     include_transcript for all public speech, transcript_sequences for selected speech, or include_recording for a signed
     audio URL. Transport status, classified outcome and action receipts are distinct; none proves caller authorization.
@@ -282,6 +282,7 @@ async def get_call(
             end_call_reason=call.end_call_reason,
             outcome=call.outcome,
             sentiment=call.sentiment,
+            extracted_data=call.outcome_extracted_data,
             actions=actions,
             unavailable_actions=unavailable_actions,
             transcript=(

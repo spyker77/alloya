@@ -204,14 +204,13 @@ class CallerLine:
     async def pace(self) -> None:
         while True:
             frame = self._outgoing.popleft() if self._outgoing else SILENT_FRAME
-            if not self._outgoing:
-                self._drained.set()
             now = time.monotonic()
             if self._echo and self._echo[0][0] <= now:
                 frame = mix(frame, self._echo.popleft()[1])
                 self.echoed_frames += 1
             await self._source.capture_frame(rtc.AudioFrame(frame, SAMPLE_RATE, 1, SAMPLES_PER_FRAME))
-            await asyncio.sleep(max(0.0, now + FRAME_MS / 1000 - time.monotonic()))
+            if not self._outgoing:
+                self._drained.set()
 
 
 @contextlib.asynccontextmanager
@@ -230,7 +229,7 @@ async def speaking_participant(
         .with_grants(api.VideoGrants(room_join=True, room=room_name, can_publish=True, can_subscribe=True))
         .to_jwt()
     )
-    source = rtc.AudioSource(SAMPLE_RATE, 1)
+    source = rtc.AudioSource(SAMPLE_RATE, 1, queue_size_ms=FRAME_MS)
     track = rtc.LocalAudioTrack.create_audio_track(f"{identity}-audio", source)
     room = rtc.Room()
     line = CallerLine(source, echo_gain, echo_delay_ms)

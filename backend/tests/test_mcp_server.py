@@ -621,7 +621,14 @@ async def test_get_call_protocol_preserves_public_action_evidence(
     request,
 ):
     call = await create_call(status=CallStatusEnum.PROCESSING, summary=None)
-    empty = await create_call(summary="Запись подтверждена со слов собеседника")
+    empty = await create_call(
+        summary="Собеседник оставил заявку на диагностику",
+        outcome_extracted_data={
+            "appointment_time": "завтра после трёх",
+            "appointment_type": "диагностика подвески",
+            "internal_prompt": "private instructions",
+        },
+    )
     foreign = await create_call(owner=await create_test_user())
     assistant_id = uuid4()
     receipt = {
@@ -761,6 +768,7 @@ async def test_get_call_protocol_preserves_public_action_evidence(
             payload = result.structured_content["result"]
             assert payload["summary"] is None
             assert payload["outcome"] is None
+            assert payload["extracted_data"] is None
             assert payload["actions"] == sorted(expected, key=lambda row: row["sequence"])
             assert payload["unavailable_actions"] == unavailable
             assert "private" not in result.model_dump_json()
@@ -792,6 +800,20 @@ async def test_get_call_protocol_preserves_public_action_evidence(
         assert result.is_error is False
         assert result.structured_content["result"]["actions"] == []
         assert result.structured_content["result"]["unavailable_actions"] == []
+        extracted = result.structured_content["result"]["extracted_data"]
+        assert extracted["appointment_time"] == "завтра после трёх"
+        assert extracted["appointment_type"] == "диагностика подвески"
+        assert "internal_prompt" not in extracted
+        assert "private" not in result.model_dump_json()
+        assert list(LocalToolValidator(schema).iter_errors(result.structured_content)) == []
+        for malformed in ({"appointment_time": {"private": "legacy"}}, {"email": "x" * 255}):
+            empty.outcome_extracted_data = malformed
+            await db_session.commit()
+            historical = await session.call_tool("get_call", {"call_id": str(empty.id)})
+            assert historical.is_error is False
+            assert historical.structured_content["result"]["extracted_data"] is None
+            assert historical.structured_content["result"]["summary"] == "Собеседник оставил заявку на диагностику"
+            assert "private" not in historical.model_dump_json()
         for include_transcript in (False, True):
             call_reads.clear()
             loaded_messages.clear()

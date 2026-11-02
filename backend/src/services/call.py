@@ -159,6 +159,7 @@ class CallService:
                     Call.client_reference,
                     Call.end_call_reason,
                     Call.outcome,
+                    Call.outcome_extracted_data,
                     Call.sentiment,
                     Call.recording_key,
                     raiseload=True,

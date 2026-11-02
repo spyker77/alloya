@@ -204,6 +204,30 @@ class ConfigSegmentResponse(BaseModel):
     confidence: float | None = None
 
 
+class ExtractedData(BaseModel):
+    callback_time: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Когда перезвонить — СЛОВАМИ собеседника, например «в следующий понедельник в 15:00»",
+    )
+    appointment_time: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Время желаемого или существующего приёма — дословно из разговора, не доказательство новой записи",
+    )
+    appointment_type: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Вид желаемого или существующего приёма — дословно из разговора, не доказательство новой записи",
+    )
+    email: str | None = Field(default=None, max_length=254, description="Почта, названная в разговоре")
+    promised_payment_amount: str | None = Field(
+        default=None,
+        max_length=60,
+        description="Сумма, которую собеседник сам обещал оплатить — его словами, не предложение ассистента или сотрудника",
+    )
+
+
 class CallResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

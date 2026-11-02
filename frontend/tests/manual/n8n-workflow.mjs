@@ -47,6 +47,7 @@ export function detail(input, status, outcome) {
 		duration_seconds: 1,
 		created_at: '2026-10-11T12:00:00Z',
 		summary: null,
+		extracted_data: null,
 		client_reference: input.client_reference,
 		end_call_reason: null,
 		outcome,
@@ -303,6 +304,7 @@ async function run() {
 			const catalog = catalogs();
 			catalog.assistants[0].role = 'support_agent';
 			const call = detail(request(), 'completed', 'partial');
+			call.extracted_data = { callback_time: 'завтра после трёх', email: 'client@example.com' };
 			call.actions = ['accepted', 'unknown'].map((outcome, sequence) => ({
 				assistant_id: ASSISTANT,
 				assistant_name: 'QA',
@@ -468,11 +470,20 @@ async function run() {
 						assert.equal(observed.unavailable_actions.length, 1);
 						assert.equal(observed.booking_success, undefined);
 					}
-					if (sdk)
+					if (sdk) {
+						assert.deepEqual(observed.extracted_data, {
+							callback_time: 'завтра после трёх',
+							appointment_time: null,
+							appointment_type: null,
+							email: 'client@example.com',
+							promised_payment_amount: null
+						});
+						assert.equal(observed.booking_success, undefined);
 						assert.deepEqual(
 							observed.actions.map((action) => action.outcome),
 							['accepted', 'unknown']
 						);
+					}
 				}
 				if (test.name === 'paced_wait') assert.ok(Date.now() - start >= 30000, 'real wait nodes');
 				verdict = {
