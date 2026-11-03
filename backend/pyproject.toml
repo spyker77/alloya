@@ -45,7 +45,7 @@ dependencies = [
     "opentelemetry-instrumentation-fastapi==0.66b1",
     "opentelemetry-instrumentation-httpx==0.66b1",
     "opentelemetry-instrumentation-logging==0.66b1",
-    "opentelemetry-instrumentation-sqlalchemy==0.66b1",
+    "opentelemetry-instrumentation-sqlalchemy==0.66b2",
     "aiohttp==3.14.5",
     "livekit-api==1.2.2",
     "livekit==1.1.21",
