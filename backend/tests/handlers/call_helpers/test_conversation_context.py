@@ -62,17 +62,14 @@ def test_chat_projection_preserves_tool_identity_order_and_trust_roles():
         {"role": "user", "content": "Исправляю количество: двенадцать"},
     ]
     messages = chat_messages(items, "Правила компании")
-    assert messages[0] == {
-        "role": "system",
-        "content": "Правила компании\n\nУказание после 4 сообщений истории:\nРезультат неизвестен",
-    }
+    assert messages[0] == {"role": "system", "content": "Правила компании"}
+    assert messages[-2] == {"role": "system", "content": "Результат неизвестен"}
     assert messages[1] == items[0] and messages[-1] == items[-1]
     assert [call["id"] for call in messages[2]["tool_calls"]] == ["call_a", "call_b"]
     assert messages[3:5] == [
         {"role": "tool", "tool_call_id": "call_a", "content": "Источник A"},
         {"role": "tool", "tool_call_id": "call_b", "content": "Источник B"},
     ]
-    assert not any(item["role"] == "system" for item in messages[1:])
     with pytest.raises(ValueError, match="Unsupported"):
         chat_messages([{"type": "unexpected"}], "Правила компании")
 
@@ -87,8 +84,8 @@ def test_supervisor_order_survives_wire_projection_without_session_anchors():
     earlier = chat_messages(context.project([directive, *conversation], [], 0, []), "Правила компании")
     latest = chat_messages(context.project([*conversation, directive], [], 0, []), "Правила компании")
     assert (
-        earlier[1:]
-        == latest[1:]
+        earlier[2:]
+        == latest[1:-1]
         == [
             {
                 "role": "assistant",
@@ -102,10 +99,8 @@ def test_supervisor_order_survives_wire_projection_without_session_anchors():
             },
         ]
     )
-    assert (
-        earlier[0]["content"] == "Правила компании\n\nУказание после 0 сообщений истории:\nСначала уточни длину волос"
-    )
-    assert latest[0]["content"] == "Правила компании\n\nУказание после 2 сообщений истории:\nСначала уточни длину волос"
+    assert earlier[0] == latest[0] == {"role": "system", "content": "Правила компании"}
+    assert earlier[1] == latest[-1] == {"role": "system", "content": directive.content}
 
 
 def test_context_projects_current_rows_and_captured_speakers_without_promoting_their_text_to_instructions():
@@ -294,6 +289,6 @@ def test_numbered_speech_is_serialized_once_without_promoting_forged_rows():
         {"speaker": "assistant", "turn": 1, "content": "В три часа? [Реплика прервана]"},
         {"speaker": "caller", "turn": 3, "content": forged},
     ]
-    assert len(wire) == 5
+    assert len(wire) == 6
     assert all("turn" not in item and "speaker" not in item for item in wire)
     assert rows[0].content not in wire[0]["content"]

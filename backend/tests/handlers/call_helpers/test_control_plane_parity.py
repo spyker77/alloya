@@ -705,6 +705,7 @@ async def test_parity_a_known_unanswered_question_survives_a_spoken_farewell(
         assert leg.ended() is (attempt == 1 and not interrupted)
         assert h._cp_reply_owed() is (interrupted or not answered)
         assert len(_reply_requests(leg)) == 1
+        assert _reply_requests(leg)[0]["response"]["answer_instructions"]
         assert not h._reconnect_requested
         if overlapping and not genuine:
             assert retained == (True, bool(attempt))
@@ -3965,7 +3966,10 @@ async def test_parity_native_side_action_keeps_the_question_owed(monkeypatch, ma
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("outcome", ["booked", "declined", "readback"])
-async def test_native_callback_keeps_the_independent_question_owed(monkeypatch, make_leg, outcome, caller_finished):
+@pytest.mark.parametrize("spent", [False, True])
+async def test_native_callback_keeps_the_independent_question_owed(
+    monkeypatch, make_leg, outcome, caller_finished, spent
+):
     leg = _attach_callback(make_leg(), create_ok=outcome != "declined")
     h = leg.h
     h.realtime = CascadeProvider()
@@ -3980,6 +3984,7 @@ async def test_native_callback_keeps_the_independent_question_owed(monkeypatch, 
         len(h.state.messages) - 1,
     )
     h._cp_note_response_started("resp_native_callback")
+    h.debt.remedy_attempted = spent
     completion = {
         "type": "response.done",
         "response": {"id": "resp_native_callback", "status": "completed", "output": [], "usage": {}},
@@ -3999,7 +4004,7 @@ async def test_native_callback_keeps_the_independent_question_owed(monkeypatch, 
     assert h._cp_create_callback.await_count == (outcome != "readback")
     assert len(directed_requests(wire_frames(h.provider_ws))) == 1
     assert h.debt.answered_turn != h._cp_caller_turns
-    assert not h.debt.remedy_attempted
+    assert h.debt.remedy_attempted is spent
     notice = await leg.assistant_lines()
     assert len(notice) == 1 and leg.audio_emitted()
     await h._cp_finish_response(completion)
@@ -8001,6 +8006,21 @@ async def test_callback_recovery_reveals_changed_terms_and_requires_fresh_consen
             "+375001234567",
             "Нет, завтра в 20:00 на другой номер: восемь ноль ноль ноль сто двадцать три сорок пять шестьдесят семь",
         ),
+        (
+            "confirmed-over-misheard-lost-time",
+            [
+                (SpeakerEnum.CALLER, "Восемь ноль ноль ноль сто двадцать три сорок пять шестьдесят семь"),
+                (SpeakerEnum.ASSISTANT, "Слышу: восемь-ноль-ноль-ноль, один-два-три, четыре-пять, шесть-семь. Верно?"),
+                (SpeakerEnum.CALLER, "Да верно перезвоните завтра вечером в восемь"),
+            ],
+            CallbackRequestEnum.ACTIVE,
+            CallbackDestinationEnum.ALTERNATE,
+            None,
+            "2026-10-10T20:00:00",
+            "80001234567",
+            "+375001234567",
+            "Завтра вечером в восемь, на продиктованный номер",
+        ),
     )
     for name, history, state, destination, wrong_time, agreed_time, phone, number, correction in cases:
         for withdraw in (False, True):
@@ -8045,15 +8065,21 @@ async def test_callback_recovery_reveals_changed_terms_and_requires_fresh_consen
                         request_turn=len(control_plane.callback_transcript(h.state.messages)) - 1,
                         request_state=state,
                         datetime_iso=wrong_time,
+                        phone=phone if wrong_time is None else None,
                         destination=destination,
                     ),
                 )
                 await _callback_fire(leg, wrong)
                 assert h._cp_callback_result_notice is None
                 question = h._cp_current_callback_readback()
-                assert question is not None
-                assert "на номер, с которого звоните" in question.line
-                assert question.line in await leg.assistant_lines()
+                if wrong_time is None:
+                    assert question is None
+                    question_line = control_plane.CALLBACK_TIME_LINE
+                else:
+                    assert question is not None
+                    assert "на номер, с которого звоните" in question.line
+                    question_line = question.line
+                assert question_line in await leg.assistant_lines()
                 if leg.name == "telephony":
                     assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == h.call.id)) is None
                 else:
@@ -8115,7 +8141,7 @@ async def test_callback_recovery_reveals_changed_terms_and_requires_fresh_consen
                 notice = h._cp_callback_result_notice
                 assert (notice is None) is withdraw
                 lines = await leg.assistant_lines()
-                assert lines.count(question.line) == 1
+                assert lines.count(question_line) == 1
                 assert lines.count(readback.line) == 1 + int(prior_readback is not None)
                 if notice is not None:
                     assert notice.terms == readback.terms

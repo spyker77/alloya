@@ -300,10 +300,8 @@ DIRECTED_CLIPS = {
     "elderly-slow": (1, 2),
 }
 CARRIER_LEG_OPEN_VERB_GAP = (
-    "the carrier leg's noise suppression lifts the detector's verdict on «Мы занимаемся…» from 0.72 to 0.98 "
-    "at the rescore (0.975 at the first rung), so the model itself commits the fragment there; a single-clip "
-    "effect of the suppressor, not a population shift (ten corpora through the leg move at most 0.6 pp, "
-    "tune.py --condition via-leg); measured 2026-09-15 and 2026-09-17, see docs/quality.md"
+    "the retained «Мы занимаемся…» pause can be committed before the caller resumes; "
+    "the 2026-11-02 replay reproduces the cut with both raw and processed endpoint audio"
 )
 
 

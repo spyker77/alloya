@@ -47,8 +47,7 @@ def anchored_tool_names(items: Sequence[dict]) -> set[str]:
 
 
 def chat_messages(items: Sequence[dict], instructions: str) -> list[dict]:
-    directives = [instructions]
-    messages = []
+    messages = [{"role": "system", "content": instructions}]
     for item in items:
         match item:
             case {"type": "function_call", "call_id": call_id, "name": name, "arguments": arguments}:
@@ -69,7 +68,7 @@ def chat_messages(items: Sequence[dict], instructions: str) -> list[dict]:
                     }
                 )
             case {"role": "developer", "content": content}:
-                directives.append(f"Указание после {len(messages)} сообщений истории:\n{content}")
+                messages.append({"role": "system", "content": content})
             case {"role": role, "content": content} if role in {"user", "assistant"}:
                 if "turn" in item:
                     content = orjson.dumps(
@@ -78,7 +77,7 @@ def chat_messages(items: Sequence[dict], instructions: str) -> list[dict]:
                 messages.append({"role": role, "content": content})
             case _:
                 raise ValueError("Unsupported conversation item")
-    return [{"role": "system", "content": "\n\n".join(directives)}, *messages]
+    return messages
 
 
 @dataclass

@@ -161,6 +161,13 @@ def build_session_instructions(system_message: str, caller_number: str | None, r
     return "\n\n".join(section for section in sections if section)
 
 
+NO_KNOWLEDGE_RULE = (
+    "Поиск по базе знаний недоступен: не обещай найти или уточнить сведения позже. "
+    "Используй факты компании из инструкций и результатов доступных инструментов. "
+    "Если нужного факта нет, коротко скажи только об этом, без объяснения внутреннего устройства."
+)
+
+
 NO_CALLBACK_RULE = (
     "Запланировать обратный звонок в этом разговоре нельзя. НИКОГДА не предлагай перезвонить и не обещай, "
     "что мы наберём позже: звонок не состоится. Если собеседник просит перезвонить — честно скажи, что в этом "
@@ -229,6 +236,7 @@ def _build_capability_declarations(
     missing = [
         rule
         for present, rule in (
+            (has_knowledge_base, NO_KNOWLEDGE_RULE),
             (can_transfer_to_human, NO_HUMAN_TRANSFER_RULE),
             (can_schedule_callback, NO_CALLBACK_RULE),
         )

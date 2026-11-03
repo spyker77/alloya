@@ -2710,6 +2710,8 @@ class ControlPlaneMixin(ABC):
             and not any(row.action_outcome is not None for row in self.state.messages[receipt_boundary:])
         ):
             request = copy.deepcopy(reply.request)
+            if reply.origin != request_origin:
+                request.pop("answer_instructions", None)
         opening_line = self._cp_cut_opening_line()
         greeting_spoken_over = self.state.waiting_for_initial_greeting and opening_line is None
         self._cp_retire_response_at_reconnect()
@@ -5050,7 +5052,7 @@ class ControlPlaneMixin(ABC):
             and (not self.turn.response_in_flight)
             and (self.debt.answered_turn != caller_turn)
         ):
-            self._cp_owe_the_caller()
+            self.debt.resume_wait(self.clock.now())
             if await self._cp_send_provider(ws, control_reply_command()) or not current(False):
                 return
         await self._maybe_recover_dead_turn(
@@ -5281,7 +5283,25 @@ class ControlPlaneMixin(ABC):
                         self.debt.resume_wait(self.clock.now())
                         return False
                     if self.debt.take_remedy():
-                        await self._cp_redrive_answer(ws, dead_turn_recovery_command())
+                        await self._cp_redrive_answer(
+                            ws,
+                            {
+                                "type": "response.create",
+                                "response": {
+                                    "answer_instructions": (
+                                        "Проверка завершения обнаружила неотвеченный вопрос. "
+                                        "Ответь на него или честно объясни отсутствие данных; intent=question. "
+                                        "Не повторяй прощание вместо ответа."
+                                        + (
+                                            " Собеседник завершает разговор: после ответа или честного объяснения "
+                                            "отсутствия данных верни action=end."
+                                            if ending.caller_closes
+                                            else ""
+                                        )
+                                    ),
+                                },
+                            },
+                        )
                     else:
                         await self._cp_recover_unresponsive_session(False)
                 return False

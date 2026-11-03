@@ -20,6 +20,7 @@ from src.enums.telephony import (
     SideActionEnum,
 )
 
+ANSWER_RECOVERY_INTENTS = (CallerIntentEnum.QUESTION, CallerIntentEnum.HOLD, CallerIntentEnum.ASIDE)
 REASONING_MARKERS = ("<think>", "</think>", "<｜", "<ds_safety>")
 CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
 CONVERSATION_BASIS_MAX_CHARACTERS = 1024
@@ -99,6 +100,8 @@ class ConversationTurn(BaseModel):
     @model_validator(mode="after")
     def validate_turn(self, info: ValidationInfo):
         permission = (info.context or {}).get("speech_permission", ConversationSpeechEnum.REQUIRED)
+        if (info.context or {}).get("answer_pending") and self.intent not in ANSWER_RECOVERY_INTENTS:
+            raise ValueError("Pending-question recovery cannot discard the question")
         if len(self.actions) != len(set(self.actions)):
             raise ValueError("Duplicate telephone actions")
         if SideActionEnum.OPT_OUT in self.actions and SideActionEnum.SCHEDULE_CALLBACK in self.actions:
@@ -108,7 +111,7 @@ class ConversationTurn(BaseModel):
             and permission is ConversationSpeechEnum.ANSWER_ONLY
             and self.intent is not CallerIntentEnum.QUESTION
         ):
-            raise ValueError("Platform-owned confirmation permits only an independent spoken answer")
+            raise ValueError("Current speech permission permits only an independent spoken answer")
         if self.intent in (CallerIntentEnum.HOLD, CallerIntentEnum.ASIDE):
             if self.action is not ControlAction.STAY or self.actions or self.speech.strip():
                 raise ValueError("Waiting does not speak or execute actions")

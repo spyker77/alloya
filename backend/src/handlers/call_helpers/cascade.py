@@ -19,6 +19,7 @@ from pydantic_core import from_json
 
 from src.ai.control import ControlOutcome
 from src.ai.conversation_turn import (
+    ANSWER_RECOVERY_INTENTS,
     CONVERSATION_BASIS_INSTRUCTION,
     CONVERSATION_MAX_SENTENCES,
     CONVERSATION_SENTENCE_HEADER,
@@ -267,7 +268,7 @@ class CascadeSession:
                             raise event.error
                         if not self.current(event.reply):
                             raise StaleReply()
-                        self.admit_turn(event.arguments)
+                        self.admit_turn(event.reply, event.arguments)
                     except Exception as exc:
                         event.error = exc
                     if event.error is None:
@@ -330,13 +331,17 @@ class CascadeSession:
                 )
                 if (
                     previous is not None
-                    and not reply.request
                     and not reply.settled_at_request
                     and self.current(previous)
                     and previous.configuration == reply.configuration
-                    and previous.anchored == reply.anchored
+                    and (not previous.request.get("answer_instructions") or previous.origin == reply.origin)
                 ):
-                    reply.request = copy.deepcopy(previous.request)
+                    if not reply.request and previous.anchored == reply.anchored:
+                        reply.request = copy.deepcopy(previous.request)
+                    elif previous.request.get("answer_instructions") and not (
+                        reply.request.get("opening_line") or reply.request.get("control_line")
+                    ):
+                        reply.request.setdefault("answer_instructions", previous.request["answer_instructions"])
                 self.cancel_reply()
                 if (
                     previous is not None
@@ -636,6 +641,8 @@ class CascadeSession:
                 origin = await self.host._cp_admit_composed_reply(reply.identity, reply.settled_at_request)
                 if origin is None:
                     raise StaleReply()
+                if origin != reply.origin:
+                    reply.request.pop("answer_instructions", None)
                 if reply.control is None:
                     await self.generate(reply)
                 status = CompletionStatusEnum.INCOMPLETE if reply.incomplete else CompletionStatusEnum.COMPLETED
@@ -780,7 +787,7 @@ class CascadeSession:
                     "intent": CallerIntentEnum.OTHER,
                     "speech": line,
                 },
-                context=self.turn_validation_context(self.host._cp_composed_action_state()),
+                context=self.turn_validation_context(reply, self.host._cp_composed_action_state()),
             )
             reply.control = turn.outcome()
             await self.synthesize(reply, turn.model_dump_json(), turn.speech)
@@ -803,7 +810,9 @@ class CascadeSession:
             inputs.append({"role": "user", "content": f"{CONTEXT_PREFIX} {evidence}"})
         if not inputs:
             inputs.append({"role": "user", "content": "Начни разговор с заданной первой реплики."})
-        directive = reply.request.get("instructions", "")
+        directive = "\n".join(
+            text for text in (reply.request.get("answer_instructions"), reply.request.get("instructions")) if text
+        )
         if feedback := reply.validation_feedback:
             reply.validation_feedback = None
             directive = (
@@ -868,7 +877,9 @@ class CascadeSession:
                         "function": {
                             "name": CONVERSATION_TURN_TOOL_NAME,
                             "description": "Следующий шаг разговора: реплика, управление или ожидание собеседника",
-                            "parameters": conversation_decision_schema(self.speech_permission(state["actions"])),
+                            "parameters": self.reply_schema(
+                                reply, conversation_decision_schema(self.speech_permission(reply, state["actions"]))
+                            ),
                         },
                     },
                 ],
@@ -901,7 +912,7 @@ class CascadeSession:
                 return
             decision = ConversationDecision.model_validate_json(
                 tool.function.arguments,
-                context=self.turn_validation_context(self.host._cp_composed_action_state()),
+                context=self.turn_validation_context(reply, self.host._cp_composed_action_state()),
             )
         else:
             await self.generate_sentences(reply, request, state["actions"], inputs)
@@ -933,7 +944,7 @@ class CascadeSession:
         ):
             raise StaleReply()
         arguments = decision.model_dump_json(exclude={"basis", "callback"})
-        turn = self.admit_turn(arguments)
+        turn = self.admit_turn(reply, arguments)
         reply.control = replace(turn.outcome(), callback=decision.callback)
         return arguments
 
@@ -997,7 +1008,7 @@ class CascadeSession:
                         "speech": speech,
                     }
                 ).decode()
-                self.admit_turn(arguments)
+                self.admit_turn(reply, arguments)
                 await self.synthesize(reply, arguments, sentence)
                 if reply.text != speech:
                     raise ValueError("Sentence has no released audio")
@@ -1010,7 +1021,9 @@ class CascadeSession:
                         "type": "json_schema",
                         "json_schema": {
                             "name": CONVERSATION_TURN_TOOL_NAME,
-                            "schema": conversation_sentence_schema(self.speech_permission(actions)),
+                            "schema": self.reply_schema(
+                                reply, conversation_sentence_schema(self.speech_permission(reply, actions))
+                            ),
                             "strict": False,
                         },
                     },
@@ -1043,7 +1056,9 @@ class CascadeSession:
                                     raise
                                 partial = from_json(content, allow_partial=True)
                             else:
-                                self.sentence_decision(json.loads(content, object_pairs_hook=unique_decision_fields))
+                                self.sentence_decision(
+                                    reply, json.loads(content, object_pairs_hook=unique_decision_fields)
+                                )
                             if not isinstance(partial, dict) or not {*CONVERSATION_SENTENCE_HEADER, "sentences"} <= set(
                                 partial
                             ):
@@ -1065,9 +1080,10 @@ class CascadeSession:
                             ):
                                 continue
                             self.admit_turn(
+                                reply,
                                 orjson.dumps(
                                     {key: value for key, value in projected.items() if key != "callback"}
-                                ).decode()
+                                ).decode(),
                             )
                             header = proposed
                             if worker is None:
@@ -1078,7 +1094,7 @@ class CascadeSession:
                 if finish != "stop" or not content.strip():
                     reply.incomplete = True
                     raise incomplete_decision()
-                decision = self.sentence_decision(json.loads(content, object_pairs_hook=unique_decision_fields))
+                decision = self.sentence_decision(reply, json.loads(content, object_pairs_hook=unique_decision_fields))
                 if worker is not None:
                     queue.put_nowait(None)
                     if not decision.actions:
@@ -1101,11 +1117,11 @@ class CascadeSession:
                 raise ValueError("Invalid decision after released speech") from cause
             raise cause from exc
 
-    def sentence_decision(self, value: dict) -> ConversationDecision:
+    def sentence_decision(self, reply: ComposedReply, value: dict) -> ConversationDecision:
         projected = sentence_turn_arguments(value)
         return ConversationDecision.model_validate(
             {**projected, "basis": value.get("basis")},
-            context=self.turn_validation_context(self.host._cp_composed_action_state()),
+            context=self.turn_validation_context(reply, self.host._cp_composed_action_state()),
         )
 
     async def synthesize(self, reply: ComposedReply, arguments: str, text: str) -> None:
@@ -1201,20 +1217,30 @@ class CascadeSession:
             if frame is None or not frame.released:
                 reply.text = previous
 
-    def admit_turn(self, arguments: str) -> ConversationTurn:
+    def admit_turn(self, reply: ComposedReply, arguments: str) -> ConversationTurn:
         actions = self.host._cp_composed_action_state()
-        return ConversationTurn.model_validate_json(arguments, context=self.turn_validation_context(actions))
+        return ConversationTurn.model_validate_json(arguments, context=self.turn_validation_context(reply, actions))
 
-    def turn_validation_context(self, actions: dict) -> dict:
+    def turn_validation_context(self, reply: ComposedReply, actions: dict) -> dict:
         return {
-            "speech_permission": self.speech_permission(actions),
+            "speech_permission": self.speech_permission(reply, actions),
+            "answer_pending": bool(reply.request.get("answer_instructions")),
             "tool_names": frozenset(tool["name"] for tool in self.configuration["tools"]),
             "callback_read_back": actions["callback_read_back"],
         }
 
-    def speech_permission(self, actions: dict) -> ConversationSpeechEnum:
+    def reply_schema(self, reply: ComposedReply, schema: dict) -> dict:
+        if reply.request.get("answer_instructions"):
+            schema["properties"]["intent"] = {"enum": list(ANSWER_RECOVERY_INTENTS)}
+        return schema
+
+    def speech_permission(self, reply: ComposedReply, actions: dict) -> ConversationSpeechEnum:
         confirmation = actions["callback_confirmation"]
-        if actions["callback_awaiting_caller"] or (confirmation is not None and not confirmation["delivered"]):
+        if (
+            reply.request.get("answer_instructions")
+            or actions["callback_awaiting_caller"]
+            or (confirmation is not None and not confirmation["delivered"])
+        ):
             return ConversationSpeechEnum.ANSWER_ONLY
         if confirmation is not None:
             return ConversationSpeechEnum.OPTIONAL

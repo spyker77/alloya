@@ -12,6 +12,7 @@ from src.ai.prompt_assembler import (
     NO_CALLBACK_RULE,
     NO_EXTERNAL_WRITES_RULE,
     NO_HUMAN_TRANSFER_RULE,
+    NO_KNOWLEDGE_RULE,
     ROUTING_DISABLED_INSTRUCTION,
     SCHEDULE_CALLBACK_HINT,
     TOOL_RESULT_CLOSE,
@@ -94,6 +95,7 @@ def test_conversational_rules_always_present():
 
 def test_native_prompt_keeps_company_safety_and_readback_without_realtime_recovery_rules():
     prompt = _assemble(SALON_POLICY, has_knowledge_base=True, voice="sofia")
+    assert NO_KNOWLEDGE_RULE not in prompt
     assert CONVERSATIONAL_RULES in prompt
     assert "`file_search`" not in prompt
     assert VOICE_DATA_CAPTURE_RULES in prompt
@@ -205,6 +207,8 @@ def test_minimal_prompt_no_capabilities():
     )
     assert "## Разговор" in result
     assert SCHEDULE_CALLBACK_HINT in result
+    assert NO_KNOWLEDGE_RULE in result
+    assert KNOWLEDGE_BASE_HINT not in result
     assert "Just chat." in result
 
 
