@@ -130,6 +130,11 @@ async def _acm(obj):
 
 
 def _patch_sdk(monkeypatch, room: _FakeRoom, source: MagicMock, stream, ws: _FakeWS) -> _QueuedStream:
+    monkeypatch.setattr(
+        lb,
+        "speech_gate_model",
+        lambda: SimpleNamespace(probability=lambda window, state, rate: (1.0, state)),
+    )
     monkeypatch.setattr(lb.rtc, "Room", lambda *a, **k: room)
     monkeypatch.setattr(lb.rtc, "AudioSource", lambda *a, **k: source)
     local_track = MagicMock()
@@ -310,6 +315,19 @@ async def _hangup(room: _FakeRoom, task: asyncio.Task) -> None:
     await asyncio.wait_for(task, timeout=2)
 
 
+async def test_missing_speech_gate_cannot_advertise_reference_voice(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    ws = _FakeWS()
+    _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([], block=True), ws)
+    monkeypatch.setattr(lb, "speech_gate_model", lambda: None)
+
+    with pytest.raises(RuntimeError, match="requires the speech gate model"):
+        await _run(room, fire_track=True, media_stream=lb.MediaStream(_WS_URL, _STREAM_TOKEN))
+
+    assert ws.sent == []
+    room.disconnect.assert_awaited_once()
+
+
 async def test_ws_media_is_captured_into_room(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
     source = _fake_source()
@@ -429,6 +447,7 @@ async def test_own_playout_cannot_latch_voice_activity_or_discard_the_caller_tai
         payload = lb.encode_media_for_ws(b"\x65\x00" * 160, lb.TRACK_CALLER)
         await controls.put(orjson.dumps({"event": "media", "media": payload["media"]}).decode())
         await _until(lambda: lb.playout_event(True) in wire())
+        await feed(0, 2)
         await feed(31, 3)
         assert lb.voice_event(True) in wire()
         if playout_ends_first:
@@ -507,6 +526,7 @@ async def test_echo_cannot_resume_caller_after_an_acoustic_pause(monkeypatch, re
         await _until(lambda: len(processed) == len(frames))
 
     try:
+        await feed(0, 2)
         await feed(31, 3)
         await feed(7, 8)
         assert lb.silence_began_event() not in wire()
@@ -526,6 +546,71 @@ async def test_echo_cannot_resume_caller_after_an_acoustic_pause(monkeypatch, re
 
     assert processed == frames
     assert [row for row in wire() if "media" in row] == [
+        lb.encode_media_for_ws(frame, lb.TRACK_CALLER) for frame in frames
+    ]
+
+
+async def test_non_echo_noise_cannot_open_or_hold_a_caller_turn(monkeypatch):
+    incoming, controls = asyncio.Queue(), asyncio.Queue()
+    processed = []
+
+    class Suppressor:
+        def process_with_voice(self, pcm):
+            processed.append(pcm)
+            return pcm, [pcm[0] in (31, 7)] * 2
+
+    class Presence:
+        def observe(self, pcm):
+            return True
+
+    class Gate:
+        open = False
+
+        def __init__(self, *args):
+            pass
+
+        def observe(self, pcm):
+            self.open = pcm[0] == 31
+
+    room = _FakeRoom({"sip": _sip_participant()})
+    ws = _QueuedWS(controls)
+    _patch_sdk(monkeypatch, room, _fake_source(), _QueuedStream(incoming), ws)
+    monkeypatch.setattr(lb, "build_noise_suppressor", Suppressor)
+    monkeypatch.setattr(lb, "CallerPresence", Presence)
+    monkeypatch.setattr(lb, "SpeechGate", Gate)
+    task = await _start(room)
+    frames = []
+
+    def voice_events():
+        return [row for raw in ws.sent if (row := orjson.loads(raw)).get("event") == "voice"]
+
+    async def feed(level, count):
+        for _ in range(count):
+            frame = bytes([level, 0]) * 160
+            frames.append(frame)
+            await incoming.put(_Frame(frame))
+        await _until(lambda: len(processed) == len(frames))
+
+    try:
+        await feed(15, 8)
+        assert voice_events() == []
+        await feed(31, 3)
+        await feed(7, 8)
+        assert voice_events() == [lb.voice_event(True)]
+        await feed(15, 8)
+        assert voice_events() == [lb.voice_event(True), lb.voice_event(False)]
+        await controls.put(orjson.dumps({"event": "reset_vad"}).decode())
+        await _until(controls.empty)
+        await feed(15, 8)
+        assert voice_events() == [lb.voice_event(True), lb.voice_event(False)]
+        await feed(31, 3)
+        await feed(15, 8)
+        assert voice_events() == [lb.voice_event(True), lb.voice_event(False)] * 2
+    finally:
+        await _hangup(room, task)
+
+    assert processed == frames
+    assert [row for raw in ws.sent if "media" in (row := orjson.loads(raw))] == [
         lb.encode_media_for_ws(frame, lb.TRACK_CALLER) for frame in frames
     ]
 

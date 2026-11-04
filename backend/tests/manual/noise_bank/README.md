@@ -82,6 +82,8 @@ Before Docker, run this cache-only preflight from the repository root and requir
 (cd backend && uv run python -m tests.manual.noise_bank.benchmark_report --preflight-v1)
 ```
 
+Instrument validity is necessary but not sufficient for expanding a pilot. First compare representative clean and noisy answer outcomes against the retained baseline. Systematic silence, repeated cancellation or lost corrections stop expansion for diagnosis; a functioning scorer does not justify repeating an obvious regression across the full bank. Preserve the failed pilot and any already-planned attempts.
+
 After the main agent freezes source and qualifies the recording repair and benchmark instrument, the exact paid pilot command is:
 
 ```bash

@@ -17,6 +17,7 @@ from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
 from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
+from src.handlers.call_helpers.speech_gate import SpeechGate, speech_gate_model
 from src.handlers.call_helpers.telephony.caller_presence import CallerPresence
 from src.handlers.call_helpers.telephony.livekit_backend import livekit_backend_url
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
@@ -288,6 +289,10 @@ async def run_bridge(
             return
         track = caller_track.result()
 
+        gate_model = speech_gate_model()
+        if gate_model is None:
+            raise RuntimeError("Carrier speech admission requires the speech gate model")
+
         headers = {"Authorization": f"Bearer {media_stream.token}"}
         ws = await stack.enter_async_context(
             websockets.connect(
@@ -304,6 +309,7 @@ async def run_bridge(
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
         caller_vad = CallerVad()
+        speech_gate = SpeechGate(SAMPLE_RATE, gate_model)
         presence = CallerPresence()
         reference = rtc.AudioStream(out_track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
         await stack.enter_async_context(contextlib.aclosing(reference))
@@ -318,7 +324,8 @@ async def run_bridge(
                 caller_frames += 1
                 near = bytes(ev.frame.data)
                 frame, voice = suppressor.process_with_voice(near)
-                onset = presence.observe(near)
+                speech_gate.observe(near)
+                onset = presence.observe(near) and speech_gate.open
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
                 for is_speech in voice:
                     event = caller_vad.observe(
