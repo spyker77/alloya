@@ -215,7 +215,8 @@ class FakeYandex:
         self.session_instructions: list[str] = []
         self.handled_inputs: set[str] = set()
         self.tool_results: dict[str, str] = {}
-        self.pending_chain: str | None = None
+        self.tool_requests: dict[str, dict] = {}
+        self.pending_chain: tuple[ScriptedToolCall, set[str]] | None = None
         self.answers: dict[str, str] = {}
 
     def status(self) -> dict:
@@ -261,19 +262,48 @@ class FakeYandex:
             (event for event in reversed(self.transcripts) if event["caller"] and event["text"] in serialized),
             None,
         )
+        previous_results = set(self.tool_results)
         for item in inputs:
             if item.get("role") == "tool":
                 self.tool_results[item["tool_call_id"]] = item["content"]
+            elif item.get("role") == "assistant":
+                for call in item.get("tool_calls", []):
+                    self.tool_requests[call["id"]] = call["function"]
+            elif item.get("role") == "user":
+                try:
+                    value = orjson.loads(item.get("content", ""))
+                except orjson.JSONDecodeError:
+                    continue
+                if (
+                    isinstance(value, dict)
+                    and value.get("source") == "Зафиксированный результат обращения к инструменту"
+                    and "call_id" in value
+                ):
+                    self.tool_results[value["call_id"]] = value["result"]
+                elif isinstance(value, dict) and value.get("source") == "Зафиксированное обращение к инструменту":
+                    self.tool_requests[value["call_id"]] = value
         fresh = caller is not None and caller["item_id"] not in self.handled_inputs
-        chain = self.pending_chain is not None and self.pending_chain in self.tool_results
+        chain = False
+        if self.pending_chain is not None:
+            pending, prior = self.pending_chain
+            chain = any(
+                call_id not in prior
+                and call_id in self.tool_requests
+                and self.tool_requests[call_id]["name"] == pending.name
+                and orjson.loads(self.tool_requests[call_id]["arguments"]) == pending.arguments
+                for call_id in set(self.tool_results) - previous_results
+            )
         offered = {tool["function"]["name"] for tool in body.get("tools", []) if tool.get("type") == "function"}
+        schema = body.get("response_format", {}).get("json_schema", {}).get("schema", {})
+        if "oneOf" in schema:
+            offered.update(schema["oneOf"][1]["properties"]["name"]["enum"])
         if (fresh or chain) and self.tool_idx < len(self.tool_calls):
             scripted = self.tool_calls[self.tool_idx]
             if scripted.name not in offered:
                 raise ValueError(f"scripted tool absent from captured catalog: {scripted.name}")
             self.tool_idx += 1
             call_id = f"call_{uuid4().hex}"
-            self.pending_chain = call_id if scripted.chain else None
+            self.pending_chain = (scripted, set(self.tool_requests)) if scripted.chain else None
             if caller:
                 self.handled_inputs.add(caller["item_id"])
             return {

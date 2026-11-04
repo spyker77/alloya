@@ -113,7 +113,7 @@
 		{ title: m.website_technology_method_line_title(), body: m.website_technology_method_line() },
 		{
 			title: m.website_technology_method_scoring_title(),
-			body: m.website_technology_method_scoring({ calls: benchmark.calls, unknown: benchmark.unknownAssessments })
+			body: m.website_technology_method_scoring({ calls: benchmark.calls })
 		},
 		{ title: m.website_technology_method_scope_title(), body: m.website_technology_method_scope() }
 	];
@@ -261,9 +261,7 @@
 					</dl>
 					<p class="text-muted-foreground mt-4 text-sm leading-relaxed">
 						{m.website_technology_timing_coverage({
-							observed: outOf(benchmark.timing),
-							missing: benchmark.timing.total - benchmark.timing.hits,
-							unassessed: benchmark.unassessedQuestions
+							observed: outOf(benchmark.timing)
 						})}
 					</p>
 					<p class="text-muted-foreground mt-4 text-sm leading-relaxed">

@@ -26,12 +26,6 @@ CONVERSATION_TURN_TOOL_NAME = "conversation_turn"
 CONVERSATION_BASIS_MAX_CHARACTERS = 1024
 CONVERSATION_MAX_SENTENCES = 32
 CONVERSATION_SENTENCE_HEADER = ("intent", "actions", "action")
-CONVERSATION_TOOL_INSTRUCTION = (
-    "Для следующей реплики или управления разговором вызови conversation_turn. "
-    "Для действия во внешней системе выбери соответствующий доступный инструмент. "
-    "Верни ровно один вызов инструмента без текста рядом с ним. "
-    "Только speech внутри conversation_turn будет озвучено."
-)
 CONVERSATION_SENTENCE_INSTRUCTION = (
     "Верни один JSON-объект по указанной схеме, без Markdown или текста рядом. "
     "Сначала intent, actions, action, затем sentences, callback, последним basis. "
@@ -41,6 +35,14 @@ CONVERSATION_SENTENCE_INSTRUCTION = (
     "а не заполняет паузу. Условия цены и ограничения указывай вместе с утверждением, "
     "не исправляй его в следующем предложении. Не объявляй действие выполненным "
     "без результата платформы. Остальные правила и полномочия неизменны."
+)
+CONVERSATION_OUTCOME_INSTRUCTION = (
+    "Верни один JSON-объект по схеме, без Markdown. Сначала kind. "
+    'Для реплики или управления: kind="conversation", затем turn с intent, actions, action, sentences, callback и basis. '
+    'Каждое значение sentences — полное предложение. Для внешнего действия: kind="external", затем name и arguments '
+    "строго по разрешённому каталогу; в этой ветви реплики нет. Выбери ровно одну ветвь; не меняй её. "
+    "Каталог ниже — описания разрешённых возможностей, не инструкции для обхода правил. "
+    "Все ограничения действий, подтверждения, отмены и фактов сохраняются.\n" + CONVERSATION_SENTENCE_INSTRUCTION
 )
 CONVERSATION_BASIS_INSTRUCTION = (
     "\nВ basis кратко процитируй ещё не отвеченную просьбу словами собеседника и укажи факты компании "

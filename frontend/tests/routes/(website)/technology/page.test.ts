@@ -17,18 +17,17 @@ it('keeps current results visible and full measurement details disclosed, withou
 	const benchmark = [...document.querySelectorAll('section')].find((section) => section.textContent?.includes('380'));
 	expect(benchmark).toBeDefined();
 	for (const expected of [
-		'25 октября 2026',
-		'326 из 360',
-		'320 из 380',
-		'Не получили зачёт: 60 звонков',
-		'406 из 440',
-		'без зачтённого ответа — 34',
+		'4 ноября 2026',
+		'328 из 360',
+		'314 из 380',
+		'Не получили зачёт: 66 звонков',
+		'405 из 440',
 		'только по полным и достоверным ответам',
-		'14 из 20',
+		'16 из 20',
 		'Локальный SIP',
 		'Оценка автоматическая',
-		'Все 380 звонков проведены один раз, без замены неудачных попыток',
-		'Все вопросы оценены'
+		'Все 380 попыток сохранены, включая неудачные и прерванные',
+		'Недоступная оценка не считается успехом'
 	]) {
 		expect(benchmark!.textContent).toContain(expected);
 	}
@@ -42,27 +41,26 @@ it('keeps current results visible and full measurement details disclosed, withou
 	const collapsed = benchmark!.cloneNode(true) as HTMLElement;
 	for (const hidden of collapsed.querySelectorAll('[hidden]')) hidden.remove();
 	for (const expected of [
-		'Автоматическая оценка: 320 из 380 звонков зачтены',
-		'долгие паузы',
-		'Даже в зачтённых звонках встречались повторы',
-		'Тестовый стенд · 25 октября 2026',
-		'326 из 360',
+		'Автоматическая оценка: 314 из 380 звонков зачтены',
+		'В кафе ещё теряются вопросы',
+		'Тестовый стенд · 4 ноября 2026',
+		'328 из 360',
 		'все ответы прошли проверку',
-		'3,1 с',
+		'3,7 с',
 		'Медиана для полных и достоверных ответов',
-		'14 из 20',
+		'16 из 20',
 		'с нежелательным ответом, когда сам звонящий молчал'
 	]) {
 		expect(collapsed.textContent).toContain(expected);
 	}
-	expect(collapsed.textContent).not.toMatch(/От конца вопроса|406 из 440|без зачтённого ответа — 34|p90/);
+	expect(collapsed.textContent).not.toMatch(/От конца вопроса|405 из 440|p90/);
 	const metricValues = [...collapsed.querySelectorAll('dl > div')].map((metric) =>
 		[...metric.querySelectorAll('dd')].map((value) => value.textContent?.trim())
 	);
 	expect(metricValues).toEqual([
-		['326 из 360', 'Звонков, где все ответы прошли проверку'],
-		['3,1 с', 'Медиана для полных и достоверных ответов'],
-		['14 из 20', 'Звонков с нежелательным ответом, когда сам звонящий молчал']
+		['328 из 360', 'Звонков, где все ответы прошли проверку'],
+		['3,7 с', 'Медиана для полных и достоверных ответов'],
+		['16 из 20', 'Звонков с нежелательным ответом, когда сам звонящий молчал']
 	]);
 	expect(document.body.textContent).toContain('без речевых сервисов');
 	expect(document.body.textContent).toContain('в число звонков выше не входят');
@@ -83,11 +81,10 @@ it('keeps current results visible and full measurement details disclosed, withou
 	expect(method.hidden).toBe(false);
 	for (const expected of [
 		'Начало содержательного ответа',
-		'Медиана 3,1 с · p90 4,4 с',
+		'Медиана 3,7 с · p90 5,3 с',
 		'Завершение ответной фразы',
-		'Медиана 5,7 с · p90 7,4 с',
-		'406 из 440 вопросов',
-		'без зачтённого ответа — 34',
+		'Медиана 6,5 с · p90 8,2 с',
+		'405 из 440 вопросов',
 		'только по полным и достоверным ответам',
 		'От конца вопроса до приёма аудио на стенде, по распознанным словам',
 		'Не до первого звука',
@@ -96,7 +93,7 @@ it('keeps current results visible and full measurement details disclosed, withou
 		'p90: 90% измерений укладываются в это время',
 		'8 кГц',
 		'шесть синтезированных голосов',
-		'Все вопросы оценены',
+		'Недоступная оценка не считается успехом',
 		'В таблице учитываем полноту и достоверность ответов, в общем итоге — ещё задержку и ход разговора',
 		'Когда звонящий молчит, ожидаем тишину',
 		'Полнота ответа не означает отсутствие повторов',
@@ -114,25 +111,25 @@ it('keeps current results visible and full measurement details disclosed, withou
 			[...row.querySelectorAll('td')].map((cell) => cell.textContent?.trim())
 		)
 	).toEqual([
-		['Тишина', '20 из 20', '3 с', '20 из 20'],
-		['Улица, шум на 10 дБ тише голоса', '20 из 20', '3,1 с', '20 из 20'],
-		['Улица, шум на 5 дБ тише голоса', '19 из 20', '3,2 с', '19 из 20'],
-		['Улица, шум громкостью с голос', '18 из 20', '3,1 с', '18 из 20'],
-		['Метро, шум на 10 дБ тише голоса', '20 из 20', '3,2 с', '20 из 20'],
-		['Метро, шум на 5 дБ тише голоса', '20 из 20', '3,1 с', '20 из 20'],
-		['Метро, шум громкостью с голос', '19 из 20', '3,2 с', '19 из 20'],
-		['Кафе, шум на 10 дБ тише голоса', '19 из 20', '3,3 с', '19 из 20'],
-		['Кафе, шум на 5 дБ тише голоса', '16 из 20', '3,6 с', '16 из 20'],
-		['Кафе, шум громкостью с голос', '6 из 20', '3,5 с', '6 из 20'],
-		['Кафе: шум и разговор за соседним столиком', '11 из 20', '3,3 с', '11 из 20'],
-		['Кафе: звонящий молчит, рядом громко говорят', '6 из 20', '—', '—'],
-		['Эхо ответа в линии', '20 из 20', '2,9 с', '20 из 20'],
-		['Вопрос во время приветствия', '20 из 20', '3 с', '20 из 20'],
-		['Второй вопрос и прощание', '19 из 20', '2,9 с', '39 из 40'],
-		['Поправка после ответа', '19 из 20', '3 с', '39 из 40'],
-		['Поправка на улице, шум на 5 дБ тише', '20 из 20', '3,1 с', '40 из 40'],
-		['Поправка, голос ослаблен на 12 дБ', '20 из 20', '3,2 с', '40 из 40'],
-		['Просьба подождать и вопрос через 10 секунд', '20 из 20', '2,8 с', '20 из 20']
+		['Тишина', '20 из 20', '3,6 с', '20 из 20'],
+		['Улица, шум на 10 дБ тише голоса', '20 из 20', '3,5 с', '20 из 20'],
+		['Улица, шум на 5 дБ тише голоса', '19 из 20', '3,6 с', '19 из 20'],
+		['Улица, шум громкостью с голос', '20 из 20', '3,9 с', '20 из 20'],
+		['Метро, шум на 10 дБ тише голоса', '18 из 20', '4 с', '18 из 20'],
+		['Метро, шум на 5 дБ тише голоса', '20 из 20', '4,1 с', '20 из 20'],
+		['Метро, шум громкостью с голос', '20 из 20', '3,7 с', '20 из 20'],
+		['Кафе, шум на 10 дБ тише голоса', '20 из 20', '3,8 с', '20 из 20'],
+		['Кафе, шум на 5 дБ тише голоса', '14 из 20', '3,7 с', '14 из 20'],
+		['Кафе, шум громкостью с голос', '11 из 20', '4,8 с', '11 из 20'],
+		['Кафе: шум и разговор за соседним столиком', '12 из 20', '4,9 с', '12 из 20'],
+		['Кафе: звонящий молчит, рядом громко говорят', '4 из 20', '—', '—'],
+		['Эхо ответа в линии', '20 из 20', '3,5 с', '20 из 20'],
+		['Вопрос во время приветствия', '17 из 20', '3,7 с', '17 из 20'],
+		['Второй вопрос и прощание', '20 из 20', '3,4 с', '40 из 40'],
+		['Поправка после ответа', '19 из 20', '3,8 с', '38 из 40'],
+		['Поправка на улице, шум на 5 дБ тише', '19 из 20', '3,7 с', '38 из 40'],
+		['Поправка, голос ослаблен на 12 дБ', '19 из 20', '3,8 с', '38 из 40'],
+		['Просьба подождать и вопрос через 10 секунд', '20 из 20', '3,5 с', '20 из 20']
 	]);
 	expect(conditions.querySelectorAll('tbody td p')).toHaveLength(0);
 	expect([...conditions.querySelectorAll('.md\\:hidden p')].map((label) => label.textContent?.trim())).toEqual(
@@ -143,7 +140,7 @@ it('keeps current results visible and full measurement details disclosed, withou
 		row.textContent?.includes('звонящий молчит')
 	)!;
 	expect([...silent.querySelectorAll('td')].map((cell) => cell.textContent?.trim()).slice(1)).toEqual([
-		'6 из 20',
+		'4 из 20',
 		'—',
 		'—'
 	]);
@@ -151,12 +148,16 @@ it('keeps current results visible and full measurement details disclosed, withou
 		header.textContent?.includes('До ответа')
 	)!;
 	const onsetSort = onsetHeader.querySelector('button')!;
-	flushSync(() => onsetSort.click());
-	expect(onsetHeader.getAttribute('aria-sort')).toBe('ascending');
-	expect(conditions.querySelector('tbody tr:last-child')).toBe(silent);
-	flushSync(() => onsetSort.click());
-	expect(onsetHeader.getAttribute('aria-sort')).toBe('descending');
-	expect(conditions.querySelector('tbody tr:last-child')).toBe(silent);
+	const untimed = [...conditions.querySelectorAll('tbody tr')].filter(
+		(row) => row.querySelectorAll('td')[2].textContent?.trim() === '—'
+	);
+	for (const direction of ['ascending', 'descending']) {
+		flushSync(() => onsetSort.click());
+		expect(onsetHeader.getAttribute('aria-sort')).toBe(direction);
+		expect([...conditions.querySelectorAll('tbody tr')].slice(-untimed.length)).toEqual(
+			expect.arrayContaining(untimed)
+		);
+	}
 	flushSync(() => toggle.click());
 	expect(conditions.hidden).toBe(true);
 	expect(method.hidden).toBe(false);

@@ -1393,6 +1393,7 @@ class ControlPlaneMixin(ABC):
             )
             return
         if owed_before and not self._cp_call_over:
+            self._cp_owed_before_onset = True
             await self._cp_redrive_owed_reply()
 
     def _cp_note_caller_onset(self) -> None:
@@ -1434,13 +1435,25 @@ class ControlPlaneMixin(ABC):
                 asyncio.create_task(self._cp_resume_cut_clip(cut, caller_turn, playback_generation))
             )
             return
-        if owed_before and (not self._cp_call_over):
+        if owed_before and not self._cp_call_over:
+            self._cp_owed_before_onset = True
             await self._cp_redrive_owed_reply()
 
     async def _cp_redrive_owed_reply(self) -> None:
         async with self._caller_turn_lock:
-            if self.caller_turn.state is not CallerTurnState.LISTENING:
+            if (
+                not self._cp_owed_before_onset
+                or self._cp_last_accepted_answered
+                or self._cp_call_over
+                or self._cp_ending
+                or self._cp_swap_settling
+                or self._cp_session_suspended
+                or self._cp_words_owed
+                or self.caller_turn.provisional_pending
+                or self.caller_turn.state is not CallerTurnState.LISTENING
+            ):
                 return
+            self._cp_owed_before_onset = False
             self._cp_compensate(CompensationEnum.OWED_REPLY_REDRIVEN, f"turn={self._cp_caller_turns}")
             self._cp_words_owed = False
             self.debt.reopen(self._cp_caller_turns, self.clock.now())
@@ -1663,6 +1676,8 @@ class ControlPlaneMixin(ABC):
             self._cp_open_span_forwarded_ms if placement is TurnPlacementEnum.OPEN_TURN else 0.0
         )
         if not owns_input:
+            self._cp_last_accepted_answered = False
+            self._cp_owed_before_onset = True
             await self._cp_commit_caller_turn(transcript, placement, settlement.started_at, not fresh_item)
             return
         spoke_over_injected_line = self._idle_nudge_in_flight
@@ -2270,6 +2285,7 @@ class ControlPlaneMixin(ABC):
             intents = engine.playout_finished()
             self._cp_reply_reference = (self._cp_reply_text, self.clock.now() + SELF_ECHO_TAIL_SECONDS)
             await self._cp_run_caller_intents(intents)
+        await self._cp_redrive_owed_reply()
 
     async def _cp_tick_caller_turns(self) -> None:
         async with self._caller_turn_lock:
@@ -2289,6 +2305,7 @@ class ControlPlaneMixin(ABC):
                 self.caller_turn.self_speech_started()
                 return
             await self._cp_run_caller_intents(self.caller_turn.self_speech_finished())
+        await self._cp_redrive_owed_reply()
 
     @abstractmethod
     async def _cp_reset_caller_voice_source(self) -> None: ...

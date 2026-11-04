@@ -61,10 +61,13 @@ async def test_native_stream_preserves_input_response_identity_and_terminal_outp
             assert event["item_id"] == session.reply.item_id
             assert "delta" in event
     if tool:
+        identity = done["response"]["output"][0]["call_id"]
+        assert identity != native_vendor_seams.reply["tool"]["id"]
+        assert session.calls[identity] == done["response"]["output"][0]
         assert session.reply.output == [
             {
                 "type": "function_call",
-                "call_id": "call_lookup_price_1",
+                "call_id": identity,
                 "name": "lookup_price",
                 "arguments": '{"service":"стрижка"}',
             }

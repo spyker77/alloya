@@ -9,7 +9,7 @@ profile in the root `compose.test.yml`: real `app` (`uvicorn src.main:app`) + re
 command `uvicorn ...livekit_dispatcher:create_app`) + `livekit-server` + `livekit-sip` + `e2e-migrate` +
 `e2e-runner`, on a Docker **bridge** net (stack configs in `stack/`, `use_external_ip: false`). The subject is
 the production `realtime_provider.py:CascadeProvider` and `cascade.py:CascadeSession`, with manual endpointing
-on both legs. `fake-yandex` serves streaming sentence decisions and non-streaming tool Chat Completions through `YANDEX_BASE_URL` and forwards classifier Chat
+on both legs. `fake-yandex` serves streaming sentence and conversation/external union decisions through `YANDEX_BASE_URL` and forwards classifier Chat
 Completions to `fake-classifier`. `fake-speechkit` implements streaming STT, LiveTTS `StreamSynthesis` and
 injected `UtteranceSynthesis`; `fake-vendor` owns the external write seam. No fake session emits application
 lifecycle events: the native session owns them. Every fake starts in its code-level baseline shape (silent

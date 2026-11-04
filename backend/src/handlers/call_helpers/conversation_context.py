@@ -13,6 +13,7 @@ from src.schemas.call import ActionOutcome
 
 PLATFORM_SPEECH_SOURCE = "Служебное сообщение платформы, уже произнесено собеседнику"
 PEER_SPEECH_SOURCE = "Ранее в этом звонке ответил другой специалист"
+TOOL_REQUEST_SOURCE = "Зафиксированное обращение к инструменту"
 TOOL_RECEIPT_SOURCE = "Зафиксированный результат обращения к инструменту"
 TOOL_EVIDENCE_BYTES = 32768
 
@@ -51,13 +52,23 @@ def chat_messages(items: Sequence[dict], instructions: str) -> list[dict]:
     for item in items:
         match item:
             case {"type": "function_call", "call_id": call_id, "name": name, "arguments": arguments}:
-                call = {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
-                if messages and messages[-1].get("tool_calls"):
-                    messages[-1]["tool_calls"].append(call)
-                else:
-                    messages.append({"role": "assistant", "tool_calls": [call]})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": orjson.dumps(
+                            {"source": TOOL_REQUEST_SOURCE, "call_id": call_id, "name": name, "arguments": arguments}
+                        ).decode(),
+                    }
+                )
             case {"type": "function_call_output", "call_id": call_id, "output": output}:
-                messages.append({"role": "tool", "tool_call_id": call_id, "content": output})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": orjson.dumps(
+                            {"source": TOOL_RECEIPT_SOURCE, "call_id": call_id, "result": output}
+                        ).decode(),
+                    }
+                )
             case {"type": "tool_receipt", "receipt": receipt, "result": result}:
                 messages.append(
                     {

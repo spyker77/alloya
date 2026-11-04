@@ -671,8 +671,8 @@ export const website_technology_method_line_title = (): string => 'Как зво
 export const website_technology_method_line = (): string =>
 	'Распознавание, генерация ответа и синтез речи. Локальный SIP-стенд, звук 8 кГц. Не сеть мобильного оператора.';
 export const website_technology_method_scoring_title = (): string => 'Как оценивали';
-export const website_technology_method_scoring = (p: { calls: number; unknown: number }): string =>
-	`Все ${p.calls} звонков проведены один раз, без замены неудачных попыток. Оценка автоматическая. В таблице учитываем полноту и достоверность ответов, в общем итоге — ещё задержку и ход разговора. Когда звонящий молчит, ожидаем тишину.${p.unknown ? ` В ${p.unknown} звонках оценка ответов неполная.` : ''}`;
+export const website_technology_method_scoring = (p: { calls: number }): string =>
+	`Все ${p.calls} попыток сохранены, включая неудачные и прерванные. Оценка автоматическая. В таблице учитываем полноту и достоверность ответов, в общем итоге — ещё задержку и ход разговора. Недоступная оценка не считается успехом. Когда звонящий молчит, ожидаем тишину.`;
 export const website_technology_method_scope_title = (): string => 'Чего замер не доказывает';
 export const website_technology_method_scope = (): string =>
 	'Полнота ответа не означает отсутствие повторов. Качество перебиваний этим замером не подтверждено; естественность голоса не оценивали.';
@@ -707,12 +707,8 @@ export const website_technology_stat_grounded_detail = (): string => 'Звонк
 export const website_technology_stat_timing_label = (): string => 'Ожидание ответа';
 export const website_technology_stat_timing_detail = (): string => 'Медиана для полных и достоверных ответов';
 export const website_technology_stat_source = (p: { date: string }): string => `Тестовый стенд · ${p.date}`;
-export const website_technology_timing_coverage = (p: {
-	observed: string;
-	missing: number;
-	unassessed: number;
-}): string =>
-	`Время рассчитано для ${p.observed} вопросов — только по полным и достоверным ответам. ${p.unassessed ? `Без оценки остались ${p.unassessed}, без зачтённого ответа — ${p.missing - p.unassessed}.` : `Все вопросы оценены; без зачтённого ответа — ${p.missing}.`}`;
+export const website_technology_timing_coverage = (p: { observed: string }): string =>
+	`Время рассчитано для ${p.observed} вопросов — только по полным и достоверным ответам.`;
 export const website_technology_timing_onset = (): string => 'Начало содержательного ответа';
 export const website_technology_timing_completion = (): string => 'Завершение ответной фразы';
 export const website_technology_timing_values = (p: { median: string; p90: string }): string =>
@@ -720,7 +716,7 @@ export const website_technology_timing_values = (p: { median: string; p90: strin
 export const website_technology_timing_clock = (): string =>
 	'От конца вопроса до приёма аудио на стенде, по распознанным словам. Не до первого звука и не до воспроизведения на телефоне. Завершение — конец необходимой ответной фразы, а не всей реплики. p90: 90% измерений укладываются в это время.';
 export const website_technology_results_note = (): string =>
-	'Даже в зачтённых звонках встречались повторы. Ещё исправляем долгие паузы, пропущенные ответы и реакцию на чужую речь.';
+	'В кафе ещё теряются вопросы, а чужая речь вызывает лишние ответы. Долгие паузы и отдельные сбои при поправках остаются.';
 export const website_technology_results_total = (p: { passed: string }): string =>
 	`Автоматическая оценка: ${p.passed} звонков зачтены`;
 export const website_technology_results_failed = (p: { failed: number }): string =>

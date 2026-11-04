@@ -14,99 +14,97 @@ export interface BenchmarkCondition {
 }
 
 export const TURN_TAKING_BENCHMARK = {
-	measuredOn: '2026-10-25',
+	measuredOn: '2026-11-04',
 	calls: 380,
 	callsPerCondition: 20,
-	strict: { hits: 320, total: 380 },
-	grounded: { hits: 326, total: 360 },
-	unknownAssessments: 0,
-	unassessedQuestions: 0,
-	bystanderReplies: { hits: 14, total: 20 },
-	timing: { hits: 406, total: 440 },
-	onsetMs: { p50: 3106.5865, p90: 4356.8895 },
-	completionMs: { p50: 5720.6515, p90: 7357.4155 },
+	strict: { hits: 314, total: 380 },
+	grounded: { hits: 328, total: 360 },
+	bystanderReplies: { hits: 16, total: 20 },
+	timing: { hits: 405, total: 440 },
+	onsetMs: { p50: 3690.166, p90: 5341.621800000001 },
+	completionMs: { p50: 6502.158, p90: 8230.702000000001 },
 	conditions: [
 		{
 			key: 'question/clean',
 			label: m.website_technology_row_clean,
 			outcome: { hits: 20, total: 20 },
-			onsetMs: 2969.1549999999997,
+			onsetMs: 3592.4305000000004,
 			timing: { hits: 20, total: 20 }
 		},
 		{
 			key: 'question/street_10',
 			label: m.website_technology_row_street10,
 			outcome: { hits: 20, total: 20 },
-			onsetMs: 3143.3545000000004,
+			onsetMs: 3488.035,
 			timing: { hits: 20, total: 20 }
 		},
 		{
 			key: 'question/street_5',
 			label: m.website_technology_row_street5,
 			outcome: { hits: 19, total: 20 },
-			onsetMs: 3228.921,
+			onsetMs: 3576.051,
 			timing: { hits: 19, total: 20 }
 		},
 		{
 			key: 'question/street_0',
 			label: m.website_technology_row_street0,
-			outcome: { hits: 18, total: 20 },
-			onsetMs: 3077.343,
-			timing: { hits: 18, total: 20 }
+			outcome: { hits: 20, total: 20 },
+			onsetMs: 3924.5405,
+			timing: { hits: 20, total: 20 }
 		},
 		{
 			key: 'question/metro_10',
 			label: m.website_technology_row_metro10,
-			outcome: { hits: 20, total: 20 },
-			onsetMs: 3185.91,
-			timing: { hits: 20, total: 20 }
+			outcome: { hits: 18, total: 20 },
+			onsetMs: 3953.0535,
+			timing: { hits: 18, total: 20 }
 		},
 		{
 			key: 'question/metro_5',
 			label: m.website_technology_row_metro,
 			outcome: { hits: 20, total: 20 },
-			onsetMs: 3081.4300000000003,
+			onsetMs: 4083.7575,
 			timing: { hits: 20, total: 20 }
 		},
 		{
 			key: 'question/metro_0',
 			label: m.website_technology_row_metro0,
-			outcome: { hits: 19, total: 20 },
-			onsetMs: 3197.291,
-			timing: { hits: 19, total: 20 }
+			outcome: { hits: 20, total: 20 },
+			onsetMs: 3713.1234999999997,
+			timing: { hits: 20, total: 20 }
 		},
 		{
 			key: 'question/cafe_10',
 			label: m.website_technology_row_cafe10,
-			outcome: { hits: 19, total: 20 },
-			onsetMs: 3263.261,
-			timing: { hits: 19, total: 20 }
+			outcome: { hits: 20, total: 20 },
+			onsetMs: 3840.8360000000002,
+			timing: { hits: 20, total: 20 }
 		},
 		{
 			key: 'question/cafe_5',
 			label: m.website_technology_row_cafe5,
-			outcome: { hits: 16, total: 20 },
-			onsetMs: 3578.2015,
-			timing: { hits: 16, total: 20 }
+			outcome: { hits: 14, total: 20 },
+			onsetMs: 3716.792,
+			timing: { hits: 14, total: 20 }
 		},
 		{
 			key: 'question/cafe_0',
 			label: m.website_technology_row_cafe0,
-			outcome: { hits: 6, total: 20 },
-			onsetMs: 3514.3370000000004,
-			timing: { hits: 6, total: 20 }
+			outcome: { hits: 11, total: 20 },
+			onsetMs: 4821.222,
+			timing: { hits: 11, total: 20 }
 		},
 		{
 			key: 'cafe_question/cafe_5',
 			label: m.website_technology_row_cafe,
-			outcome: { hits: 11, total: 20 },
-			onsetMs: 3339.67,
-			timing: { hits: 11, total: 20 }
+			outcome: { hits: 12, total: 20 },
+			onsetMs: 4912.793,
+			timing: { hits: 12, total: 20 }
 		},
 		{
 			key: 'bystander_only/cafe_loud',
 			label: m.website_technology_row_cafesilent,
-			outcome: { hits: 6, total: 20 },
+			outcome: { hits: 4, total: 20 },
 			onsetMs: null,
 			timing: { hits: 0, total: 0 }
 		},
@@ -114,49 +112,49 @@ export const TURN_TAKING_BENCHMARK = {
 			key: 'echo/clean',
 			label: m.website_technology_row_echo,
 			outcome: { hits: 20, total: 20 },
-			onsetMs: 2892.781,
+			onsetMs: 3452.9085,
 			timing: { hits: 20, total: 20 }
 		},
 		{
 			key: 'talkover/clean',
 			label: m.website_technology_row_talkover,
-			outcome: { hits: 20, total: 20 },
-			onsetMs: 3041.314,
-			timing: { hits: 20, total: 20 }
+			outcome: { hits: 17, total: 20 },
+			onsetMs: 3680.882,
+			timing: { hits: 17, total: 20 }
 		},
 		{
 			key: 'followup/clean',
 			label: m.website_technology_row_followup,
-			outcome: { hits: 19, total: 20 },
-			onsetMs: 2943.779,
-			timing: { hits: 39, total: 40 }
+			outcome: { hits: 20, total: 20 },
+			onsetMs: 3440.5745,
+			timing: { hits: 40, total: 40 }
 		},
 		{
 			key: 'correction/clean',
 			label: m.website_technology_row_correction,
 			outcome: { hits: 19, total: 20 },
-			onsetMs: 3042.395,
-			timing: { hits: 39, total: 40 }
+			onsetMs: 3760.156,
+			timing: { hits: 38, total: 40 }
 		},
 		{
 			key: 'correction/street_5',
 			label: m.website_technology_row_correction_street,
-			outcome: { hits: 20, total: 20 },
-			onsetMs: 3109.285,
-			timing: { hits: 40, total: 40 }
+			outcome: { hits: 19, total: 20 },
+			onsetMs: 3690.7965,
+			timing: { hits: 38, total: 40 }
 		},
 		{
 			key: 'correction/quiet_clean',
 			label: m.website_technology_row_correction_quiet,
-			outcome: { hits: 20, total: 20 },
-			onsetMs: 3207.9480000000003,
-			timing: { hits: 40, total: 40 }
+			outcome: { hits: 19, total: 20 },
+			onsetMs: 3752.1405,
+			timing: { hits: 38, total: 40 }
 		},
 		{
 			key: 'hold/clean',
 			label: m.website_technology_row_hold,
 			outcome: { hits: 20, total: 20 },
-			onsetMs: 2844.138,
+			onsetMs: 3465.6745,
 			timing: { hits: 20, total: 20 }
 		}
 	] satisfies BenchmarkCondition[]

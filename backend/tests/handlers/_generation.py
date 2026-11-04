@@ -42,13 +42,24 @@ def completion_response(completion: ChatCompletion, request: dict) -> "ChatCompl
     for choice in completion.choices:
         message = choice.message
         calls = message.tool_calls or []
-        if (
-            len(calls) == 1
-            and calls[0].type == "function"
-            and calls[0].function.name == "conversation_turn"
-            and not message.content
-        ):
-            message.content = sentence_arguments(calls[0].function.arguments)
+        if len(calls) == 1 and calls[0].type == "function" and not message.content:
+            function = calls[0].function
+            union = "oneOf" in request["response_format"]["json_schema"]["schema"]
+            if function.name == "conversation_turn":
+                content = sentence_arguments(function.arguments)
+                if union:
+                    content = '{"kind":"conversation","turn":' + content + "}"
+            elif union:
+                content = (
+                    '{"kind":"external","name":'
+                    + orjson.dumps(function.name).decode()
+                    + ',"arguments":'
+                    + function.arguments
+                    + "}"
+                )
+            else:
+                continue
+            message.content = content
             message.tool_calls = None
             if choice.finish_reason == "tool_calls":
                 choice.finish_reason = "stop"

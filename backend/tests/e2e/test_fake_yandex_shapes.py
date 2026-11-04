@@ -74,3 +74,71 @@ async def test_an_undeclared_scripted_tool_fails_at_the_generation_boundary():
     fake.transcripts.append({"caller": True, "text": DEFAULT_CALLER_SCRIPT, "item_id": "stt_caller"})
     with pytest.raises(ValueError, match="absent from captured catalog"):
         fake.outcome(NATIVE_REQUEST)
+
+
+def test_tool_chain_cannot_advance_on_unrelated_stale_or_duplicate_receipts():
+    fake = FakeYandex()
+    tape = [
+        {"name": "lookup", "arguments": {"account": "north"}, "chain": True},
+        {"name": "lookup", "arguments": {"account": "north"}, "chain": True},
+        {"name": "write", "arguments": {"customer_id": 5150}},
+    ]
+    fake.configure(SessionShape(tool_calls=orjson.dumps(tape).decode()))
+    fake.transcripts.append({"caller": True, "text": DEFAULT_CALLER_SCRIPT, "item_id": "stt_caller"})
+    body = {
+        **NATIVE_REQUEST,
+        "messages": list(NATIVE_REQUEST["messages"]),
+        "tools": [
+            {"type": "function", "function": {"name": item["name"], "parameters": {"type": "object"}}} for item in tape
+        ],
+    }
+
+    def request(identity, name, account):
+        return {
+            "role": "user",
+            "content": orjson.dumps(
+                {
+                    "source": "Зафиксированное обращение к инструменту",
+                    "call_id": identity,
+                    "name": name,
+                    "arguments": orjson.dumps({"account": account}).decode(),
+                }
+            ).decode(),
+        }
+
+    def receipt(identity):
+        return {
+            "role": "user",
+            "content": orjson.dumps(
+                {
+                    "source": "Зафиксированный результат обращения к инструменту",
+                    "call_id": identity,
+                    "result": '{"customer_id":5150}',
+                }
+            ).decode(),
+        }
+
+    body["messages"].append(request("call_old", "lookup", "north"))
+    assert fake.outcome(body)[0]["name"] == "lookup"
+    for entries in (
+        [receipt("call_old")],
+        [receipt("call_unrelated")],
+        [request("call_wrong_name", "different", "north"), receipt("call_wrong_name")],
+        [request("call_wrong_account", "lookup", "south"), receipt("call_wrong_account")],
+        [request("call_current", "lookup", "north")],
+    ):
+        body["messages"].extend(entries)
+        assert fake.outcome(body)[0]["type"] == "message"
+        assert fake.tool_idx == 1
+    body["messages"].append(receipt("call_current"))
+    assert fake.outcome(body)[0]["name"] == "lookup"
+    assert fake.tool_idx == 2
+    body["messages"].append(receipt("call_current"))
+    assert fake.outcome(body)[0]["type"] == "message"
+    assert fake.tool_idx == 2
+    body["messages"].append(request("call_next", "lookup", "north"))
+    assert fake.outcome(body)[0]["type"] == "message"
+    assert fake.tool_idx == 2
+    body["messages"].append(receipt("call_next"))
+    assert fake.outcome(body)[0]["name"] == "write"
+    assert fake.tool_idx == 3

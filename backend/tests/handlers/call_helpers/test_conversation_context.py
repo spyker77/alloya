@@ -11,6 +11,7 @@ from src.handlers.call_helpers.conversation_context import (
     PEER_SPEECH_SOURCE,
     PLATFORM_SPEECH_SOURCE,
     TOOL_EVIDENCE_BYTES,
+    TOOL_RECEIPT_SOURCE,
     AnchoredItems,
     ConversationContext,
     ConversationParticipant,
@@ -65,10 +66,17 @@ def test_chat_projection_preserves_tool_identity_order_and_trust_roles():
     assert messages[0] == {"role": "system", "content": "Правила компании"}
     assert messages[-2] == {"role": "system", "content": "Результат неизвестен"}
     assert messages[1] == items[0] and messages[-1] == items[-1]
-    assert [call["id"] for call in messages[2]["tool_calls"]] == ["call_a", "call_b"]
-    assert messages[3:5] == [
-        {"role": "tool", "tool_call_id": "call_a", "content": "Источник A"},
-        {"role": "tool", "tool_call_id": "call_b", "content": "Источник B"},
+    assert [message["role"] for message in messages[2:6]] == ["user"] * 4
+    assert [orjson.loads(message["content"]) for message in messages[2:6]] == [
+        {"source": "Зафиксированное обращение к инструменту", "call_id": "call_a", "name": "lookup", "arguments": "{}"},
+        {
+            "source": "Зафиксированное обращение к инструменту",
+            "call_id": "call_b",
+            "name": "lookup_other",
+            "arguments": "{}",
+        },
+        {"source": TOOL_RECEIPT_SOURCE, "call_id": "call_a", "result": "Источник A"},
+        {"source": TOOL_RECEIPT_SOURCE, "call_id": "call_b", "result": "Источник B"},
     ]
     with pytest.raises(ValueError, match="Unsupported"):
         chat_messages([{"type": "unexpected"}], "Правила компании")
