@@ -6439,11 +6439,11 @@ async def test_recognition_keeps_resumed_speech_in_its_original_acoustic_input(m
         consumed.set()
         await current.task
 
-    for window_ms in (500, 250):
+    for window_ms in (500, 200):
         monkeypatch.setattr(cascade, "MANUAL_RESUME_AFTER_COMMIT_MS", window_ms)
         for prefix, suffix in (("одиннадцать", "нет двенадцать"), ("мне нужно записаться на", "маникюр")):
             transcripts = {first: prefix, continuation: suffix, first + continuation: f"{prefix} {suffix}"}
-            for resume_ms in (None, 0, 249, 250, 251, 499, 500, 501):
+            for resume_ms in (None, 0, 199, 200, 201, 499, 500, 501):
                 for close_first in (
                     (False, True) if resume_ms == window_ms else (bool(resume_ms and resume_ms > window_ms),)
                 ):

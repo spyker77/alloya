@@ -282,7 +282,7 @@ def test_pending_commit_continuation_preserves_unsubmitted_audio_without_minting
             frames = [index.to_bytes(2, "little") * (RATE * chunk_ms // 1000) for index in range(1, 5)]
             for frame in frames:
                 assert not take(e.caller_audio(frame, RATE), ForwardCallerAudio)
-            clock.advance_ms(400)
+            clock.advance_ms(MANUAL_RESUME_AFTER_COMMIT_MS - 100)
 
             intents = e.voice_started()
             forwarded = take(intents, ForwardCallerAudio)[0]
