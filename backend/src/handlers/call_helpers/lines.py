@@ -39,10 +39,9 @@ CALLBACK_CONFIRM_DICTATED_PREFIX = "Готово, перезвоним на пр
 CALLBACK_MOVED_PREFIX = "Перенесли, перезвоним вам "
 CALLBACK_MOVED_DICTATED_PREFIX = "Перенесли, перезвоним на продиктованный номер "
 CALLBACK_SOON_WORDING = "в ближайшие минуты"
-CALLBACK_NUMBER_REPEAT_LINE = "Я не расслышала номер полностью. Продиктуйте его, пожалуйста, ещё раз."
+CALLBACK_NUMBER_REPEAT_LINE = "Продиктуйте, пожалуйста, номер для перезвона полностью."
 CALLBACK_NUMBER_REPEAT_LINE_DTMF = (
-    "Я не расслышала номер полностью. Продиктуйте его ещё раз — или наберите прямо на клавиатуре телефона, "
-    "в конце нажмите решётку."
+    "Продиктуйте номер для перезвона полностью или наберите его на клавиатуре телефона и нажмите решётку."
 )
 CALLBACK_UNAVAILABLE_LINE = "Не получилось запланировать звонок — подскажите, пожалуйста, дату и время ещё раз."
 CALLBACK_UNVERIFIED_LINE = "Не удалось проверить условия перезвона. Звонок пока не назначен."
@@ -67,15 +66,10 @@ MAX_LENGTH_FAREWELL_LINE_OUTBOUND = "К сожалению, время звон�
 TRANSFER_UNAVAILABLE_LINE_MASCULINE = (
     "К сожалению, перевести звонок сейчас не получается. Давайте я постараюсь помочь сам."
 )
-CALLBACK_NUMBER_REPEAT_LINE_MASCULINE = "Я не расслышал номер полностью. Продиктуйте его, пожалуйста, ещё раз."
 OPT_OUT_CONFIRM_LINE = "Поняла, больше не побеспокоим — убрала ваш номер из обзвона."
 OPT_OUT_CONFIRM_LINE_MASCULINE = "Понял, больше не побеспокоим — убрал ваш номер из обзвона."
 OPT_OUT_ACKNOWLEDGED_LINE = "Хорошо, поняла вас. Извините за беспокойство."
 OPT_OUT_ACKNOWLEDGED_LINE_MASCULINE = "Хорошо, понял вас. Извините за беспокойство."
-CALLBACK_NUMBER_REPEAT_LINE_DTMF_MASCULINE = (
-    "Я не расслышал номер полностью. Продиктуйте его ещё раз — или наберите прямо на клавиатуре телефона, "
-    "в конце нажмите решётку."
-)
 
 
 class SpokenLineEnum(StrEnum):
@@ -135,21 +129,21 @@ SPOKEN_LINES: dict[SpokenLineEnum, dict[CallDirectionEnum, dict[VoiceGenderEnum,
     SpokenLineEnum.CALLBACK_NUMBER_REPEAT: {
         CallDirectionEnum.INCOMING: {
             VoiceGenderEnum.FEMININE: CALLBACK_NUMBER_REPEAT_LINE,
-            VoiceGenderEnum.MASCULINE: CALLBACK_NUMBER_REPEAT_LINE_MASCULINE,
+            VoiceGenderEnum.MASCULINE: CALLBACK_NUMBER_REPEAT_LINE,
         },
         CallDirectionEnum.OUTGOING: {
             VoiceGenderEnum.FEMININE: CALLBACK_NUMBER_REPEAT_LINE,
-            VoiceGenderEnum.MASCULINE: CALLBACK_NUMBER_REPEAT_LINE_MASCULINE,
+            VoiceGenderEnum.MASCULINE: CALLBACK_NUMBER_REPEAT_LINE,
         },
     },
     SpokenLineEnum.CALLBACK_NUMBER_REPEAT_DTMF: {
         CallDirectionEnum.INCOMING: {
             VoiceGenderEnum.FEMININE: CALLBACK_NUMBER_REPEAT_LINE_DTMF,
-            VoiceGenderEnum.MASCULINE: CALLBACK_NUMBER_REPEAT_LINE_DTMF_MASCULINE,
+            VoiceGenderEnum.MASCULINE: CALLBACK_NUMBER_REPEAT_LINE_DTMF,
         },
         CallDirectionEnum.OUTGOING: {
             VoiceGenderEnum.FEMININE: CALLBACK_NUMBER_REPEAT_LINE_DTMF,
-            VoiceGenderEnum.MASCULINE: CALLBACK_NUMBER_REPEAT_LINE_DTMF_MASCULINE,
+            VoiceGenderEnum.MASCULINE: CALLBACK_NUMBER_REPEAT_LINE_DTMF,
         },
     },
     SpokenLineEnum.MAX_LENGTH_WARNING: {

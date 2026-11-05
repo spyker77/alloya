@@ -132,7 +132,7 @@ from src.utils import time_utils
 from src.utils.time_utils import utcnow
 from tests._transcript import line_synthesizer
 from tests.e2e.fake_speechkit import RETRY_AUDIO_CHUNKS, FaultingSynthesizer
-from tests.handlers._factories import DrivenClock, native_response_created
+from tests.handlers._factories import DrivenClock, drain_handlers, native_response_created
 from tests.handlers._parity import (
     LEG_IDS,
     LEGS,
@@ -4030,6 +4030,190 @@ async def test_native_callback_keeps_the_independent_question_owed(
     await h._cp_await_tail()
     assert await leg.assistant_lines() == [*notice, answer]
     assert h.debt.answered_turn == h._cp_caller_turns
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_incomplete_callback_keeps_the_question_and_fresh_consent(
+    monkeypatch,
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    subtests,
+):
+    monkeypatch.setattr(CONFIG, "TIMEZONE", "Europe/Moscow")
+    expected_utc = datetime(2099, 1, 2, 15, tzinfo=ZoneInfo("Europe/Moscow")).astimezone(UTC)
+    for missing in ("time", "number"):
+        for withdraw in (False, True):
+            with subtests.test(missing=missing, withdraw=withdraw):
+                leg = await lifecycle_leg(make_leg)
+                h = leg.h
+                try:
+                    h.assistant_config.workspace_id = None
+                    h.state.waiting_for_initial_greeting = False
+                    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+                    h._cp_spawn_control_tail = type(h)._cp_spawn_control_tail.__get__(h)
+                    request = (
+                        "Перезвоните на этот номер. А сколько стоит стрижка?"
+                        if missing == "time"
+                        else "Перезвоните 2 января 2099 года в 15:00 на другой номер. А сколько стоит стрижка?"
+                    )
+                    leg.seed_messages([MessageInput(SpeakerEnum.CALLER, request)])
+                    h._cp_conversation_context().caller_started_at[0] = h.clock.now()
+                    h._cp_on_accepted_caller_turn()
+                    extracted = _stub_callback_extract(
+                        monkeypatch,
+                        ExtractedCallback(
+                            request_turn=0,
+                            request_state=CallbackRequestEnum.ACTIVE,
+                            destination=CallbackDestinationEnum.CURRENT_LINE
+                            if missing == "time"
+                            else CallbackDestinationEnum.ALTERNATE,
+                            datetime_iso=None if missing == "time" else "2099-01-02T15:00:00",
+                        ),
+                    )
+                    response_id = "resp_incomplete_callback"
+                    completion = {
+                        "type": "response.done",
+                        "response": {"id": response_id, "status": "completed", "output": []},
+                        "control": {
+                            "action": "stay",
+                            "target": None,
+                            "actions": ["schedule_callback"],
+                            "intent": "question",
+                            "callback": extracted.model_dump(mode="json"),
+                        },
+                    }
+                    await _lifecycle_event(leg, native_response_created(h, response_id))
+                    assert await h._cp_admit_composed_reply(response_id, True) is not None
+                    await _lifecycle_event(leg, completion)
+                    await h._cp_await_tail()
+                    if missing == "time":
+                        clarification = CALLBACK_TIME_LINE
+                    else:
+                        clarification = (
+                            CALLBACK_NUMBER_REPEAT_LINE_DTMF if leg.name == "telephony" else CALLBACK_NUMBER_REPEAT_LINE
+                        )
+                    assert await leg.assistant_lines() == [clarification]
+                    assert leg.audio_emitted()
+                    assert h._cp_callback_result_notice is None
+                    assert len(directed_requests(wire_frames(h.provider_ws))) == 1
+                    assert h.debt.answered_turn != h._cp_caller_turns
+                    await _lifecycle_event(leg, completion)
+                    await h._cp_await_tail()
+                    assert await leg.assistant_lines() == [clarification]
+                    assert len(directed_requests(wire_frames(h.provider_ws))) == 1
+                    assert h.debt.answered_turn != h._cp_caller_turns
+
+                    response_id = "resp_missing_callback_answer"
+                    answer = "Стрижка стоит 3200 рублей."
+                    await _lifecycle_event(leg, native_response_created(h, response_id))
+                    await _lifecycle_event(leg, _lifecycle_audio(response_id))
+                    answer_completion = _lifecycle_done(response_id, answer)
+                    answer_completion["control"] = {
+                        "action": "stay",
+                        "target": None,
+                        "actions": [],
+                        "intent": "question",
+                        "callback": None,
+                    }
+                    await _lifecycle_event(leg, answer_completion)
+                    await h._cp_await_tail()
+                    assert await leg.assistant_lines() == [clarification, answer]
+                    assert h.debt.answered_turn == h._cp_caller_turns
+                    assert h._cp_callback_result_notice is None
+
+                    detail = (
+                        "2 января 2099 года в 15:00"
+                        if missing == "time"
+                        else "Семь ноль ноль ноль сто двадцать три сорок пять шестьдесят семь"
+                    )
+                    h.state.messages.append(MessageInput(SpeakerEnum.CALLER, detail))
+                    h._cp_conversation_context().caller_started_at[len(h.state.messages) - 1] = h.clock.now()
+                    h._cp_on_accepted_caller_turn()
+                    complete = extracted.model_copy(
+                        update={
+                            "request_turn": len(control_plane.callback_transcript(h.state.messages)) - 1,
+                            "datetime_iso": "2099-01-02T15:00:00",
+                            "phone": "70001234567" if missing == "number" else None,
+                        }
+                    )
+                    await _callback_fire(leg, complete)
+                    readback = h._cp_current_callback_readback()
+                    destination = (
+                        "на номер семь, ноль, ноль, ноль, один, два, три, четыре, пять, шесть, семь"
+                        if missing == "number"
+                        else "на номер, с которого звоните"
+                    )
+                    expected_readback = f"Перезвонить 2 января 2099 года в 15:00 {destination}, всё верно?"
+                    assert readback is not None
+                    assert readback.terms.callback_dt == expected_utc
+                    assert readback.terms.target_number == ("+70001234567" if missing == "number" else None)
+                    assert readback.line == expected_readback
+                    delivered_at = h._cp_readback_delivered_at(readback.after_sequence)
+                    assert delivered_at is not None and delivered_at <= h.clock.now()
+                    assert await leg.assistant_lines() == [clarification, answer, expected_readback]
+                    assert h._cp_callback_result_notice is None
+                    assert not await h._cp_commit_consented_callback()
+                    if leg.name == "telephony":
+                        assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == h.call.id)) is None
+                    else:
+                        assert not any(c.args[0].get("type") == "test_mode" for c in h.send_to_browser.await_args_list)
+                    h.state.messages.append(
+                        MessageInput(SpeakerEnum.CALLER, "Нет, отмените перезвон" if withdraw else "Да, всё верно")
+                    )
+                    h._cp_conversation_context().caller_started_at[len(h.state.messages) - 1] = h.clock.now()
+                    h._cp_on_accepted_caller_turn()
+                    consent = complete.model_copy(
+                        update={
+                            "request_turn": len(control_plane.callback_transcript(h.state.messages)) - 1,
+                            "request_state": CallbackRequestEnum.WITHDRAWN
+                            if withdraw
+                            else CallbackRequestEnum.CONFIRMED,
+                            **(
+                                {"datetime_iso": None, "phone": None, "destination": CallbackDestinationEnum.UNCHANGED}
+                                if withdraw
+                                else {}
+                            ),
+                        }
+                    )
+                    await _callback_fire(leg, consent)
+                    await _callback_fire(leg, consent)
+                    await h._cp_commit_consented_callback()
+                    assert bool(h._cp_callback_result_notice) is (not withdraw)
+                    if withdraw:
+                        result = "Хорошо, перезванивать не будем."
+                    elif missing == "number":
+                        result = "Готово, перезвоним на продиктованный номер 2 января в 15:00."
+                    else:
+                        result = "Готово, перезвоним вам 2 января в 15:00."
+                    assert await leg.assistant_lines() == [clarification, answer, expected_readback, result]
+                    if leg.name == "telephony":
+                        rows = list(await db_session.scalars(select(Call).where(Call.parent_call_id == h.call.id)))
+                        assert len(rows) == int(not withdraw)
+                        if rows:
+                            current_line = (
+                                h.call.outgoing_number
+                                if h.call.direction is CallDirectionEnum.INCOMING
+                                else h.call.called_number
+                            )
+                            assert rows[0].called_number == ("+70001234567" if missing == "number" else current_line)
+                            assert rows[0].scheduled_at == expected_utc
+                            assert rows[0].status is CallStatusEnum.SCHEDULED
+                            assert rows[0].schedule_type is ScheduleTypeEnum.SCHEDULED
+                    else:
+                        receipts = [
+                            c.args[0]["message"]
+                            for c in h.send_to_browser.await_args_list
+                            if c.args[0].get("type") == "test_mode"
+                        ]
+                        subject = "Перезвон на +70001234567" if missing == "number" else "Перезвон"
+                        assert receipts == (
+                            [] if withdraw else [f"{subject} 02.01 в 15:00 — в тестовом звонке не создаётся."]
+                        )
+                    control_plane.callback_extract_agent.run.assert_not_awaited()
+
+                finally:
+                    await drain_handlers([h])
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
