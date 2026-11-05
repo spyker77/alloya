@@ -35,5 +35,6 @@ call_end_agent = Agent(
     build_yandex_agent_model(ENDING_MODEL),
     output_type=CallEnding,
     instructions=INSTRUCTIONS,
+    model_settings={"temperature": 0},
     defer_model_check=True,
 )

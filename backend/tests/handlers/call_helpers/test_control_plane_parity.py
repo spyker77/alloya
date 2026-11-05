@@ -9648,8 +9648,9 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
     if leg.name == "telephony":
         h.lifecycle_manager.terminate_call = AsyncMock(return_value=True)
     h.state.waiting_for_initial_greeting = False
+    question = "По воскресеньям работаете? Спасибо, до свидания."
     await h._cp_commit_caller_turn(
-        "По воскресеньям работаете? Спасибо, до свидания.",
+        question,
         TurnPlacementEnum.NEW_TURN,
         h.clock.now(),
         False,
@@ -9660,6 +9661,7 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
     stopped = False
     checked_at = None
     end_requested_at = None
+    ending_inputs = []
     apply_end = h._cp_apply_end
     overlap = stop in (
         "echo_before_check",
@@ -9730,6 +9732,7 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
 
     async def check(prompt, usage):
         nonlocal checked, checked_at
+        ending_inputs.append(orjson.loads(prompt))
         if stop == "none":
             assert not h.turn.audio_forwarded
             assert h.debt.answered_turn == origin.caller_turn == h._cp_caller_turns
@@ -9797,6 +9800,16 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
     assert (end_requested_at is None) is (interrupted or replaced or caller_pending)
     skipped = stop in ("caller_tail", "callback_tail") or (before_tail and leg.name == "web")
     assert caller_finished.await_count == int(not skipped)
+    assert ending_inputs == (
+        []
+        if skipped
+        else [
+            [
+                {"speaker": "caller", "content": question, "interrupted": False},
+                {"speaker": "assistant", "content": answer, "interrupted": False},
+            ],
+        ]
+    )
     dispatch.assert_not_awaited()
     if overlap and leg.name == "telephony" and not skipped:
         assert stopped

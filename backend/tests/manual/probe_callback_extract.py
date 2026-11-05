@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from pydantic_ai import capture_run_messages
+from pydantic_ai.messages import ModelMessagesTypeAdapter
+
 from src.ai.agents.callback_extract_agent import (
     CallbackDeps,
     callback_extract_agent,
@@ -590,14 +593,16 @@ async def run_case(case: Case, now: datetime) -> list[str]:
         speaker, separator, content = line.partition(": ")
         assert separator
         transcript.append(MessageInput(speaker=roles[speaker], content=content))
-    try:
-        async with asyncio.timeout(CALLBACK_EXTRACT_DEADLINE):
-            result = await callback_extract_agent.run(
-                callback_prompt(transcript),
-                deps=CallbackDeps(current_time=now, transcript=tuple(transcript)),
-            )
-    except Exception as error:
-        return [f"extraction failed: {type(error).__name__}: {error}"]
+    with capture_run_messages() as messages:
+        try:
+            async with asyncio.timeout(CALLBACK_EXTRACT_DEADLINE):
+                result = await callback_extract_agent.run(
+                    callback_prompt(transcript),
+                    deps=CallbackDeps(current_time=now, transcript=tuple(transcript)),
+                )
+        except Exception as error:
+            print(f"EXTRACT_FAILURE  {case.name} {ModelMessagesTypeAdapter.dump_json(messages).decode()}", flush=True)
+            return [f"extraction failed: {type(error).__name__}: {error}"]
     extracted = result.output
     print(f"EXTRACT  {case.name} {extracted.model_dump_json()}", flush=True)
     problems = []

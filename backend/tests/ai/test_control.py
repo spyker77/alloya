@@ -202,6 +202,7 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
             )
             assert requests[0]["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
             assert requests[0]["reasoning_effort"] == "none"
+            assert all(request["temperature"] == 0 for request in requests)
             assert orjson.loads(requests[0]["messages"][-1]["content"]) == [
                 {"speaker": message.speaker, "content": message.content, "interrupted": False} for message in messages
             ]

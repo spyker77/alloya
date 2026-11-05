@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 import orjson
 import pytest
 from pydantic import ValidationError
+from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
 
 from src.ai.agents.callback_extract_agent import (
     CallbackDeps,
@@ -23,6 +25,32 @@ from src.utils.time_utils import current_business_time
 from tests.manual import probe_callback_extract as probe
 from tests.manual._conversation_runner import RunResult, score
 from tests.manual._reception_scenarios import PRAGMATICS as SCENARIOS
+
+
+@pytest.mark.parametrize(
+    ("output", "cause"),
+    [
+        ({}, "validation_error"),
+        ({"request_turn": 0, "request_state": "absent", "destination": "unchanged"}, "model_retry"),
+    ],
+)
+async def test_callback_probe_retains_validation_failures(capsys, output, cause):
+    case = next(case for case in probe.CASES if case.name == "delivery-is-not-a-callback")
+
+    def respond(messages, info):
+        return ModelResponse([ToolCallPart(info.output_tools[0].name, output)])
+
+    with probe.callback_extract_agent.override(model=FunctionModel(respond)):
+        problems = await probe.run_case(case, probe.CALLER_TIME)
+
+    assert len(problems) == 1 and "Exceeded maximum output retries (1)" in problems[0]
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("EXTRACT_FAILURE"))
+    messages = orjson.loads(line.split(" ", 3)[-1])
+    responses = [message for message in messages if message["kind"] == "response"]
+    assert len(responses) == 2
+    assert [message["parts"][0]["args"] for message in responses] == [output, output]
+    retries = [part for message in messages for part in message["parts"] if part.get("outcome") == "retried"]
+    assert retries and retries[0]["retry"]["cause"] == cause
 
 
 @pytest.mark.parametrize("outcome", ["timeout", "provider_error"])

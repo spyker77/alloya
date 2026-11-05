@@ -179,7 +179,12 @@ callback_extract_agent = Agent(
 def validate_callback_source(ctx: RunContext[CallbackDeps], output: ExtractedCallback) -> ExtractedCallback:
     if not callback_output_valid(output, ctx.deps.transcript):
         raise ModelRetry(
-            "Недопустимая ссылка на реплику или конфликт номера и адресата. Исправь результат по расшифровке."
+            f"Недопустимый request_turn={output.request_turn} для request_state={output.request_state.value} "
+            "или конфликт phone/destination. Исправление ссылки само по себе не меняет состояние просьбы. "
+            "Для active выбери turn просьбы caller о звонке; для withdrawn — отмены caller; для absent — null. "
+            "Для confirmed нужна реплика caller после полного повторения условий assistant. "
+            "Не превращай подтверждение только номера в согласие с временем звонка ради допустимой ссылки. "
+            "phone допустим только при destination=alternate."
         )
     return output
 
