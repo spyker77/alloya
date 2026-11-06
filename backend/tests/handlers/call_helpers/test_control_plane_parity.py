@@ -8130,6 +8130,21 @@ async def test_callback_recovery_reveals_changed_terms_and_requires_fresh_consen
     monkeypatch.setattr(CONFIG, "TIMEZONE", "Europe/Moscow")
     cases = (
         (
+            "asap-change-lost-time",
+            [
+                (SpeakerEnum.CALLER, "Перезвоните поскорее на другой номер: 8 000 953 00 98"),
+                (SpeakerEnum.ASSISTANT, "Перезвонить в ближайшие минуты на номер 8 000 953 00 98, всё верно?"),
+                (SpeakerEnum.CALLER, "Нет, лучше завтра в три часа дня"),
+            ],
+            CallbackRequestEnum.ACTIVE,
+            CallbackDestinationEnum.ALTERNATE,
+            None,
+            "2026-10-10T15:00:00",
+            "80009530098",
+            "+375009530098",
+            "Завтра в три часа дня, на продиктованный номер",
+        ),
+        (
             "shifted-agreed-time",
             [
                 (SpeakerEnum.CALLER, "Перезвоните через час на этот номер"),
@@ -8220,7 +8235,7 @@ async def test_callback_recovery_reveals_changed_terms_and_requires_fresh_consen
                     i for i, (speaker, _) in enumerate(history) if speaker is SpeakerEnum.CALLER
                 )
                 prior_readback = None
-                if state is CallbackRequestEnum.CONFIRMED:
+                if state is CallbackRequestEnum.CONFIRMED or name == "asap-change-lost-time":
                     leg.seed_messages([MessageInput(speaker, content) for speaker, content in history[:-2]])
                     h._cp_caller_turns -= 1
                     initial = _stub_callback_extract(
@@ -8228,7 +8243,8 @@ async def test_callback_recovery_reveals_changed_terms_and_requires_fresh_consen
                         ExtractedCallback(
                             request_turn=len(history) - 3,
                             request_state=CallbackRequestEnum.ACTIVE,
-                            datetime_iso=agreed_time,
+                            datetime_iso=None if name == "asap-change-lost-time" else agreed_time,
+                            asap=name == "asap-change-lost-time",
                             phone=phone,
                             destination=CallbackDestinationEnum.ALTERNATE
                             if phone
@@ -8264,6 +8280,8 @@ async def test_callback_recovery_reveals_changed_terms_and_requires_fresh_consen
                     assert "на номер, с которого звоните" in question.line
                     question_line = question.line
                 assert question_line in await leg.assistant_lines()
+                assert not await h._cp_commit_consented_callback()
+                control_plane.callback_extract_agent.run.assert_not_awaited()
                 if leg.name == "telephony":
                     assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == h.call.id)) is None
                 else:
@@ -8326,7 +8344,9 @@ async def test_callback_recovery_reveals_changed_terms_and_requires_fresh_consen
                 assert (notice is None) is withdraw
                 lines = await leg.assistant_lines()
                 assert lines.count(question_line) == 1
-                assert lines.count(readback.line) == 1 + int(prior_readback is not None)
+                assert lines.count(readback.line) == 1 + int(
+                    prior_readback is not None and prior_readback.line == readback.line
+                )
                 if notice is not None:
                     assert notice.terms == readback.terms
                     assert notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
