@@ -174,10 +174,6 @@ export const website_contacts_meta_description = (): string =>
 export const website_contacts_meta_title = (): string => 'Контакты · аллоя';
 export const website_contacts_subtitle = (): string => 'Вопросы, предложения, сотрудничество — напишите нам.';
 export const website_contacts_hero_title = (): string => 'Мы на связи.';
-export const website_cookienotice_accept = (): string => 'Хорошо';
-export const website_cookienotice_aria = (): string => 'Уведомление об использовании файлов cookie';
-export const website_cookienotice_link = (): string => 'cookie';
-export const website_cookienotice_text = (): string => 'Пользуясь сайтом, вы соглашаетесь с использованием файлов';
 export const website_cta_primary = (): string => 'Узнать цены';
 export const website_cta_subtitle = (): string =>
 	'Выберите роль. Через пять минут — первый пробный разговор. 60 минут бесплатно, без карты.';

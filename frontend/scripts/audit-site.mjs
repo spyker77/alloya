@@ -70,7 +70,7 @@ export function reportResults(rows) {
 	return failures.length ? 1 : 0;
 }
 
-async function auditPage(ctx, base, entry, acceptNotice) {
+async function auditPage(ctx, base, entry) {
 	const page = await ctx.newPage();
 	const errors = [],
 		failed = [];
@@ -85,11 +85,6 @@ async function auditPage(ctx, base, entry, acceptNotice) {
 
 	try {
 		const resp = await page.goto(new URL(entry.path, base).href, { waitUntil: 'networkidle', timeout: 30000 });
-		if (acceptNotice && resp?.status() === 200) {
-			const notice = page.getByRole('region', { name: /cookie/i });
-			await notice.getByRole('button').click({ timeout: 10000 });
-			await notice.waitFor({ state: 'hidden' });
-		}
 
 		const data = await page.evaluate(() => {
 			const q = (s) => document.querySelector(s);
@@ -148,7 +143,7 @@ async function main() {
 		const pages = await parser.evaluate(sitemapPages, await response.text());
 		await parser.close();
 		const rows = [];
-		for (const entry of pages) rows.push(await auditPage(ctx, base, entry, rows.length === 0));
+		for (const entry of pages) rows.push(await auditPage(ctx, base, entry));
 		process.exitCode = reportResults(rows);
 	} finally {
 		await browser.close();

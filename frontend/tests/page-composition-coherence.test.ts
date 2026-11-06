@@ -66,7 +66,6 @@ describe('website page composition', () => {
 		for (const path of [
 			join(COMPONENTS, 'ComparisonSection.svelte'),
 			join(COMPONENTS, 'McpClientPage.svelte'),
-			join(COMPONENTS, 'CookieNotice.svelte'),
 			join(WEBSITE, 'mcp/+page.svelte'),
 			join(WEBSITE, 'contacts/+page.svelte'),
 			join(WEBSITE, 'solutions/missed-calls/+page.svelte')

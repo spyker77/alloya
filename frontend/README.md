@@ -60,7 +60,7 @@ Use `make frontend-lint frontend-check frontend-test frontend-build` at the repo
 
 ### Diagnostic tools (rarely needed)
 
-- `npm run audit-site` — manual desktop/mobile browser audit of every URL in the served sitemap; defaults to `http://localhost` (`AUDIT_BASE` overrides it). Uses Playwright Chromium, or an installed browser executable via `AUDIT_CHROME`. Accepts the cookie notice through its UI. Exits `1` on defects, setup/navigation failures or an empty sitemap; metadata-length suggestions are advisory and do not fail the run. Sitemap canonicals are preserved while paths are audited on the selected local/remote origin. The browser crawl is not part of CI; discovery and verdict regression tests are.
+- `npm run audit-site` — manual desktop/mobile browser audit of every URL in the served sitemap; defaults to `http://localhost` (`AUDIT_BASE` overrides it). Uses Playwright Chromium, or an installed browser executable via `AUDIT_CHROME`. Exits `1` on defects, setup/navigation failures or an empty sitemap; metadata-length suggestions are advisory and do not fail the run. Sitemap canonicals are preserved while paths are audited on the selected local/remote origin. The browser crawl is not part of CI; discovery and verdict regression tests are.
 - `npm run detect-orphan-messages` — full list of unused message keys (lint shows count only)
 - `npm run detect-missing-translations` — list of backend-referenced keys that have no frontend translation
 - `npm run detect-duplicates` — jscpd code-duplication report
