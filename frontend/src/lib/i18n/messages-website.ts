@@ -1557,6 +1557,6 @@ export const website_story_ecommerce_4_prompt = (): string => 'Интересн�
 export const website_story_ecommerce_4_title = (): string => 'Клиент заинтересован';
 export const website_story_ecommerce_4_detail = (): string => 'Просит перезвонить вечером';
 
-export const website_demo_phone_label = (): string => 'Поговорить с аллоей';
+export const website_demo_phone_label = (): string => 'Позвонить ИИ';
 export const website_demo_link = (): string => 'Попробовать демо';
 export const website_demo_copy_number = (): string => 'Скопировать номер';
