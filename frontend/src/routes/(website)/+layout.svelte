@@ -78,7 +78,7 @@
 			label: () => m.website_nav_assistants(),
 			icon: Users,
 			isActive: () => page.url.pathname.startsWith('/assistants'),
-			children: ASSISTANT_ROLES.filter((r) => r.slug !== 'custom').map((r) => {
+			children: ASSISTANT_ROLES.map((r) => {
 				const msgs = websiteRoleMessages(r.i18nKey);
 				return {
 					href: `/assistants/${r.slug}`,

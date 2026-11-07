@@ -17,6 +17,17 @@ engineering cases are not a pristine holdout. Café/bystander replays separately
 interruptions and lost-answer recovery; endpoint scores do not establish speaker isolation.
 Inputs, attempts and verdicts are retained in `output/eou-cafe-20261026.s3f182vd/RESULTS.txt`.
 
+The 2026-11-06 streaming-replacement headroom audit paired 65 endpoint windows with 26 caller turns
+from eight retained RU calls. On the six ordinary factual turns, removing the final score's compute
+projects 169 ms median savings; a previous run of the same inputs projects 186 ms. A perfect first
+verdict at existing VAD closure projects 172/189 ms. These are timing bounds, not achieved gains or
+independent-question validation, and do not meet the declared 500 ms ordinary-answer target.
+No replacement model was trained or promoted. Faster positive-score arrival also creates two early
+commits in retained pause-ordering replays; the existing continuation and consent owners cannot be
+removed on that evidence. Keep recognition/query availability and overlapping retrieval explicit when
+assessing a future model. Source hashes, optimistic oracles, callback tails, failures and replay limits:
+`output/streaming-eou-headroom-20261106/RESULTS.txt`.
+
 ## Re-run the ladder sweep locally (no provider, no traffic needed)
 
 The endpoint schedule is decided offline, on this machine, in minutes. Production traffic is not an instrument

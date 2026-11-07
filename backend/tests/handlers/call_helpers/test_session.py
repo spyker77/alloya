@@ -245,7 +245,7 @@ async def test_session_only_offers_keypad_input_on_the_telephone_leg(telephone, 
     assert policy in instruction
     assert "предписывает не вызывать инструмент" not in instruction
     assert "Компания вправе ограничить использование доступного инструмента" in instruction
-    assert "По прямой просьбе перечисли или объясни подробнее" in instruction
+    assert "Условия и запрошенные подробности сохраняй" in instruction
     assert "одно-три предложения, не больше" not in instruction
 
 
