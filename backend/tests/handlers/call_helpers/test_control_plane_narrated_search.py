@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from sqlalchemy import select
 
-from src.ai.models import VOICE_ANSWER_MODEL
+from src.ai.models import KNOWLEDGE_SEARCH_MODEL
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane
@@ -245,7 +245,7 @@ async def test_retrieved_facts_do_not_wait_for_drained_cost_persistence(make_leg
                     handler.assistant_config.workspace_id,
                     handler._cp_cost_call_id,
                     CostCategoryEnum.KB_RETRIEVAL,
-                    VOICE_ANSWER_MODEL,
+                    KNOWLEDGE_SEARCH_MODEL,
                     0,
                     0,
                 ),
@@ -285,6 +285,7 @@ async def test_cancelled_dispatched_retrieval_preserves_unknown_cost_but_unstart
         rows = (await db_session.scalars(select(CostEvent).where(CostEvent.workspace_id == call.workspace_id))).all()
         assert len(rows) == 1
         assert rows[0].category == CostCategoryEnum.KB_RETRIEVAL
+        assert rows[0].source == KNOWLEDGE_SEARCH_MODEL
         assert rows[0].detail["store_id"] == STORE_ID and not rows[0].detail["completed"]
         assert not rows[0].detail["cost_known"] and not rows[0].detail["reconciled_zero"]
         assert rows[0].detail["provider_amount"] is None
@@ -298,6 +299,19 @@ async def test_cancelled_dispatched_retrieval_preserves_unknown_cost_but_unstart
             len((await db_session.scalars(select(CostEvent).where(CostEvent.workspace_id == call.workspace_id))).all())
             == 1
         )
+        monkeypatch.setattr(
+            control_plane,
+            "get_knowledge_backend",
+            lambda: SimpleNamespace(search=AsyncMock(return_value=FACTS)),
+        )
+        assert await handler._cp_search_with_cost(STORE_ID, QUERY) == FACTS
+        await handler._cp_drain_costs()
+        rows = (await db_session.scalars(select(CostEvent).where(CostEvent.workspace_id == call.workspace_id))).all()
+        assert len(rows) == 2 and all(row.source == KNOWLEDGE_SEARCH_MODEL for row in rows)
+        priced = [row for row in rows if row.detail["cost_known"]]
+        assert len(priced) == 1 and priced[0].amount_minor == 30
+        assert priced[0].detail["provider_currency"] == "RUB"
+
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)

@@ -441,7 +441,7 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
             return
         entered = True
         await websocket.accept(subprotocol=APP_SUBPROTOCOL)
-        client = cascade.get_yandex_vector_store_client()
+        client = cascade.get_generation_client(cascade.VOICE_ANSWER_MODEL)
 
         async def create(**request):
             sent = {
@@ -479,8 +479,8 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
             patches.enter_context(
                 patch.object(
                     cascade,
-                    "get_yandex_vector_store_client",
-                    lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+                    "get_generation_client",
+                    lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
                 )
             )
             handler = RecordedWebHandler(websocket, config, uuid4(), config.assistant_id)

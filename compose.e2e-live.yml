@@ -4,6 +4,8 @@ services:
       YANDEX_API_KEY: ${YANDEX_API_KEY:?real Yandex creds required — set in ./.env}
       YANDEX_FOLDER_ID: ${YANDEX_FOLDER_ID:?real Yandex creds required — set in ./.env}
       YANDEX_BASE_URL: ${E2E_CLASSIFIER_URL:-https://ai.api.cloud.yandex.net/v1}
+      SELECTEL_API_KEY: ${SELECTEL_API_KEY:?real Selectel creds required — set in ./.env}
+      SELECTEL_BASE_URL: https://api.tf.selcloud.ru/v1
       SPEECHKIT_TTS_ENDPOINT: tts.api.cloud.yandex.net:443
       SPEECHKIT_STT_ENDPOINT: stt.api.cloud.yandex.net:443
       SPEECHKIT_TLS: "true"
@@ -11,6 +13,9 @@ services:
 
   e2e-runner:
     environment:
+      SELECTEL_API_KEY: ${SELECTEL_API_KEY:?real Selectel creds required — set in ./.env}
+      SELECTEL_BASE_URL: https://api.tf.selcloud.ru/v1
+      YANDEX_BASE_URL: https://ai.api.cloud.yandex.net/v1
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       KNOWLEDGE_BACKEND: vector_store
       NOISE_BANK_ARM: ${NOISE_BANK_ARM:-alloya}

@@ -23,6 +23,7 @@ import orjson
 from fastapi.websockets import WebSocketDisconnect
 from openai.types.chat import ChatCompletion
 
+from src.ai.conversation_turn import CONVERSATION_TURN_TOOL_NAME
 from src.ai.eou.detector import EndOfUtterance
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
@@ -1114,7 +1115,7 @@ class NativeWorld(World):
                                     "id": f"call_{self.uuid().hex}",
                                     "type": "function",
                                     "function": {
-                                        "name": cascade.CONVERSATION_TURN_TOOL_NAME,
+                                        "name": CONVERSATION_TURN_TOOL_NAME,
                                         "arguments": orjson.dumps(
                                             {
                                                 "basis": "Условия компании учтены",
@@ -1300,7 +1301,7 @@ class NativeWorld(World):
         )
         stack.enter_context(patch.object(cascade, "get_speech_transcriber", Mock(return_value=self)))
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=self.generate)))
-        stack.enter_context(patch.object(cascade, "get_yandex_vector_store_client", Mock(return_value=client)))
+        stack.enter_context(patch.object(cascade, "get_generation_client", Mock(return_value=client)))
         stack.enter_context(patch.object(cascade, "stream_speech", self.stream_speech))
         stack.enter_context(patch.object(control_plane, "transcribe_clip", self.record_recovery))
         stack.enter_context(patch.object(CostService, "record_estimate", self.record_cost))

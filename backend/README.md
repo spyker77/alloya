@@ -1,6 +1,6 @@
 # Alloya Backend
 
-FastAPI backend for voice AI calls over self-hosted LiveKit + Exolve telephony (RU DIDs) + Yandex AI Studio Realtime API.
+FastAPI backend for browser and telephone voice AI calls, using SpeechKit recognition, a configured RU-hosted text model and LiveTTS synthesis. Telephone audio uses self-hosted LiveKit + Exolve (RU DIDs).
 
 ## Tech stack
 
@@ -9,9 +9,9 @@ FastAPI backend for voice AI calls over self-hosted LiveKit + Exolve telephony (
 - Valkey (Redis-compatible) for caching, pub/sub, and the taskiq broker
 - taskiq for background jobs and scheduled crons (renewals, reconcilers)
 - Managed S3-compatible object storage for recordings (SeaweedFS locally)
-- Yandex AI Studio Vector Store for knowledge-base retrieval (native `file_search`)
-- LiveKit media bridge (room audio ↔ Yandex Realtime over WebSocket)
-- Yandex AI Studio realtime + Responses API
+- Yandex AI Studio Vector Store for evidence retrieval through the shared conversation owner
+- LiveKit media bridge feeding the same native conversation contract as browser calls
+- Selectel DeepSeek selected in `src/ai/models.py:TEXT_MODEL`, with Yandex DeepSeek and Selectel Qwen available for explicit QA comparisons; see the [voice contract and qualification limits](../docs/voice.md#native-conversation-runtime)
 - PydanticAI for structured call analysis (sentiment, mood curve, outcome classification)
 - CloudPayments + bePaid for card payments; LegalEntity wire-transfer flow
 - JWT auth + Argon2 password hashing; AES-256-GCM for at-rest secret encryption
@@ -35,7 +35,7 @@ make shell           # Shell into backend container
 
 ### Dependency management (uv)
 
-Docker uses Python 3.14.10. Dependencies are installed from `uv.lock` in the builder; the serving image omits pip, ensurepip and pre-commit/virtualenv tooling. Local development retains these tools through uv. Rebuild the image to change dependencies.
+Docker uses Python 3.14.10. Dependencies are installed from `uv.lock` in the builder; the serving image omits pip, ensurepip and pre-commit/virtualenv tooling. The runtime stage applies available Debian package updates before installing its OS dependencies. Local development retains the development tools through uv. Rebuild the image to change dependencies. For a security refresh, use `docker build --pull --no-cache` so cached base and package-install layers cannot hide available fixes, then scan the resulting image as well as the lockfiles. Unfixed upstream findings remain visible; a successful dependency-file scan does not clear the image.
 
 ```bash
 # From backend repo

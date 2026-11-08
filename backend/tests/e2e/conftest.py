@@ -22,6 +22,7 @@ from src.handlers.call_helpers.messages import TOOL_RESULT_PREVIEW_LIMIT
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, LiveKitSipTrunkManager
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.infrastructure.db import engine
+from src.infrastructure.generation import get_selectel_client
 from src.infrastructure.livekit import livekit_api
 from src.infrastructure.speechkit import close_speechkit_channels, get_ai_studio
 from src.infrastructure.yandex import get_yandex_vector_store_client
@@ -81,11 +82,14 @@ async def native_seams(monkeypatch, tmp_path):
     monkeypatch.setattr(CONFIG, "YANDEX_BASE_URL", f"{url}/v1")
     monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", "native-e2e-fake")
     monkeypatch.setattr(CONFIG, "YANDEX_FOLDER_ID", "native-e2e-fake")
+    monkeypatch.setattr(CONFIG, "SELECTEL_BASE_URL", f"{url}/v1")
+    monkeypatch.setattr(CONFIG, "SELECTEL_API_KEY", "native-e2e-fake")
     monkeypatch.setattr(CONFIG, "SPEECHKIT_TLS", False)
     monkeypatch.setattr(CONFIG, "SPEECHKIT_STT_ENDPOINT", f"127.0.0.1:{grpc_port}")
     monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_ENDPOINT", f"127.0.0.1:{grpc_port}")
     get_ai_studio.cache_clear()
     get_yandex_vector_store_client.cache_clear()
+    get_selectel_client.cache_clear()
     harness = NativeHarness(fake)
     with (
         ThreadedServer(fake_yandex.build_app(fake), http_port),
@@ -98,9 +102,12 @@ async def native_seams(monkeypatch, tmp_path):
             await harness.close()
             if get_yandex_vector_store_client.cache_info().currsize:
                 await get_yandex_vector_store_client().close()
+            if get_selectel_client.cache_info().currsize:
+                await get_selectel_client().close()
             await close_speechkit_channels()
             get_ai_studio.cache_clear()
             get_yandex_vector_store_client.cache_clear()
+            get_selectel_client.cache_clear()
             await grpc_server.stop(0)
 
 

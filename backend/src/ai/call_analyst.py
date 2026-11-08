@@ -157,12 +157,12 @@ def _log_retry(state: RetryCallState) -> None:
     logger.warning(f"Post-call analysis attempt {state.attempt_number} failed ({error!r}); retrying")
 
 
-def reconcile_mood_curve(curve: list[tuple[int, float]], conversation: list[MessageInput]) -> list[MoodPoint]:
+def reconcile_mood_curve(curve: list[MoodPoint], conversation: list[MessageInput]) -> list[MoodPoint]:
     caller_turns = sum(1 for m in conversation if m.speaker is SpeakerEnum.CALLER)
     kept: dict[int, MoodPoint] = {}
-    for caller_turn_index, score in curve:
-        if 0 <= caller_turn_index < caller_turns and caller_turn_index not in kept:
-            kept[caller_turn_index] = MoodPoint(caller_turn_index=caller_turn_index, score=score)
+    for point in curve:
+        if 0 <= point.caller_turn_index < caller_turns and point.caller_turn_index not in kept:
+            kept[point.caller_turn_index] = point
     if len(kept) != len(curve):
         logger.warning(
             f"Post-call mood curve claimed {len(curve)} point(s) over {caller_turns} caller turn(s); "

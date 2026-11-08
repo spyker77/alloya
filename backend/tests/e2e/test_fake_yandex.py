@@ -143,10 +143,11 @@ async def test_native_session_runs_streaming_recognition_generation_and_synthesi
     assert done["response"]["output"][-1]["content"][0]["transcript"] == ANSWER
     assert synthesizer.streaming_requests[0].options.model == "livetts"
     request = harness.fake.requests[0]
+    assert request["model"] == "deepseek-v4.1-flash-1017"
     assert request["stream"] is True
     assert request["stream_options"] == {"include_usage": True}
-    assert request["response_format"]["json_schema"]["name"] == "conversation_turn"
-    assert "tools" not in request and "tool_choice" not in request
+    assert request["tools"][0]["function"]["name"] == "conversation_turn"
+    assert request["tool_choice"] == "required" and not request["parallel_tool_calls"]
     assert ORDER_TURNS[0] in orjson.dumps(request["messages"]).decode()
     categories = {category for category, _, _, _, known in harness.host.costs if known}
     assert {
@@ -154,6 +155,10 @@ async def test_native_session_runs_streaming_recognition_generation_and_synthesi
         CostCategoryEnum.SPEECH_SYNTHESIS,
         CostCategoryEnum.PLAYGROUND,
     } <= categories
+    generation_costs = [
+        (model, known) for category, model, _, _, known in harness.host.costs if category == CostCategoryEnum.PLAYGROUND
+    ]
+    assert generation_costs == [("deepseek-v4.1-flash-1017", True)]
 
 
 async def test_native_tool_chain_consumes_the_actual_result_before_proposing_the_write(native_seams):

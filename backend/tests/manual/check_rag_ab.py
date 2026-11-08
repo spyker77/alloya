@@ -9,7 +9,6 @@ from pathlib import Path
 
 import websockets
 
-from src.ai.models import VOICE_ANSWER_MODEL
 from src.ai.prompt_assembler import TOOL_RESULT_CLOSE, TOOL_RESULT_OPEN, assemble_system_prompt, fence_tool_result
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
@@ -21,6 +20,7 @@ from src.ai.tool_call_parsing import (
 from src.config import CONFIG
 from src.infrastructure.yandex import get_yandex_vector_store_client
 
+from ._agent_model import BASELINE_CHAT_MODEL
 from ._conversation_spec import KB_SALON_PROMPT, Expect, Scenario, _kb_config, _setup_assistant
 from ._grounded_chain import FILE_SEARCH_MAX_RESULTS, KB_ANSWER_REASONING_EFFORT
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
@@ -554,14 +554,14 @@ def _selftest() -> int:
 
 def main() -> None:
     p = argparse.ArgumentParser(
-        description="A/B KB retrieval+synthesis: realtime in-turn (A) vs the shipped off-band Responses path (D)."
+        description="A/B KB retrieval+synthesis: realtime in-turn (A) vs the historical off-band Responses path (D)."
     )
     p.add_argument("--n", type=int, default=3, help="repeats per question per path")
     p.add_argument("--only", action="append", default=[], help="only these question labels")
     p.add_argument(
         "--synth-model",
-        default=VOICE_ANSWER_MODEL,
-        help=f"D's synthesizer (default {VOICE_ANSWER_MODEL}, the shipped answer model)",
+        default=BASELINE_CHAT_MODEL,
+        help=f"D's synthesizer (default {BASELINE_CHAT_MODEL}, the Yandex comparison baseline)",
     )
     p.add_argument(
         "--realtime-model",

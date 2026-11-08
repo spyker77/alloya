@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from yandex.cloud.ai.tts.v3 import tts_pb2
 
-from src.ai.models import VOICE_ANSWER_MODEL
 from src.config import CONFIG
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
 from src.infrastructure import speechkit
@@ -219,7 +218,7 @@ async def test_grounded_chain_never_counts_unvalidated_or_incomplete_pcm_as_read
     closed.assert_called_once()
     rpc_closed.assert_called_once()
     request = client.responses.create.call_args.kwargs
-    assert request["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{VOICE_ANSWER_MODEL}"
+    assert request["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{grounded.BASELINE_CHAT_MODEL}"
     assert request["store"] is False
     if arm is grounded.GroundedArm.DIRECT_RESPONSES:
         assert "tools" not in request

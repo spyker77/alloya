@@ -163,6 +163,7 @@ class AgentRoleEnum(StrEnum):
 class ModelProviderEnum(StrEnum):
     OPENAI = "openai"
     YANDEX = "yandex"
+    SELECTEL = "selectel"
 
 
 class EndpointReasonEnum(StrEnum):

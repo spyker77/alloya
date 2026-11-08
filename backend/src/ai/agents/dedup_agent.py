@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
 from src.ai.models import DEDUP_MODEL
-from src.infrastructure.yandex import build_yandex_agent_model
+from src.infrastructure.generation import build_agent_model
 
 
 class DedupVerdict(BaseModel):
@@ -43,7 +43,7 @@ null — значение JSON, не строка и не None. В reasoning к�
 
 
 dedup_agent = Agent(
-    build_yandex_agent_model(DEDUP_MODEL),
+    build_agent_model(DEDUP_MODEL),
     deps_type=DedupDeps,
     output_type=DedupVerdict,
     defer_model_check=True,

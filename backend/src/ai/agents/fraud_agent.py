@@ -4,7 +4,7 @@ from pydantic_ai.models.openai import OpenAIChatModelSettings
 
 from src.ai.models import FRAUD_MODEL
 from src.enums.fraud import FraudCategoryEnum, FraudRiskLevelEnum
-from src.infrastructure.yandex import build_yandex_agent_model
+from src.infrastructure.generation import build_agent_model
 
 
 class FraudResult(BaseModel):
@@ -72,7 +72,7 @@ INSTRUCTIONS = """\
 
 
 fraud_agent = Agent(
-    build_yandex_agent_model(FRAUD_MODEL),
+    build_agent_model(FRAUD_MODEL),
     model_settings=OpenAIChatModelSettings(openai_reasoning_effort="low"),
     output_type=FraudResult,
     instructions=INSTRUCTIONS,

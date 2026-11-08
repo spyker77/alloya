@@ -79,7 +79,7 @@ def chat_messages(items: Sequence[dict], instructions: str) -> list[dict]:
                     }
                 )
             case {"role": "developer", "content": content}:
-                messages.append({"role": "system", "content": content})
+                messages.append({"role": "developer", "content": content})
             case {"role": role, "content": content} if role in {"user", "assistant"}:
                 if "turn" in item:
                     content = orjson.dumps(

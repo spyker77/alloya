@@ -2566,7 +2566,17 @@ def test_native_action_state_distinguishes_delivered_readback_and_a_receipt(make
     readback = leg.h._cp_callback_readback
     state = leg.h._cp_composed_action_state()
     assert state["callback_request_open"]
-    assert state["callback_read_back"] == {"turn": 2, "line": readback.line}
+    assert state["callback_request_open"] == {"opened_at_turn": 1}
+    assert state["callback_read_back"] == {
+        "turn": 2,
+        "line": readback.line,
+        "terms": {
+            "destination": "current_line",
+            "phone": None,
+            "datetime_iso": "2099-01-02T15:00:00+03:00",
+            "asap": False,
+        },
+    }
     projected = leg.h._cp_composed_context(leg.h._cp_tool_generation(), ())
     assert next(item["turn"] for item in projected if item.get("content") == readback.line) == 2
     assert not state["completed"]
@@ -5855,10 +5865,12 @@ def test_both_legs_handle_the_same_provider_events():
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("boundary", ["normal", "preparation", "dispatched"])
 async def test_parity_an_unread_back_native_write_supplies_values_without_executing(
     make_leg,
     assistant_config_factory,
     monkeypatch,
+    boundary,
 ):
     leg = make_leg(clock=DrivenClock())
     leg.h.assistant_config = assistant_config_factory()
@@ -5938,10 +5950,51 @@ async def test_parity_an_unread_back_native_write_supplies_values_without_execut
     assert await leg.h._cp_admit_composed_reply("confirmed-readback", True) is not None
     item["call_id"] = "call-2"
     if leg.name == "web":
-        await WebCallHandler._handle_tool_call(leg.h, item, lambda: True)
-    else:
-        await executor.handle_tool_call(item, lambda: True)
-    vendor.assert_awaited_once()
+        leg.h._handle_tool_call = WebCallHandler._handle_tool_call.__get__(leg.h)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def refresh(context, is_current):
+        entered.set()
+        await release.wait()
+        return context if is_current() else None
+
+    async def write(**kwargs):
+        entered.set()
+        await release.wait()
+        return IntegrationOutcome.written("Запись создана", "7")
+
+    if boundary == "preparation":
+        monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.refresh_integration_context", refresh)
+    elif boundary == "dispatched":
+        vendor.side_effect = write
+    try:
+        await leg.h._cp_dispatch_provider_event(
+            {
+                "type": "response.done",
+                "response": {
+                    "id": "confirmed-readback",
+                    "status": "completed",
+                    "output": [{"type": "function_call", **item}],
+                },
+            }
+        )
+        if boundary != "normal":
+            await asyncio.wait_for(entered.wait(), 2)
+            active = leg.h._cp_response_origins["confirmed-readback"]
+            assert active.completion_status is CompletionStatusEnum.COMPLETED and active.control is None
+            assert not any(leg.h._cp_playback_may_be_audible(p) for p in leg.h._cp_playback_origins())
+            await leg.h._cp_own_playout(True)
+            leg.h.caller_turn.reference_voice = leg.name == "telephony"
+            await leg.h._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+            if leg.name == "web":
+                leg.h.clock.advance((MANUAL_BARGE_IN_MIN_VOICE_MS + 20) / 1000)
+                await leg.h._cp_caller_turns_frame(bytes(320), 8000)
+    finally:
+        release.set()
+        await asyncio.wait_for(leg.h.tool_runner.drain(), 2)
+    assert vendor.await_count == int(boundary != "preparation")
+    if boundary != "normal":
+        assert not leg.h._cp_response_origin_is_current(active)
     assert len(injected) == 1
 
 
@@ -9830,6 +9883,10 @@ async def test_a_final_question_cannot_hang_up_before_its_answer_is_settled(
         (2, "echo_replace_tail", 1),
         (2, "callback_tail", 1),
         (2, "caller_tail", 1),
+        (2, "acoustic_echo", 1),
+        (2, "acoustic_caller", 1),
+        (2, "acoustic_unresolved", 1),
+        (2, "acoustic_replace", 1),
     ],
 )
 async def test_final_answer_end_rechecks_playback_through_check_and_grace(
@@ -9845,6 +9902,7 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
 ):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
+    provider = h.provider_ws
     for name in ("_cp_commit_response_history", "_cp_persist_audio_history"):
         if name in vars(h):
             delattr(h, name)
@@ -9863,6 +9921,7 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
     answer = "По воскресеньям клиника закрыта."
     checked = False
     stopped = False
+    overlap_started_at = None
     checked_at = None
     end_requested_at = None
     ending_inputs = []
@@ -9878,7 +9937,7 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
         "unresolved_tail",
         "echo_replace_tail",
         "callback_tail",
-    )
+    ) or stop.startswith("acoustic_")
     before_tail = stop.endswith("_tail")
     dispatch = AsyncMock(return_value=False)
     monkeypatch.setattr(h, "_cp_dispatch_side_action", dispatch)
@@ -9917,21 +9976,28 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
         h._cp_bind_caller_input("input_final_overlap")
         assert h.caller_turn.provisional_pending and not h._cp_caller_voice_active
         await h._cp_own_playout(False)
-        if not stop.startswith("unresolved"):
-            genuine = stop.startswith("confirmed")
+        if not stop.startswith("unresolved") and stop != "acoustic_unresolved":
+            genuine = stop.startswith("confirmed") or stop == "acoustic_caller"
             await leg.caller_says("А в субботу?" if genuine else answer, "input_final_overlap")
             assert not h.caller_turn.provisional_pending and h._cp_caller_turns == (2 if genuine else 1)
-            if stop.startswith("echo_replace"):
+            if stop.startswith("echo_replace") or stop == "acoustic_replace":
                 await _lifecycle_event(leg, native_response_created(h, "resp_replacement_answer"))
 
     async def start_overlap():
+        nonlocal overlap_started_at
+        overlap_started_at = h.clock.now()
         if leg.name == "web" or stop == "caller_tail":
             leg.set_caller_speaking(True)
             assert h._cp_caller_voice_active and not h._cp_waiting_for_caller_resolution
         else:
-            assert h.clock.now() < queued_until
             await h._cp_own_playout(True)
-            h.caller_turn.voice_started()
+            if stop.startswith("acoustic_"):
+                assert h.clock.now() > queued_until + TIMEOUTS.AUDIO_DRAIN_GRACE
+                h.caller_turn.reference_voice = True
+                await h._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+            else:
+                assert h.clock.now() < queued_until
+                h.caller_turn.voice_started()
             assert h._cp_caller_voice_active and h.caller_turn.voice_through_own_speech
 
     async def check(prompt, usage):
@@ -9951,7 +10017,7 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
         elif stop == "provisional_check":
             h.caller_turn._provisional = (EndpointReasonEnum.MODEL, 1.0, 0, h.clock.now(), h.clock.now())
             assert h.caller_turn.provisional_pending and not h._cp_caller_voice_active
-        elif overlap and not before_tail:
+        elif overlap and not before_tail and not stop.startswith("acoustic_"):
             await start_overlap()
             if stop == "echo_before_check" and leg.name == "telephony":
                 await resolve_overlap()
@@ -9959,9 +10025,31 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
         return SimpleNamespace(output=CallEnding(question_pending=False, caller_closes=True), usage=RunUsage())
 
     async def on_wait(delay):
-        if checked and stop in ("grace", "replace_grace") and not stopped:
+        if (
+            checked
+            and stop.startswith("acoustic_")
+            and overlap_started_at is None
+            and h.clock.now() >= queued_until + TIMEOUTS.AUDIO_DRAIN_GRACE + 0.02
+        ):
+            await start_overlap()
+        elif (
+            stop.startswith("acoustic_")
+            and overlap_started_at is not None
+            and not stopped
+            and leg.name == "telephony"
+            and h.clock.now() >= overlap_started_at + 0.3
+        ):
+            await resolve_overlap()
+        elif checked and stop in ("grace", "replace_grace") and not stopped:
             await report_change()
-        elif checked and overlap and leg.name == "telephony" and not stopped and h.clock.now() >= queued_until:
+        elif (
+            checked
+            and overlap
+            and not stop.startswith("acoustic_")
+            and leg.name == "telephony"
+            and not stopped
+            and h.clock.now() >= queued_until
+        ):
             await resolve_overlap()
 
     caller_finished.side_effect = check
@@ -9992,11 +10080,21 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
     assert origin.control.action is ControlAction.END
     assert origin.audio_admitted
     interrupted = stop in ("check", "grace")
-    replaced = stop.startswith("replace") or (stop.startswith("echo_replace") and leg.name == "telephony")
-    confirmed = stop.startswith("confirmed") and leg.name == "telephony"
+    replaced = stop.startswith("replace") or (
+        (stop.startswith("echo_replace") or stop == "acoustic_replace") and leg.name == "telephony"
+    )
+    confirmed = (stop.startswith("confirmed") or stop == "acoustic_caller") and leg.name == "telephony"
     caller_pending = (
         stop
-        in ("caller_check", "provisional_check", "unresolved_check", "unresolved_tail", "callback_tail", "caller_tail")
+        in (
+            "caller_check",
+            "provisional_check",
+            "unresolved_check",
+            "unresolved_tail",
+            "callback_tail",
+            "caller_tail",
+            "acoustic_unresolved",
+        )
         or confirmed
         or (overlap and leg.name == "web")
     )
@@ -10022,6 +10120,15 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
     else:
         assert not h._cp_response_origin_is_current(origin)
     assert (await leg.assistant_lines()) == ["По воскресеньям" if interrupted else answer]
+    if stop == "acoustic_echo" and leg.name == "telephony":
+        assert overlap_started_at is not None and stopped
+        assert h._cp_response_origin_is_current(origin)
+        h.clock.advance(LIMITS.SILENCE_TIMEOUT)
+        await h._maybe_idle_reengage(LIMITS.SILENCE_TIMEOUT, LIMITS.SILENCE_TIMEOUT)
+        assert (await leg.assistant_lines()) == [answer]
+        assert not any(
+            provider_event(call.args[0]).get("type") == "response.create" for call in provider.send.await_args_list
+        )
     if stop == "none" or (stop in ("echo_before_check", "echo_check", "echo_tail") and leg.name == "telephony"):
         assert checked_at is not None and end_requested_at is not None
         deadline = max(checked_at, queued_until + TIMEOUTS.ACTION_GRACE)

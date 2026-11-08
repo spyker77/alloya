@@ -34,7 +34,7 @@ ANALYSIS = {
         }
     ],
     "extracted_data": None,
-    "mood_curve": [[0, 0.0]],
+    "mood_curve": [{"caller_turn_index": 0, "score": 0.0}],
     "outcome": "resolved",
     "sentiment": "neutral",
     "sentiment_score": 0.0,

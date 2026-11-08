@@ -9,7 +9,7 @@ CONTROL_FIELDS = ("intent", "actions", "action")
 
 
 def sentence_request(request: dict) -> bool:
-    return request.get("response_format", {}).get("type") == "json_schema" and not request.get("tools")
+    return any(tool.get("function", {}).get("name") == "conversation_turn" for tool in request.get("tools", []))
 
 
 def sentence_arguments(arguments: str) -> str:
@@ -20,7 +20,7 @@ def sentence_arguments(arguments: str) -> str:
     if not isinstance(decision, dict):
         return arguments
     if "sentences" in decision:
-        raise ValueError("A conversation_turn fake cannot supply sentences instead of speech")
+        return arguments
     ordered = {key: decision[key] for key in CONTROL_FIELDS if key in decision}
     if "speech" in decision:
         speech = decision["speech"]
@@ -44,25 +44,39 @@ def completion_response(completion: ChatCompletion, request: dict) -> "ChatCompl
         calls = message.tool_calls or []
         if len(calls) == 1 and calls[0].type == "function" and not message.content:
             function = calls[0].function
-            union = "oneOf" in request["response_format"]["json_schema"]["schema"]
             if function.name == "conversation_turn":
-                content = sentence_arguments(function.arguments)
-                if union:
-                    content = '{"kind":"conversation","turn":' + content + "}"
-            elif union:
-                content = (
-                    '{"kind":"external","name":'
-                    + orjson.dumps(function.name).decode()
-                    + ',"arguments":'
-                    + function.arguments
-                    + "}"
-                )
-            else:
-                continue
-            message.content = content
-            message.tool_calls = None
-            if choice.finish_reason == "tool_calls":
-                choice.finish_reason = "stop"
+                try:
+                    value = orjson.loads(sentence_arguments(function.arguments))
+                except orjson.JSONDecodeError:
+                    continue
+                if not isinstance(value, dict):
+                    continue
+                callback = value.pop("callback", None)
+                actions = value.get("actions", [])
+                callback_actions = [action for action in actions if action in ("schedule_callback", "cancel_callback")]
+                if len(callback_actions) == 1:
+                    operation = callback_actions[0]
+                    value["actions"] = [action for action in actions if action != operation]
+                    value["caller_turn"] = callback.get("request_turn") if isinstance(callback, dict) else None
+                    if operation == "schedule_callback":
+                        if isinstance(callback, dict) and callback.get("request_state") == "confirmed":
+                            operation = "confirm_callback"
+                        value["callback"] = (
+                            {
+                                key: item
+                                for key, item in callback.items()
+                                if key not in ("request_turn", "request_state")
+                            }
+                            if isinstance(callback, dict)
+                            else callback
+                        )
+                    function.name = operation
+                function.arguments = orjson.dumps(value).decode()
+            elif function.name not in {"schedule_callback", "confirm_callback", "cancel_callback", "external_call"}:
+                function.arguments = orjson.dumps(
+                    {"name": function.name, "arguments": orjson.loads(function.arguments)}
+                ).decode()
+                function.name = "external_call"
     if request.get("stream"):
         return CompletionStream(completion, request.get("stream_options", {}).get("include_usage", False))
     return completion
@@ -88,10 +102,38 @@ class CompletionStream:
                 delta["refusal"] = message.refusal
             if message.tool_calls:
                 delta["tool_calls"] = [
-                    {"index": index, **call.model_dump(exclude_none=True)}
+                    {
+                        "index": index,
+                        "id": call.id,
+                        "type": call.type,
+                        "function": {"name": call.function.name, "arguments": ""},
+                    }
                     for index, call in enumerate(message.tool_calls)
                 ]
             yield {**envelope, "choices": [{"index": choice.index, "delta": delta, "finish_reason": None}]}
+            for index, call in enumerate(message.tool_calls or []):
+                for offset in range(0, len(call.function.arguments), CONTENT_CHUNK_SIZE):
+                    yield {
+                        **envelope,
+                        "choices": [
+                            {
+                                "index": choice.index,
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": index,
+                                            "function": {
+                                                "arguments": call.function.arguments[
+                                                    offset : offset + CONTENT_CHUNK_SIZE
+                                                ]
+                                            },
+                                        }
+                                    ]
+                                },
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
             content = message.content or ""
             for offset in range(0, len(content), CONTENT_CHUNK_SIZE):
                 yield {

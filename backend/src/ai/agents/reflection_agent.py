@@ -10,7 +10,7 @@ from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.ai.models import REFLECTION_MODEL
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum
-from src.infrastructure.yandex import build_yandex_agent_model
+from src.infrastructure.generation import build_agent_model
 
 MAX_ACTIVE_GUIDELINES = 12
 MAX_EXCERPT_TURNS = 3
@@ -237,7 +237,7 @@ INSTRUCTIONS = f"{INSTRUCTIONS}\n\n{TRANSCRIPT_INJECTION_GUARD}"
 
 
 reflection_agent = Agent(
-    build_yandex_agent_model(REFLECTION_MODEL),
+    build_agent_model(REFLECTION_MODEL),
     model_settings=OpenAIChatModelSettings(openai_reasoning_effort="low"),
     deps_type=ReflectionDeps,
     output_type=ReflectionResult,

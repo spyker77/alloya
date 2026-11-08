@@ -46,7 +46,7 @@ async def test_the_native_chat_completion_is_readable_by_the_real_sdk():
     assert completion.choices[0].finish_reason == "tool_calls"
     call = completion.choices[0].message.tool_calls[0]
     assert call.function.name == "conversation_turn"
-    assert orjson.loads(call.function.arguments)["speech"] == ANSWER
+    assert orjson.loads(call.function.arguments)["sentences"] == [ANSWER]
     assert completion.usage.total_tokens == 20
     assert fake.requests == [NATIVE_REQUEST]
 

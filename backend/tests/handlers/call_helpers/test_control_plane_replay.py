@@ -647,7 +647,7 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
     ledger = dispatcher.ledger
     answer = "Наш филиал находится на Садовой улице, дом десять."
     native_vendor_seams.reply["speech"] = answer
-    generate = cascade_module.get_yandex_vector_store_client().chat.completions.create
+    generate = cascade_module.get_generation_client(cascade_module.VOICE_ANSWER_MODEL).chat.completions.create
     attempts, completions = [], []
     answered = asyncio.Event()
     failed_attempts = MAX_CANCELLED_REDRIVES + 2
@@ -660,8 +660,8 @@ async def test_native_generation_failure_reconnects_without_repeating_a_confirme
 
     monkeypatch.setattr(
         cascade_module,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fail_then_answer))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fail_then_answer))),
     )
     dispatch = h._cp_dispatch_provider_event
 

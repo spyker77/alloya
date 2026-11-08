@@ -85,6 +85,7 @@ from tests.handlers._parity import TEAM_LEG_IDS as LEG_IDS
 from tests.handlers._parity import TEAM_LEGS as LEGS
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event, _Tape
 from tests.handlers._tool_catalog import offer_integrations
+from tests.handlers._turn_replay import spoken_turn
 from tests.handlers._wire import wire_frames
 from tests.handlers.call_helpers._recording_audio import decode_channels, rms
 
@@ -464,6 +465,63 @@ async def test_parity_consumed_asr_preserves_the_specialist_reply(make_leg, life
                 event.get("type") == "conversation.item.truncate" and event.get("item_id") == f"item_{response_id}"
                 for event in sent
             )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_handoff_answer_settles_resumed_caller_debt(make_leg, lifecycle_leg, db_session):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h.realtime = CascadeProvider()
+    h.assistant_config = COORDINATOR
+    inputs = [cascade_module.CallerInput(None).identity for _ in range(2)]
+    for identity in inputs:
+        await spoken_turn(h, 1.5, 1.0)
+        h._cp_bind_caller_input(identity)
+    for identity, text in zip(inputs, ("Нужно девять лицензий", "Сколько за каждую и за всех вместе?"), strict=True):
+        await _lifecycle_event(
+            leg,
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "item_id": identity,
+                "content_index": 0,
+                "transcript": text,
+            },
+        )
+    assert h._cp_owed_before_onset
+    await leg.route(D_REF)
+    response_id = "resp_handoff_resumed_01"
+    answer = "3700 рублей за лицензию, 33300 рублей за девять."
+    await _lifecycle_event(leg, native_response_created(h, response_id))
+    await _lifecycle_event(leg, _lifecycle_audio(response_id))
+    done = _lifecycle_done(response_id, answer)
+    done["control"] = {"action": "stay", "target": None, "actions": [], "intent": "question"}
+    await _lifecycle_event(leg, done)
+    await h._cp_drain_history()
+    assert _routing_audio_bytes(leg) > 0
+    await _assert_lifecycle_history(
+        leg,
+        db_session,
+        [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+    )
+    before = sum(event.get("type") == "response.create" for event in wire_frames(h.provider_ws))
+    await h._cp_own_playout(False)
+    assert sum(event.get("type") == "response.create" for event in wire_frames(h.provider_ws)) == before
+    assert h.debt.answered_turn == h._cp_caller_turns
+    assert [message.content for message in h.state.messages if message.speaker is SpeakerEnum.ASSISTANT] == [answer]
+    await spoken_turn(h, 1.5, 1.0)
+    correction = cascade_module.CallerInput(None).identity
+    h._cp_bind_caller_input(correction)
+    await _lifecycle_event(
+        leg,
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": correction,
+            "content_index": 0,
+            "transcript": "Теперь нужно десять, пересчитайте",
+        },
+    )
+    assert h.state.messages[-1].content == "Теперь нужно десять, пересчитайте"
+    assert h.debt.answered_turn != h._cp_caller_turns
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1768,7 +1826,7 @@ async def test_handoff_adopts_only_current_target_preparation(
     assert _routing_audio_bytes(leg) == 0
     native_vendor_seams.reply["speech"] = reply
     native_vendor_seams.prime_prepared_lines(h)
-    client = cascade_module.get_yandex_vector_store_client()
+    client = cascade_module.get_generation_client(cascade_module.VOICE_ANSWER_MODEL)
     generate = client.chat.completions.create
     entered, release = asyncio.Event(), asyncio.Event()
     captured = []
@@ -1780,7 +1838,7 @@ async def test_handoff_adopts_only_current_target_preparation(
         return await generate(**kwargs)
 
     client.chat.completions.create = gated
-    monkeypatch.setattr(cascade_module, "get_yandex_vector_store_client", lambda: client)
+    monkeypatch.setattr(cascade_module, "get_generation_client", lambda model: client)
     task = asyncio.create_task(run_native_turn(h, b"", []))
     try:
         await asyncio.wait_for(entered.wait(), 2)

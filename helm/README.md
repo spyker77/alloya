@@ -116,6 +116,21 @@ The GitHub `prod` Environment is the source of truth — keep a break-glass back
 in a password manager (MFA), and on a leak rotate at the provider and update both
 the GitHub Secret and your local `secrets-prod.yaml`.
 
+### Text model selection
+
+`backend/src/ai/models.py:TEXT_MODEL` selects `deepseek-v4.1-flash-1017` on Selectel
+in the application source. There is no model setting in Helm or the environment.
+The backend, workers and scheduler must use the same release image. Selectel
+requires `secrets.selectelApiKey`; a missing key fails application initialization.
+Keep the Yandex credentials: recognition, synthesis and knowledge retrieval still
+use them.
+
+Drain active calls before an authorized model cutover and verify the selected
+model in every new process. A rollback uses the earlier application image and
+its provider credentials. Source selection does not deploy the release or
+establish behavioral equivalence. See [voice qualification](../docs/voice.md#native-conversation-runtime)
+and the current [behavior matrix](../backend/tests/BEHAVIOUR_MATRIX.md).
+
 ### Transactional email (Postbox)
 
 `infrastructure/email.py:send_email` uses the existing asynchronous SESv2 SDK.

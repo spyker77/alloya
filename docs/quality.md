@@ -96,6 +96,8 @@ For important boundaries, deliberately break the owner in an isolated snapshot o
 8. Obtain an independent adversarial review for shared/live-call changes through an authorized review workflow; do not silently start agents. Triage against code, report incomplete review, and rerun affected gates after review fixes. Self-review is not independent review.
 9. Handoff source/configuration identity, results, untested boundaries, remaining risks and environment hygiene. Passing suites alone are not production clearance.
 
+For isolated RU runs, export each completed batch and verify its file hashes before starting the next batch. Stream archives to local storage; do not create a second archive inside the pod’s bounded output volume. Check storage headroom and resource lifetime before admission. Preserve exact provider-resource IDs outside the pod as they are created. An eviction or export failure must remain an explicit evidence gap; saved summaries cannot substitute for missing recordings or raw responses. Cleanup uses the retained ownership manifest, never a broad provider sweep.
+
 For cross-cutting refactors, review each changed owner with its unchanged consumers. Keep one bounded review journal in the existing ignored run output; distinguish current defects, stale evidence, untested boundaries and experimental work. Use these six lenses, selecting affected boundaries rather than rerunning the whole product for every edit:
 
 | Area | Outcomes to reconcile |

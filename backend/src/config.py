@@ -18,6 +18,8 @@ class Config(BaseSettings):
     YANDEX_API_KEY: str = Field(default="")
     YANDEX_FOLDER_ID: str = Field(default="")
     YANDEX_BASE_URL: str = Field(default="https://ai.api.cloud.yandex.net/v1")
+    SELECTEL_API_KEY: str = Field(default="")
+    SELECTEL_BASE_URL: str = Field(default="https://api.tf.selcloud.ru/v1")
     SPEECHKIT_TTS_ENDPOINT: str = Field(default="tts.api.cloud.yandex.net:443")
     YCLIENTS_BASE_URL: str = Field(default="https://api.yclients.com")
     SPEECHKIT_STT_ENDPOINT: str = Field(default="stt.api.cloud.yandex.net:443")

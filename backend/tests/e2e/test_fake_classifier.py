@@ -21,7 +21,7 @@ def test_fake_classifier_imports_without_provider_credentials():
     result = subprocess.run(
         [sys.executable, "-c", "import tests.e2e.fake_classifier"],
         cwd=Path(__file__).resolve().parents[2],
-        env={**os.environ, "YANDEX_API_KEY": "", "OPENAI_API_KEY": ""},
+        env={**os.environ, "YANDEX_API_KEY": "", "SELECTEL_API_KEY": "", "OPENAI_API_KEY": ""},
         capture_output=True,
         text=True,
         timeout=15,

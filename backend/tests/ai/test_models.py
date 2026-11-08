@@ -112,16 +112,24 @@ def test_registry_search_capable_models_price_both_search_units():
         assert spec.rates.get(Unit.FILE_SEARCH_REQUEST, 0) > 0
 
 
-def test_registry_yandex_rates_are_denominated_in_rubles():
+def test_registry_ru_provider_rates_are_denominated_in_rubles():
     for spec in MODEL_REGISTRY.values():
-        expected = CurrencyEnum.RUB if spec.provider is ModelProviderEnum.YANDEX else CurrencyEnum.USD
+        expected = (
+            CurrencyEnum.RUB
+            if spec.provider in (ModelProviderEnum.YANDEX, ModelProviderEnum.SELECTEL)
+            else CurrencyEnum.USD
+        )
         assert spec.currency is expected
 
 
-def test_the_shipped_voice_answer_model_is_the_registered_yandex_chat_model():
-    assert VOICE_ANSWER_MODEL == "deepseek-v4.1-flash"
+def test_the_shipped_voice_answer_model_is_the_registered_selectel_chat_model():
+    assert VOICE_ANSWER_MODEL == "deepseek-v4.1-flash-1017"
     assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].kind is ModelKind.CHAT
-    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].provider is ModelProviderEnum.YANDEX
+    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].provider is ModelProviderEnum.SELECTEL
+    assert price_usage(
+        VOICE_ANSWER_MODEL,
+        {Unit.INPUT_TEXT_TOKEN: 1000, Unit.CACHED_INPUT_TEXT_TOKEN: 1000, Unit.OUTPUT_TEXT_TOKEN: 1000},
+    ) == pytest.approx(0.2432 + 0.0587 + 0.4864)
 
 
 def test_the_default_call_stack_has_only_livetts_voices():
@@ -148,9 +156,9 @@ def test_historical_realtime_and_current_livetts_costs_retain_their_tariffs():
     assert price_usage(SYNTHESIS_MODEL, {Unit.SYNTHESIS_REQUEST: synthesis_requests("а" * 251)}) == 0.5
 
 
-def test_the_voice_answer_model_costs_the_deepseek_v4_1_flash_tariff():
+def test_the_yandex_deepseek_v4_1_flash_tariff_remains_available():
     assert price_usage(
-        VOICE_ANSWER_MODEL,
+        "deepseek-v4.1-flash",
         {
             Unit.INPUT_TEXT_TOKEN: 1000,
             Unit.CACHED_INPUT_TEXT_TOKEN: 1000,

@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Literal
 
 import orjson
 from pydantic import BaseModel, Field, model_validator
@@ -10,7 +10,7 @@ from pydantic_ai import Agent
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.ai.models import POST_CALL_MODEL
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SideActionEnum
-from src.infrastructure.yandex import build_yandex_agent_model
+from src.infrastructure.generation import build_agent_model
 from src.schemas.call import ExtractedData
 
 AnalyzedOutcome = Literal[
@@ -143,9 +143,9 @@ class PostCallAnalysis(BaseModel):
     )
     sentiment: SentimentEnum = Field(description="Общая тональность СОБЕСЕДНИКА (не ассистента или сотрудника)")
     sentiment_score: float = Field(ge=-1.0, le=1.0, description="Оценка тональности от -1.0 до 1.0")
-    mood_curve: list[tuple[int, Annotated[float, Field(ge=-1.0, le=1.0)]]] = Field(
+    mood_curve: list[MoodPoint] = Field(
         default_factory=list,
-        description="Пары [номер реплики собеседника, оценка настроения от -1.0 до 1.0], по одной на каждую реплику",
+        description="Настроение каждой реплики собеседника с её номером из расшифровки",
     )
     outcome: AnalyzedOutcome = Field(
         description=(
@@ -254,8 +254,8 @@ withdrawn — собеседник отозвал прежнюю просьбу,
    - Собеседник вежлив, но явно недоволен: тональность НЕГАТИВНАЯ (суть важнее вежливости).
 3. sentiment_score — от -1.0 (крайне негативная) до 1.0 (крайне позитивная); в очень коротких разговорах \
 (1–2 обмена репликами) ставь около 0.0, если данных недостаточно.
-4. mood_curve — одна пара [номер реплики собеседника, оценка настроения от -1.0 до 1.0] на каждую реплику; \
-первым числом ставь номер \
+4. mood_curve — одна точка на каждую реплику собеседника: score — оценка настроения от -1.0 до 1.0, \
+caller_turn_index — номер \
 из заголовка «Собеседник #N», а не свой счёт. Индекс считается только по репликам \
 собеседника (с 0). Оценивай каждую реплику по словам и тону собеседника в этот момент с учётом предыдущего \
 ответа ассистента или сотрудника. Если в расшифровке менее 2 реплик собеседника, верни пустой mood_curve.
@@ -335,7 +335,7 @@ def build_post_call_prompt(
 
 
 post_call_agent = Agent(
-    build_yandex_agent_model(POST_CALL_MODEL),
+    build_agent_model(POST_CALL_MODEL),
     output_type=PostCallAnalysis,
     instructions=INSTRUCTIONS,
     defer_model_check=True,

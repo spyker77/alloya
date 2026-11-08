@@ -64,7 +64,7 @@ def test_chat_projection_preserves_tool_identity_order_and_trust_roles():
     ]
     messages = chat_messages(items, "Правила компании")
     assert messages[0] == {"role": "system", "content": "Правила компании"}
-    assert messages[-2] == {"role": "system", "content": "Результат неизвестен"}
+    assert messages[-2] == {"role": "developer", "content": "Результат неизвестен"}
     assert messages[1] == items[0] and messages[-1] == items[-1]
     assert [message["role"] for message in messages[2:6]] == ["user"] * 4
     assert [orjson.loads(message["content"]) for message in messages[2:6]] == [
@@ -108,7 +108,7 @@ def test_supervisor_order_survives_wire_projection_without_session_anchors():
         ]
     )
     assert earlier[0] == latest[0] == {"role": "system", "content": "Правила компании"}
-    assert earlier[1] == latest[-1] == {"role": "system", "content": directive.content}
+    assert earlier[1] == latest[-1] == {"role": "developer", "content": directive.content}
 
 
 def test_context_projects_current_rows_and_captured_speakers_without_promoting_their_text_to_instructions():

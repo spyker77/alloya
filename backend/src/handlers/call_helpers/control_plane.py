@@ -32,11 +32,11 @@ from src.ai.grounding import digits_the_caller_said
 from src.ai.models import (
     CALLBACK_MODEL,
     ENDING_MODEL,
+    KNOWLEDGE_SEARCH_MODEL,
     MODEL_REGISTRY,
     STREAMING_STT_MODEL,
     SYNTHESIS_MODEL,
     TEAM_MODEL,
-    VOICE_ANSWER_MODEL,
     Unit,
     stt_billed_seconds,
     synthesis_requests,
@@ -672,14 +672,33 @@ class ControlPlaneMixin(ABC):
             "completed": {action.value: value for action, value in self._completed_side_actions.items()},
             "callback_in_flight": self._cp_callback_booking_in_flight(),
             "callback_request_open": (
-                self._cp_callback_request_sequence is not None
+                {
+                    "opened_at_turn": len(
+                        callback_transcript(self.state.messages[: self._cp_callback_request_sequence + 1])
+                    )
+                    - 1
+                }
+                if self._cp_callback_request_sequence is not None
                 and not self._cp_callback_ineligible
                 and (booked is None or readback is not None or self._cp_callback_confirmation_ask is not None)
+                else None
             ),
             "callback_read_back": (
                 {
                     "turn": len(callback_transcript(self.state.messages[: readback.after_sequence + 1])) - 1,
                     "line": readback.line,
+                    "terms": {
+                        "destination": CallbackDestinationEnum.ALTERNATE
+                        if readback.terms.target_number is not None
+                        else CallbackDestinationEnum.CURRENT_LINE,
+                        "phone": readback.terms.target_number.lstrip("+")
+                        if readback.terms.target_number is not None
+                        else None,
+                        "datetime_iso": None
+                        if readback.terms.asap
+                        else readback.terms.callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE)).isoformat(),
+                        "asap": readback.terms.asap,
+                    },
                 }
                 if readback is not None
                 else None
@@ -2158,9 +2177,20 @@ class ControlPlaneMixin(ABC):
             await send_truncate(ws, intent, self._cp_label, self.realtime.send)
 
     async def _cp_yield_own_speech(self) -> None:
+        active = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+        if (
+            active is not None
+            and active.completion_status is CompletionStatusEnum.COMPLETED
+            and active.control is not None
+            and active.control.action in (ControlAction.STAY, ControlAction.END)
+            and not active.control.actions
+            and self._cp_response_origin_is_current(active)
+            and self._cp_self_speech is None
+            and not any(self._cp_playback_may_be_audible(origin) for origin in self._cp_playback_origins())
+        ):
+            return
         self._cp_stop_self_speech()
         self.clock.release_audible()
-        active = (self._cp_response_origins or {}).get(self._cp_active_response_id)
         if active is not None and active.provisional:
             self._cp_stop_superseded_playback(active)
             await self._cp_discard_queued_playback()
@@ -3692,7 +3722,7 @@ class ControlPlaneMixin(ABC):
         except Exception, asyncio.CancelledError:
             self._cp_record_vendor_cost(
                 CostCategoryEnum.KB_RETRIEVAL,
-                VOICE_ANSWER_MODEL,
+                KNOWLEDGE_SEARCH_MODEL,
                 {},
                 {"store_id": store_id, "completed": False},
                 False,
@@ -3707,7 +3737,7 @@ class ControlPlaneMixin(ABC):
                 self.assistant_config.workspace_id,
                 self._cp_cost_call_id,
                 CostCategoryEnum.KB_RETRIEVAL,
-                VOICE_ANSWER_MODEL,
+                KNOWLEDGE_SEARCH_MODEL,
                 input_tokens,
                 output_tokens,
                 file_search_requests=1,
@@ -5447,6 +5477,8 @@ class ControlPlaneMixin(ABC):
             confirmation = self._cp_callback_confirmation_ask if self._cp_callback_confirmation_owed_now() else None
             self._cp_on_caller_turn()
             adopted_turn = self._cp_caller_turns
+            if self._cp_last_accepted_turn == caller_turn:
+                self._cp_last_accepted_turn = adopted_turn
             if confirmation is not None:
                 self._cp_callback_confirmation_ask = replace(confirmation, caller_turn=adopted_turn)
             self.clock.release_audible()

@@ -285,7 +285,7 @@ async def test_reflect_deduplicates_against_existing_guidelines(
 
     assert result["status"] == "completed"
     assert len(requests) == 1
-    assert requests[0]["model"].endswith("/deepseek-v4.1-flash")
+    assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
     assert requests[0]["reasoning_effort"] == "low"
     kept = [duplicate, fresh] if dedup_failure else [fresh]
     assert result["guidelines_created"] == len(kept)
@@ -316,10 +316,10 @@ async def test_reflect_deduplicates_against_existing_guidelines(
     assert len(costs) == 2
     by_category = {cost.category: cost for cost in costs}
     for category, model, amount, input_tokens, cached_tokens, output_tokens in (
-        (CostCategoryEnum.SELF_LEARNING, "deepseek-v4.1-flash", 0.305, 800, 200, 100),
-        (CostCategoryEnum.SELF_LEARNING_DEDUP, "deepseek-v4.1-flash", 0.4575, 1200, 300, 150)
+        (CostCategoryEnum.SELF_LEARNING, "deepseek-v4.1-flash-1017", 0.25494, 800, 200, 100),
+        (CostCategoryEnum.SELF_LEARNING_DEDUP, "deepseek-v4.1-flash-1017", 0.38241, 1200, 300, 150)
         if dedup_failure == "validation"
-        else (CostCategoryEnum.SELF_LEARNING_DEDUP, "deepseek-v4.1-flash", 0.305, 800, 200, 100),
+        else (CostCategoryEnum.SELF_LEARNING_DEDUP, "deepseek-v4.1-flash-1017", 0.25494, 800, 200, 100),
     ):
         cost = by_category[category]
         assert cost.source == model

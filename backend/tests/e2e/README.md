@@ -9,8 +9,11 @@ profile in the root `compose.test.yml`: real `app` (`uvicorn src.main:app`) + re
 command `uvicorn ...livekit_dispatcher:create_app`) + `livekit-server` + `livekit-sip` + `e2e-migrate` +
 `e2e-runner`, on a Docker **bridge** net (stack configs in `stack/`, `use_external_ip: false`). The subject is
 the production `realtime_provider.py:CascadeProvider` and `cascade.py:CascadeSession`, with manual endpointing
-on both legs. `fake-yandex` serves streaming sentence and conversation/external union decisions through `YANDEX_BASE_URL` and forwards classifier Chat
-Completions to `fake-classifier`. `fake-speechkit` implements streaming STT, LiveTTS `StreamSynthesis` and
+on both legs. `fake-yandex` serves the selected model’s native Chat Completions through
+`YANDEX_BASE_URL` and `SELECTEL_BASE_URL`, and forwards classifier requests to
+`fake-classifier`. The test stack supplies placeholder credentials; model selection
+stays identical to the application source. The paid overlay restores real endpoints
+and credentials for both providers. `fake-speechkit` implements streaming STT, LiveTTS `StreamSynthesis` and
 injected `UtteranceSynthesis`; `fake-vendor` owns the external write seam. No fake session emits application
 lifecycle events: the native session owns them. Every fake starts in its code-level baseline shape (silent
 60 ms native audio, a classifier that stays, three-frame injected synthesis, an empty order book), and each
@@ -327,9 +330,9 @@ verdicts and a failed restoration of the destination number's previous assistant
 
 ## The live arm (`compose.e2e-live.yml`)
 
-`e2e-kb-grounding` and `e2e-concurrency` answer QUALITY questions, so they swap the Yandex mock for the real
-service: the override injects `YANDEX_API_KEY`/`YANDEX_FOLDER_ID` from the repo-root `./.env` (fails fast via
-`:?` if missing — never commit values into the compose file) and points generation/classifier/SpeechKit at the
+`e2e-kb-grounding` and `e2e-concurrency` answer QUALITY questions, so they swap the mocks for the real
+services: the override injects `YANDEX_API_KEY`/`YANDEX_FOLDER_ID` and `SELECTEL_API_KEY` from the repo-root
+`./.env` (fails fast via `:?` if missing — never commit values into the compose file) and points generation/classifier/SpeechKit at the
 real endpoints. Two landmines it also defuses, learned the hard way: `.env.test` pins `KNOWLEDGE_BACKEND=fake`
 for BOTH `app` and `e2e-runner`, which hands the real model a `file_search` store id Yandex has never heard of
 (both legs then honestly answer «нет такой информации» — a fixture miss that reads exactly like a KB defect),

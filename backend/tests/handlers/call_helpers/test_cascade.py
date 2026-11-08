@@ -113,6 +113,8 @@ CALLBACK = ExtractedCallback(
     datetime_iso="2099-01-02T15:00:00",
 ).model_dump(mode="json")
 
+WITHDRAWN_CALLBACK = {**CALLBACK, "request_state": "withdrawn", "destination": "unchanged", "datetime_iso": None}
+
 
 def _speech_message(role, speaker, turn, content):
     return {"role": role, "content": orjson.dumps({"speaker": speaker, "turn": turn, "content": content}).decode()}
@@ -164,8 +166,8 @@ def _providers(monkeypatch, terminal, speech, tool):
 
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
     )
     monkeypatch.setattr(cascade, "stream_speech", synthesize)
     monkeypatch.setattr(CostService, "record_cost", AsyncMock())
@@ -223,27 +225,26 @@ def _completion(speech, tool, finish):
 
 
 def _sentence_request(request):
-    assert "tools" not in request and "tool_choice" not in request
-    assert request["response_format"]["type"] == "json_schema"
-    schema = request["response_format"]["json_schema"]
-    assert schema["name"] == "conversation_turn"
-    turn = schema["schema"]["oneOf"][0]["properties"]["turn"] if "oneOf" in schema["schema"] else schema["schema"]
-    assert list(turn["properties"]) == ["intent", "actions", "action", "sentences", "callback", "basis"]
+    assert "response_format" not in request
+    assert request["tool_choice"] == "required" and request["parallel_tool_calls"] is False
     assert request["stream"] is True
     assert request["stream_options"] == {"include_usage": True}
+    tools = {tool["function"]["name"]: tool["function"] for tool in request["tools"]}
+    assert {"conversation_turn", "schedule_callback", "cancel_callback"} <= tools.keys()
+    turn = tools["conversation_turn"]["parameters"]
+    assert list(turn["properties"]) == ["intent", "actions", "action", "sentences", "basis"]
+    return turn
 
 
 def _outcome_request(request, names):
-    assert "tools" not in request and "tool_choice" not in request
-    assert request["stream"] is True
-    assert request["stream_options"] == {"include_usage": True}
-    schema = request["response_format"]["json_schema"]["schema"]
-    assert set(schema["oneOf"][1]["properties"]["name"]["enum"]) == set(names)
+    turn = _sentence_request(request)
+    external = next(tool["function"] for tool in request["tools"] if tool["function"]["name"] == "external_call")
+    assert set(external["parameters"]["properties"]["name"]["enum"]) == set(names)
     catalog = orjson.loads(request["messages"][-1]["content"])
     assert request["messages"][-1]["role"] == "user"
     assert {tool["name"] for tool in catalog["tools"]} == set(names)
     assert all("writes_external" not in tool for tool in catalog["tools"])
-    return {"$defs": schema["$defs"], **schema["oneOf"][0]["properties"]["turn"]}
+    return turn
 
 
 def _create_completion(completion, **request):
@@ -407,7 +408,7 @@ async def test_native_generation_expires_platform_hints_without_losing_history_o
         reply = await _reply(owner, session)
         assert reply.text == "Стрижка стоит 1500 рублей."
         [request] = requests
-        system = [row["content"] for row in request["messages"] if row["role"] == "system"]
+        system = [row["content"] for row in request["messages"] if row["role"] in {"system", "developer"}]
         assert len(system) == 3
         assert all(obsolete not in content for content in system)
         assert system[1:] == [supervisor, current]
@@ -514,9 +515,16 @@ async def test_native_action_selection_is_silent_and_uses_the_existing_action_ow
         assert json.loads(json.dumps(owner.tape.to_list()))
         assert not owner._cp_response_origins[reply.identity].audio_admitted
         owner._cp_resolve_callback.assert_awaited_once_with(
-            action, False, terminal, ExtractedCallback.model_validate(CALLBACK)
+            action,
+            False,
+            terminal,
+            ExtractedCallback.model_validate(
+                CALLBACK if action is SideActionEnum.SCHEDULE_CALLBACK else WITHDRAWN_CALLBACK
+            ),
         )
-        assert decision.callback == ExtractedCallback.model_validate(CALLBACK)
+        assert decision.callback == ExtractedCallback.model_validate(
+            CALLBACK if action is SideActionEnum.SCHEDULE_CALLBACK else WITHDRAWN_CALLBACK
+        )
         assert owner.debt.answered_turn == owner._cp_caller_turns
         classifier.assert_not_awaited()
     finally:
@@ -613,7 +621,7 @@ async def test_native_callback_admission_preserves_questions_but_does_not_certif
     if receipt_at != "before-generation":
         owner._cp_callback_result_notice = None
     if receipt_at == "during-generation":
-        client = cascade.get_yandex_vector_store_client()
+        client = cascade.get_generation_client(cascade.VOICE_ANSWER_MODEL)
         create = client.chat.completions.create
 
         async def receipt_arrives(**kwargs):
@@ -622,7 +630,7 @@ async def test_native_callback_admission_preserves_questions_but_does_not_certif
             return await create(**kwargs)
 
         monkeypatch.setattr(client.chat.completions, "create", receipt_arrives)
-        monkeypatch.setattr(cascade, "get_yandex_vector_store_client", lambda: client)
+        monkeypatch.setattr(cascade, "get_generation_client", lambda model: client)
     elif receipt_at == "during-synthesis":
         synthesize = cascade.stream_speech
 
@@ -1171,9 +1179,8 @@ async def test_native_callback_cites_only_caller_speech_retained_in_its_request(
         ({"request_turn": "bad"}, False),
         (CALLBACK | {"request_turn": 1}, False),
         (CALLBACK | {"request_turn": 2, "request_state": "confirmed", "phone": "80001234567"}, True),
-        (CALLBACK | {"request_turn": 2, "request_state": "absent", "datetime_iso": None}, True),
     ],
-    ids=["omitted", "malformed", "assistant-source", "current-line-with-phone", "absent-with-source"],
+    ids=["omitted", "malformed", "assistant-source", "current-line-with-phone"],
 )
 @pytest.mark.parametrize("cancel_before_attempt", [False, True])
 async def test_unusable_native_callback_terms_do_not_silently_retry_at_hangup(
@@ -1345,7 +1352,7 @@ async def test_native_basis_is_validated_stripped_and_charged_before_delivery(
             create = AsyncMock(side_effect=partial(_create_completion, response))
             monkeypatch.setattr(
                 cascade,
-                "get_yandex_vector_store_client",
+                "get_generation_client",
                 Mock(return_value=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))),
             )
             try:
@@ -1614,8 +1621,8 @@ async def test_native_callback_recovers_a_pre_readback_citation_without_repeatin
 
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
     )
     pump = asyncio.create_task(owner._cp_pump_provider())
     try:
@@ -1636,6 +1643,7 @@ async def test_native_callback_recovers_a_pre_readback_citation_without_repeatin
                 await asyncio.sleep(0)
         await owner._cp_await_tail()
         await owner._cp_drain_history()
+        assert "confirm_callback" in {tool["function"]["name"] for tool in requests[0]["tools"]}
         if factory is make_call_handler:
             children = (await db_session.scalars(select(Call).where(Call.parent_call_id == owner.call.id))).all()
             assert len(children) == int(proposal in ("healthy", "recover"))
@@ -1888,7 +1896,7 @@ async def test_protocol_failure_rejects_the_whole_turn_before_any_speech(monkeyp
                 )
                 monkeypatch.setattr(
                     cascade,
-                    "get_yandex_vector_store_client",
+                    "get_generation_client",
                     Mock(
                         return_value=SimpleNamespace(
                             chat=SimpleNamespace(completions=SimpleNamespace(create=valid_answer))
@@ -2093,8 +2101,8 @@ async def test_pending_question_recovery_admits_only_current_answers_on_the_nati
 
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
     )
     caller_closes = action != "stay"
     ending = AsyncMock(
@@ -2167,7 +2175,7 @@ async def test_pending_question_recovery_admits_only_current_answers_on_the_nati
                 assert not owner.debt.take_remedy()
             directive = recovery.request["answer_instructions"]
             assert ("верни action=end" in directive) is caller_closes
-            assert requests[1]["messages"][-2 if tools else -1] == {"role": "system", "content": directive}
+            assert requests[1]["messages"][-1 if not tools else -2] == {"role": "developer", "content": directive}
             assert directive not in session.configuration["instructions"]
             value = {"basis": "Условия компании учтены", "action": action, "actions": actions, "intent": intent}
             if actions:
@@ -2177,8 +2185,19 @@ async def test_pending_question_recovery_admits_only_current_answers_on_the_nati
                 value["sentences"] = [speech] if speech else []
             else:
                 _sentence_request(requests[1])
-                schema = requests[1]["response_format"]["json_schema"]["schema"]
+                schema = _sentence_request(requests[1])
                 value["sentences"] = [speech] if speech else []
+            if actions:
+                schema = next(
+                    tool["function"]["parameters"]
+                    for tool in requests[1]["tools"]
+                    if tool["function"]["name"] == "schedule_callback"
+                )
+                value["caller_turn"] = value["callback"]["request_turn"]
+                value["callback"] = {
+                    key: item for key, item in value["callback"].items() if key not in ("request_turn", "request_state")
+                }
+                value["actions"] = []
             assert Draft202012Validator(schema).is_valid(value) is (intent == "question")
 
             if revocation is not None:
@@ -2297,7 +2316,7 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
 
         monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
     elif stage == "generation":
-        create = cascade.get_yandex_vector_store_client().chat.completions.create
+        create = cascade.get_generation_client(cascade.VOICE_ANSWER_MODEL).chat.completions.create
 
         async def delayed(**kwargs):
             await wait()
@@ -2305,8 +2324,8 @@ async def test_a_bounded_local_reply_is_not_replaced_by_the_realtime_quiet_watch
 
         monkeypatch.setattr(
             cascade,
-            "get_yandex_vector_store_client",
-            lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=delayed))),
+            "get_generation_client",
+            lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=delayed))),
         )
     elif stage == "synthesis":
         stream_speech = cascade.stream_speech
@@ -2402,8 +2421,8 @@ async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unkn
     else:
         monkeypatch.setattr(
             cascade,
-            "get_yandex_vector_store_client",
-            lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
+            "get_generation_client",
+            lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
         )
     owner._cp_owe_the_caller()
     running = asyncio.create_task(_reply(owner, session))
@@ -2600,8 +2619,7 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
                 raise ConnectionError("Generation failed while synthesis was failing") from None
 
     completion = _completion("", None, "stop")
-    completion.choices[0].message.tool_calls = None
-    completion.choices[0].message.content = orjson.dumps(decision).decode()
+    completion.choices[0].message.tool_calls[0].function.arguments = orjson.dumps(decision).decode()
 
     async def create(**kwargs):
         requests.append(kwargs)
@@ -2664,8 +2682,8 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
     monkeypatch.setattr(control_plane, "synthesize_timed_line", notice)
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
     )
     command = {"type": "response.create"}
     if boundary == "route-notice":
@@ -2844,8 +2862,8 @@ async def test_receive_loop_can_join_a_cancelled_native_reply_before_consuming_i
 
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
     )
     owner = _owner(factory, quiet_handler)
     session = _session(owner)
@@ -2933,8 +2951,8 @@ async def test_local_reply_cancellation_finishes_its_terminal_without_swallowing
     else:
         monkeypatch.setattr(
             cascade,
-            "get_yandex_vector_store_client",
-            lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
+            "get_generation_client",
+            lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=stalled))),
         )
     clock = DrivenClock()
     clock.advance(10)
@@ -3296,7 +3314,7 @@ async def test_new_input_resolves_before_an_unheard_native_outcome(
     answer = "Стрижка стоит 1500 рублей."
     requests, _, synthesized = _providers(monkeypatch, "response.completed", answer, None)
     entered, generated, recognized = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    client = cascade.get_yandex_vector_store_client()
+    client = cascade.get_generation_client(cascade.VOICE_ANSWER_MODEL)
     create = client.chat.completions.create
     attempted = []
     replacement = "Детская стрижка стоит 800 рублей."
@@ -3338,7 +3356,7 @@ async def test_new_input_resolves_before_an_unheard_native_outcome(
         return completion_response(_completion(replacement, None, "tool_calls"), kwargs)
 
     client.chat.completions.create = paused_generation
-    monkeypatch.setattr(cascade, "get_yandex_vector_store_client", lambda: client)
+    monkeypatch.setattr(cascade, "get_generation_client", lambda model: client)
 
     class Recognizer:
         async def send(self, pcm):
@@ -3981,11 +3999,11 @@ async def test_native_reply_context_keeps_evidence_and_instructions_separate(mon
         assert sum(NO_EXTERNAL_WRITES_RULE in item.get("content", "") for item in requests[0]["messages"]) == (
             1 if tool is None or not tool[1] else 0
         )
-        assert [item["content"] for item in inputs if item["role"] == "system"] == [
+        assert [item["content"] for item in inputs if item["role"] == "developer"] == [
             "Перезвон уже отменён",
             "Ответь только на вопрос о цене",
         ]
-        assert inputs[-2 if tool else -1] == {"role": "system", "content": "Ответь только на вопрос о цене"}
+        assert inputs[-2 if tool else -1] == {"role": "developer", "content": "Ответь только на вопрос о цене"}
         assert {"role": "user", "content": f"{CONTEXT_PREFIX} Цена — 1500 рублей"} in inputs
         assert not session.anchored
         assert session.reply.request == {
@@ -4079,9 +4097,9 @@ async def test_native_retry_keeps_the_structured_contract_and_captured_tools(
                 turn["speech"] = ""
             return completion_response(_completion(turn, None, "tool_calls"), kwargs)
 
-        client = cascade.get_yandex_vector_store_client()
+        client = cascade.get_generation_client(cascade.VOICE_ANSWER_MODEL)
         client.chat.completions.create = inconsistent_then_recovered
-        monkeypatch.setattr(cascade, "get_yandex_vector_store_client", lambda: client)
+        monkeypatch.setattr(cascade, "get_generation_client", lambda model: client)
     try:
         if callback:
             await owner._cp_send_provider(session, {"type": "response.create"})
@@ -4287,9 +4305,27 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
     synthesis_waiting, fail_synthesis = asyncio.Event(), asyncio.Event()
     finish_generation, eof, validated = asyncio.Event(), asyncio.Event(), asyncio.Event()
     prefix = orjson.dumps(
-        {"intent": "question", "actions": [action], "action": "stay", "sentences": [answer]}
+        {"caller_turn": 0, "intent": "question", "actions": [], "action": "stay", "sentences": [answer]}
     ).decode()[:-1]
-    suffix = "," + orjson.dumps({"callback": CALLBACK, "basis": "Условия компании учтены"}).decode()[1:]
+    suffix = (
+        ","
+        + orjson.dumps(
+            {
+                **(
+                    {
+                        "callback": {
+                            key: value
+                            for key, value in CALLBACK.items()
+                            if key not in ("request_turn", "request_state")
+                        }
+                    }
+                    if action is SideActionEnum.SCHEDULE_CALLBACK
+                    else {}
+                ),
+                "basis": "Условия компании учтены",
+            }
+        ).decode()[1:]
+    )
 
     def chunk(content, finish, usage):
         return ChatCompletionChunk.model_validate(
@@ -4300,7 +4336,24 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
                 "model": cascade.VOICE_ANSWER_MODEL,
                 "choices": []
                 if usage is not None
-                else [{"index": 0, "delta": {"content": content}, "finish_reason": finish}],
+                else [
+                    {
+                        "index": 0,
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    **({"id": "call_compound", "type": "function"} if content == prefix else {}),
+                                    "function": {
+                                        **({"name": action.value} if content == prefix else {}),
+                                        "arguments": content,
+                                    },
+                                }
+                            ]
+                        },
+                        "finish_reason": finish,
+                    }
+                ],
                 "usage": usage,
             }
         )
@@ -4338,8 +4391,8 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
 
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
     )
     monkeypatch.setattr(session, "sentence_decision", decision)
 
@@ -4394,7 +4447,9 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
         if after_eof:
             assert origin.control is not None
             assert origin.control.actions == [action]
-            assert origin.control.callback == ExtractedCallback.model_validate(CALLBACK)
+            assert origin.control.callback == ExtractedCallback.model_validate(
+                CALLBACK if action is SideActionEnum.SCHEDULE_CALLBACK else WITHDRAWN_CALLBACK
+            )
             assert reply.usage is not None
         else:
             assert origin.control is None and reply.control is None and reply.usage is None
@@ -4407,7 +4462,9 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
                 action,
                 True,
                 ControlAction.STAY,
-                ExtractedCallback.model_validate(CALLBACK),
+                ExtractedCallback.model_validate(
+                    CALLBACK if action is SideActionEnum.SCHEDULE_CALLBACK else WITHDRAWN_CALLBACK
+                ),
             )
         else:
             owner._cp_resolve_callback.assert_not_awaited()
@@ -4439,7 +4496,9 @@ async def test_independent_answer_reaches_playback_before_callback_settlement(
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def callback(proposed_action, answer_pending, terminal_action, extracted):
-        assert extracted == ExtractedCallback.model_validate(CALLBACK)
+        assert extracted == ExtractedCallback.model_validate(
+            CALLBACK if action is SideActionEnum.SCHEDULE_CALLBACK else WITHDRAWN_CALLBACK
+        )
         entered.set()
         await release.wait()
         return False
@@ -4547,8 +4606,7 @@ async def test_invalid_native_decisions_supply_only_current_origin_correction(
         corrected = any("Исправь формат" in item.get("content", "") for item in request["messages"])
         if malformed is not None and not corrected:
             completion = _completion("", None, "stop")
-            completion.choices[0].message.tool_calls = None
-            completion.choices[0].message.content = orjson.dumps(malformed).decode()
+            completion.choices[0].message.tool_calls[0].function.arguments = orjson.dumps(malformed).decode()
             return completion_response(completion, request)
         turn = (
             {"action": "stay", "actions": [], "intent": "question", "speech": "Цена — 1500 рублей."}
@@ -4574,8 +4632,10 @@ async def test_invalid_native_decisions_supply_only_current_origin_correction(
 
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=invalid_until_corrected))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=invalid_until_corrected))
+        ),
     )
     try:
         requested = owner._cp_reply_request_origin()
@@ -4599,8 +4659,8 @@ async def test_invalid_native_decisions_supply_only_current_origin_correction(
                         {
                             "field": "arguments",
                             "error": {
-                                "transcript": "Unknown sentence decision fields",
-                                "missing-fields": "Incomplete sentence decision",
+                                "transcript": "Invalid native operation fields",
+                                "missing-fields": "Invalid native operation fields",
                                 "invalid-sentences": "Invalid sentence list",
                             }[invalid],
                         }
@@ -4722,8 +4782,8 @@ async def test_repeated_invalid_replies_replace_feedback_without_mutating_the_ca
 
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
     )
     try:
         for attempt in range(4):
@@ -4732,7 +4792,7 @@ async def test_repeated_invalid_replies_replace_feedback_without_mutating_the_ca
             assert reply.request == captured and command["response"] == captured
             assert reply.request is not command["response"]
             _sentence_request(requests[-1])
-            assert requests[-1]["messages"][-1]["role"] == "system"
+            assert requests[-1]["messages"][-1]["role"] == "developer"
             directive = requests[-1]["messages"][-1]["content"]
             assert directive.count(captured["instructions"]) == 1
             assert directive.count("Исправь формат") == int(attempt in (1, 2))
@@ -4763,7 +4823,7 @@ async def test_repeated_invalid_replies_replace_feedback_without_mutating_the_ca
         owner.debt.continuation_expected = True
         continued = await _reply(owner, session)
         assert continued.settled_at_request and continued.request == {}
-        assert not [item for item in requests[-1]["messages"][1:] if item["role"] == "system"]
+        assert not [item for item in requests[-1]["messages"][1:] if item["role"] == "developer"]
         assert captured["instructions"] not in requests[-1]["messages"][0]["content"]
         _outcome_request(requests[-1], [LOOKUP["name"]])
         assert synthesized == [answer] * 3
@@ -4787,7 +4847,7 @@ async def test_the_outcome_rule_reaches_only_the_reply_it_governs(monkeypatch, q
             lambda: True,
         )
         await asyncio.wait_for(session.reply.task, 2)
-        assert requests[0]["messages"][-1]["role"] == "system"
+        assert requests[0]["messages"][-1]["role"] == "developer"
         assert "не утверждай ни успех, ни отказ" in requests[0]["messages"][-1]["content"]
         assert "не утверждай ни успех, ни отказ" not in session.configuration["instructions"]
         await owner._cp_send_provider(session, {"type": "input_audio_buffer.commit"})
@@ -4796,7 +4856,7 @@ async def test_the_outcome_rule_reaches_only_the_reply_it_governs(monkeypatch, q
         owner.turn.mark_response_requested()
         await session.send({"type": "response.create"})
         await asyncio.wait_for(session.reply.task, 2)
-        assert not [item for item in requests[1]["messages"][1:] if item.get("role") == "system"]
+        assert not [item for item in requests[1]["messages"][1:] if item.get("role") == "developer"]
         assert "не утверждай ни успех, ни отказ" not in requests[1]["messages"][0]["content"]
     finally:
         await session.close()
@@ -4965,8 +5025,12 @@ async def test_native_tool_outcome_recovery_preserves_the_vendor_fence_until_new
 
         async def create(**request):
             requests.append(request)
-            schema = request["response_format"]["json_schema"]["schema"]
-            offered = set(schema["oneOf"][1]["properties"]["name"]["enum"]) if "oneOf" in schema else set()
+            offered = {
+                name
+                for tool in request["tools"]
+                if tool["function"]["name"] == "external_call"
+                for name in tool["function"]["parameters"]["properties"]["name"]["enum"]
+            }
             assert request["max_tokens"] == 500
             assert request["reasoning_effort"] == "none"
             if len(requests) == 1:
@@ -4992,8 +5056,8 @@ async def test_native_tool_outcome_recovery_preserves_the_vendor_fence_until_new
 
         monkeypatch.setattr(
             cascade,
-            "get_yandex_vector_store_client",
-            lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+            "get_generation_client",
+            lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
         )
         dispatch = owner._cp_dispatch_provider_event
 
@@ -5063,7 +5127,7 @@ async def test_native_tool_outcome_recovery_preserves_the_vendor_fence_until_new
             assert not notes and not synthesized
             _sentence_request(requests[0])
             original_directive = first.request["instructions"]
-            assert requests[0]["messages"][-1] == {"role": "system", "content": original_directive}
+            assert requests[0]["messages"][-1] == {"role": "developer", "content": original_directive}
             if boundary == "reconnect-adopted":
                 assert admitted.caller_source == (len(owner.state.messages) - 1, "Приеду на велосипеде")
                 assert any("Приеду на велосипеде" in item.get("content", "") for item in requests[0]["messages"])
@@ -5145,7 +5209,7 @@ async def test_native_tool_outcome_recovery_preserves_the_vendor_fence_until_new
                 assert owner.telephony.send_audio.await_count
             assert len(requests) == (3 if allows_tool else 2)
             recovered_instructions = "\n".join(
-                item["content"] for item in requests[1]["messages"] if item["role"] == "system"
+                item["content"] for item in requests[1]["messages"] if item["role"] in {"system", "developer"}
             )
             if retains_request:
                 assert original_directive in recovered_instructions
@@ -5222,7 +5286,7 @@ async def test_pending_answer_survives_native_tool_and_callback_continuations(
                 create = partial(create, requests, deferred, boundary, call, answers, answer)
                 monkeypatch.setattr(
                     cascade,
-                    "get_yandex_vector_store_client",
+                    "get_generation_client",
                     Mock(
                         return_value=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
                     ),
@@ -5269,7 +5333,7 @@ async def test_pending_answer_survives_native_tool_and_callback_continuations(
                     )
                     assert result.request["answer_instructions"] == directive
                     assert directive in next(
-                        row["content"] for row in reversed(requests[-1]["messages"]) if row["role"] == "system"
+                        row["content"] for row in reversed(requests[-1]["messages"]) if row["role"] == "developer"
                     )
                     if command.get("response", {}).get("instructions"):
                         assert command["response"]["instructions"] in requests[-1]["messages"][-1]["content"]
@@ -5299,7 +5363,7 @@ async def test_pending_answer_survives_native_tool_and_callback_continuations(
                         newer = await _reply(owner, session)
                         assert newer.completion_status is CompletionStatusEnum.COMPLETED
                         assert newer.request == {"answer_instructions": directive}
-                        assert requests[-1]["messages"][-2] == {"role": "system", "content": directive}
+                        assert requests[-1]["messages"][-2] == {"role": "developer", "content": directive}
                         assert synthesized == [answer]
                     owner.state.messages.append(MessageInput(SpeakerEnum.CALLER, "Спасибо, всё понятно"))
                     owner._cp_on_accepted_caller_turn()
@@ -5489,8 +5553,8 @@ async def test_native_mcp_round_trip_preserves_real_wire_outcomes_and_playground
 
         monkeypatch.setattr(
             cascade,
-            "get_yandex_vector_store_client",
-            lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+            "get_generation_client",
+            lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
         )
         dispatch = owner._cp_dispatch_provider_event
 
@@ -5619,7 +5683,16 @@ async def test_only_admitted_tool_requests_gain_an_anchored_result(monkeypatch, 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 async def test_a_native_completion_cannot_expand_its_tool_authority(monkeypatch, quiet_handler, factory, subtests):
-    for defect in ("unoffered", "mixed_speech", "multiple", "incomplete", "refused", "disabled", "reserved_name"):
+    for defect in (
+        "unoffered",
+        "mixed_speech",
+        "multiple",
+        "incomplete",
+        "refused",
+        "disabled",
+        "reserved_name",
+        "callback_field",
+    ):
         with subtests.test(defect=defect):
             call = {
                 "type": "function_call",
@@ -5640,10 +5713,24 @@ async def test_a_native_completion_cannot_expand_its_tool_authority(monkeypatch,
                 completion.choices[0].finish_reason = "length"
             elif defect == "refused":
                 message.refusal = "Cannot complete"
-            create = AsyncMock(side_effect=partial(_create_completion, completion))
+            if defect == "callback_field":
+                value = {
+                    "intent": "question",
+                    "actions": [],
+                    "action": "stay",
+                    "sentences": ["Цена — 1500 рублей."],
+                    "basis": "Ответ на вопрос о цене",
+                    "callback": {"request_state": "confirmed", "request_turn": 0},
+                }
+                message.tool_calls[0].function.name = "conversation_turn"
+                message.tool_calls[0].function.arguments = orjson.dumps(value).decode()
+                monkeypatch.setattr(_generation, "CONTENT_CHUNK_SIZE", len(message.tool_calls[0].function.arguments))
+                create = AsyncMock(return_value=CompletionStream(completion, True))
+            else:
+                create = AsyncMock(side_effect=partial(_create_completion, completion))
             monkeypatch.setattr(
                 cascade,
-                "get_yandex_vector_store_client",
+                "get_generation_client",
                 Mock(return_value=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))),
             )
             owner = _owner(factory, quiet_handler)
@@ -7271,39 +7358,39 @@ async def test_streamed_outcome_order_preserves_speech_and_tool_arguments(
         },
     }
     values = [
-        {
-            "kind": "conversation",
-            "turn": {
+        (
+            "conversation_turn",
+            {
                 "intent": "question",
                 "actions": [],
                 "action": "stay",
                 "sentences": ["Цена 1500 рублей."],
-                "callback": None,
                 "basis": "Цена из условий компании",
             },
-        },
-        {"kind": "external", "name": tool["name"], "arguments": {"account": "north"}},
+        ),
+        ("external_call", {"name": tool["name"], "arguments": {"account": "north"}}),
     ]
-    for value in values:
+    for operation, value in values:
         for keys in permutations(value):
             for size in (1, 11, 1000):
-                with subtests.test(value=value, keys=keys, size=size):
+                with subtests.test(operation=operation, keys=keys, size=size):
                     monkeypatch.setattr(_generation, "CONTENT_CHUNK_SIZE", size)
                     _, _, synthesized = _providers(monkeypatch, "response.completed", "", None)
                     owner = _owner(factory, quiet_handler)
                     owner._cp_spawn_tool_call = AsyncMock()
                     session = _session(owner)
                     session.configuration["tools"] = [tool]
-                    response = _completion("", None, "stop")
-                    response.choices[0].message.tool_calls = None
-                    response.choices[0].message.content = orjson.dumps({key: value[key] for key in keys}).decode()
+                    response = _completion("", None, "tool_calls")
+                    function = response.choices[0].message.tool_calls[0].function
+                    function.name = operation
+                    function.arguments = orjson.dumps({key: value[key] for key in keys}).decode()
                     create = AsyncMock(return_value=CompletionStream(response, True))
                     monkeypatch.setattr(
                         cascade,
-                        "get_yandex_vector_store_client",
+                        "get_generation_client",
                         Mock(
                             return_value=SimpleNamespace(
-                                chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+                                chat=SimpleNamespace(completions=SimpleNamespace(create=create))
                             )
                         ),
                     )
@@ -7312,7 +7399,7 @@ async def test_streamed_outcome_order_preserves_speech_and_tool_arguments(
                         assert reply.completion_status is CompletionStatusEnum.COMPLETED
                         catalog = orjson.loads(create.await_args.kwargs["messages"][-1]["content"])["tools"]
                         assert catalog[0]["parameters"] == tool["parameters"]
-                        if value["kind"] == "conversation":
+                        if operation == "conversation_turn":
                             assert synthesized == ["Цена 1500 рублей."]
                             assert not reply.output
                         else:
@@ -7332,14 +7419,13 @@ async def test_streamed_outcome_order_preserves_speech_and_tool_arguments(
             session = _session(owner)
             session.configuration["tools"] = [LOOKUP]
             response = _completion("", None, "stop")
-            response.choices[0].message.tool_calls = None
-            response.choices[0].message.content = (
-                '{"kind":"external","name":"lookup_slots","arguments":{"values":[' + token + "]}}"
-            )
+            function = response.choices[0].message.tool_calls[0].function
+            function.name = "external_call"
+            function.arguments = '{"name":"lookup_slots","arguments":{"values":[' + token + "]}}"
             create = AsyncMock(return_value=CompletionStream(response, True))
             monkeypatch.setattr(
                 cascade,
-                "get_yandex_vector_store_client",
+                "get_generation_client",
                 Mock(return_value=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))),
             )
             try:

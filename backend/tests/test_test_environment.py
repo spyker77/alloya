@@ -259,6 +259,7 @@ GUARD_ENVIRONMENT = {
     "OPENAI_API_KEY": "test-no-network",
     "YANDEX_API_KEY": "test-no-network",
     "YANDEX_FOLDER_ID": "test-folder",
+    "SELECTEL_API_KEY": "test-no-network",
 }
 
 

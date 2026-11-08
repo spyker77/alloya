@@ -22,14 +22,15 @@ from src.ai.conversation_turn import (
     ANSWER_RECOVERY_INTENTS,
     CONVERSATION_BASIS_INSTRUCTION,
     CONVERSATION_MAX_SENTENCES,
-    CONVERSATION_OUTCOME_INSTRUCTION,
     CONVERSATION_SENTENCE_HEADER,
     CONVERSATION_SENTENCE_INSTRUCTION,
     CONVERSATION_TURN_POLICY,
-    CONVERSATION_TURN_TOOL_NAME,
     ConversationDecision,
+    ConversationFunctionEnum,
     ConversationTurn,
     SentenceProjectionError,
+    conversation_function_turn,
+    conversation_functions,
     conversation_sentence_schema,
     sentence_turn_arguments,
 )
@@ -55,6 +56,7 @@ from src.handlers.call_helpers.response_lifecycle import (
     ReplyRequestOrigin,
 )
 from src.handlers.call_helpers.session import wire_tools
+from src.infrastructure.generation import generation_model_name, get_generation_client
 from src.infrastructure.speechkit import (
     TTS_MAX_ATTEMPTS,
     TTS_RETRY_DELAY_SECONDS,
@@ -64,7 +66,6 @@ from src.infrastructure.speechkit import (
     stream_speech,
 )
 from src.infrastructure.transcription import RecognitionModeEnum, get_speech_transcriber
-from src.infrastructure.yandex import get_yandex_vector_store_client, yandex_model_uri
 from src.utils.time_utils import current_business_time
 
 logger = logging.getLogger(__name__)
@@ -88,11 +89,6 @@ CASCADE_TOOL_RESULT_LABEL = "Результат выполненного дей�
 class ConversationStateEnum(StrEnum):
     OPEN = "open"
     CLOSED = "closed"
-
-
-class GenerationOutcomeEnum(StrEnum):
-    CONVERSATION = "conversation"
-    EXTERNAL = "external"
 
 
 class StaleReply(Exception):
@@ -835,7 +831,7 @@ class CascadeSession:
         ]
         if reply.request.get("tool_choice") == "none":
             functions = []
-        if any(tool["name"] == CONVERSATION_TURN_TOOL_NAME for tool in functions):
+        if any(tool["name"] in ConversationFunctionEnum for tool in functions):
             raise ValueError("An external tool cannot replace conversation control")
         now = current_business_time()
         state = {
@@ -852,7 +848,7 @@ class CascadeSession:
             inputs,
             reply.configuration["instructions"]
             + "\n\n"
-            + (CONVERSATION_OUTCOME_INSTRUCTION if functions else CONVERSATION_SENTENCE_INSTRUCTION)
+            + CONVERSATION_SENTENCE_INSTRUCTION
             + "\n"
             + CONVERSATION_TURN_POLICY
             + "\n\nТекущее состояние платформы: "
@@ -861,7 +857,7 @@ class CascadeSession:
         )
         reply.generation_started = True
         request = {
-            "model": yandex_model_uri(self.model),
+            "model": generation_model_name(self.model),
             "messages": messages,
             "reasoning_effort": "none",
             "temperature": 0,
@@ -952,7 +948,15 @@ class CascadeSession:
         finish = None
         chunks = 0
         provider_id = None
-        branch: GenerationOutcomeEnum | None = None
+        operation_name = ""
+        operation: ConversationFunctionEnum | None = None
+        tool_identity = None
+        tools = conversation_functions(
+            self.reply_schema(reply, conversation_sentence_schema(self.speech_permission(reply, actions))),
+            [tool["name"] for tool in functions],
+            actions["callback_read_back"] is not None,
+        )
+        offered = {tool["function"]["name"] for tool in tools}
 
         def incomplete_decision() -> ValueError:
             return ValueError(
@@ -979,16 +983,11 @@ class CascadeSession:
 
         try:
             async with asyncio.TaskGroup() as group:
-                stream = await get_yandex_vector_store_client().chat.completions.create(
+                stream = await get_generation_client(self.model).chat.completions.create(
                     **request,
-                    response_format={
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": CONVERSATION_TURN_TOOL_NAME,
-                            "schema": self.outcome_schema(reply, actions, functions),
-                            "strict": False,
-                        },
-                    },
+                    tools=tools,
+                    tool_choice="required",
+                    parallel_tool_calls=False,
                     stream=True,
                     stream_options={"include_usage": True},
                 )
@@ -996,25 +995,49 @@ class CascadeSession:
                     async for chunk in stream:
                         chunks += 1
                         provider_id = chunk.id
-                        if not chunk.choices:
+                        if not chunk.choices or all(choice.finish_reason for choice in chunk.choices):
                             self.receive_usage(reply, chunk.usage)
                         if not self.current(reply):
                             raise StaleReply()
                         for choice in chunk.choices:
                             delta = choice.delta
-                            if choice.index != 0 or delta.tool_calls or delta.function_call or delta.refusal:
+                            if (
+                                choice.index != 0
+                                or delta.function_call
+                                or delta.refusal
+                                or (delta.content and delta.content.strip())
+                            ):
                                 raise ValueError("Unexpected streamed outcome")
+                            if finish is not None and (delta.tool_calls or choice.finish_reason):
+                                raise ValueError("Native data after termination")
+                            for tool_call in delta.tool_calls or []:
+                                if tool_call.index != 0 or tool_call.type not in (None, "", "function"):
+                                    raise ValueError("Expected one native operation")
+                                if tool_call.id:
+                                    if tool_identity is not None and tool_identity != tool_call.id:
+                                        raise ValueError("Native call identity changed")
+                                    tool_identity = tool_call.id
+                                if tool_call.function:
+                                    operation_name += tool_call.function.name or ""
+                                    if not any(name.startswith(operation_name) for name in offered):
+                                        raise ValueError("Unknown native operation")
+                                    content += tool_call.function.arguments or ""
                             finish = choice.finish_reason or finish
-                            content += delta.content or ""
-                            if finish is not None and finish != "stop":
+                            if finish is not None and finish not in ("tool_calls", "stop"):
                                 reply.incomplete = True
                                 raise incomplete_decision()
+                            if operation_name not in ConversationFunctionEnum:
+                                continue
+                            selected = ConversationFunctionEnum(operation_name)
+                            if operation is not None and selected is not operation:
+                                raise ValueError("Native operation changed")
+                            operation = selected
                             if not content.strip():
                                 continue
                             try:
                                 partial = from_json(content, allow_inf_nan=False)
                             except ValueError as exc:
-                                if finish == "stop" or not str(exc).startswith("EOF while parsing"):
+                                if finish is not None or not str(exc).startswith("EOF while parsing"):
                                     raise
                                 partial = from_json(content, allow_partial=True, allow_inf_nan=False)
                             else:
@@ -1024,19 +1047,10 @@ class CascadeSession:
                                     parse_float=orjson.loads,
                                     parse_constant=orjson.loads,
                                 )
-                                if functions:
-                                    complete = self.outcome_turn(complete, False)
+                                complete = conversation_function_turn(operation, complete, True)
                                 if complete is not None:
                                     self.sentence_decision(reply, complete)
-                            if functions:
-                                if not isinstance(partial, dict):
-                                    raise ValueError("Outcome must be an object")
-                                selected = GenerationOutcomeEnum(partial["kind"]) if "kind" in partial else None
-                                if branch is not None and selected != branch:
-                                    raise ValueError("Outcome branch changed")
-                                if selected is not None:
-                                    branch = selected
-                                partial = self.outcome_turn(partial, True)
+                            partial = conversation_function_turn(operation, partial, False)
                             if not isinstance(partial, dict) or not {*CONVERSATION_SENTENCE_HEADER, "sentences"} <= set(
                                 partial
                             ):
@@ -1069,7 +1083,12 @@ class CascadeSession:
                             for sentence in sentences[len(queued) :]:
                                 queued.append(sentence)
                                 queue.put_nowait(sentence)
-                if finish != "stop" or not content.strip():
+                if (
+                    finish not in ("tool_calls", "stop")
+                    or not content.strip()
+                    or not tool_identity
+                    or operation is None
+                ):
                     reply.incomplete = True
                     raise incomplete_decision()
                 completed = json.loads(
@@ -1078,25 +1097,24 @@ class CascadeSession:
                     parse_float=orjson.loads,
                     parse_constant=orjson.loads,
                 )
-                if functions:
-                    value = self.outcome_turn(completed, False)
-                    if value is None:
-                        if worker is not None or await self.resolve_generation_input(reply):
-                            raise StaleReply()
-                        tool = next((tool for tool in functions if tool["name"] == completed["name"]), None)
-                        if tool is None:
-                            raise ValueError("Tool is outside the captured catalog")
-                        identity = "call_" + uuid4().hex
-                        call = {
-                            "type": "function_call",
-                            "call_id": identity,
-                            "name": tool["name"],
-                            "arguments": orjson.dumps(completed["arguments"]).decode(),
-                        }
-                        self.calls[identity] = call
-                        reply.output.append(call)
-                        return
-                    completed = value
+                value = conversation_function_turn(operation, completed, True)
+                if value is None:
+                    if worker is not None or await self.resolve_generation_input(reply):
+                        raise StaleReply()
+                    tool = next((tool for tool in functions if tool["name"] == completed["name"]), None)
+                    if tool is None:
+                        raise ValueError("Tool is outside the captured catalog")
+                    identity = "call_" + uuid4().hex
+                    call = {
+                        "type": "function_call",
+                        "call_id": identity,
+                        "name": tool["name"],
+                        "arguments": orjson.dumps(completed["arguments"]).decode(),
+                    }
+                    self.calls[identity] = call
+                    reply.output.append(call)
+                    return
+                completed = value
                 decision = self.sentence_decision(reply, completed)
                 if worker is not None:
                     queue.put_nowait(None)
@@ -1122,58 +1140,6 @@ class CascadeSession:
             ):
                 raise ValueError("Invalid conversation decision") from None
             raise cause from exc
-
-    def outcome_schema(self, reply: ComposedReply, actions: dict, functions: list[dict]) -> dict:
-        turn = self.reply_schema(reply, conversation_sentence_schema(self.speech_permission(reply, actions)))
-        if not functions:
-            return turn
-        definitions = turn.pop("$defs", {})
-        return {
-            "$defs": definitions,
-            "oneOf": [
-                {
-                    "type": "object",
-                    "properties": {"kind": {"const": GenerationOutcomeEnum.CONVERSATION}, "turn": turn},
-                    "required": ["kind", "turn"],
-                    "additionalProperties": False,
-                },
-                {
-                    "type": "object",
-                    "properties": {
-                        "kind": {"const": GenerationOutcomeEnum.EXTERNAL},
-                        "name": {"type": "string", "enum": [tool["name"] for tool in functions]},
-                        "arguments": {"type": "object"},
-                    },
-                    "required": ["kind", "name", "arguments"],
-                    "additionalProperties": False,
-                },
-            ],
-        }
-
-    def outcome_turn(self, value: dict, partial: bool) -> dict | None:
-        if not isinstance(value, dict):
-            raise ValueError("Outcome must be an object")
-        kind = value.get("kind")
-        if partial and "kind" not in value:
-            return None
-        if kind == GenerationOutcomeEnum.CONVERSATION:
-            fields = {"kind", "turn"}
-            if set(value) - fields or (not partial and set(value) != fields):
-                raise ValueError("Invalid conversation branch")
-            turn = value.get("turn")
-            if turn is None and partial:
-                return None
-            if not isinstance(turn, dict):
-                raise ValueError("Conversation turn must be an object")
-            return turn
-        if kind == GenerationOutcomeEnum.EXTERNAL:
-            fields = {"kind", "name", "arguments"}
-            if set(value) - fields or (not partial and set(value) != fields):
-                raise ValueError("Invalid external branch")
-            if not partial and (not isinstance(value["name"], str) or not isinstance(value["arguments"], dict)):
-                raise ValueError("Invalid external call")
-            return None
-        raise ValueError("Unknown outcome branch")
 
     def sentence_decision(self, reply: ComposedReply, value: dict) -> ConversationDecision:
         projected = sentence_turn_arguments(value)

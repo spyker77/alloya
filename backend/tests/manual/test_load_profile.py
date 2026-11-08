@@ -23,7 +23,7 @@ from src.handlers.call_helpers import cascade
 from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.endpointer import score_caller_window
 from src.infrastructure.db import engine
-from src.infrastructure.yandex import yandex_model_uri
+from src.infrastructure.generation import generation_model_name
 from tests.handlers._factories import make_web_handler
 from tests.manual import _load_profile as load
 from tests.manual import bench_call_load as bench
@@ -307,7 +307,7 @@ async def test_profile_keeps_vendor_latency_separate_and_closes_synthesis_on_can
     monkeypatch.setattr(cascade, "stream_speech", speech)
     try:
         async with AsyncOpenAI(api_key="synthetic-key-never-retained") as client, profile:
-            value = await client.chat.completions.create(model=yandex_model_uri(VOICE_ANSWER_MODEL), messages=[])
+            value = await client.chat.completions.create(model=generation_model_name(VOICE_ANSWER_MODEL), messages=[])
             assert value["content"] == "do-not-retain-content"
             async with contextlib.aclosing(cascade.stream_speech()) as chunks:
                 assert await anext(chunks) == b"audio-not-retained"

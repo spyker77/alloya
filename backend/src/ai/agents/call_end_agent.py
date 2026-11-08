@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from src.ai.models import ENDING_MODEL
-from src.infrastructure.yandex import build_yandex_agent_model
+from src.infrastructure.generation import build_agent_model
 
 
 class CallEnding(BaseModel):
@@ -32,7 +32,7 @@ caller_closes=true, если последняя настоящая воля со
 
 
 call_end_agent = Agent(
-    build_yandex_agent_model(ENDING_MODEL),
+    build_agent_model(ENDING_MODEL),
     output_type=CallEnding,
     instructions=INSTRUCTIONS,
     model_settings={"temperature": 0},

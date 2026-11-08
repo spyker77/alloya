@@ -21,25 +21,42 @@ from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
 from src.infrastructure.speechkit import SpeechSynthesisError, SpeechWord
 from tests.handlers._parity import LEGS, callback_terms
 
-HEADER = '{"intent":"question","actions":[],"action":"stay","callback":null,"sentences":['
+HEADER = '{"intent":"question","actions":[],"action":"stay","sentences":['
 FIRST = "Цена — 7000 рублей."
 SECOND = "Продолжительность — 180 минут."
 
 
-def _chunk(text, finish):
-    return ChatCompletionChunk.model_validate(
-        {
+def _chunk(text, finish, operation):
+    return ChatCompletionChunk.construct(
+        **{
             "id": "chatcmpl_sentence_test",
             "object": "chat.completion.chunk",
             "created": 0,
             "model": cascade.VOICE_ANSWER_MODEL,
-            "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": finish}],
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_sentence_test" if operation else "",
+                                "type": "function" if operation else "",
+                                "function": {"name": operation or "", "arguments": text},
+                            }
+                        ]
+                    },
+                    "finish_reason": finish,
+                }
+            ],
         }
     )
 
 
 class SentenceStream:
-    def __init__(self):
+    def __init__(self, operation):
+        self.operation = operation
+        self.started = False
         self.chunks = asyncio.Queue()
         self.closed = False
 
@@ -56,7 +73,8 @@ class SentenceStream:
             yield chunk
 
     def content(self, text, finish):
-        self.chunks.put_nowait(_chunk(text, finish))
+        self.chunks.put_nowait(_chunk(text, finish, None if self.started else self.operation))
+        self.started = True
 
     def finish(self):
         self.chunks.put_nowait(
@@ -87,13 +105,13 @@ async def _running(monkeypatch, quiet_handler, make_leg):
     session.configuration = owner.realtime.build_session_update(owner.assistant_config, "Отвечай по фактам", [])[
         "session"
     ]
-    stream = SentenceStream()
+    stream = SentenceStream("conversation_turn")
     requests, synthesized, completions, costs = [], [], [], []
     audio, done = asyncio.Event(), asyncio.Event()
 
     async def create(**request):
         requests.append(request)
-        return stream if len(requests) == 1 else SentenceStream()
+        return stream if len(requests) == 1 else SentenceStream("conversation_turn")
 
     async def synthesize(fragments, voice, role, rate, timeout, usage):
         async for text in fragments:
@@ -115,8 +133,8 @@ async def _running(monkeypatch, quiet_handler, make_leg):
 
     monkeypatch.setattr(
         cascade,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
     )
     monkeypatch.setattr(cascade, "stream_speech", synthesize)
     monkeypatch.setattr(owner, "_cp_record_vendor_cost", lambda *args: costs.append(args))
@@ -141,6 +159,29 @@ async def _running(monkeypatch, quiet_handler, make_leg):
         await session.close()
         pump.cancel()
         await asyncio.gather(pump, return_exceptions=True)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+async def test_confirmation_without_an_owned_readback_cannot_release_speech_or_control(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        run.stream.operation = "confirm_callback"
+        run.stream.content(
+            '{"caller_turn":0,"intent":"question","actions":[],"action":"stay","sentences":["'
+            + FIRST
+            + '"],"callback":{"destination":"current_line","phone":null,'
+            '"datetime_iso":"2099-01-02T15:00:00","asap":false,"notes":null},"basis":"Подтверждение"}',
+            "tool_calls",
+        )
+        run.stream.finish()
+        await run.done.wait()
+        assert "confirm_callback" not in {tool["function"]["name"] for tool in run.requests[0]["tools"]}
+        assert not run.synthesized and not run.leg.audio_bytes()
+        assert run.completions[0]["control"] is None
+        assert run.session.reply.completion_status is CompletionStatusEnum.FAILED
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
@@ -241,7 +282,8 @@ async def test_complete_sentences_reach_transport_before_generation_eof_and_bill
                 ]
                 assert run.synthesized == expected
                 assert len(run.requests) == 1
-                assert "tools" not in run.requests[0]
+                assert run.requests[0]["tool_choice"] == "required"
+                assert run.requests[0]["parallel_tool_calls"] is False
                 assert run.requests[0]["reasoning_effort"] == "none"
                 synthesis = [cost for cost in run.costs if cost[0] is CostCategoryEnum.SPEECH_SYNTHESIS]
                 assert [cost[2] for cost in synthesis] == [{Unit.SYNTHESIS_REQUEST: 1}] * len(expected)
@@ -272,7 +314,8 @@ async def test_early_callback_answer_cannot_export_control_before_current_valid_
     boundary,
 ):
     async with _running(monkeypatch, quiet_handler, make_leg) as run:
-        prefix = '{"intent":"question","actions":["schedule_callback"],"action":"stay","sentences":['
+        run.stream.operation = "schedule_callback"
+        prefix = '{"caller_turn":0,"intent":"question","actions":[],"action":"stay","sentences":['
         run.stream.content(prefix + orjson.dumps(FIRST).decode(), None)
         await run.audio.wait()
         assert run.synthesized == [FIRST] and run.leg.audio_bytes()
@@ -307,7 +350,8 @@ async def test_early_callback_answer_cannot_export_control_before_current_valid_
             run.stream.chunks.put_nowait(ConnectionError("Metadata disconnected"))
         else:
             run.stream.content(
-                '],"callback":null,"basis":' + ("null}" if boundary == "invalid" else '"Текущая просьба"}'),
+                '],"callback":{"destination":"current_line","phone":null,"datetime_iso":"2099-01-02T15:00:00","asap":false,"notes":null},"basis":'
+                + ("null}" if boundary == "invalid" else '"Текущая просьба"}'),
                 "stop",
             )
             run.stream.finish()
@@ -459,9 +503,9 @@ async def test_failed_stream_keeps_released_prefix_without_control_or_full_answe
 @pytest.mark.parametrize(
     "header,sentences,awaiting_confirmation",
     [
-        ({"intent": "other", "actions": [], "action": "end", "callback": None}, ["До свидания!"], False),
-        ({"intent": "question", "actions": [], "action": "end", "callback": None}, [FIRST], False),
-        ({"intent": "other", "actions": [], "action": "stay", "callback": None}, ["Готово, перезвоним."], True),
+        ({"intent": "other", "actions": [], "action": "end"}, ["До свидания!"], False),
+        ({"intent": "question", "actions": [], "action": "end"}, [FIRST], False),
+        ({"intent": "other", "actions": [], "action": "stay"}, ["Готово, перезвоним."], True),
     ],
     ids=["farewell", "answer_end", "callback_result"],
 )
@@ -546,21 +590,29 @@ async def test_already_invalid_nonterminal_json_never_reaches_synthesis(
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
-@pytest.mark.parametrize("terminal_usage", [False, True])
+@pytest.mark.parametrize("terminal_usage,with_choice", [(False, False), (True, False), (True, True)])
 async def test_interim_usage_cannot_certify_the_final_generation_charge(
     monkeypatch,
     quiet_handler,
     make_leg,
     terminal_usage,
+    with_choice,
 ):
     async with _running(monkeypatch, quiet_handler, make_leg) as run:
-        chunk = _chunk(HEADER + orjson.dumps(FIRST).decode(), None).model_dump(mode="json")
+        chunk = _chunk(HEADER + orjson.dumps(FIRST).decode(), None, "conversation_turn").model_dump(mode="json")
         chunk["usage"] = {"prompt_tokens": 20, "completion_tokens": 1, "total_tokens": 21}
         run.stream.chunks.put_nowait(ChatCompletionChunk.model_validate(chunk))
+        run.stream.started = True
         await run.audio.wait()
         if terminal_usage:
-            run.stream.content('],"basis":"Условия компании"}', "stop")
-            run.stream.finish()
+            if with_choice:
+                final = _chunk('],"basis":"Условия компании"}', "tool_calls", None).model_dump(mode="json")
+                final["usage"] = {"prompt_tokens": 20, "completion_tokens": 12, "total_tokens": 32}
+                run.stream.chunks.put_nowait(ChatCompletionChunk.construct(**final))
+                run.stream.chunks.put_nowait(None)
+            else:
+                run.stream.content('],"basis":"Условия компании"}', "stop")
+                run.stream.finish()
         else:
             run.stream.chunks.put_nowait(ConnectionError("No terminal usage"))
         await run.done.wait()

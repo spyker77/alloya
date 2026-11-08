@@ -2509,8 +2509,8 @@ def native_vendor_seams(monkeypatch):
     )
     monkeypatch.setattr(
         cascade_module,
-        "get_yandex_vector_store_client",
-        lambda: SimpleNamespace(
+        "get_generation_client",
+        lambda model: SimpleNamespace(
             chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
         ),
     )

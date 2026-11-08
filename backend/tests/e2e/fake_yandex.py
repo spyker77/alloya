@@ -294,9 +294,9 @@ class FakeYandex:
                 for call_id in set(self.tool_results) - previous_results
             )
         offered = {tool["function"]["name"] for tool in body.get("tools", []) if tool.get("type") == "function"}
-        schema = body.get("response_format", {}).get("json_schema", {}).get("schema", {})
-        if "oneOf" in schema:
-            offered.update(schema["oneOf"][1]["properties"]["name"]["enum"])
+        for tool in body.get("tools", []):
+            if tool.get("function", {}).get("name") == "external_call":
+                offered.update(tool["function"]["parameters"]["properties"]["name"]["enum"])
         if (fresh or chain) and self.tool_idx < len(self.tool_calls):
             scripted = self.tool_calls[self.tool_idx]
             if scripted.name not in offered:

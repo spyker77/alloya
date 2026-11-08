@@ -8,7 +8,7 @@ from pydantic_ai.models.openai import OpenAIChatModelSettings
 
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.ai.models import KB_QUALIFIER_MODEL
-from src.infrastructure.yandex import build_yandex_agent_model
+from src.infrastructure.generation import build_agent_model
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ INSTRUCTIONS = """\
 INSTRUCTIONS = f"{INSTRUCTIONS}\n\n{TRANSCRIPT_INJECTION_GUARD}"
 
 kb_qualifier_agent = Agent(
-    build_yandex_agent_model(KB_QUALIFIER_MODEL),
+    build_agent_model(KB_QUALIFIER_MODEL),
     model_settings=OpenAIChatModelSettings(openai_reasoning_effort="low"),
     output_type=QualifierLinks,
     instructions=INSTRUCTIONS,

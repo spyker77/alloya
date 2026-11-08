@@ -30,13 +30,14 @@ from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.post_call_agent import post_call_agent
 from src.ai.agents.reflection_agent import ExcerptTurn, reflection_agent
 from src.ai.call_analyst import _format_transcript, analyze_post_call
-from src.ai.models import DEDUP_MODEL, POST_CALL_MODEL, REFLECTION_MODEL
+from src.ai.models import DEDUP_MODEL, POST_CALL_MODEL, REFLECTION_MODEL, TEXT_MODEL
 from src.ai.self_improve import normalize_guideline, run_reflection, should_reflect
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import ACTION_SUMMARIES, MessageBuilder, MessageInput
+from src.infrastructure.generation import build_agent_model
 from src.infrastructure.openrouter import get_openrouter_provider
 from src.infrastructure.timeweb import get_timeweb_provider
 from src.infrastructure.yandex import build_yandex_agent_model
@@ -1556,6 +1557,8 @@ def _print_judge_summary() -> None:
 
 
 def _build_model(provider: str, model_id: str):
+    if provider == "configured":
+        return build_agent_model(model_id)
     settings = ModelSettings(temperature=0.0)
 
     if provider == "openrouter":
@@ -1581,15 +1584,15 @@ async def main():
     )
     parser.add_argument(
         "--provider",
-        choices=["yandex", "openrouter", "timeweb"],
-        default="yandex",
-        help="LLM provider for the agents under test (default: yandex — the production wiring). "
+        choices=["configured", "yandex", "openrouter", "timeweb"],
+        default="configured",
+        help="LLM provider for the agents under test (default: configured — serving role models). "
         "Other providers are for cross-model comparison only and require their respective API keys.",
     )
     parser.add_argument(
         "--model",
         default=None,
-        help=f"Model id to test. Yandex uses production role models: {POST_CALL_MODEL} for post-call, "
+        help=f"Model id to test. Configured uses role models: {POST_CALL_MODEL} for post-call, "
         f"{REFLECTION_MODEL} for reflection, {DEDUP_MODEL} for deduplication. Other defaults: "
         "openai/gpt-6-sol (openrouter), yandex/yandexgpt-pro-5.1 (timeweb)",
     )
@@ -1618,10 +1621,14 @@ async def main():
         parser.error("--repeats must be positive")
     _REPEATS = args.repeats
 
-    _DEFAULT_MODELS = {"timeweb": "yandex/yandexgpt-pro-5.1"}
+    _DEFAULT_MODELS = {
+        "timeweb": "yandex/yandexgpt-pro-5.1",
+        "yandex": "deepseek-v4.1-flash",
+        "configured": TEXT_MODEL,
+    }
     default_model = _DEFAULT_MODELS.get(args.provider, "openai/gpt-6-sol")
     model_id = args.model or default_model
-    override = args.model is not None or args.provider != "yandex"
+    override = args.model is not None or args.provider != "configured"
     if override:
         print(f"\n  Agents under test → provider: {args.provider} · model: {model_id}")
     else:

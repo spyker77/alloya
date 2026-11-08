@@ -19,7 +19,6 @@ from src.ai.self_improve import (
     run_reflection,
     should_reflect,
 )
-from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum
 
@@ -187,7 +186,7 @@ async def test_filter_semantic_duplicates_drops_flagged_keeps_new(monkeypatch):
     assert usage.output_tokens == 40
     assert len(requests) == 2
     for request in requests:
-        assert request["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+        assert request["model"] == "deepseek-v4.1-flash-1017"
         assert request["reasoning_effort"] == "none"
         for field in (
             "temperature",

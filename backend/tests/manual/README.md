@@ -28,6 +28,12 @@ Use that selection when a check needs isolation or the canonical public demo. No
 identity or QA credential environment variables are required. Previously seeded data and phone
 links remain in their original workspace; they are not transferred to the demo account.
 
+An isolated RU source bundle includes runtime assets as well as Python files. Before paid calls,
+construct the speech gate, caller-presence model and noise suppressor from that bundle and verify
+the selected arm's provider, source and bridge hashes. A completed call whose final metadata
+check fails retains its original verdict; reconcile captured evidence separately instead of
+silently rerunning it or counting the instrument failure as model behavior.
+
 `make vitals` bundles callback extraction, the native handler-chain qualification,
 unavailable-booking, callback and compound-question cases, and two actual live data-capture calls.
 Native artifacts are retained under `backend/output/vitals.*/bank`. There is no application-engine
@@ -696,11 +702,13 @@ not passed by the synthetic MCP comparison. Credentials alone do not enable a pr
 
 ## Agent-model comparisons
 
-`eval_agents --provider yandex --model deepseek-v4.1-flash --repeats 3`
-uses the production Yandex model factory, including inline schemas, argument-envelope
-normalization and the agent's production reasoning policy. Supply the bare model ID; the
-factory owns the unversioned folder/model URI. Omitting `--model` on Yandex keeps each
-agent's production role model: `POST_CALL_MODEL` for analysis, `REFLECTION_MODEL`
+`eval_agents --provider configured --repeats 3` uses the serving role models selected in `src/ai/models.py`
+and each agent's existing reasoning policy. Selectel choices require `SELECTEL_API_KEY`;
+Yandex still owns recognition, synthesis and retrieval. An explicit
+`--provider yandex --model deepseek-v4.1-flash` comparison uses the Yandex factory,
+including inline schemas and argument-envelope normalization. Supply the bare model ID;
+the factory owns the folder/model URI. Omitting `--model` with `configured` keeps each
+agent's configured role model: `POST_CALL_MODEL` for analysis, `REFLECTION_MODEL`
 for reflection and `DEDUP_MODEL` for deduplication. Every repeat receives its own
 semantic verdict, including errors; a first successful output cannot represent subsequent attempts. Reflection
 policy skips are reported separately from model requests. Its imperative-form check
@@ -714,8 +722,9 @@ and fraud review uses `FRAUD_MODEL`.
 Reflection, fraud review and ingestion qualification (`KB_QUALIFIER_MODEL`) use
 agent-scoped low reasoning; ending and the factory default for other roles use none. A model-only
 override retains the agent's reasoning policy; override settings explicitly when comparing
-reasoning policies. All production roles now select DeepSeek explicitly; historical pricing
-and QA baselines still retain Alice. The historical factory and its `AGENT_MODEL_OVERRIDE` /
+reasoning policies. All serving text roles derive from `ai/models.py:TEXT_MODEL`, currently Selectel DeepSeek V4.1 Flash 1017.
+Changing it requires a source change, matching backend/worker releases and qualification of background
+workflows as well as calls. Historical pricing and QA baselines still retain Alice. The historical factory and its `AGENT_MODEL_OVERRIDE` /
 `AGENT_PROVIDER_OVERRIDE` controls live only in `_agent_model.py:build_baseline_agent_model`;
 they cannot change serving roles. Use an agent-scoped model
 override for matched role comparisons, keep production deadlines and separate model changes
@@ -1375,11 +1384,12 @@ the manual process must reach the same dev database and vector-store folder.
 Seven cases cover single/compound prices, arithmetic, qualification before quoting,
 missing facts and absent booking authority, with/without a conflicting transfer offer.
 No booking or customer call is attempted. Minimal Chat/Responses controls on
-`VOICE_ANSWER_MODEL` and the classifier model run first and are retained separately.
+the pinned Yandex `BASELINE_CHAT_MODEL` and the historical classifier run first and are retained separately.
 
-The cascade arm has an **oracle endpoint** and no handler/playback/action integration.
+The standalone Yandex cascade arm has an **oracle endpoint** and no handler/playback/action integration.
+Its model is a pinned comparison baseline, not the code-selected serving generator.
 It compares managed `file_search` with explicit search followed by Chat or Responses,
-using `VOICE_ANSWER_MODEL` with `store=False` as the cascade does, the assembled policy,
+using the Yandex `BASELINE_CHAT_MODEL` with `store=False`, the assembled policy,
 a manual-only action-claim verdict and the shipped `speechkit.py:stream_speech`.
 Explicit search results remain tool data, never persistent instructions. Received first PCM is not
 safe or delivered speech: `ready_s` requires complete text, an accepting verdict and
@@ -1403,8 +1413,8 @@ session reported (`cost` rows), alongside canonical history, the purpose of each
 row, action receipts and delivered audio. All fixtures and recordings must remain synthetic.
 
 The cascade is streaming SpeechKit STT → `VOICE_ANSWER_MODEL` via Chat Completions → LiveTTS,
-requesting `reasoning_effort=none` and a typed speech/control result. The whole result is
-validated before synthesis; speech and actions are exclusive. Solo cascade calls use one
+requesting `reasoning_effort=none` and a typed speech/control result. Complete permitted sentence units may stream before final control validation; actions retain their existing
+full-decision and consent gates. Solo cascade calls use one
 native decision; teams retain a narrow specialist selector before generation, without
 the external-realtime routing/intent pair. Configuration comes from the current call service.
 The bank uses the real caller-turn commit, response
@@ -1584,7 +1594,8 @@ There is no historical STS audio charge or parallel KB rescue answer. Retained Y
 standalone reference-provider QA, not the active scenario. Historical `CostEvent` rows already persist
 amounts, currencies and pricing detail; reading them does not require a registry entry or repricing migration.
 It reuses the model registry, carrier estimator and catalog. Official Yandex/Exolve prices were checked on
-2026-10-05; the output names the sources and separates tariff estimates from contract-dependent assumptions.
+2026-10-05; Selectel model rates use the separately dated catalog evidence in `PROVIDER_FACTS.md`.
+The output names the selected model's source and separates tariff estimates from contract-dependent assumptions.
 The VM budget is historical, not a fresh supplier quote. Rates must be rechecked before commercial use.
 
 ```bash

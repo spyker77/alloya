@@ -446,7 +446,6 @@ def test_a_call_that_can_place_a_callback_declares_it_and_says_nothing_about_bei
 
     assert SCHEDULE_CALLBACK_HINT in prompt
     assert NO_CALLBACK_RULE not in prompt
-    assert "Просьбу, неполные данные, каждое уточнение и согласие передавай через schedule_callback" in prompt
     assert (
         "Платформа уточняет, читает условия, проверяет согласие и озвучивает результат; не дублируй это в speech"
         in prompt

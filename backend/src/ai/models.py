@@ -27,6 +27,7 @@ class ModelKind(StrEnum):
     REALTIME = "realtime"
     TRANSCRIPTION = "transcription"
     SYNTHESIS = "synthesis"
+    RETRIEVAL = "retrieval"
 
 
 @dataclass(frozen=True)
@@ -176,18 +177,55 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             Unit.FILE_SEARCH_REQUEST: 0.3,
         },
     ),
+    "yandex-vector-search": ModelSpec(
+        id="yandex-vector-search",
+        display_name="Yandex Vector Search",
+        provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.RETRIEVAL,
+        rpm=200,
+        currency=CurrencyEnum.RUB,
+        rates={Unit.FILE_SEARCH_REQUEST: 0.3},
+    ),
+    "deepseek-v4.1-flash-1017": ModelSpec(
+        id="deepseek-v4.1-flash-1017",
+        display_name="DeepSeek V4.1 Flash 1017",
+        provider=ModelProviderEnum.SELECTEL,
+        kind=ModelKind.CHAT,
+        rpm=200,
+        currency=CurrencyEnum.RUB,
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 243.2 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 58.7 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 486.4 / PER_M,
+        },
+    ),
+    "qwen3.8-flash-next": ModelSpec(
+        id="qwen3.8-flash-next",
+        display_name="Qwen 3.8 Flash Next",
+        provider=ModelProviderEnum.SELECTEL,
+        kind=ModelKind.CHAT,
+        rpm=200,
+        currency=CurrencyEnum.RUB,
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 20.85 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 2.09 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 61.3 / PER_M,
+        },
+    ),
 }
 
-CALLBACK_MODEL = "deepseek-v4.1-flash"
-ENDING_MODEL = "deepseek-v4.1-flash"
-VOICE_ANSWER_MODEL = "deepseek-v4.1-flash"
-POST_CALL_MODEL = "deepseek-v4.1-flash"
-SPECIALTY_MODEL = "deepseek-v4.1-flash"
-TEAM_MODEL = "deepseek-v4.1-flash"
-DEDUP_MODEL = "deepseek-v4.1-flash"
-KB_QUALIFIER_MODEL = "deepseek-v4.1-flash"
-FRAUD_MODEL = "deepseek-v4.1-flash"
-REFLECTION_MODEL = "deepseek-v4.1-flash"
+TEXT_MODEL = "deepseek-v4.1-flash-1017"
+CALLBACK_MODEL = TEXT_MODEL
+ENDING_MODEL = TEXT_MODEL
+VOICE_ANSWER_MODEL = TEXT_MODEL
+POST_CALL_MODEL = TEXT_MODEL
+SPECIALTY_MODEL = TEXT_MODEL
+TEAM_MODEL = TEXT_MODEL
+DEDUP_MODEL = TEXT_MODEL
+KB_QUALIFIER_MODEL = TEXT_MODEL
+FRAUD_MODEL = TEXT_MODEL
+REFLECTION_MODEL = TEXT_MODEL
+KNOWLEDGE_SEARCH_MODEL = "yandex-vector-search"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
 SYNTHESIS_MODEL = "speechkit-livetts-v3"
 SYNTHESIS_CHARS_PER_REQUEST = 250

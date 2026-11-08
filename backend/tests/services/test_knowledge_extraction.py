@@ -14,7 +14,6 @@ import pytest
 from openai.types.chat import ChatCompletion
 
 from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
-from src.config import CONFIG
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.infrastructure.storage import save_file
 from src.services import knowledge_extraction
@@ -243,7 +242,7 @@ async def test_the_store_receives_markdown_not_the_workbook(db_session, create_k
     assert stored_bytes.decode("utf-8") == expected
     assert len(requests) == (2 if mode in ("validation_repair", "invalid") else 1)
     for request in requests:
-        assert request["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+        assert request["model"] == "deepseek-v4.1-flash-1017"
         assert request["reasoning_effort"] == "low"
 
 

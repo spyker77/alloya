@@ -10,9 +10,9 @@ def test_the_shipped_voice_model_passes_boot_validation():
 
 
 @pytest.mark.parametrize("model", ["unknown", "gpt-6-sol", "speech-realtime-max-tts-live"])
-def test_voice_boot_requires_a_registered_yandex_chat_model(monkeypatch, model):
+def test_voice_boot_requires_a_registered_ru_chat_model(monkeypatch, model):
     monkeypatch.setattr("src.main.VOICE_ANSWER_MODEL", model)
-    with pytest.raises(RuntimeError, match="Yandex chat"):
+    with pytest.raises(RuntimeError, match="RU chat"):
         verify_voice_model()
 
 

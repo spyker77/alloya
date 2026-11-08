@@ -78,8 +78,12 @@ shutdown_event = asyncio.Event()
 
 def verify_voice_model() -> None:
     model = MODEL_REGISTRY.get(VOICE_ANSWER_MODEL)
-    if model is None or model.provider is not ModelProviderEnum.YANDEX or model.kind is not ModelKind.CHAT:
-        raise RuntimeError("VOICE_ANSWER_MODEL must name a registered Yandex chat model")
+    if (
+        model is None
+        or model.provider not in (ModelProviderEnum.YANDEX, ModelProviderEnum.SELECTEL)
+        or model.kind is not ModelKind.CHAT
+    ):
+        raise RuntimeError("VOICE_ANSWER_MODEL must name a registered RU chat model")
 
 
 @asynccontextmanager

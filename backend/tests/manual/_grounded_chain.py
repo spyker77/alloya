@@ -19,7 +19,6 @@ from pydantic_ai import Agent
 from sqlalchemy import select
 
 from src.ai.grounding import spoken_digits
-from src.ai.models import VOICE_ANSWER_MODEL
 from src.ai.prompt_assembler import (
     NO_CALLBACK_RULE,
     NO_EXTERNAL_WRITES_RULE,
@@ -40,7 +39,7 @@ from src.services.call import CallService
 from src.services.knowledge_backends import VectorStoreBackend
 from tests._kb import require_attached_kb
 
-from ._agent_model import BASELINE_AGENT_MODEL, build_baseline_agent_model
+from ._agent_model import BASELINE_AGENT_MODEL, BASELINE_CHAT_MODEL, build_baseline_agent_model
 from ._caller_bridge import BridgeRun, recorded_web_call
 from ._conversation_spec import KB_SALON_PROMPT, PRICE_LIST_MD
 from ._helper import API_BASE_URL, get_auth_headers, link_document_to_assistant, upload_knowledge_document
@@ -304,7 +303,7 @@ async def action_verdict(question: str, text: str) -> tuple[bool, dict]:
 async def provider_controls(output: Path) -> list[dict]:
     client = VectorStoreBackend().client
     rows = []
-    for model in (VOICE_ANSWER_MODEL, BASELINE_AGENT_MODEL):
+    for model in (BASELINE_CHAT_MODEL, BASELINE_AGENT_MODEL):
         for api in ("chat", "responses"):
             row = {"model": model, "api": api, "error": None, "usage": None}
             rows.append(row)
@@ -345,7 +344,7 @@ async def grounded_generation(
     instructions: str, store_id: str, query: str, history: list[dict], row: dict, arm: GroundedArm, started: float
 ):
     backend = VectorStoreBackend()
-    model = yandex_model_uri(VOICE_ANSWER_MODEL)
+    model = yandex_model_uri(BASELINE_CHAT_MODEL)
     events = row["events"]
     evidence = ""
     if arm in {GroundedArm.DIRECT, GroundedArm.DIRECT_RESPONSES}:
@@ -598,7 +597,7 @@ async def run_grounded_lane(
         "voice": voice,
         "role": role,
         "realtime_model": BASELINE_REALTIME_MODEL,
-        "chat_model": VOICE_ANSWER_MODEL,
+        "chat_model": BASELINE_CHAT_MODEL,
         "reasoning_effort": "none",
         "synthesis_model": "livetts",
         "retries": "No replacement attempts; SDK transport retries retain their normal configuration",

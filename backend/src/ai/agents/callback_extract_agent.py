@@ -12,7 +12,7 @@ from src.ai.models import CALLBACK_MODEL
 from src.ai.prompt_assembler import RU_WEEKDAYS
 from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, MessageKindEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput, speech_text
-from src.infrastructure.yandex import build_yandex_agent_model
+from src.infrastructure.generation import build_agent_model
 
 
 class ExtractedCallback(BaseModel):
@@ -168,7 +168,7 @@ INSTRUCTIONS = (
 
 
 callback_extract_agent = Agent(
-    build_yandex_agent_model(CALLBACK_MODEL),
+    build_agent_model(CALLBACK_MODEL),
     deps_type=CallbackDeps,
     output_type=ExtractedCallback,
     defer_model_check=True,

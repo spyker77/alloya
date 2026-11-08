@@ -14,6 +14,7 @@ from src.ai.agents.post_call_agent import (
     CallConclusion,
     ConclusionKindEnum,
     ExtractedData,
+    MoodPoint,
     NoConnectionEvidence,
     NoConnectionReasonEnum,
     PostCallAnalysis,
@@ -132,7 +133,7 @@ def _analysis(**overrides) -> PostCallAnalysis:
         "conclusions": [],
         "sentiment": SentimentEnum.POSITIVE,
         "sentiment_score": 0.7,
-        "mood_curve": [(0, 0.5)],
+        "mood_curve": [{"caller_turn_index": 0, "score": 0.5}],
         "outcome": CallOutcomeEnum.RESOLVED,
         "extracted_data": ExtractedData(appointment_type="widget"),
     }
@@ -602,7 +603,7 @@ async def test_analysis_projects_only_speech_and_authoritative_receipts(monkeypa
     analysis = _analysis(
         conclusions=[conclusion],
         extracted_data=ExtractedData(email="human@example.com"),
-        mood_curve=[(1, 0.5), (2, -0.5)],
+        mood_curve=[MoodPoint(caller_turn_index=1, score=0.5), MoodPoint(caller_turn_index=2, score=-0.5)],
     )
 
     for answered in (True, False):
@@ -684,7 +685,7 @@ HOSTILE_CALL = [
     ],
 )
 def test_a_mood_point_that_names_a_turn_the_call_never_had_is_dropped(claimed, kept):
-    curve = [(index, -1.0) for index in claimed]
+    curve = [MoodPoint(caller_turn_index=index, score=-1.0) for index in claimed]
 
     reconciled = reconcile_mood_curve(curve, HOSTILE_CALL)
 
@@ -693,20 +694,27 @@ def test_a_mood_point_that_names_a_turn_the_call_never_had_is_dropped(claimed, k
 
 def test_when_the_model_scores_one_turn_twice_the_first_score_is_the_one_kept():
     curve = [
-        (1, 0.8),
-        (1, -0.9),
+        MoodPoint(caller_turn_index=1, score=0.8),
+        MoodPoint(caller_turn_index=1, score=-0.9),
     ]
 
     reconciled = reconcile_mood_curve(curve, HOSTILE_CALL)
 
     assert [(p.caller_turn_index, p.score) for p in reconciled] == [(1, 0.8)]
-    for malformed in ([[0, 1.1]], [[0, -1.1]], [[0]], [[0, 0.0, 1]], [[0, "positive"]]):
+    for malformed in (
+        [{"caller_turn_index": 0, "score": 1.1}],
+        [{"caller_turn_index": 0, "score": -1.1}],
+        [{"caller_turn_index": 0}],
+        [{"score": 0.0}],
+        [{"caller_turn_index": 0, "score": "positive"}],
+        [[0, 0.0]],
+    ):
         with pytest.raises(ValidationError):
             _analysis(mood_curve=malformed)
 
 
 async def test_a_miscounted_curve_reaches_the_call_record_without_its_invented_points(monkeypatch):
-    claimed = [(i, 0.0) for i in range(6)]
+    claimed = [MoodPoint(caller_turn_index=i, score=0.0) for i in range(6)]
     analysis = PostCallAnalysis(
         conclusions=[],
         sentiment=SentimentEnum.NEGATIVE,
@@ -1650,7 +1658,7 @@ def test_supplied_information_is_progress_not_an_external_change(subtests):
             ],
             "sentiment": "positive",
             "sentiment_score": 0.3,
-            "mood_curve": [[0, 0.0], [1, 0.6]],
+            "mood_curve": [{"caller_turn_index": 0, "score": 0.0}, {"caller_turn_index": 1, "score": 0.6}],
             "outcome": "unresolved",
             "extracted_data": {"appointment_time": "завтра в четырнадцать часов", "appointment_type": "консультация"},
         }

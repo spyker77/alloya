@@ -9,7 +9,6 @@ from pydantic_ai.usage import RunUsage
 
 from src.ai import control
 from src.ai.control import TRANSCRIPT_TURNS, ControlOutcome, _format_transcript, decide_route
-from src.config import CONFIG
 from src.enums.telephony import ControlAction, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
@@ -101,7 +100,7 @@ async def test_native_team_selection_can_only_select_a_captured_specialist(monke
             assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (20, 2)
             assert not outcome.actions
             assert len(requests) == 1
-            assert requests[0]["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+            assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
             assert requests[0]["reasoning_effort"] == "none"
             prompt = orjson.loads(requests[0]["messages"][-1]["content"])
             assert prompt["current"] == {"name": CUR, "scope": CUR_DESC}
@@ -200,7 +199,7 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
                 24 * expected_requests,
                 expected_requests,
             )
-            assert requests[0]["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
+            assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
             assert requests[0]["reasoning_effort"] == "none"
             assert all(request["temperature"] == 0 for request in requests)
             assert orjson.loads(requests[0]["messages"][-1]["content"]) == [

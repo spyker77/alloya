@@ -218,8 +218,8 @@ def test_native_cascade_preserves_the_seven_retained_caller_trajectories(leg, se
     for entry in generations:
         request = entry["request"]
         assert request["stream"] is True
-        assert request["response_format"]["json_schema"]["name"] == "conversation_turn"
-        assert "tools" not in request and "tool_choice" not in request
+        assert request["tools"][0]["function"]["name"] == "conversation_turn"
+        assert request["tool_choice"] == "required" and not request["parallel_tool_calls"]
     result = next(entry for entry in outcome.native if entry["kind"] == "result")
     assert sum(item["complete"] and item["origin"]["caller_turn"] > 0 for item in result["playback"]) >= len(
         outcome.scenario.turns

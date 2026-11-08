@@ -197,6 +197,7 @@ services:
       DOMAIN: app:8000
       SSL_CERT_FILE: /app/output/e2e/${E2E_STACK:-local}/tls/trust.pem
       YANDEX_BASE_URL: http://fake-yandex:9102/v1
+      SELECTEL_BASE_URL: http://fake-yandex:9102/v1
       SPEECHKIT_TTS_ENDPOINT: fake-speechkit:9103 # injected-audio synth → fake
       SPEECHKIT_STT_ENDPOINT: fake-speechkit:9103 # post-transfer transcription → same fake server
       SPEECHKIT_TLS: "false"
@@ -263,6 +264,8 @@ services:
         condition: service_started
     env_file: .env.test
     environment:
+      YANDEX_BASE_URL: http://fake-yandex:9102/v1
+      SELECTEL_BASE_URL: http://fake-yandex:9102/v1
       LIVEKIT_API_URL: http://livekit-server:7880
       LIVEKIT_API_KEY: devkey
       LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0

@@ -20,7 +20,7 @@ from src.ai.models import VOICE_ANSWER_MODEL
 from src.handlers.call_helpers import cascade
 from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.endpointer import require_manual_turns_servable, score_caller_window
-from src.infrastructure.yandex import yandex_model_uri
+from src.infrastructure.generation import generation_model_name
 
 SAMPLE_LIMIT = 4096
 QUEUE_LIMIT = 512
@@ -317,7 +317,7 @@ class LoadProfile:
 
     def _install_vendor(self) -> None:
         create = AsyncCompletions.create
-        answer_model = yandex_model_uri(VOICE_ANSWER_MODEL)
+        answer_model = generation_model_name(VOICE_ANSWER_MODEL)
 
         async def chat(instance, *args, **kwargs):
             name = "vendor.answer_chat_ms" if kwargs.get("model") == answer_model else "vendor.other_chat_ms"

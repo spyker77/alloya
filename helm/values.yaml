@@ -261,6 +261,7 @@ callSignature:
 secrets:
   yandexApiKey: ""
   yandexFolderId: ""
+  selectelApiKey: ""
 
   livekitApiSecret: ""
   livekitWebhookSecret: ""

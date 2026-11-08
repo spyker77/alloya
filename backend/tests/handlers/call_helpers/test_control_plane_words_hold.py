@@ -349,7 +349,7 @@ async def test_native_recognition_owns_the_words_deadline_until_its_input_is_res
     monkeypatch.setattr(cascade, "get_speech_transcriber", lambda: SimpleNamespace(open=lambda *args: Recognizer()))
     generation = Mock(side_effect=AssertionError("Wordless input cannot authorize generation"))
     synthesis = Mock(side_effect=AssertionError("Wordless input cannot authorize speech"))
-    monkeypatch.setattr(cascade, "get_yandex_vector_store_client", generation)
+    monkeypatch.setattr(cascade, "get_generation_client", generation)
     monkeypatch.setattr(cascade, "stream_speech", synthesis)
     monkeypatch.setattr(CostService, "record_cost", AsyncMock())
     session = CascadeSession(handler)

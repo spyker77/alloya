@@ -322,7 +322,7 @@ def test_root_plan_retains_a_missing_shard_and_all_42_identities(tmp_path, monke
     assert manifest["runner_bounds"]["judge_timeout_s"] == 60
     assert manifest["runner_bounds"]["runner_retries"] == manifest["runner_bounds"]["evaluation_retries"] == 0
     identity = manifest["identities"]["alloya"]
-    assert identity["generation_model"] == "deepseek-v4.1-flash"
+    assert identity["generation_model"] == "deepseek-v4.1-flash-1017"
     assert identity["acoustic_models"]["eou"]["path"] == "/models/eou.onnx"
     assert identity["source_sha256"]
     makefile = report.mixer.BACKEND_DIR.parent / "Makefile"

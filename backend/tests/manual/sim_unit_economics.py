@@ -9,6 +9,7 @@ from src.ai.models import (
     DEDUP_MODEL,
     ENDING_MODEL,
     FRAUD_MODEL,
+    KNOWLEDGE_SEARCH_MODEL,
     MODEL_REGISTRY,
     POST_CALL_MODEL,
     REFLECTION_MODEL,
@@ -21,6 +22,7 @@ from src.ai.models import (
     price_usage,
     stt_billed_seconds,
 )
+from src.enums.assistant import ModelProviderEnum
 from src.enums.common import CurrencyEnum
 from src.services.exolve_pricing import EXOLVE_MARKING_RUB_PER_ATTEMPT, EXOLVE_MARKING_TARIFF_URL, exolve_call_cost_rub
 from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
@@ -46,6 +48,10 @@ def assert_rub_only() -> None:
 assert_rub_only()
 
 YANDEX_PRICING_URL = "https://aistudio.yandex.ru/docs/ru/ai-studio/pricing"
+TEXT_PRICING_URLS = {
+    ModelProviderEnum.YANDEX: YANDEX_PRICING_URL,
+    ModelProviderEnum.SELECTEL: "https://selectel.ru/services/cloud/token-factory/",
+}
 SPEECHKIT_PRICING_URL = "https://aistudio.yandex.ru/docs/ru/speechkit/pricing"
 EXOLVE_VOICE_URL = "https://community.exolve.ru/tariffs/api/voice/"
 EXOLVE_NUMBERS_URL = "https://community.exolve.ru/tariffs/api/phones/"
@@ -73,6 +79,11 @@ def registry_rate(model_id: str, unit: Unit) -> float:
     return MODEL_REGISTRY[model_id].rates[unit]
 
 
+def registry_source(model_id: str) -> str:
+    spec = MODEL_REGISTRY[model_id]
+    return f"{TEXT_PRICING_URLS[spec.provider]} — {spec.display_name}, MODEL_REGISTRY"
+
+
 PRICING_INPUTS: tuple[Rate, ...] = (
     Rate(
         "Streaming STT (per leg)",
@@ -85,23 +96,23 @@ PRICING_INPUTS: tuple[Rate, ...] = (
         "Native generation input text",
         registry_rate(VOICE_ANSWER_MODEL, Unit.INPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[VOICE_ANSWER_MODEL].display_name}, MODEL_REGISTRY",
+        registry_source(VOICE_ANSWER_MODEL),
     ),
     Rate(
         "Native generation cached input text",
         registry_rate(VOICE_ANSWER_MODEL, Unit.CACHED_INPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[VOICE_ANSWER_MODEL].display_name}, MODEL_REGISTRY",
+        registry_source(VOICE_ANSWER_MODEL),
     ),
     Rate(
         "Native generation output text",
         registry_rate(VOICE_ANSWER_MODEL, Unit.OUTPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[VOICE_ANSWER_MODEL].display_name}, MODEL_REGISTRY",
+        registry_source(VOICE_ANSWER_MODEL),
     ),
     Rate(
         "file_search request",
-        registry_rate(VOICE_ANSWER_MODEL, Unit.FILE_SEARCH_REQUEST),
+        registry_rate(KNOWLEDGE_SEARCH_MODEL, Unit.FILE_SEARCH_REQUEST),
         "₽/request",
         f"{YANDEX_PRICING_URL} — «Инструмент поиска по файлам 300 ₽ / 1000 запросов»",
     ),
@@ -378,7 +389,7 @@ PRICING_INPUTS += tuple(
         f"{spec.label} {label}",
         registry_rate(spec.model, unit),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[spec.model].display_name}, MODEL_REGISTRY",
+        registry_source(spec.model),
     )
     for spec in AGENTS
     for unit, label in (
@@ -557,7 +568,7 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         markirovka=(assume.markirovka_rub_per_dial / assume.outbound_answer_rate if shape.outbound_mobile else 0.0)
         + (assume.markirovka_rub_per_dial if shape.operator_seconds else 0.0),
         knowledge=price_usage(
-            VOICE_ANSWER_MODEL,
+            KNOWLEDGE_SEARCH_MODEL,
             {Unit.FILE_SEARCH_REQUEST: shape.caller_turns * assume.kb_searches_per_caller_turn},
         ),
         interruption_stt=interruption_stt,
@@ -687,7 +698,7 @@ def money(amount: float | None, currency: CurrencyEnum) -> str:
 
 
 def print_rates() -> None:
-    print(f"\n=== Pricing inputs; official Yandex/Exolve pages checked {RATE_CHECKED_ON} ===")
+    print(f"\n=== Pricing inputs; text model: {VOICE_ANSWER_MODEL}; Yandex/Exolve reference date {RATE_CHECKED_ON} ===")
     for rate in PRICING_INPUTS:
         print(f"  {rate.label}: {rate.value:.6f} {rate.unit} — {rate.source}")
     print(

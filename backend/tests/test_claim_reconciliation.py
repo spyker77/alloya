@@ -54,6 +54,11 @@ RECONCILED = {
         "src.ai.call_analyst:analyze_post_call",
         "explicit caller indices are reconciled; scores remain model judgments, not verified acoustic measurements",
     ),
+    ("MoodPoint", "caller_turn_index"): Reconciled(
+        "src.ai.call_analyst:reconcile_mood_curve",
+        "src.ai.call_analyst:analyze_post_call",
+        "unknown or duplicate caller references are dropped before mood points reach persistence",
+    ),
     ("PostCallAnalysis", "extracted_data"): Reconciled(
         "src.ai.call_analyst:reconcile_extracted_data",
         "src.ai.call_analyst:analyze_post_call",
@@ -177,6 +182,7 @@ JUDGEMENTS = {
     ("CallConclusion", "request_summary"),
     ("CallConclusion", "answer_summary"),
     ("NoConnectionEvidence", "reason"),
+    ("MoodPoint", "score"),
     ("PostCallAnalysis", "sentiment"),
     ("PostCallAnalysis", "sentiment_score"),
     ("PostCallAnalysis", "outcome"),
