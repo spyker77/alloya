@@ -8,10 +8,14 @@ from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.conversation_turn import (
     CONVERSATION_BASIS_MAX_CHARACTERS,
     ConversationDecision,
+    ConversationFunctionEnum,
     ConversationTurn,
     conversation_decision_schema,
+    conversation_function_turn,
+    conversation_functions,
     conversation_sentence_schema,
     conversation_turn_schema,
+    sentence_turn_arguments,
 )
 from src.enums.telephony import (
     CallbackDestinationEnum,
@@ -253,6 +257,48 @@ def test_callback_wire_requires_terms_while_runtime_retains_unusable_proposals_f
             else:
                 with pytest.raises(ValidationError):
                     ConversationDecision.model_validate(value)
+
+    terms = {name: value for name, value in CALLBACK.items() if name not in ("request_turn", "request_state")}
+    metadata = [{}, {"all_terms_accepted": True, "request_state": "confirmed"}]
+    metadata += [{"all_terms_accepted": value} for value in (False, True, None, 0, 1, "false", "true", [], {})]
+    for has_readback, consent in product((False, True), metadata):
+        tools = conversation_functions(conversation_sentence_schema(ConversationSpeechEnum.OPTIONAL), [], has_readback)
+        schema = next(
+            tool["function"]["parameters"] for tool in tools if tool["function"]["name"] == "schedule_callback"
+        )
+        value = {
+            "intent": "other",
+            "actions": [],
+            "action": "stay",
+            "sentences": [],
+            "basis": "Условия перезвона",
+            "caller_turn": 1,
+            "callback": {**terms, **consent},
+        }
+        accepted = consent.get("all_terms_accepted")
+        usable = type(accepted) is bool and "request_state" not in consent
+        assert Draft202012Validator(schema).is_valid(value) is (usable and (has_readback or not accepted))
+        proposed = conversation_function_turn(ConversationFunctionEnum.SCHEDULE, value, True)
+        context = {"speech_permission": ConversationSpeechEnum.OPTIONAL}
+        if has_readback:
+            context["callback_read_back"] = {"turn": 0}
+        if usable and accepted and not has_readback:
+            with pytest.raises(ValidationError):
+                ConversationDecision.model_validate(
+                    {**sentence_turn_arguments(proposed), "basis": proposed["basis"]},
+                    context=context,
+                )
+            continue
+        decision = ConversationDecision.model_validate(
+            {**sentence_turn_arguments(proposed), "basis": proposed["basis"]},
+            context=context,
+        )
+        assert (decision.callback is not None) is usable
+        if usable:
+            assert decision.callback.request_state is (
+                CallbackRequestEnum.CONFIRMED if accepted else CallbackRequestEnum.ACTIVE
+            )
+            assert decision.callback.request_turn == 1
 
 
 def test_silence_requires_an_authoritative_platform_obligation():

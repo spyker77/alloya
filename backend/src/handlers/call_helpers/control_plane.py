@@ -583,7 +583,7 @@ class ControlPlaneMixin(ABC):
             and reply.task is not None
             and not reply.task.done()
             and reply.completion_status is None
-            and reply.generation_started
+            and reply.generations
             and reply.control is None
             and not reply.output
             and origin is not None
@@ -5248,8 +5248,18 @@ class ControlPlaneMixin(ABC):
         if self._cp_end_superseded_by_caller():
             logger.info(f"{self._cp_label} - deferred END (caller mid-utterance)")
             return True
+        request = self._cp_callback_request_sequence
+        caller = last_caller_sequence(self.state.messages)
+        pending_callback = (
+            decision.action is ControlAction.END
+            and self._cp_callback_confirmation_owed_now()
+            and not self._cp_callback_booking_in_flight()
+            and request is not None
+            and caller is not None
+            and request < caller
+        )
         if (
-            self._cp_callback_confirmation_owed_now()
+            (self._cp_callback_confirmation_owed_now() and not pending_callback)
             or (
                 self._cp_callback_result_notice is not None
                 and self._cp_callback_result_notice.delivery is not CallbackDeliveryEnum.HEARD
@@ -5367,6 +5377,10 @@ class ControlPlaneMixin(ABC):
             if not superseded():
                 if answer_unsettled():
                     return False
+                if pending_callback:
+                    if self._cp_callback_request_sequence != request:
+                        return False
+                    self._cp_forget_callback_request()
                 await self._cp_apply_end()
             return True
         finally:

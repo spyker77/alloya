@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
+from types import SimpleNamespace
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
@@ -183,7 +184,23 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
     monkeypatch,
     snapshot_fails,
 ):
+    requests = []
+
+    async def completion(provider, **request):
+        requests.append((provider, request["model"]))
+        return Mock(model_dump=lambda **kwargs: {})
+
+    monkeypatch.setattr(
+        _cascade_bank.cascade,
+        "get_generation_client",
+        lambda model: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=partial(completion, model)))
+        ),
+    )
+
     async def finish(handler):
+        for model in ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"):
+            await _cascade_bank.cascade.get_generation_client(model).chat.completions.create(model=model)
         origin, played = await handler._cp_play_injected(
             BOOKED,
             SynthesizedSpeech(b"\x01\x00" * 480, ()),
@@ -244,6 +261,9 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
         assert orjson.loads(await ws.recv()) == {"type": "qa.done"}
         assert ready.done()
         await ws.wait_closed()
+    models = ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash")
+    assert requests == [(model, model) for model in models]
+    assert [entry["model"] for entry in row["cascade_trace"] if entry["kind"] == "request"] == list(models)
     if snapshot_fails:
         assert "cost_submissions" not in row
         assert row["recorder_error"] == "RuntimeError: snapshot failed"
@@ -264,8 +284,9 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
     assert row["action_receipts"][0]["at_s"] > 0
     assert row["action_receipts"][0]["at_s"] >= row["action_receipts"][0]["admitted_at_s"] > 0
     assert row["handler_tape"] == []
-    assert row["cascade_trace"][0]["kind"] == "callback_confirmation"
-    assert row["cascade_trace"][0]["delivered"]
+    notices = [entry for entry in row["cascade_trace"] if entry["kind"] == "callback_confirmation"]
+    assert len(notices) == 1
+    assert notices[0]["delivered"]
     assert row["control_trace"][0]["outcome"]["action"] is ControlAction.STAY
     assert row["control_trace"][0]["finished_at"] >= row["control_trace"][0]["started_at"]
     assert "native_usage" not in row

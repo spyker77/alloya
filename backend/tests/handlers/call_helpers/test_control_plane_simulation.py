@@ -393,7 +393,7 @@ def test_native_quiet_prefix_keeper_detects_lost_preonset_speech(leg, prefix_sec
     intake = next(entry for entry in healthy.native if entry["kind"] == "intake")
     assert intake["forwarded_words"]["а"] == 1
     assert intake["recognized_words"]["а"] == 1
-    release = CallerTurnEngine._release_held_continuation
+    release = CallerTurnEngine._release_held_prefix
     finish = CallerTurnEngine._own_speech_finished
 
     def discard_quiet_prefix(engine):
@@ -405,7 +405,7 @@ def test_native_quiet_prefix_keeper_detects_lost_preonset_speech(leg, prefix_sec
             engine._held.clear()
         return intents
 
-    monkeypatch.setattr(CallerTurnEngine, "_release_held_continuation", discard_quiet_prefix)
+    monkeypatch.setattr(CallerTurnEngine, "_release_held_prefix", discard_quiet_prefix)
     monkeypatch.setattr(CallerTurnEngine, "_own_speech_finished", discard_playback_tail)
     broken = simulate(64, leg)
     assert "pre_admission_speech_loss" in {violation.kind for violation in broken.violations}

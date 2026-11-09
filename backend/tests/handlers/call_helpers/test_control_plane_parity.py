@@ -3269,7 +3269,11 @@ async def test_callback_result_publication_cannot_replace_a_newer_receipt(monkey
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_admitted_callback_retains_its_notice_when_the_waiter_is_cancelled(monkeypatch, make_leg):
+async def test_admitted_callback_retains_its_notice_when_the_waiter_is_cancelled(
+    monkeypatch,
+    make_leg,
+    caller_finished,
+):
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
     leg = _attach_callback(make_leg(clock=DrivenClock()))
     entered = asyncio.Event()
@@ -3292,6 +3296,17 @@ async def test_admitted_callback_retains_its_notice_when_the_waiter_is_cancelled
             await scheduling
         assert leg.h._cp_callback_booking_in_flight()
         assert not leg.h._cp_owns_response_timeout()
+        leg.h.state.messages.append(MessageInput(SpeakerEnum.CALLER, "Лучше в четыре, до свидания"))
+        leg.h._cp_on_accepted_caller_turn()
+        revised = _timed_callback(monkeypatch, 16, CallbackRequestEnum.ACTIVE, 3)
+        await leg.h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.END, revised)
+        assert leg.h._cp_callback_confirmation_owed_now()
+        assert leg.h._cp_callback_result_notice is None
+        before = await leg.assistant_lines()
+        assert not await leg.h._apply_end_decision(ControlOutcome(ControlAction.END, None, None), None)
+        assert not leg.ended()
+        assert await leg.assistant_lines() == before
+        caller_finished.assert_not_awaited()
         leg.h.clock.advance(1)
         leg.h._cp_owe_the_caller()
         leg.h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
@@ -7002,7 +7017,7 @@ async def test_unbooked_request_cannot_end_on_a_fabricated_completion(
 
     control_plane.callback_extract_agent.run.assert_not_awaited()
     ended.assert_not_awaited()
-    caller_finished.assert_not_awaited()
+    caller_finished.assert_awaited_once()
     commands = [provider_event(call.args[0]) for call in h.provider_ws.send.await_args_list]
     assert not any(command["type"] == "response.create" for command in commands)
     text = "Перезвонить 2 января 2099 года в 15:00 на номер, с которого звоните, всё верно?"
@@ -7033,7 +7048,7 @@ async def test_native_cancellation_disagreement_preserves_corrected_callback_and
     h._cp_caller_turns = 1
     ended = AsyncMock()
     monkeypatch.setattr(h, "_cp_apply_end", ended)
-    caller_finished.return_value.output.caller_closes = True
+    caller_finished.return_value.output.caller_closes = False
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
 
     await _consent_tail(
@@ -7065,7 +7080,7 @@ async def test_native_cancellation_disagreement_preserves_corrected_callback_and
     h.state.messages.append(
         MessageInput(
             speaker=SpeakerEnum.CALLER,
-            content="Нет, в три отменяется — завтра в четыре. Всё, до свидания",
+            content="Нет, в три отменяется — завтра в четыре",
         )
     )
     h._cp_caller_turns += 1
@@ -7090,7 +7105,9 @@ async def test_native_cancellation_disagreement_preserves_corrected_callback_and
     new_line = "Перезвонить 2 января 2099 года в 16:00 на номер, с которого звоните, всё верно?"
     control_plane.callback_extract_agent.run.assert_not_awaited()
     ended.assert_not_awaited()
-    caller_finished.assert_not_awaited()
+    caller_finished.assert_awaited_once()
+    caller_finished.reset_mock()
+    caller_finished.return_value.output.caller_closes = True
     assert not h._completed_side_actions
     assert [row.content for row in h.state.messages if row.speaker is SpeakerEnum.ASSISTANT] == [old_line, new_line]
     readback = h._cp_current_callback_readback()
@@ -8082,7 +8099,7 @@ async def test_parity_confirmed_digits_do_not_authorize_unread_callback_terms(
     extracted = ExtractedCallback(
         request_turn=len(transcript) - 1,
         request_state=CallbackRequestEnum.CONFIRMED,
-        datetime_iso=None,
+        datetime_iso="\nnull\n" if notes is None else None,
         phone=phone,
         asap=True,
         destination=CallbackDestinationEnum.ALTERNATE,
@@ -9104,7 +9121,9 @@ async def test_callback_readback_recovery_keeps_exact_terms_and_independent_answ
     make_leg,
     held,
     question,
+    caller_finished,
 ):
+    caller_finished.return_value.output.caller_closes = False
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _unconfirmed(_attach_callback(make_leg(clock=DrivenClock())), ASKED_NOTHING)
     h = leg.h
@@ -9615,7 +9634,10 @@ READ_BACK_MARKERS = (CALLBACK_NOT_BOOKED_PREFIX, "Действие пока НЕ
 
 @pytest.mark.parametrize("source", READ_BACK_SOURCES)
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_native_commit_preserves_the_owned_readback_and_canonical_history(monkeypatch, make_leg, source):
+async def test_parity_a_native_commit_preserves_the_owned_readback_and_canonical_history(
+    monkeypatch, make_leg, source, caller_finished
+):
+    caller_finished.return_value.output.caller_closes = False
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _unconfirmed(_attach_callback(make_leg()), ASKED_NOTHING)
     await READ_BACK_SOURCES[source](leg, extracted)
@@ -9724,7 +9746,12 @@ async def test_parity_a_caller_who_asked_for_time_is_not_pressed_to_confirm(monk
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_an_end_after_the_confirmation_question_neither_asks_again_nor_hangs_up(monkeypatch, make_leg):
+async def test_parity_an_end_after_the_confirmation_question_neither_asks_again_nor_hangs_up(
+    monkeypatch,
+    make_leg,
+    caller_finished,
+):
+    caller_finished.return_value.output.caller_closes = False
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _unconfirmed(_attach_callback(make_leg()), "Хорошо, перезвоню вам завтра в три часа дня. Всего доброго!")
     ended = AsyncMock()
@@ -9751,7 +9778,13 @@ async def test_parity_an_end_after_the_confirmation_question_neither_asks_again_
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("verdict", [TurnVerdictEnum.EMPTY, TurnVerdictEnum.CANCELLED], ids=["empty", "cancelled"])
-async def test_parity_a_goodbye_owing_a_confirmation_still_gets_it_when_its_reply_died(monkeypatch, make_leg, verdict):
+async def test_parity_a_goodbye_owing_a_confirmation_still_gets_it_when_its_reply_died(
+    monkeypatch,
+    make_leg,
+    verdict,
+    caller_finished,
+):
+    caller_finished.return_value.output.caller_closes = False
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _unconfirmed(_attach_callback(make_leg()), ASKED_NOTHING)
     ended = AsyncMock()
@@ -10350,6 +10383,73 @@ async def test_parity_an_end_after_a_confirmed_read_back_books_the_callback_and_
     assert not _reply_requests(leg)
     assert CompensationEnum.CALLBACK_READBACK_REQUIRED.value not in (h._cp_compensations or {})
     ended.assert_awaited_once()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_unconfirmed_callback_ending_preserves_caller_authority(
+    monkeypatch,
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    caller_finished,
+    subtests,
+):
+    async def resumed(h, synthesize, text):
+        h.state.messages.append(MessageInput(SpeakerEnum.CALLER, "Стойте, лучше завтра в четыре"))
+        h._cp_on_accepted_caller_turn()
+        return await synthesize(text)
+
+    for resolution in ("finished", "continuing", "resumed", "unknown"):
+        with subtests.test(resolution=resolution):
+            extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 2)
+            leg = _attach_callback(await lifecycle_leg(make_leg))
+            h = leg.h
+            h._cp_create_callback = type(h)._cp_create_callback.__get__(h)
+            h.state.messages[-1] = MessageInput(
+                SpeakerEnum.CALLER,
+                "Подождите, я ещё не решил" if resolution == "continuing" else "Спасибо, до свидания",
+            )
+            h._cp_on_accepted_caller_turn()
+            caller_finished.return_value.output.caller_closes = resolution != "continuing"
+            caller_finished.side_effect = TimeoutError() if resolution == "unknown" else None
+            ended = AsyncMock()
+            monkeypatch.setattr(h, "_cp_apply_end", ended)
+            before = await leg.assistant_lines()
+            synthesize = h._cp_synthesize_reengagement
+
+            if resolution == "resumed":
+                monkeypatch.setattr(h, "_cp_synthesize_reengagement", partial(resumed, h, synthesize))
+            await _consent_tail(
+                leg,
+                ControlOutcome(
+                    ControlAction.END,
+                    None,
+                    None,
+                    actions=[SideActionEnum.SCHEDULE_CALLBACK],
+                    intent=CallerIntentEnum.OTHER,
+                    callback=extracted,
+                ),
+            )
+
+            if resolution == "finished":
+                assert await leg.assistant_lines() == [*before, h._cp_spoken_line(SpokenLineEnum.GOODBYE)]
+                assert h._cp_callback_request_sequence is None
+                assert h._cp_callback_confirmation_ask is None
+            else:
+                assert h._cp_callback_request_sequence is not None
+                assert h._cp_spoken_line(SpokenLineEnum.GOODBYE) not in await leg.assistant_lines()
+            assert ended.await_count == int(resolution == "finished")
+            assert not _reply_requests(leg)
+            if resolution != "resumed":
+                h.state.finalized = True
+                assert not await h._cp_commit_consented_callback()
+                control_plane.callback_extract_agent.run.assert_not_awaited()
+            if leg.name == "telephony":
+                assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == h.call.id)) is None
+            else:
+                assert not [
+                    call for call in h.send_to_browser.await_args_list if call.args[0].get("type") == "test_mode"
+                ]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)

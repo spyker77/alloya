@@ -21,7 +21,7 @@ from src.handlers.call_helpers.constants import (
 
 EOU_WINDOW_SECONDS = 8.0
 CLOCK_EPSILON_SECONDS = 1e-6
-QUIET_LISTENING_PREFIX_MS = 2000
+RECOGNITION_PREFIX_MS = 2000
 
 
 class CallerTurnState(StrEnum):
@@ -310,12 +310,10 @@ class CallerTurnEngine:
             if self._speaking_since is None:
                 self._speaking_since = self.clock()
             self._reset_endpointing()
-            onset = self._onset_frames()
-            self._held.clear()
-            self._held.extend((self.clock(), frame, False) for frame in onset)
-            return [YieldOwnSpeech()] if self.reference_voice else []
+            pending = self._release_held_prefix()
+            return [*([YieldOwnSpeech()] if self.reference_voice else []), *pending]
         now = self.clock()
-        pending = self._release_held_continuation()
+        pending = self._release_held_prefix()
         resumed = self._note_resume(now)
         self.state = CallerTurnState.SPEAKING
         if self._speaking_since is None:
@@ -323,12 +321,13 @@ class CallerTurnEngine:
         self._reset_endpointing()
         return resumed if self._began_through_clip else [NotifyCallerSpeaking(True), *resumed, *pending]
 
-    def _release_held_continuation(self) -> list[CallerIntent]:
+    def _release_held_prefix(self) -> list[CallerIntent]:
         eligible, self._pending_continuation = self._pending_continuation, False
         quiet = self.state is CallerTurnState.LISTENING and not self.provisional_pending
+        provisional = self.listening_through_own_speech
         if (
-            not (quiet or (eligible and self.state is CallerTurnState.AWAITING_REPLY))
-            or self.own_speech_open
+            not (quiet or provisional or (eligible and self.state is CallerTurnState.AWAITING_REPLY))
+            or (self.own_speech_open and not provisional)
             or not self._held
         ):
             return []
@@ -341,13 +340,11 @@ class CallerTurnEngine:
                 break
             kept = frame[:remaining]
             remaining -= len(kept)
-            if not quiet or (
-                fresh_quiet and at + QUIET_LISTENING_PREFIX_MS / 1000 + CLOCK_EPSILON_SECONDS >= self.clock()
-            ):
+            if not quiet or (fresh_quiet and at + RECOGNITION_PREFIX_MS / 1000 + CLOCK_EPSILON_SECONDS >= self.clock()):
                 prefix.append(kept)
-        if quiet:
+        if quiet or provisional:
             bounded = []
-            remaining = self.rate * QUIET_LISTENING_PREFIX_MS // 1000 * 2 - onset_bytes
+            remaining = self.rate * RECOGNITION_PREFIX_MS // 1000 * 2 - onset_bytes
             for frame in reversed(prefix):
                 if remaining <= 0:
                     break
@@ -355,7 +352,7 @@ class CallerTurnEngine:
                 bounded.append(kept)
                 remaining -= len(kept)
             prefix = list(reversed(bounded))
-            if not prefix:
+            if not prefix and quiet:
                 return []
         frames = (*prefix, *onset)
         self._held.clear()

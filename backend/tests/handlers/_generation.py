@@ -59,20 +59,22 @@ def completion_response(completion: ChatCompletion, request: dict) -> "ChatCompl
                     value["actions"] = [action for action in actions if action != operation]
                     value["caller_turn"] = callback.get("request_turn") if isinstance(callback, dict) else None
                     if operation == "schedule_callback":
-                        if isinstance(callback, dict) and callback.get("request_state") == "confirmed":
-                            operation = "confirm_callback"
                         value["callback"] = (
                             {
-                                key: item
+                                ("all_terms_accepted" if key == "request_state" else key): (
+                                    item == "confirmed"
+                                    if key == "request_state" and item in ("active", "confirmed")
+                                    else item
+                                )
                                 for key, item in callback.items()
-                                if key not in ("request_turn", "request_state")
+                                if key != "request_turn"
                             }
                             if isinstance(callback, dict)
                             else callback
                         )
                     function.name = operation
                 function.arguments = orjson.dumps(value).decode()
-            elif function.name not in {"schedule_callback", "confirm_callback", "cancel_callback", "external_call"}:
+            elif function.name not in {"schedule_callback", "cancel_callback", "external_call"}:
                 function.arguments = orjson.dumps(
                     {"name": function.name, "arguments": orjson.loads(function.arguments)}
                 ).decode()

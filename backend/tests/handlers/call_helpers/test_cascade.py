@@ -10,11 +10,13 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import grpc
+import httpx2
 import orjson
 import pytest
 from jsonschema import Draft202012Validator
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
+from openai import APIStatusError
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from sqlalchemy import select
 from yandex.cloud.ai.tts.v3 import tts_pb2
@@ -50,6 +52,7 @@ from src.handlers.call_helpers.cascade import (
     CASCADE_RATE,
     CascadeSession,
     ComposedReply,
+    GenerationAttempt,
 )
 from src.handlers.call_helpers.constants import (
     MANUAL_BARGE_IN_MIN_VOICE_MS,
@@ -264,7 +267,7 @@ def _generation_charge(owner, reply):
         if call.args[2] is category and call.args[-1].get("response_id") == reply.identity
     ]
     assert len(known) + len(unknown) == 1
-    if reply.usage is None:
+    if reply.generations[-1].usage is None:
         assert not known
         assert unknown[0].args[3] == VOICE_ANSWER_MODEL
         assert unknown[0].args[4] is None
@@ -1105,9 +1108,9 @@ async def test_composed_generation_uses_the_real_completion_and_accounts_usage_o
         assert closed.is_set()
         if terminal == "response.completed":
             assert "".join(synthesized) == "Цена 1500 рублей."
-            assert reply.usage is not None
+            assert reply.generations[-1].usage is not None
         elif terminal == "eof":
-            assert reply.usage is None
+            assert reply.generations[-1].usage is None
         _generation_charge(owner, reply)
     finally:
         await session.close()
@@ -1643,7 +1646,12 @@ async def test_native_callback_recovers_a_pre_readback_citation_without_repeatin
                 await asyncio.sleep(0)
         await owner._cp_await_tail()
         await owner._cp_drain_history()
-        assert "confirm_callback" in {tool["function"]["name"] for tool in requests[0]["tools"]}
+        callback_schema = next(
+            tool["function"]["parameters"]["properties"]["callback"]
+            for tool in requests[0]["tools"]
+            if tool["function"]["name"] == "schedule_callback"
+        )
+        assert True in callback_schema["properties"]["all_terms_accepted"]["enum"]
         if factory is make_call_handler:
             children = (await db_session.scalars(select(Call).where(Call.parent_call_id == owner.call.id))).all()
             assert len(children) == int(proposal in ("healthy", "recover"))
@@ -2195,7 +2203,11 @@ async def test_pending_question_recovery_admits_only_current_answers_on_the_nati
                 )
                 value["caller_turn"] = value["callback"]["request_turn"]
                 value["callback"] = {
-                    key: item for key, item in value["callback"].items() if key not in ("request_turn", "request_state")
+                    ("all_terms_accepted" if key == "request_state" else key): (
+                        item == "confirmed" if key == "request_state" else item
+                    )
+                    for key, item in value["callback"].items()
+                    if key != "request_turn"
                 }
                 value["actions"] = []
             assert Draft202012Validator(schema).is_valid(value) is (intent == "question")
@@ -2430,7 +2442,7 @@ async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unkn
         async with asyncio.timeout(1):
             await entered.wait()
         admitted = session.reply
-        assert admitted.generation_started
+        assert admitted.generations
         assert owner.realtime.owns_response_timeout(session, admitted.identity)
         owner.clock.advance(control_plane.TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
         await owner._cp_tick_response_debt()
@@ -2480,7 +2492,8 @@ async def test_local_reply_deadline_releases_watchdog_ownership_and_records_unkn
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize(
     "failure,boundary",
-    [("deadline", boundary) for boundary in ("generation", "route-notice", "heard-prefix", "compound")]
+    [("providers", "generation")]
+    + [("deadline", boundary) for boundary in ("generation", "route-notice", "heard-prefix", "compound")]
     + [
         ("synthesis", boundary)
         for boundary in (
@@ -2591,9 +2604,9 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
         admitted.set()
         return result
 
-    def record_usage(reply, received):
-        receive_usage(reply, received)
-        if reply.usage is not None:
+    def record_usage(attempt, received):
+        receive_usage(attempt, received)
+        if attempt.usage is not None:
             usage_received.set()
 
     monkeypatch.setattr(cascade.asyncio, "timeout_at", controlled_deadline)
@@ -2610,6 +2623,8 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
         async def __aiter__(self):
             async with completion_response(completion, requests[0]) as stream:
                 async for chunk in stream:
+                    if not chunk.choices and chunk.usage is not None:
+                        break
                     yield chunk
             try:
                 generation_waiting.set()
@@ -2623,6 +2638,14 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
 
     async def create(**kwargs):
         requests.append(kwargs)
+        if failure == "providers":
+            raise APIStatusError(
+                "unavailable",
+                response=httpx2.Response(
+                    503, request=httpx2.Request("POST", "https://provider.invalid/v1/chat/completions")
+                ),
+                body=None,
+            )
         if boundary == "generation":
             assert deadline is not None
             deadline.reschedule(asyncio.get_running_loop().time())
@@ -2645,9 +2668,9 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
             pcm = b"\x01\x00" * (CASCADE_RATE // 2)
             usage.received_bytes += len(pcm)
             yield pcm
-        if boundary != "route-notice":
+        if boundary not in ("route-notice", "generation-overlap"):
             await usage_received.wait()
-            assert session.reply.usage is not None
+            assert session.reply.generations[-1].usage is not None
         if boundary == "generation-overlap":
             await generation_waiting.wait()
         if failure == "synthesis":
@@ -2704,7 +2727,9 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
         async with asyncio.timeout(3):
             await completed.wait()
             while True:
-                assert len(requests) == int(boundary != "route-notice"), "Terminal failure regenerated the answer"
+                assert len(requests) == (2 if failure == "providers" else int(boundary != "route-notice")), (
+                    "Terminal failure regenerated the answer"
+                )
                 assert len(directed_requests(wire_frames(session))) == 1, "Terminal failure redrove the reply"
                 assert not errors
                 if owner.state.finalized or (factory is make_call_handler and owner.hangup_state.requested):
@@ -2725,10 +2750,13 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
         await owner._cp_drain_history()
         await owner._cp_drain_costs()
         origin = owner._cp_response_origins[reply.identity]
-        assert origin.failure is (
-            CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
-            if failure == "deadline"
-            else CompletionFailureReasonEnum.SPEECH_SYNTHESIS_FAILED
+        assert (
+            origin.failure
+            == {
+                "deadline": "native_reply_deadline_exhausted",
+                "synthesis": "speech_synthesis_failed",
+                "providers": "generation_providers_exhausted",
+            }[failure]
         )
         assert origin.completion_status == "failed" and reply.task.done()
         prefix = ""
@@ -2794,13 +2822,18 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
             if call.args[6].get("response_id") == reply.identity
         ]
         assert [(args[2], args[4]) for args in unknown] == [
+            *(
+                [(owner._cp_conversation_cost_category, None)]
+                if boundary == "generation-overlap" or failure == "providers"
+                else []
+            ),
             (
                 CostCategoryEnum.SPEECH_SYNTHESIS if boundary != "generation" else owner._cp_conversation_cost_category,
                 None,
-            )
+            ),
         ]
         assert generation_failed.is_set() is (boundary == "generation-overlap")
-        if boundary != "route-notice":
+        if boundary not in ("route-notice", "generation-overlap") and failure != "providers":
             _generation_charge(owner, reply)
         assert synthesized == (
             []
@@ -2825,7 +2858,7 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
             [len(first)] if boundary.startswith("second-unit") else []
         )
         if synthesized:
-            assert unknown[0][-1]["submitted_characters"] == len(synthesized[-1])
+            assert unknown[-1][-1]["submitted_characters"] == len(synthesized[-1])
         if boundary == "terminal-notice":
             failed_notices = [
                 call.args
@@ -2834,7 +2867,8 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
             ]
             assert len(failed_notices) == 1 and failed_notices[0][4] is None
             assert failed_notices[0][-1]["submitted_characters"] == len(control_plane.PROVIDER_STALLED_LINE)
-        assert session.reply is reply and len(requests) == int(boundary != "route-notice")
+        assert session.reply is reply
+        assert len(requests) == (2 if failure == "providers" else int(boundary != "route-notice"))
         assert len(directed_requests(wire_frames(session))) == 1
         assert owner.debt.reconnects == owner.debt.cancelled_redrives == 0
         assert not owner.debt.owed and not owner.debt.remedy_attempted and not owner._reconnect_requested
@@ -4276,14 +4310,14 @@ async def test_expired_first_audio_cannot_play_before_its_queued_completion(monk
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("action", [SideActionEnum.SCHEDULE_CALLBACK, SideActionEnum.CANCEL_CALLBACK])
 @pytest.mark.parametrize("failure", ["before-audio", "partial", "deadline"])
-@pytest.mark.parametrize("after_eof", [False, True], ids=["before-eof", "after-eof"])
+@pytest.mark.parametrize("after_terminal", [False, True], ids=["before-terminal", "after-terminal"])
 async def test_compound_synthesis_failure_keeps_validated_callback_control(
     monkeypatch,
     quiet_handler,
     factory,
     action,
     failure,
-    after_eof,
+    after_terminal,
 ):
     answer = "Стрижка стоит 1500 рублей."
     requests, _, synthesized = _providers(
@@ -4303,7 +4337,7 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
     session = _session(owner)
     synthesize = cascade.stream_speech
     synthesis_waiting, fail_synthesis = asyncio.Event(), asyncio.Event()
-    finish_generation, eof, validated = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    finish_generation, terminal, validated = asyncio.Event(), asyncio.Event(), asyncio.Event()
     prefix = orjson.dumps(
         {"caller_turn": 0, "intent": "question", "actions": [], "action": "stay", "sentences": [answer]}
     ).decode()[:-1]
@@ -4314,9 +4348,11 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
                 **(
                     {
                         "callback": {
-                            key: value
+                            ("all_terms_accepted" if key == "request_state" else key): (
+                                value == "confirmed" if key == "request_state" else value
+                            )
                             for key, value in CALLBACK.items()
-                            if key not in ("request_turn", "request_state")
+                            if key != "request_turn"
                         }
                     }
                     if action is SideActionEnum.SCHEDULE_CALLBACK
@@ -4371,8 +4407,8 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
             yield chunk(prefix, None, None)
             await finish_generation.wait()
             yield chunk(suffix, "stop", None)
+            terminal.set()
             yield chunk(None, None, {"prompt_tokens": 23, "completion_tokens": 7, "total_tokens": 30})
-            eof.set()
 
     stream = GatedStream()
 
@@ -4385,7 +4421,7 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
 
     def decision(reply, value):
         result = validate(reply, value)
-        if eof.is_set():
+        if terminal.is_set():
             validated.set()
         return result
 
@@ -4428,10 +4464,10 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
             reply = session.reply
             origin = owner._cp_response_origins[reply.identity]
             assert session.current(reply) and origin.caller_source == (0, "Сколько стоит?")
-            assert not eof.is_set() and not validated.is_set() and reply.control is None
+            assert not terminal.is_set() and not validated.is_set() and reply.control is None
             assert origin.audio_admitted is (failure == "partial")
             owner._cp_resolve_callback.assert_not_awaited()
-            if after_eof:
+            if after_terminal:
                 finish_generation.set()
                 await validated.wait()
             fail_synthesis.set()
@@ -4440,24 +4476,24 @@ async def test_compound_synthesis_failure_keeps_validated_callback_control(
                 deadline.reschedule(asyncio.get_running_loop().time())
             assert await running is reply
         origin = owner._cp_response_origins[reply.identity]
-        assert eof.is_set() is after_eof and validated.is_set() is after_eof
+        assert terminal.is_set() is after_terminal and validated.is_set() is after_terminal
         assert stream.closed and synthesized == [answer] and len(requests) == 1
         assert session.current(reply) and origin.caller_source == (0, "Сколько стоит?")
         assert origin.completion_status is CompletionStatusEnum.FAILED
-        if after_eof:
+        if after_terminal:
             assert origin.control is not None
             assert origin.control.actions == [action]
             assert origin.control.callback == ExtractedCallback.model_validate(
                 CALLBACK if action is SideActionEnum.SCHEDULE_CALLBACK else WITHDRAWN_CALLBACK
             )
-            assert reply.usage is not None
+            assert reply.generations[-1].usage is not None
         else:
-            assert origin.control is None and reply.control is None and reply.usage is None
+            assert origin.control is None and reply.control is None and reply.generations[-1].usage is None
         assert owner.debt.answered_turn != owner._cp_caller_turns
         owner._cp_commit_assistant_turn.assert_not_awaited()
         owner._cp_send_provider = AsyncMock()
         await owner._cp_apply_control_tail(False, TurnVerdictEnum.CANCELLED, "", origin)
-        if after_eof:
+        if after_terminal:
             owner._cp_resolve_callback.assert_awaited_once_with(
                 action,
                 True,
@@ -6179,7 +6215,7 @@ async def test_a_caller_revision_during_grounding_retires_the_admitted_input_sna
             first = session.reply
             admitted_turn = origin.caller_turn
             assert origin.caller_source == (0, question)
-            assert not first.generation_started and not requests
+            assert not first.generations and not requests
             assert owner._cp_caller_transcript.is_open
 
             await session.emit(
@@ -7216,7 +7252,7 @@ async def test_a_rejected_input_cannot_release_a_directive_less_opening_reply(mo
         assert leg.caller_lines() == []
         reply = await _reply(owner, session)
         assert reply.request["opening_line"] == greeting
-        assert not requests and not reply.generation_started
+        assert not requests and not reply.generations
         assert synthesized == [greeting]
         assert await leg.assistant_lines() == [greeting]
     finally:
@@ -7258,7 +7294,7 @@ async def test_an_empty_conversation_requests_its_greeting_without_inventing_cal
         reply = await _reply(owner, session)
         await owner._cp_drain_history()
         assert not requests
-        assert not reply.generation_started
+        assert not reply.generations
         assert greeting not in session.configuration["instructions"]
         if invalid is not None:
             assert not synthesized and not leg.audio_emitted()
@@ -7280,9 +7316,9 @@ async def test_invalid_provider_usage_never_becomes_a_known_zero_cost(monkeypatc
     owner = _owner(make_web_handler, quiet_handler)
     session = _session(owner)
     reply = ComposedReply(ReplyRequestOrigin(0, 1), False, {}, {}, None, ())
-    reply.generation_started = True
-    reply.usage = {"input_tokens": 0, "output_tokens": 0}
-    reply.usage[invalid] = False if invalid == "valid" else {"valid": False}
+    reply.generations = [GenerationAttempt(VOICE_ANSWER_MODEL)]
+    reply.generations[-1].usage = {"input_tokens": 0, "output_tokens": 0}
+    reply.generations[-1].usage[invalid] = False if invalid == "valid" else {"valid": False}
     session.record_reply(reply)
     await owner._cp_drain_costs()
     CostService.record_cost.assert_not_awaited()
@@ -7298,7 +7334,7 @@ async def test_evicted_context_is_not_an_empty_opening_or_a_paid_generation(monk
     try:
         reply = await _reply(owner, session)
         await owner._cp_drain_costs()
-        assert not reply.generation_started
+        assert not reply.generations
         assert not requests
         assert not synthesized
         assert not reply.text

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Annotated
 
 import orjson
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_ai import Agent, ModelRetry, RunContext
 
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
@@ -41,6 +41,11 @@ class ExtractedCallback(BaseModel):
         default=None,
         description="Короткая причина/контекст звонка, если прозвучала; иначе null.",
     )
+
+    @field_validator("phone", "datetime_iso")
+    @classmethod
+    def normalize_missing_detail(cls, value: str | None) -> str | None:
+        return None if value is not None and value.strip() in ("", "null") else value
 
 
 @dataclass(frozen=True)

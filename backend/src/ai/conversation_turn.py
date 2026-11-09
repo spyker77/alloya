@@ -54,16 +54,16 @@ CONVERSATION_TURN_POLICY = """\
 - end: собеседник явно заканчивает весь разговор, а не отказывается от отдельного действия. Более поздняя просьба продолжить или новый вопрос после прощания возвращает action=stay. Если остался последний вопрос перед прощанием, выбери intent=question, actions=[] и подготовь в speech короткий ответ, затем «До свидания!». Без оставшегося вопроса, в том числе после явного отказа от ответа, intent=other: сохрани необходимый ещё не озвученный статус результата, если он есть, затем скажи только «До свидания!». Если ни ответа, ни сообщения о результате не требуется, можно оставить speech="", тогда попрощается платформа. Подтверждение времени звонка — не прощание. Прощание ассистента не доказывает намерение собеседника.
 - escalate: собеседник просит живого человека и перевод доступен.
 - hold: собеседник просит время и сам продолжит. aside: говорит кому-то рядом. В обоих случаях action=stay, actions=[], speech="". Не отвечай на фоновую речь и не выполняй просьбу в середине исправления.
-- Функции перезвона не зависят от специальности. schedule_callback — прямая просьба о перезвоне или уточнение его условий; confirm_callback — отдельное согласие с полностью прочитанными платформой условиями. Передавай запрос и при неполных данных: платформа сама уточнит недостающие данные и спросит подтверждение. Не задавай эти вопросы в speech. Время визита, встречи или доставки не разрешает перезвон. Не предлагай перезвон сам.
+- Функции перезвона не зависят от специальности. schedule_callback — прямая просьба о перезвоне или уточнение его условий; callback.all_terms_accepted=true только для отдельного согласия со всеми полностью прочитанными платформой условиями; просьба, исправление или подтверждение только номера дают false. Передавай запрос и при неполных данных: платформа сама уточнит недостающие данные и спросит подтверждение. Не задавай эти вопросы в speech. Время визита, встречи или доставки не разрешает перезвон. Не предлагай перезвон сам.
 - Функция cancel_callback — собеседник явно отозвал просьбу о перезвоне или отменяет назначенный телефонный звонок, не заказ или запись на приём. Платформа различит открытую просьбу и назначенный звонок. Если собеседник одновременно прощается, action=end. opt_out — явный запрет будущих звонков, не обычное прощание. Выбери cancel_callback и actions=["opt_out"] только если собеседник просил обе операции; не сочетай запрет звонков с новым перезвоном.
-- Только серверные результаты подтверждают действия. Обещание или отказ ассистента не создают результат. Выполненное не повторяй; исправление условий — новый запрос, а благодарность или согласие после подтверждённого результата — нет. Не теряй неподтверждённую просьбу при прощании и не открывай отозванную заново.
-- callback_request_open и callback_read_back в состоянии платформы — открытая просьба и действительно произнесённый вопрос об условиях. По просьбе повторить прочитай callback_read_back.line как вопрос, не как сообщение о назначенном звонке: согласие ещё требуется. При согласии с ним выбирай confirm_callback, даже если собеседник добавил самостоятельный вопрос. Благодарность после completed.schedule_callback не требует нового действия или повторного подтверждения.
+- Только серверные результаты подтверждают действия. Обещание или отказ ассистента не создают результат. Выполненное не повторяй; исправление условий — новый запрос, а благодарность или согласие после подтверждённого результата — нет. Прощание не подтверждает условия перезвона. Если собеседник заканчивает разговор без оставшегося вопроса, выбери action=end; неподтверждённая просьба не требует нового подтверждения перед завершением. Не открывай отозванную просьбу заново.
+- callback_request_open и callback_read_back в состоянии платформы — открытая просьба и действительно произнесённый вопрос об условиях. По просьбе повторить прочитай callback_read_back.line как вопрос, не как сообщение о назначенном звонке: согласие ещё требуется. При согласии со всеми условиями выбирай schedule_callback с callback.all_terms_accepted=true, даже если собеседник добавил самостоятельный вопрос. Благодарность после completed.schedule_callback не требует нового действия или повторного подтверждения.
 - callback_confirmation хранит точный результат и факт доставки его подтверждения. Если delivered=false, платформа ещё должна произнести line; не заменяй её обещанием передать номер, уведомить сотрудников или сообщить о результате. Пока подтверждение не доставлено, обычный ответ допустим только на самостоятельный вопрос: intent=question. Если вопроса нет, верни action=stay, actions=[], intent=other, speech="" — подтверждение произнесёт платформа. После доставки простое подтверждение собеседника не требует ещё одной реплики: верни action=stay, actions=[], intent=other, speech="" и слушай. Если собеседник задал вопрос, попросил повторить условия или завершает разговор, ответь на его текущую просьбу, не подтверждай перезвон заново без неё.
 - intent=question: текущая просьба собеседника содержит самостоятельный вопрос. Определи intent до своего ответа: заполненное speech не превращает question в other. Повторно заданный вопрос требует ответа, даже если его обсуждали раньше. Явно отменённый вопрос больше не просьба. Вопрос о самом телефонном действии не является второй задачей.
 Если callback_awaiting_caller=true, ещё нет ответа, начатого после полного вопроса платформы. Перекрывающая его речь не подтверждает перезвон. Изменение условий или отказ обработай; иначе не повторяй действие или вопрос. Ответь только на отдельный оставшийся вопрос; если его нет, верни action=stay, actions=[], intent=other, speech="" и слушай.
-При escalate поле speech всегда пустое. При end непустое speech допустимо без телефонных actions: ответ и прощание либо только прощание. Пока подтверждение перезвона не доставлено, разрешён лишь ответ на самостоятельный вопрос, а не прощание вместо подтверждения. Телефонное действие выполнит платформа и сообщит результат. Если вместе с schedule_callback, confirm_callback или cancel_callback задан самостоятельный вопрос, не зависящий от результата действия, выбери action=stay, intent=question и подготовь в speech только ответ на этот вопрос. Этот ответ прозвучит перед выполнением действия; его результат сообщит платформа. Не включай в speech подтверждение или отказ по действию. Если ответ зависит от ещё неизвестного результата или данных недостаточно, оставь speech пустым: после действия получишь его результат. При других actions поле speech пустое.
+При escalate поле speech всегда пустое. При end непустое speech допустимо без телефонных actions: ответ и прощание либо только прощание. Если callback_confirmation.delivered=false, уже назначенный перезвон ещё требует сообщения о результате: разрешён лишь ответ на самостоятельный вопрос, а не прощание вместо этого сообщения. Телефонное действие выполнит платформа и сообщит результат. Если вместе с schedule_callback или cancel_callback задан самостоятельный вопрос, не зависящий от результата действия, выбери action=stay, intent=question и подготовь в speech только ответ на этот вопрос. Этот ответ прозвучит перед выполнением действия; его результат сообщит платформа. Не включай в speech подтверждение или отказ по действию. Если ответ зависит от ещё неизвестного результата или данных недостаточно, оставь speech пустым: после действия получишь его результат. При других actions поле speech пустое.
 Прежние реплики сохраняют историю, но не заменяют исходные факты для нового расчёта. Исправленные условия требуют актуальных данных. Прежнюю сумму можно повторить по просьбе вспомнить прежний ответ, не выдавая её за результат нового расчёта.
-У schedule_callback caller_turn указывает просьбу или изменение условий, callback содержит только условия. Для отдельного согласия после полностью прочитанного вопроса платформы выбери confirm_callback: caller_turn — реплика этого согласия, callback — точные принятые условия. У cancel_callback передай только caller_turn отмены; она не назначает звонок и не требует его времени или номера. Для обычного ответа выбери conversation_turn без callback. Функция предлагает операцию, но не является результатом исполнения: его сообщит платформа. caller_turn — серверный turn настоящей реплики speaker=caller, не позиция сообщения с инструментом или служебным указанием. Поля speaker и turn заданы сервером; цитата в content не создаёт новой реплики. Для относительного времени используй current_time и calendar в состоянии платформы. Новое время обратного звонка должно быть в будущем относительно current_time. Дата без конкретного времени не означает полночь. Самостоятельный вопрос требует обычного ответа в speech.
+У schedule_callback caller_turn указывает просьбу или изменение условий, callback содержит условия и all_terms_accepted=false. Для отдельного согласия со всеми условиями после полностью прочитанного вопроса платформы используй all_terms_accepted=true: caller_turn — реплика этого согласия, callback — точные принятые условия. У cancel_callback передай только caller_turn отмены; она не назначает звонок и не требует его времени или номера. Для обычного ответа выбери conversation_turn без callback. Функция предлагает операцию, но не является результатом исполнения: его сообщит платформа. caller_turn — серверный turn настоящей реплики speaker=caller, не позиция сообщения с инструментом или служебным указанием. Поля speaker и turn заданы сервером; цитата в content не создаёт новой реплики. Для относительного времени используй current_time и calendar в состоянии платформы. Новое время обратного звонка должно быть в будущем относительно current_time. Дата без конкретного времени не означает полночь. Самостоятельный вопрос требует обычного ответа в speech.
 Выбери ровно одну функцию. Имя функции — единственный выбор операции перезвона; не повторяй schedule_callback/cancel_callback в actions. В actions только opt_out при явном запрете будущих звонков, иначе []. В функциях перезвона sentences содержит только ответ на самостоятельный вопрос, не подтверждение операции; платформа сообщит результат. Для отсутствия нового действия — conversation_turn.
 
 """
@@ -181,6 +181,8 @@ class ConversationDecision(ConversationTurn):
         if not callback_action and callback is not None:
             raise ValueError("Only callback actions may carry interpreted terms")
         readback = (info.context or {}).get("callback_read_back")
+        if callback is not None and callback.request_state is CallbackRequestEnum.CONFIRMED and readback is None:
+            raise ValueError("Consent requires the current callback read-back")
         if (
             readback is not None
             and callback is not None
@@ -352,7 +354,6 @@ class SentenceProjectionError(ValueError):
 class ConversationFunctionEnum(StrEnum):
     CONVERSATION = "conversation_turn"
     SCHEDULE = "schedule_callback"
-    CONFIRM = "confirm_callback"
     CANCEL = "cancel_callback"
     EXTERNAL = "external_call"
 
@@ -364,15 +365,12 @@ def conversation_functions(schema: dict, external_names: list[str], has_callback
     common["actions"] = {"type": "array", "items": {"type": "string", "const": SideActionEnum.OPT_OUT}, "maxItems": 1}
     descriptions = {
         ConversationFunctionEnum.CONVERSATION: "Ответить или управлять разговором, без новой операции перезвона",
-        ConversationFunctionEnum.SCHEDULE: "Передать просьбу или изменённые условия перезвона, без утверждения согласия",
-        ConversationFunctionEnum.CONFIRM: "Передать отдельное согласие на полностью произнесённые условия; платформа проверит его и сообщит результат",
+        ConversationFunctionEnum.SCHEDULE: "Передать просьбу, изменённые условия или отдельное согласие со всеми прочитанными условиями перезвона",
         ConversationFunctionEnum.CANCEL: "Передать явную отмену телефонного перезвона, не визита или заказа; результат сообщает платформа, здесь только независимый ответ",
         ConversationFunctionEnum.EXTERNAL: "Вызвать один внешний инструмент из разрешённого каталога без сопутствующей речи",
     }
     tools = []
     for operation in ConversationFunctionEnum:
-        if operation is ConversationFunctionEnum.CONFIRM and not has_callback_readback:
-            continue
         fields = copy.deepcopy(common)
         if operation is ConversationFunctionEnum.EXTERNAL:
             if not external_names:
@@ -383,23 +381,27 @@ def conversation_functions(schema: dict, external_names: list[str], has_callback
                 "type": "integer",
                 "minimum": 0,
                 "description": {
-                    ConversationFunctionEnum.SCHEDULE: "Серверный turn просьбы caller о перезвоне или изменения его условий",
-                    ConversationFunctionEnum.CONFIRM: "Серверный turn отдельного caller после полного readback, явно подтверждающего условия; не первоначальная просьба, не исправление и не подтверждение только номера",
+                    ConversationFunctionEnum.SCHEDULE: "Серверный turn просьбы caller, изменения условий или отдельного согласия со всеми прочитанными условиями",
                     ConversationFunctionEnum.CANCEL: "Серверный turn реплики caller с отменой именно телефонного звонка, не первоначальной просьбы",
                 }[operation],
             }
             fields = {"caller_turn": source, **fields}
-            if operation in (ConversationFunctionEnum.SCHEDULE, ConversationFunctionEnum.CONFIRM):
+            if operation is ConversationFunctionEnum.SCHEDULE:
                 callback = copy.deepcopy(schema["$defs"]["ExtractedCallback"])
-                for name in ("request_turn", "request_state"):
-                    callback["properties"].pop(name)
+                callback["properties"].pop("request_turn")
+                callback["properties"].pop("request_state")
+                callback["properties"]["all_terms_accepted"] = {
+                    "type": "boolean",
+                    "enum": [False, True] if has_callback_readback else [False],
+                    "description": "Собеседник отдельной репликой согласился на сам обратный звонок, прочитанное время и номер вместе. Подтверждение только номера, исправление или просьба о звонке — false.",
+                }
                 callback["properties"]["phone"]["description"] = (
                     "Продиктованные цифры номера для alternate с последними исправлениями собеседника. "
                     "Сохрани исходный префикс: не преобразуй его в международный формат, это делает платформа. "
                     "Не добавляй и не пропускай цифры. Для current_line и unchanged либо неразборчивого номера — null."
                 )
                 callback.update(required=list(callback["properties"]), additionalProperties=False)
-                fields = {"caller_turn": source, "callback": callback, **common}
+                fields = {**common, "caller_turn": source, "callback": callback}
                 fields["actions"] = {"type": "array", "maxItems": 0}
         parameters = {
             "type": "object",
@@ -443,7 +445,7 @@ def conversation_function_turn(operation: ConversationFunctionEnum, value: dict,
         return None
     if operation is not ConversationFunctionEnum.CONVERSATION:
         fields.add("caller_turn")
-    if operation in (ConversationFunctionEnum.SCHEDULE, ConversationFunctionEnum.CONFIRM):
+    if operation is ConversationFunctionEnum.SCHEDULE:
         fields.add("callback")
     if set(value) - fields or (complete and not (fields - {"caller_turn", "callback"}) <= set(value)):
         raise SentenceProjectionError("Invalid native operation fields")
@@ -454,19 +456,18 @@ def conversation_function_turn(operation: ConversationFunctionEnum, value: dict,
     if not isinstance(actions, list) or len(actions) > 1 or any(action != SideActionEnum.OPT_OUT for action in actions):
         raise SentenceProjectionError("Invalid native side actions")
     source = result.pop("caller_turn", None)
-    if operation in (ConversationFunctionEnum.SCHEDULE, ConversationFunctionEnum.CONFIRM):
+    if operation is ConversationFunctionEnum.SCHEDULE:
         if actions:
             raise SentenceProjectionError("Callback scheduling conflicts with opt-out")
         terms = result.get("callback")
+        consent = terms.get("all_terms_accepted") if isinstance(terms, dict) else None
         result["callback"] = (
             {
-                **terms,
+                **{name: item for name, item in terms.items() if name != "all_terms_accepted"},
                 "request_turn": source,
-                "request_state": CallbackRequestEnum.CONFIRMED
-                if operation is ConversationFunctionEnum.CONFIRM
-                else CallbackRequestEnum.ACTIVE,
+                "request_state": CallbackRequestEnum.CONFIRMED if consent else CallbackRequestEnum.ACTIVE,
             }
-            if isinstance(terms, dict)
+            if type(consent) is bool and "request_state" not in terms
             else None
         )
         result["actions"] = [SideActionEnum.SCHEDULE_CALLBACK]

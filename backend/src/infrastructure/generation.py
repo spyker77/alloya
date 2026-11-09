@@ -1,7 +1,7 @@
 from functools import cache
 
 import httpx2
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.profiles import InlineDefsJsonSchemaTransformer
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -10,6 +10,20 @@ from src.ai.models import MODEL_REGISTRY
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum
 from src.infrastructure.yandex import build_yandex_agent_model, get_yandex_vector_store_client, yandex_model_uri
+
+
+def generation_fallback(model: str, error: Exception) -> str | None:
+    if model != "deepseek-v4.1-flash-1017":
+        return None
+    if isinstance(error, APIStatusError) and any(
+        value in ("insufficient_quota", "billing_hard_limit_reached") for value in (error.code, error.type)
+    ):
+        return None
+    if isinstance(error, (APIConnectionError, httpx2.TransportError)) or (
+        isinstance(error, APIStatusError) and error.status_code in (429, 500, 502, 503, 504)
+    ):
+        return "deepseek-v4.1-flash"
+    return None
 
 
 @cache

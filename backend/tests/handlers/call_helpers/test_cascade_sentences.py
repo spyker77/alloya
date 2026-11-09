@@ -1,12 +1,15 @@
 import asyncio
 import contextlib
 import json
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import grpc
+import httpx2
 import orjson
 import pytest
+from openai import APIConnectionError, APIStatusError
 from openai.types.chat import ChatCompletionChunk
 
 from src.ai.models import Unit
@@ -162,24 +165,205 @@ async def _running(monkeypatch, quiet_handler, make_leg):
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
-async def test_confirmation_without_an_owned_readback_cannot_release_speech_or_control(
+async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage(monkeypatch, quiet_handler, make_leg):
+    for failure in (429, 503, "connection", "unowned_consent"):
+        async with _running(monkeypatch, quiet_handler, make_leg) as run:
+            requests = []
+
+            async def create(requests, failure, **request):
+                requests.append(request)
+                if len(requests) == 1:
+                    wire = httpx2.Request("POST", "https://provider.invalid/v1/chat/completions")
+                    if failure == "connection":
+                        raise APIConnectionError(request=wire)
+                    raise APIStatusError(
+                        "unavailable",
+                        response=httpx2.Response(failure if type(failure) is int else 503, request=wire),
+                        body=None,
+                    )
+                return run.stream
+
+            monkeypatch.setattr(
+                cascade,
+                "get_generation_client",
+                partial(
+                    lambda create, model: SimpleNamespace(
+                        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+                    ),
+                    partial(create, requests, failure),
+                ),
+            )
+            if failure == "unowned_consent":
+                run.stream.operation = "schedule_callback"
+                run.stream.content(
+                    '{"caller_turn":0,"intent":"other","actions":[],"action":"stay","sentences":[],"basis":"Подтверждение",'
+                    '"callback":{"all_terms_accepted":true,"destination":"current_line","phone":null,'
+                    '"datetime_iso":"2099-01-02T15:00:00","asap":false,"notes":null}}',
+                    "tool_calls",
+                )
+            else:
+                run.stream.content(
+                    HEADER + orjson.dumps(FIRST).decode() + ',"' + SECOND + '"],"basis":"Прайс"}', "tool_calls"
+                )
+            run.stream.finish()
+            await run.done.wait()
+            assert len(requests) == 2
+            assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
+            assert requests[1]["model"].endswith("/deepseek-v4.1-flash")
+            assert {k: v for k, v in requests[0].items() if k != "model"} == {
+                k: v for k, v in requests[1].items() if k != "model"
+            }
+            reply = run.session.reply
+            assert len(run.completions) == 1
+            generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
+            assert [cost[1] for cost in generation] == ["deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"]
+            assert generation[0][2] == {} and generation[0][4] is False
+            assert [cost[3] for cost in generation] == [
+                {"response_id": reply.identity, "attempt": 1},
+                {"response_id": reply.identity, "attempt": 2},
+            ]
+            if failure == "unowned_consent":
+                assert not run.synthesized and not run.leg.audio_emitted()
+                assert reply.control is None and reply.completion_status is CompletionStatusEnum.FAILED
+            else:
+                assert run.synthesized == [FIRST, SECOND] and run.leg.audio_emitted()
+                assert reply.completion_status is CompletionStatusEnum.COMPLETED
+                assert generation[1][4] and generation[1][2][Unit.OUTPUT_TEXT_TOKEN] == 12
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+async def test_opened_stream_failure_never_restarts_on_another_provider(monkeypatch, quiet_handler, make_leg):
+    for spoken in (False, True):
+        async with _running(monkeypatch, quiet_handler, make_leg) as run:
+            if spoken:
+                run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+                await run.audio.wait()
+            run.stream.chunks.put_nowait(httpx2.ReadError("stream lost"))
+            await run.done.wait()
+            assert len(run.requests) == 1 and run.stream.closed
+            assert run.synthesized == ([FIRST] if spoken else [])
+            assert run.session.reply.completion_status is CompletionStatusEnum.FAILED
+            assert run.session.reply.control is None
+            assert len(run.session.reply.generations) == 1
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+async def test_generation_fallback_does_not_retry_permanent_failure_or_stale_authority(
     monkeypatch,
     quiet_handler,
     make_leg,
 ):
+    for boundary in (400, 401, 403, "billing", "billing_type", "stale", "pending", "cancel", "both_failed"):
+        async with _running(monkeypatch, quiet_handler, make_leg) as run:
+            requests = []
+
+            async def create(requests, boundary, **request):
+                requests.append(request)
+                if boundary == "stale":
+                    run.owner._cp_response_origins[run.session.reply.identity].retired = True
+                elif boundary == "pending":
+                    run.owner.turn.awaiting_words = True
+                elif boundary == "cancel":
+                    raise asyncio.CancelledError()
+                status = boundary if type(boundary) is int else 429 if boundary.startswith("billing") else 503
+                raise APIStatusError(
+                    "unavailable",
+                    response=httpx2.Response(
+                        status, request=httpx2.Request("POST", "https://provider.invalid/v1/chat/completions")
+                    ),
+                    body={"code": "insufficient_quota", "type": "insufficient_quota"}
+                    if boundary == "billing"
+                    else {"type": "billing_hard_limit_reached"}
+                    if boundary == "billing_type"
+                    else None,
+                )
+
+            monkeypatch.setattr(
+                cascade,
+                "get_generation_client",
+                partial(
+                    lambda create, model: SimpleNamespace(
+                        chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+                    ),
+                    partial(create, requests, boundary),
+                ),
+            )
+            await run.done.wait()
+            assert len(requests) == (2 if boundary == "both_failed" else 1)
+            assert not run.synthesized and not run.leg.audio_emitted()
+            assert run.session.reply.control is None
+            assert run.session.reply.completion_status is not CompletionStatusEnum.COMPLETED
+            generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
+            assert len(generation) == len(requests) and all(cost[4] is False for cost in generation)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+async def test_generation_fallback_keeps_the_original_deadline(monkeypatch, quiet_handler, make_leg):
+    timeout_at = asyncio.timeout_at
+    deadlines = []
+
+    def capture(when):
+        deadline = timeout_at(when)
+        deadlines.append(deadline)
+        return deadline
+
+    monkeypatch.setattr(cascade.asyncio, "timeout_at", capture)
     async with _running(monkeypatch, quiet_handler, make_leg) as run:
-        run.stream.operation = "confirm_callback"
-        run.stream.content(
-            '{"caller_turn":0,"intent":"question","actions":[],"action":"stay","sentences":["'
-            + FIRST
-            + '"],"callback":{"destination":"current_line","phone":null,'
-            '"datetime_iso":"2099-01-02T15:00:00","asap":false,"notes":null},"basis":"Подтверждение"}',
-            "tool_calls",
+        requests = []
+
+        async def create(**request):
+            requests.append(request)
+            if len(requests) == 1:
+                assert len(deadlines) == 1
+                raise APIConnectionError(request=httpx2.Request("POST", "https://provider.invalid/v1/chat/completions"))
+            assert len(deadlines) == 1
+            deadlines[0].reschedule(asyncio.get_running_loop().time())
+            await asyncio.Future()
+
+        monkeypatch.setattr(
+            cascade,
+            "get_generation_client",
+            lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
         )
+        await run.done.wait()
+        assert deadlines[0].expired() and len(requests) == 2
+        assert run.completions[0]["response"]["status_details"]["reason"] == "native_reply_deadline_exhausted"
+        assert not run.synthesized and not run.leg.audio_emitted()
+        assert run.session.reply.control is None
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
+@pytest.mark.parametrize("fragmented", [False, True])
+async def test_confirmation_without_an_owned_readback_cannot_release_control(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    fragmented,
+):
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        run.stream.operation = "schedule_callback"
+        prefix = '{"intent":"question","actions":[],"action":"stay","sentences":["' + FIRST + '"],'
+        tail = (
+            '"basis":"Подтверждение","caller_turn":0,"callback":{"all_terms_accepted":true,'
+            '"destination":"current_line","phone":null,"datetime_iso":"2099-01-02T15:00:00",'
+            '"asap":false,"notes":null}}'
+        )
+        if fragmented:
+            run.stream.content(prefix, None)
+            await run.audio.wait()
+            run.stream.content(tail, "tool_calls")
+        else:
+            run.stream.content(prefix + tail, "tool_calls")
         run.stream.finish()
         await run.done.wait()
-        assert "confirm_callback" not in {tool["function"]["name"] for tool in run.requests[0]["tools"]}
-        assert not run.synthesized and not run.leg.audio_bytes()
+        callback_schema = next(
+            tool["function"]["parameters"]["properties"]["callback"]
+            for tool in run.requests[0]["tools"]
+            if tool["function"]["name"] == "schedule_callback"
+        )
+        assert callback_schema["properties"]["all_terms_accepted"]["enum"] == [False]
+        assert bool(run.leg.audio_bytes()) is fragmented
+        assert run.synthesized == ([FIRST] if fragmented else [])
         assert run.completions[0]["control"] is None
         assert run.session.reply.completion_status is CompletionStatusEnum.FAILED
 
@@ -484,7 +668,7 @@ async def test_failed_stream_keeps_released_prefix_without_control_or_full_answe
                     assert "PRIVATE_FIELD" not in caplog.text and "PRIVATE_CONTENT" not in caplog.text
                 if failure in ("length", "content_filter"):
                     content = intent_header + orjson.dumps(FIRST).decode() + suffix
-                    assert reply.incomplete and reply.usage is None
+                    assert reply.incomplete and reply.generations[-1].usage is None
                     assert run.stream.chunks.qsize() == 2
                     generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
                     assert len(generation) == 1 and generation[0][2] == {} and generation[0][4] is False
@@ -612,13 +796,27 @@ async def test_interim_usage_cannot_certify_the_final_generation_charge(
                 run.stream.chunks.put_nowait(None)
             else:
                 run.stream.content('],"basis":"Условия компании"}', "stop")
-                run.stream.finish()
+                run.stream.chunks.put_nowait(
+                    ChatCompletionChunk.model_validate(
+                        {
+                            "id": "chatcmpl_sentence_test",
+                            "object": "chat.completion.chunk",
+                            "created": 0,
+                            "model": cascade.VOICE_ANSWER_MODEL,
+                            "choices": [],
+                            "usage": {"prompt_tokens": 20, "completion_tokens": 12, "total_tokens": 32},
+                        }
+                    )
+                )
         else:
             run.stream.chunks.put_nowait(ConnectionError("No terminal usage"))
         await run.done.wait()
         generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
         assert len(generation) == 1
         assert generation[0][4] is terminal_usage
+        if terminal_usage:
+            assert run.stream.closed
+            assert run.completions[0]["response"]["status"] == "completed"
         assert generation[0][2] == (
             {
                 Unit.INPUT_TEXT_TOKEN: 20,

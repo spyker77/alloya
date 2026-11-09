@@ -56,7 +56,7 @@ from src.handlers.call_helpers.response_lifecycle import (
     ReplyRequestOrigin,
 )
 from src.handlers.call_helpers.session import wire_tools
-from src.infrastructure.generation import generation_model_name, get_generation_client
+from src.infrastructure.generation import generation_fallback, generation_model_name, get_generation_client
 from src.infrastructure.speechkit import (
     TTS_MAX_ATTEMPTS,
     TTS_RETRY_DELAY_SECONDS,
@@ -92,6 +92,10 @@ class ConversationStateEnum(StrEnum):
 
 
 class StaleReply(Exception):
+    pass
+
+
+class GenerationProvidersExhausted(Exception):
     pass
 
 
@@ -174,6 +178,12 @@ class DecisionFeedback:
 
 
 @dataclass
+class GenerationAttempt:
+    model: str
+    usage: dict | None = None
+
+
+@dataclass
 class ComposedReply:
     origin: ReplyRequestOrigin
     settled_at_request: bool
@@ -185,12 +195,11 @@ class ComposedReply:
     item_id: str = field(default_factory=lambda: f"item_{uuid4().hex}")
     text: str = ""
     output: list[dict] = field(default_factory=list)
-    usage: dict | None = None
+    generations: list[GenerationAttempt] = field(default_factory=list)
     synthesis: list[StreamingSynthesisUsage] = field(default_factory=list)
     task: asyncio.Task | None = None
     started: bool = False
     cancelled: bool = False
-    generation_started: bool = False
     completion_status: CompletionStatusEnum | None = None
     incomplete: bool = False
     control: ControlOutcome | None = None
@@ -674,6 +683,10 @@ class CascadeSession:
             failure = CompletionFailureReasonEnum.SPEECH_SYNTHESIS_FAILED
             error = "Speech synthesis failed"
             logger.exception(f"{self.host._cp_label} - speech synthesis failed")
+        except GenerationProvidersExhausted:
+            failure = CompletionFailureReasonEnum.GENERATION_PROVIDERS_EXHAUSTED
+            error = "Generation providers unavailable"
+            logger.exception(f"{self.host._cp_label} - generation providers unavailable")
         except Exception:
             if reply.incomplete:
                 status = CompletionStatusEnum.INCOMPLETE
@@ -742,8 +755,8 @@ class CascadeSession:
                     raise self.failure from exc
 
     def record_reply(self, reply: ComposedReply) -> None:
-        if reply.generation_started:
-            usage = reply.usage or {}
+        for index, attempt in enumerate(reply.generations):
+            usage = attempt.usage or {}
             cached = (usage.get("input_tokens_details") or {}).get("cached_tokens", 0)
             input_tokens, output_tokens = usage.get("input_tokens"), usage.get("output_tokens")
             known = all(type(value) is int and value >= 0 for value in (input_tokens, output_tokens, cached))
@@ -754,7 +767,7 @@ class CascadeSession:
             )
             self.host._cp_record_vendor_cost(
                 self.host._cp_conversation_cost_category,
-                self.model,
+                attempt.model,
                 {
                     Unit.INPUT_TEXT_TOKEN: input_tokens - cached,
                     Unit.CACHED_INPUT_TEXT_TOKEN: cached,
@@ -762,7 +775,7 @@ class CascadeSession:
                 }
                 if known
                 else {},
-                {"response_id": reply.identity},
+                {"response_id": reply.identity, "attempt": index + 1},
                 known,
             )
         for synthesis in reply.synthesis:
@@ -855,9 +868,7 @@ class CascadeSession:
             + orjson.dumps(state).decode()
             + CONVERSATION_BASIS_INSTRUCTION,
         )
-        reply.generation_started = True
         request = {
-            "model": generation_model_name(self.model),
             "messages": messages,
             "reasoning_effort": "none",
             "temperature": 0,
@@ -906,10 +917,10 @@ class CascadeSession:
         reply.control = replace(turn.outcome(), callback=decision.callback)
         return arguments
 
-    def receive_usage(self, reply: ComposedReply, received: CompletionUsage | None) -> None:
+    def receive_usage(self, attempt: GenerationAttempt, received: CompletionUsage | None) -> None:
         if received is not None:
             usage = received.model_dump(mode="json")
-            reply.usage = {
+            attempt.usage = {
                 "input_tokens": usage.get("prompt_tokens"),
                 "output_tokens": usage.get("completion_tokens"),
                 "input_tokens_details": usage.get("prompt_tokens_details"),
@@ -957,11 +968,12 @@ class CascadeSession:
             actions["callback_read_back"] is not None,
         )
         offered = {tool["function"]["name"] for tool in tools}
+        attempt = GenerationAttempt(self.model)
 
         def incomplete_decision() -> ValueError:
             return ValueError(
                 f"Incomplete sentence decision: finish={finish!r} content_chars={len(content)} "
-                f"chunks={chunks} output_tokens={(reply.usage or {}).get('output_tokens')} "
+                f"chunks={chunks} output_tokens={(attempt.usage or {}).get('output_tokens')} "
                 f"provider_id={provider_id!r}"
             )
 
@@ -983,22 +995,42 @@ class CascadeSession:
 
         try:
             async with asyncio.TaskGroup() as group:
-                stream = await get_generation_client(self.model).chat.completions.create(
-                    **request,
-                    tools=tools,
-                    tool_choice="required",
-                    parallel_tool_calls=False,
-                    stream=True,
-                    stream_options={"include_usage": True},
-                )
+                while True:
+                    reply.generations.append(attempt)
+                    try:
+                        stream = await get_generation_client(attempt.model).chat.completions.create(
+                            **request,
+                            model=generation_model_name(attempt.model),
+                            tools=tools,
+                            tool_choice="required",
+                            parallel_tool_calls=False,
+                            stream=True,
+                            stream_options={"include_usage": True},
+                        )
+                        break
+                    except Exception as exc:
+                        if not self.current(reply) or self.host._cp_composed_input_pending():
+                            raise
+                        if len(reply.generations) == 2:
+                            raise GenerationProvidersExhausted() from exc
+                        fallback = generation_fallback(attempt.model, exc)
+                        if fallback is None:
+                            raise
+                        logger.warning(
+                            f"{self.host._cp_label} - Generation provider failed; "
+                            f"falling back from {attempt.model} to {fallback}"
+                        )
+                        attempt = GenerationAttempt(fallback)
                 async with stream:
                     async for chunk in stream:
                         chunks += 1
                         provider_id = chunk.id
                         if not chunk.choices or all(choice.finish_reason for choice in chunk.choices):
-                            self.receive_usage(reply, chunk.usage)
+                            self.receive_usage(attempt, chunk.usage)
                         if not self.current(reply):
                             raise StaleReply()
+                        if finish in ("tool_calls", "stop") and not chunk.choices and chunk.usage is not None:
+                            break
                         for choice in chunk.choices:
                             delta = choice.delta
                             if (

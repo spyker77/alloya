@@ -21,6 +21,7 @@ class CancellationReasonEnum(StrEnum):
 class CompletionFailureReasonEnum(StrEnum):
     NATIVE_REPLY_DEADLINE_EXHAUSTED = "native_reply_deadline_exhausted"
     SPEECH_SYNTHESIS_FAILED = "speech_synthesis_failed"
+    GENERATION_PROVIDERS_EXHAUSTED = "generation_providers_exhausted"
 
 
 KNOWN_STATUSES = frozenset(status.value for status in CompletionStatusEnum)

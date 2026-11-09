@@ -52,3 +52,64 @@ async def test_callback_source_validation_uses_only_the_existing_output_retry(so
     ]
     assert bool(feedback) is (len(sources) == 2)
     assert all(part.content and part.retry and part.retry.cause == "model_retry" for part in feedback)
+
+
+async def test_missing_callback_details_do_not_discard_other_terms_or_grant_consent():
+    transcript = (MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в 15:00"),)
+    deps = CallbackDeps(current_time=datetime(2026, 10, 9, 10, tzinfo=UTC), transcript=transcript)
+    requests = []
+    output = {"datetime_iso": "2026-10-10T15:00:00", "asap": False, "notes": None}
+
+    def respond(messages, info):
+        requests.append(messages)
+        return ModelResponse([ToolCallPart(info.output_tools[0].name, dict(output))])
+
+    for destination in CallbackDestinationEnum:
+        for phone, supplied_time, expected_time, asap in (
+            (None, "2026-10-10T15:00:00", "2026-10-10T15:00:00", False),
+            ("", "2026-10-10T15:00:00", "2026-10-10T15:00:00", False),
+            (" \t\n", "2026-10-10T15:00:00", "2026-10-10T15:00:00", False),
+            ("80009530098", "2026-10-10T15:00:00", "2026-10-10T15:00:00", False),
+            (None, "\nnull\n", None, True),
+            ("null", None, None, True),
+            (None, " \t\n", None, True),
+            (None, "not-a-date", "not-a-date", True),
+            (None, "2020-01-01T15:00:00", "2020-01-01T15:00:00", True),
+        ):
+            for source, state in (
+                (0, CallbackRequestEnum.ACTIVE),
+                (0, CallbackRequestEnum.CONFIRMED),
+                (1, CallbackRequestEnum.ACTIVE),
+            ):
+                requests.clear()
+                output.update(
+                    request_turn=source,
+                    request_state=state.value,
+                    destination=destination.value,
+                    phone=phone,
+                    datetime_iso=supplied_time,
+                    asap=asap,
+                )
+
+                valid = (
+                    source == 0
+                    and state is CallbackRequestEnum.ACTIVE
+                    and (phone != "80009530098" or destination is CallbackDestinationEnum.ALTERNATE)
+                )
+                with callback_extract_agent.override(model=FunctionModel(respond)):
+                    if valid:
+                        result = await callback_extract_agent.run(callback_prompt(transcript), deps=deps)
+                        assert result.output.model_dump() == {
+                            "request_turn": 0,
+                            "request_state": CallbackRequestEnum.ACTIVE,
+                            "destination": destination,
+                            "phone": phone if phone == "80009530098" else None,
+                            "datetime_iso": expected_time,
+                            "asap": asap,
+                            "notes": None,
+                        }
+                        assert len(requests) == 1
+                    else:
+                        with pytest.raises(UnexpectedModelBehavior):
+                            await callback_extract_agent.run(callback_prompt(transcript), deps=deps)
+                        assert len(requests) == 2

@@ -441,19 +441,20 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
             return
         entered = True
         await websocket.accept(subprotocol=APP_SUBPROTOCOL)
-        client = cascade.get_generation_client(cascade.VOICE_ANSWER_MODEL)
+        get_client = cascade.get_generation_client
 
-        async def create(**request):
+        async def create(provider_model, **request):
             sent = {
                 "kind": "request",
                 "at_s": time.monotonic(),
                 "generation": handler._cp_tool_generation(),
                 "caller_turn": handler._cp_caller_turns,
                 "assistant": handler.assistant_config.name,
+                "model": provider_model,
                 "request": request,
             }
             row["cascade_trace"].append(sent)
-            response = await client.chat.completions.create(**request)
+            response = await get_client(provider_model).chat.completions.create(**request)
             if request.get("stream"):
                 received = {
                     "kind": "completion_stream",
@@ -480,7 +481,9 @@ async def handler_endpoint(config, arm: HandlerArm, row: dict):
                 patch.object(
                     cascade,
                     "get_generation_client",
-                    lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+                    lambda model: SimpleNamespace(
+                        chat=SimpleNamespace(completions=SimpleNamespace(create=partial(create, model)))
+                    ),
                 )
             )
             handler = RecordedWebHandler(websocket, config, uuid4(), config.assistant_id)

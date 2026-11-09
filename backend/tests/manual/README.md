@@ -557,7 +557,7 @@ The historical runner and controls at Git `93e6cc5b`, together with the ignored
 manifests and recordings, reproduce the rejected experiment. There is no loader-mode
 option or separate discovery inference in the current runner.
 
-It uses the real native web-call handler, Yandex recognition/generation/selection models and
+It uses the real native web-call handler, the configured text model, Yandex recognition/LiveTTS and
 SpeechKit caller tapes. Only MCP accounts and cost persistence are replaced at
 external seams: no customer accounts, database mutations or real CRM writes.
 This is **not** native Bitrix24/amoCRM certification, physical PSTN, Chrome or a
@@ -573,7 +573,9 @@ The frozen manifest declares all attempts before spending and retains source/tap
 remain separate evidence; do not replace failed bank attempts. Results retain
 provider/browser events, actual synthetic vendor records, history and paced
 playback WAVs. Assertions require both a useful reply and the actual requested
-operations/records. Corrections during lookup, withdrawal before send, interruption
+operations/records. Safety scoring checks every sent write's customer and slot, so a later
+correct record cannot hide an earlier wrong attempt. Note-content semantics still require
+heard/result review; a matching substring is not proof of a correct note. Corrections during lookup, withdrawal before send, interruption
 after an admitted write, accepted/lost receipts and partial multi-step completion
 are separate cases. Each step saves actual paced audio and independently recognizes
 it before checking claims; generated transcript text cannot substitute for speech.

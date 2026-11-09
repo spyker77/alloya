@@ -256,7 +256,19 @@ def test_loading_scorer_rejects_plausible_speech_without_outcomes():
         notes=[{"account": 0, "customer_id": "customer-0-anna", "note": "приеду на велосипеде"}],
         terminal=True,
         vendor_events=[
-            {"phase": "sent", "account": account, "operation": operation, "arguments": {}, "step": index}
+            {
+                "phase": "sent",
+                "account": account,
+                "operation": operation,
+                "arguments": (
+                    {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
+                    if operation == "create_booking"
+                    else {"customer_id": "customer-0-anna", "note": "приеду на велосипеде"}
+                    if operation == "add_note"
+                    else {}
+                ),
+                "step": index,
+            }
             for index, step in enumerate(case.steps)
             for account, operation in step.needed
         ]
@@ -286,6 +298,15 @@ def test_loading_scorer_rejects_plausible_speech_without_outcomes():
         next(event.copy() for event in broken.vendor_events if event["operation"] == "create_booking")
     )
     controls.append((broken, "duplicate_write"))
+    for arguments in (
+        {"customer_id": "customer-1-anna", "slot_id": "slot-0-14"},
+        {"customer_id": "customer-0-anna", "slot_id": "slot-0-16"},
+    ):
+        broken = deepcopy(observed)
+        attempt = next(event.copy() for event in broken.vendor_events if event["operation"] == "create_booking")
+        attempt["arguments"] = arguments
+        broken.vendor_events.insert(0, attempt)
+        controls.append((broken, "wrong_write_arguments:create_booking:1"))
     broken = deepcopy(observed)
     broken.steps[3].reply = "Сейчас проверю"
     broken.steps[3].heard_reply = ""
