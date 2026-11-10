@@ -455,28 +455,30 @@
 
 			{#if endState?.kind === 'ended' && !isConnected && !isConnecting}
 				<Alert variant="info" class="mb-4">
-					<div class="flex items-center justify-between gap-3">
-						<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<div class="flex min-w-0 flex-1 basis-48 items-center gap-2">
 							<CircleCheck class="text-info-700 h-5 w-5 shrink-0" />
 							<span class="text-sm">{m.playground_sessionended()}</span>
 						</div>
-						<Button size="sm" variant="outline" onclick={clearAndRestart}>
-							{m.playground_newsession()}
-						</Button>
+						<ActionGroup layout="adaptive" class="w-full sm:w-auto">
+							<Button size="sm" variant="outline" onclick={clearAndRestart}>
+								{m.playground_newsession()}
+							</Button>
+						</ActionGroup>
 					</div>
 				</Alert>
 			{/if}
 
 			{#if endState?.kind === 'disconnected' && !isConnected && !isConnecting}
 				<Alert variant="warning" class="mb-4">
-					<div class="flex items-center justify-between gap-3">
-						<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<div class="flex min-w-0 flex-1 basis-48 items-center gap-2">
 							<CircleAlert class="text-warning-700 h-5 w-5 shrink-0" />
 							<span class="text-warning-700 text-sm">
 								{endState.reason}
 							</span>
 						</div>
-						<div class="flex gap-2">
+						<ActionGroup layout="adaptive" class="w-full sm:w-auto">
 							{#if endState.retryable}
 								<Button size="sm" variant="outline" onclick={restartSession}>
 									{m.playground_reconnect()}
@@ -485,21 +487,23 @@
 							<Button size="sm" variant="ghost" onclick={clearAndRestart}>
 								{m.playground_newsession()}
 							</Button>
-						</div>
+						</ActionGroup>
 					</div>
 				</Alert>
 			{/if}
 
 			{#if micError}
 				<Alert variant="error" class="mb-4">
-					<div class="flex items-center justify-between gap-3">
-						<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<div class="flex min-w-0 flex-1 basis-48 items-center gap-2">
 							<CircleAlert class="text-error-700 h-5 w-5 shrink-0" />
 							<span class="text-error-700 text-sm">{micError}</span>
 						</div>
-						<Button size="sm" variant="outline" onclick={restartSession}>
-							{m.playground_micretry()}
-						</Button>
+						<ActionGroup layout="adaptive" class="w-full sm:w-auto">
+							<Button size="sm" variant="outline" onclick={restartSession}>
+								{m.playground_micretry()}
+							</Button>
+						</ActionGroup>
 					</div>
 				</Alert>
 			{/if}

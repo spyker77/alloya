@@ -21,7 +21,7 @@
 </script>
 
 <div class={cn('w-full', className)}>
-	<div class="surface-frosted border-surface-border rounded-2xl border p-6 sm:p-8">
+	<div class="surface-frosted border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8">
 		<div class="grid grid-cols-1 gap-6 md:grid-cols-3 md:gap-8">
 			{#each stats as stat, i (i)}
 				<div class="text-center">
@@ -47,7 +47,7 @@
 								href={link.url}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="hover:text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors"
+								class="focus-visible:ring-ring inline-flex items-center rounded-sm underline decoration-dotted underline-offset-2 focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
 							>
 								{link.name}
 							</a>{#if i < sourceLinks.length - 1},&nbsp;{/if}

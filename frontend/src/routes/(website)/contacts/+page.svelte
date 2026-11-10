@@ -84,10 +84,7 @@
 					<h2 class="text-foreground text-lg font-semibold">{m.website_contacts_info_title()}</h2>
 
 					<div class="space-y-4">
-						<a
-							href="mailto:{CONTACTS.SUPPORT_EMAIL}"
-							class="text-muted-foreground hover:text-foreground flex items-center gap-3 transition-colors"
-						>
+						<a href="mailto:{CONTACTS.SUPPORT_EMAIL}" class="website-text-link flex items-center gap-3">
 							<Mail class="text-primary h-5 w-5 shrink-0" />
 							<span>{CONTACTS.SUPPORT_EMAIL}</span>
 						</a>
@@ -96,7 +93,7 @@
 							href={CONTACTS.CEO_TELEGRAM_URL}
 							target="_blank"
 							rel="noopener noreferrer"
-							class="text-muted-foreground hover:text-foreground flex items-center gap-3 transition-colors"
+							class="website-text-link flex items-center gap-3"
 						>
 							<TelegramIcon class="text-primary h-5 w-5 shrink-0" />
 							<span>{m.website_contacts_telegram_ceo_label()}</span>
@@ -106,7 +103,7 @@
 							href={CONTACTS.CTO_TELEGRAM_URL}
 							target="_blank"
 							rel="noopener noreferrer"
-							class="text-muted-foreground hover:text-foreground flex items-center gap-3 transition-colors"
+							class="website-text-link flex items-center gap-3"
 						>
 							<TelegramIcon class="text-primary h-5 w-5 shrink-0" />
 							<span>{m.website_contacts_telegram_cto_label()}</span>

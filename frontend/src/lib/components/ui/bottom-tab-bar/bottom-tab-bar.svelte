@@ -109,6 +109,13 @@
 		}
 	}
 
+	function handleKeydown(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || openChildrenIndex < 0 || !navEl?.contains(event.target as Node)) return;
+		event.preventDefault();
+		tabEls[openChildrenIndex]?.focus();
+		openChildrenIndex = -1;
+	}
+
 	function measure() {
 		measureIndicator();
 		measureScrollHints();
@@ -132,10 +139,12 @@
 		measure();
 
 		document.addEventListener('click', handleClickOutside, true);
+		document.addEventListener('keydown', handleKeydown);
 
 		return () => {
 			ro.disconnect();
 			document.removeEventListener('click', handleClickOutside, true);
+			document.removeEventListener('keydown', handleKeydown);
 		};
 	});
 </script>

@@ -1281,8 +1281,6 @@
 		description={m.calls_details_assistantconfigdescription()}
 		class="max-w-2xl"
 	>
-		<div class="max-h-[60vh] overflow-auto">
-			<AssistantConfigSnapshot config={selectedConfig} />
-		</div>
+		<AssistantConfigSnapshot config={selectedConfig} />
 	</Dialog>
 {/if}

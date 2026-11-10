@@ -26,7 +26,11 @@ function immersiveHeroes(): string[] {
 }
 
 function demoLandingPages(): string[] {
-	return pageFiles().filter((path) => /<LiveDemoCall\b/.test(readFileSync(path, 'utf8')));
+	return pageFiles().filter((path) =>
+		(readFileSync(path, 'utf8').match(/<HeroSection\b[\s\S]*?<\/HeroSection>/g) ?? []).some((hero) =>
+			/<LiveDemoCall\b/.test(hero)
+		)
+	);
 }
 
 describe('website page composition', () => {
@@ -147,7 +151,7 @@ describe('website page composition', () => {
 	});
 
 	it('lets the demo widget own its own placement — a per-page wrapper is how mt-8 and mt-10 diverged', () => {
-		const offenders = demoLandingPages()
+		const offenders = pageFiles()
 			.filter((path) => /<div[^>]*max-w-2xl[^>]*>\s*<LiveDemoCall/.test(readFileSync(path, 'utf8')))
 			.map((path) => path.split('(website)')[1]);
 
@@ -213,7 +217,7 @@ describe('website page composition', () => {
 	it('keeps the two page tiers apart — a PageHero page never wears the landing TrustBar', () => {
 		const pages = pageFiles().map((path) => ({ path, src: readFileSync(path, 'utf8') }));
 		const clean = pages.filter((p) => /<PageHero\b/.test(p.src));
-		const landings = pages.filter((p) => /<LiveDemoCall\b/.test(p.src));
+		const landings = demoLandingPages().map((path) => ({ path, src: readFileSync(path, 'utf8') }));
 		expect(clean.length).toBeGreaterThanOrEqual(6);
 		expect(landings.length).toBeGreaterThanOrEqual(5);
 

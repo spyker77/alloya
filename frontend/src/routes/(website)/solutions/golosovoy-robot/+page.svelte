@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 
 	import { buildFaqJsonLd } from '#lib/seo.js';
-	import { Bot, Gift, MessageCircleQuestionMark, RefreshCw, Server, Shield, Sparkles, Volume2 } from '@lucide/svelte';
+	import { Bot, Gift, MessageCircleQuestionMark, RefreshCw, Server, Clock3, AudioLines, Volume2 } from '@lucide/svelte';
 	import PageMeta from '#lib/components/website/PageMeta.svelte';
 	import JsonLd from '#lib/components/website/JsonLd.svelte';
 	import Section from '#lib/components/website/Section.svelte';
@@ -70,9 +70,9 @@
 <TrustBar
 	label={m.website_voicerobot_hero_badge()}
 	items={[
-		{ icon: Shield, label: m.website_trust_152fz() },
-		{ icon: Server, label: m.website_trust_ruhosted() },
-		{ icon: Sparkles, label: m.website_trust_yandexai() },
+		{ icon: Clock3, label: m.website_trust_availability() },
+		{ icon: Server, label: m.website_trust_152fz() },
+		{ icon: AudioLines, label: m.website_trust_yandexai() },
 		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />
@@ -84,7 +84,7 @@
 			{#snippet subtitle()}{m.website_voicerobot_steps_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="mt-12 grid gap-6 md:grid-cols-3">
+		<div class="grid gap-6 md:grid-cols-3">
 			{#each steps as step (step.title)}
 				<FeatureCard icon={step.icon} title={step.title()} description={step.description()} />
 			{/each}

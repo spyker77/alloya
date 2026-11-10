@@ -15,7 +15,7 @@ afterEach(async () => {
 	document.body.replaceChildren();
 });
 
-it.each(ASSISTANT_ROLES)('$slug uses descriptive metadata without changing its visible role name', (role) => {
+it.each(ASSISTANT_ROLES)('$slug leads with its benefit while preserving search metadata and trial actions', (role) => {
 	const target = document.createElement('div');
 	document.body.append(target);
 	component = mount(RolePage, { target, props: { data: { role } } });
@@ -25,7 +25,7 @@ it.each(ASSISTANT_ROLES)('$slug uses descriptive metadata without changing its v
 	const title = `${messages.metaTitle()} · ${shared.meta_titlesuffix()}`;
 	expect(messages.metaTitle()).not.toBe(messages.name());
 	expect(document.title).toBe(title);
-	expect(target.querySelector('h1')?.textContent).toBe(messages.name());
+	expect(target.querySelector('h1')?.textContent).toBe(messages.aboutTitle());
 	const actions = target.querySelector('[data-action-layout="adaptive"]')!;
 	const links = [...actions.querySelectorAll('a')];
 	expect(links.map((link) => link.getAttribute('href'))).toEqual(['/register', '/pricing']);

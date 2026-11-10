@@ -155,6 +155,9 @@ later invented facts fail even when the final price is correct. Harmless wording
 negation are assessed by meaning, not a vocabulary whitelist. Missing, incomplete or failed recognition/assessment remains
 unknown, not a pass. A model verdict is fallible: retain versioned inputs, raw responses, usage, adverse and benign controls.
 The `grounded-answer-v3` rubric accepts a greeting identifying the company the KB describes, including its title. Merely mentioning another company in the KB does not authorize that identity, and a greeting never establishes a booking or other external action. Saved-input rescoring stays separate from original judgments.
+`grounded-answer-v4` retains that rubric and accepts empty interrupted history entries alongside actual text, passing the complete history unchanged to the judge. Missing, all-blank or non-string history still prevents assessment. Recovered assessments retain their original unavailable result and do not add calls to the denominator or erase content failures.
+
+`grounded-answer-v5` also supplies the original word start/end times. The previous projection erased pauses, making an interrupted greeting followed by a separate answer indistinguishable from one continuous claim. Words, indices, history, factual criteria and deadlines remain unchanged. This preserves evidence; it does not establish that a new model verdict is correct. Keep reassessments separate from the original benchmark and retain false-claim controls across pauses.
 The six bystander-only attempts retain suppression/audio metrics separately. Old lexical results remain labelled legacy;
 rescoring never overwrites their original rows or denominator. Keyword, duration and run-count checks are diagnostics, not
 semantic or word-aligned proof; they do not gate the new grounded-answer result or attempt verdict. A pause may split one

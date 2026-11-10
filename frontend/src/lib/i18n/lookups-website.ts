@@ -126,16 +126,13 @@ export function websiteRoleMessages(i18nKey: string) {
 
 const PRICING_TIER = {
 	sprout: {
-		name: m.website_pricing_tier_sprout_name,
-		desc: m.website_pricing_tier_sprout_desc
+		name: m.website_pricing_tier_sprout_name
 	},
 	tree: {
-		name: m.website_pricing_tier_tree_name,
-		desc: m.website_pricing_tier_tree_desc
+		name: m.website_pricing_tier_tree_name
 	},
 	oasis: {
-		name: m.website_pricing_tier_oasis_name,
-		desc: m.website_pricing_tier_oasis_desc
+		name: m.website_pricing_tier_oasis_name
 	}
 } as const;
 

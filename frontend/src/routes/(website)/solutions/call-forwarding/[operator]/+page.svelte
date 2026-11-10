@@ -84,7 +84,7 @@
 			{#snippet subtitle()}{m.website_forwarding_steps_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="mt-12 grid gap-6 md:grid-cols-3">
+		<div class="grid gap-6 md:grid-cols-3">
 			{#each steps as step (step.title)}
 				<FeatureCard icon={step.icon} title={step.title()} description={step.description()} />
 			{/each}
@@ -99,7 +99,7 @@
 			{#snippet subtitle()}{m.website_forwarding_codes_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="surface-frosted border-surface-border shadow-soft mx-auto mt-12 max-w-2xl rounded-2xl border p-6">
+		<div class="surface-frosted border-surface-border shadow-soft mx-auto max-w-2xl rounded-2xl border p-6">
 			<div class="flex flex-col gap-4 sm:hidden">
 				{#each FORWARDING_CODES as row (row.mode)}
 					<div class="border-border/50 not-first:border-t not-first:pt-4">
@@ -181,9 +181,7 @@
 			{#snippet title()}{m.website_forwarding_ops_other()}{/snippet}
 		</SectionHeading>
 
-		<div class="mt-12">
-			<OperatorGrid operators={otherOperators} showFallback />
-		</div>
+		<OperatorGrid operators={otherOperators} showFallback />
 	</div>
 </Section>
 

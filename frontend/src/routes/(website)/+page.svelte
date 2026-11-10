@@ -5,7 +5,7 @@
 	import {
 		Brain,
 		UsersRound,
-		Shield,
+		Clock3,
 		Headphones,
 		AudioLines,
 		ArrowRight,
@@ -55,8 +55,8 @@
 	<LiveDemoCall />
 
 	<div class="mt-6 flex flex-wrap items-center justify-center gap-4">
-		<Button href="/platform" variant="link" class="text-muted-foreground hover:text-primary gap-2">
-			{m.website_hero_secondarycta()}
+		<Button href="/platform" variant="link" class="h-auto min-h-11 max-w-full gap-2 whitespace-normal">
+			<span class="text-balance">{m.website_hero_secondarycta()}</span>
 			<ArrowRight class="h-4 w-4" aria-hidden="true" />
 		</Button>
 	</div>
@@ -65,9 +65,9 @@
 <TrustBar
 	label={m.website_sections_trustsignals()}
 	items={[
-		{ icon: Server, label: m.website_trust_ruhosted() },
-		{ icon: Shield, label: m.website_trust_152fz() },
-		{ icon: Sparkles, label: m.website_trust_yandexai() },
+		{ icon: Server, label: m.website_trust_152fz() },
+		{ icon: Clock3, label: m.website_trust_availability() },
+		{ icon: AudioLines, label: m.website_trust_yandexai() },
 		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />
@@ -82,13 +82,14 @@
 			{#snippet subtitle()}{m.website_differentiators_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
+		<div class="grid grid-cols-1 gap-6 md:grid-cols-2">
 			<FeatureCard
 				icon={Sparkles}
 				title={m.website_differentiators_selfimprove_title()}
 				description={m.website_differentiators_selfimprove_description()}
 				stat={m.website_differentiators_selfimprove_stat()}
 				statLabel={m.website_differentiators_selfimprove_statlabel()}
+				class="md:row-span-4 md:grid md:grid-rows-subgrid md:gap-y-0"
 			/>
 			<FeatureCard
 				icon={UsersRound}
@@ -96,6 +97,7 @@
 				description={m.website_differentiators_teams_description()}
 				stat={m.website_differentiators_teams_stat()}
 				statLabel={m.website_differentiators_teams_statlabel()}
+				class="md:row-span-4 md:grid md:grid-rows-subgrid md:gap-y-0"
 			/>
 			<FeatureCard
 				icon={Headphones}
@@ -103,6 +105,7 @@
 				description={m.website_differentiators_listening_description()}
 				stat={m.website_differentiators_listening_stat()}
 				statLabel={m.website_differentiators_listening_statlabel()}
+				class="md:row-span-4 md:grid md:grid-rows-subgrid md:gap-y-0"
 			/>
 			<FeatureCard
 				icon={Brain}
@@ -110,6 +113,7 @@
 				description={m.website_differentiators_sentiment_description()}
 				stat={m.website_differentiators_sentiment_stat()}
 				statLabel={m.website_differentiators_sentiment_statlabel()}
+				class="md:row-span-4 md:grid md:grid-rows-subgrid md:gap-y-0"
 			/>
 		</div>
 	</div>
@@ -117,7 +121,7 @@
 
 <ComparisonSection />
 
-<LifecycleSection />
+<LifecycleSection heading={m.website_lifecycle_title()} />
 
 <CtaSection
 	title={m.website_cta_title()}

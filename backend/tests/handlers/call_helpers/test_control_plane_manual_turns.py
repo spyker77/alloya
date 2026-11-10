@@ -2709,6 +2709,12 @@ async def test_rejected_acoustic_input_recovers_the_original_native_answer(
         await h._cp_flush_history()
         assert sent(h).count("response.create") == 2
         assert not h.caller_turn.provisional_pending
+        for index in range(2):
+            await _feed_a_turn(h)
+            await h._cp_ingest_caller_transcript({"transcript": ""})
+            await h._cp_flush_history()
+            assert h.debt.owed
+            assert h._cp_compensations[CompensationEnum.OWED_REPLY_REDRIVEN.value] == 2 + index
         response = "resp_acoustic_recovered"
         await provider_sends(
             h,
@@ -2721,6 +2727,15 @@ async def test_rejected_acoustic_input_recovers_the_original_native_answer(
         assert h.debt.answered_by is h._cp_response_origins[response]
         assert not h.debt.owed
         assert (await leg.assistant_lines())[-1] == answer
+        assert leg.audio_bytes()
+        h.clock.advance(10.0)
+        await h._cp_own_playout(False)
+        assert not h.turn.still_reaching_the_caller()
+        await _feed_a_turn(h)
+        await h._cp_ingest_caller_transcript({"transcript": ""})
+        await h._cp_flush_history()
+        assert not h.debt.owed
+        assert h._cp_compensations[CompensationEnum.OWED_REPLY_REDRIVEN.value] == 3
         assert (
             await db_session.scalars(
                 select(Message.content).where(

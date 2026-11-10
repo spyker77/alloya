@@ -25,31 +25,31 @@
 					</p>
 					<a
 						href="/platform"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_nav_platform()}
 					</a>
 					<a
 						href="/technology"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_nav_technology()}
 					</a>
 					<a
 						href="/pricing"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_nav_pricing()}
 					</a>
 					<a
 						href="/mcp"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_nav_mcp()}
 					</a>
 					<a
 						href="/docs"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_nav_api()}
 					</a>
@@ -71,7 +71,7 @@
 						{#each group.entries as entry (entry.href)}
 							<a
 								href={entry.href}
-								class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+								class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 							>
 								{entry.label()}
 							</a>
@@ -86,7 +86,7 @@
 					{#each ASSISTANT_ROLES as role (role.slug)}
 						<a
 							href={`/assistants/${role.slug}`}
-							class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+							class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 						>
 							{websiteRoleMessages(role.i18nKey)?.name()}
 						</a>
@@ -99,37 +99,37 @@
 					</p>
 					<a
 						href="/about"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_nav_about()}
 					</a>
 					<a
 						href="/contacts"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_nav_contacts()}
 					</a>
 					<a
 						href="/partners"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_nav_partners()}
 					</a>
 					<a
 						href="/partner-agreement"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_footer_partneragreement()}
 					</a>
 					<a
 						href="/terms"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_footer_terms()}
 					</a>
 					<a
 						href="/privacy"
-						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+						class="text-muted-foreground hover:text-foreground inline-flex items-center px-1 py-1.5 text-sm transition-colors pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						{m.website_footer_privacy()}
 					</a>

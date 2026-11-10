@@ -2,9 +2,10 @@
 	import * as m from '#lib/i18n/messages-website.js';
 	import { pricingTierMessages } from '#lib/i18n/lookups-website.js';
 	import { cn, formatNumber, formatPriceMajor } from '#lib/utils/index.js';
-	import { CircleCheck } from '@lucide/svelte';
+	import { CircleCheck, CircleHelp } from '@lucide/svelte';
+	import { Popover } from 'bits-ui';
 	import type { Snippet } from 'svelte';
-	import type { PricingTierKey } from '#lib/data/pricing.js';
+	import { ROI, type PricingTierKey } from '#lib/data/pricing.js';
 
 	interface Props {
 		tierKey: PricingTierKey;
@@ -29,6 +30,9 @@
 	}: Props = $props();
 
 	const msgs = $derived(pricingTierMessages(tierKey));
+	const ESTIMATE_MINUTES = 2;
+	const dailyCalls = $derived(includedMinutes / (ESTIMATE_MINUTES * ROI.WORKING_DAYS));
+	const roundedDailyCalls = $derived(dailyCalls < 10 ? Math.floor(dailyCalls) : Math.floor(dailyCalls / 10) * 10);
 </script>
 
 <div
@@ -41,7 +45,24 @@
 		<h3 class="text-foreground text-lg font-bold">{msgs?.name() ?? tierKey}</h3>
 		{#if badge}{@render badge()}{/if}
 	</div>
-	<p class="text-muted-foreground mt-1 text-sm">{msgs?.desc() ?? ''}</p>
+	<Popover.Root>
+		<Popover.Trigger
+			class="text-muted-foreground hover:text-foreground duration-fast mt-1 inline-flex cursor-pointer items-center gap-1.5 self-start rounded-sm text-left text-sm transition-colors pointer-coarse:min-h-11"
+		>
+			{m.website_pricing_tier_estimate({ calls: formatNumber(roundedDailyCalls) })}
+			<CircleHelp class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+		</Popover.Trigger>
+		<Popover.Portal>
+			<Popover.Content
+				aria-label={m.website_pricing_tier_estimate_label()}
+				sideOffset={6}
+				collisionPadding={16}
+				class="glass text-popover-foreground border-border shadow-soft-lg z-(--z-floating) w-72 max-w-[calc(100vw-2rem)] rounded-xl border p-4 text-sm leading-relaxed"
+			>
+				{m.website_pricing_tier_estimate_description({ minutes: ESTIMATE_MINUTES, days: ROI.WORKING_DAYS })}
+			</Popover.Content>
+		</Popover.Portal>
+	</Popover.Root>
 
 	<div class="mt-6 flex items-baseline gap-2">
 		<span class="text-foreground text-3xl font-extrabold tracking-tight @xs:text-4xl">

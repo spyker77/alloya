@@ -136,9 +136,9 @@
 	<meta property="og:locale" content="ru_RU" />
 </svelte:head>
 
-<div class="bg-background flex min-h-dvh flex-col">
+<div class="website-layout bg-background flex min-h-dvh flex-col pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
 	<WebsiteHeader />
-	<main id="main-content" class="flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
+	<main id="main-content" class="flex-1">
 		{@render children()}
 	</main>
 	<WebsiteFooter />

@@ -53,7 +53,7 @@ export const website_assistants_roles_confirmation_features_f1 = (): string =>
 export const website_assistants_roles_confirmation_features_f2 = (): string =>
 	'Обновление данных в подключённой системе';
 export const website_assistants_roles_confirmation_features_f3 = (): string =>
-	'Списком после обзвона: подтвердил, перенёс, не ответил';
+	'Ответы клиентов и статусы звонков в кабинете';
 export const website_assistants_roles_confirmation_metadescription = (): string =>
 	'аллоя звонит клиентам, уточняет детали заказа или визита и сохраняет ответы. Обновление статуса — при подключении вашей системы.';
 export const website_assistants_roles_confirmation_metatitle = (): string =>
@@ -63,8 +63,7 @@ export const website_assistants_roles_confirmation_tagline = (): string => 'По
 export const website_assistants_roles_custom_aboutdescription = (): string =>
 	'Не нашли свою роль? Соберите её сами. Задайте задачи и манеру общения, добавьте документы и подключите нужные системы. Ассистент — под ваш бизнес, а не наоборот.';
 export const website_assistants_roles_custom_abouttitle = (): string => 'Ваши правила, ваш ассистент.';
-export const website_assistants_roles_custom_features_f1 = (): string =>
-	'Напишите свои инструкции с динамическими переменными';
+export const website_assistants_roles_custom_features_f1 = (): string => 'Задачи и правила разговора под ваш бизнес';
 export const website_assistants_roles_custom_features_f2 = (): string => 'Голос и манера общения под ваш бренд';
 export const website_assistants_roles_custom_features_f3 = (): string =>
 	'База знаний и подключённые системы под ваши задачи';
@@ -176,10 +175,10 @@ export const website_contacts_subtitle = (): string => 'Вопросы, пред
 export const website_contacts_hero_title = (): string => 'Мы на связи.';
 export const website_cta_primary = (): string => 'Узнать цены';
 export const website_cta_subtitle = (): string =>
-	'Выберите роль. Через пять минут — первый пробный разговор. 60 минут бесплатно, без карты.';
+	'Выберите роль и проверьте ассистента на своих вопросах. 60 минут бесплатно, без карты.';
 export const website_cta_title = (): string => 'Наймите первого ИИ-сотрудника.';
 export const website_differentiators_listening_description = (): string =>
-	'Слушайте разговор вживую. Нужно поправить ответ? Шепните подсказку ассистенту — клиент её не услышит.';
+	'Слушайте разговор вживую. Нужно поправить ответ? Отправьте подсказку ассистенту — клиент её не услышит.';
 export const website_differentiators_listening_stat = (): string => 'Прямой';
 export const website_differentiators_listening_statlabel = (): string => 'эфир';
 export const website_differentiators_listening_title = (): string => 'Слушайте и вмешивайтесь.';
@@ -209,7 +208,7 @@ export const website_footer_productcolumn = (): string => 'Продукт';
 export const website_footer_tagline = (): string => 'ИИ, который берёт трубку — чтобы вам не пришлось.';
 export const website_footer_terms = (): string => 'Условия использования';
 export const website_foundertelegram = (p: { name: string | number }): string => `${p.name} в Telegram`;
-export const website_hero_badge = (): string => 'ИИ, который слышит';
+export const website_hero_badge = (): string => 'Голосовой ИИ для бизнеса';
 export const website_hero_secondarycta = (): string => 'ИИ-сотрудники, которые берут трубку';
 export const website_hero_subtitle = (): string => '*и не уходит на обед';
 export const website_hero_titlehighlight = (): string => 'слушаю.»';
@@ -217,25 +216,22 @@ export const website_hero_titleline1 = (): string => '«Алло, я ';
 export const website_legal_company_inn_label = (): string => 'ИНН';
 export const website_legal_company_ogrnip_label = (): string => 'ОГРНИП';
 export const website_lifecycle_configure_description = (): string =>
-	'Выберите роль, настройте характер, поделитесь знаниями.';
-export const website_lifecycle_configure_title = (): string => 'Нанимайте';
-export const website_lifecycle_deploy_description = (): string => 'Назначьте номер, включите — реальные звонки пошли.';
-export const website_lifecycle_deploy_title = (): string => 'Запускайте';
-export const website_lifecycle_monitor_description = (): string =>
-	'Звонки в реальном времени, расшифровки на лету, подсказки прямо в разговоре.';
-export const website_lifecycle_monitor_title = (): string => 'Наблюдайте';
-export const website_lifecycle_optimize_description = (): string =>
-	'ИИ учится на ошибках: уточняет инструкции и учитывает этот опыт в следующих звонках.';
-export const website_lifecycle_optimize_title = (): string => 'Улучшайте';
-export const website_lifecycle_subtitle = (): string => 'От найма до первого звонка — за одно утро.';
-export const website_lifecycle_title = (): string => 'Запуск до обеда.';
+	'Продажи, поддержка, запись. Добавьте свои цены, услуги и правила.';
+export const website_lifecycle_configure_title = (): string => 'Выберите роль';
+export const website_lifecycle_deploy_description = (): string =>
+	'Подключите свой номер или арендуйте новый — звонки будет принимать аллоя.';
+export const website_lifecycle_deploy_title = (): string => 'Подключите звонки';
+export const website_lifecycle_trial_description = (): string =>
+	'Поговорите с ассистентом в браузере. 60 минут бесплатно, без карты.';
+export const website_lifecycle_trial_title = (): string => 'Проверьте ответы';
+export const website_lifecycle_title = (): string => 'Начните с одного звонка.';
 export const website_missedcalls_meta_title = (): string => 'Пропущенные звонки клиентов — ИИ отвечает 24/7 · аллоя';
 export const website_missedcalls_meta_description = (): string =>
 	'ИИ-ассистент для приёма звонков: отвечает по вашим документам и собирает заявки, пока вы заняты. Подключите переадресацию со своего номера. 60 минут бесплатно.';
 export const website_missedcalls_hero_badge = (): string => 'Страховка от пропущенных звонков';
 export const website_missedcalls_hero_title = (): string => 'Клиент звонит в 23:47. аллоя на связи.';
 export const website_missedcalls_hero_subtitle = (): string =>
-	'Вы заняты — ИИ-сотрудник на линии. Ответит на вопросы, соберёт заявку и сохранит суть разговора.';
+	'ИИ-сотрудник ответит на вопросы и примет заявку. Резюме — в Telegram.';
 export const website_missedcalls_hero_cta = (): string => 'Начать бесплатно';
 export const website_missedcalls_hero_cta_secondary = (): string => 'Посмотреть тарифы';
 export const website_missedcalls_steps_title = (): string => 'Заняты? Есть кому ответить.';
@@ -243,22 +239,20 @@ export const website_missedcalls_steps_subtitle = (): string =>
 	'Отвечайте как раньше. С переадресацией аллоя подхватит звонки, которые остались без ответа.';
 export const website_missedcalls_step1_title = (): string => 'Подключите переадресацию';
 export const website_missedcalls_step1_description = (): string =>
-	'Выберите, когда подключать ассистента: если занято, нет ответа или телефон недоступен. Короткие коды для вашего оператора — в инструкции.';
+	'Настройте, когда аллоя принимает звонок: если занято, нет ответа или телефон недоступен.';
 export const website_missedcalls_step2_title = (): string => 'Загрузите цены и правила';
 export const website_missedcalls_step2_description = (): string =>
-	'Ассистент отвечает по вашей базе знаний — услуги, цены, адрес, условия. Без жёстких сценариев и «нажмите один».';
-export const website_missedcalls_step3_title = (): string => 'Получайте суть разговора';
+	'Услуги, цены, адрес, условия — ответы из вашей базы знаний. Без сценариев и «нажмите один».';
+export const website_missedcalls_step3_title = (): string => 'Получайте резюме';
 export const website_missedcalls_step3_description = (): string =>
-	'Подключите уведомления на почту или в Telegram. После звонка получите краткий итог, а в кабинете найдёте полную расшифровку.';
-export const website_missedcalls_trust_transfer = (): string => 'Переводит на живого сотрудника';
+	'Подключите Telegram или почту — итоги придут сами. Полная расшифровка — в кабинете.';
 export const website_missedcalls_trust_number = (): string => 'Ваш номер остаётся у вас';
-export const website_missedcalls_trust_law = (): string => '152-ФЗ, серверы в России';
-export const website_missedcalls_trust_trial = (): string => '60 минут бесплатно, без карты';
+export const website_missedcalls_trust_trial = (): string => '60 минут бесплатно';
 export const website_missedcalls_cta_title = (): string => 'Перестаньте терять клиентов.';
 export const website_missedcalls_cta_subtitle = (): string =>
 	'Начните с пробного разговора. 60 минут бесплатно, без карты.';
 export const website_meta_homedescription = (): string =>
-	'Голосовые ИИ-ассистенты для бизнеса: запись клиентов, пропущенные звонки 24/7, автообзвон. 152-ФЗ, хостинг в России. Попробуйте бесплатно.';
+	'Голосовые ИИ-ассистенты для бизнеса: приём звонков 24/7, заявки на запись и обзвон своих клиентов. 152-ФЗ, данные в России. Попробуйте аллою.';
 export const website_meta_hometitle = (): string => 'аллоя · ИИ-сотрудники, которые берут трубку.';
 export const website_nav_about = (): string => 'О нас';
 export const website_nav_api = (): string => 'API';
@@ -337,7 +331,7 @@ export const website_platform_meta_description = (): string =>
 	'Создайте телефонную команду ИИ-ассистентов: база знаний, переводы между специалистами, подсказки в разговоре и история звонков. REST API и MCP.';
 export const website_platform_meta_title = (): string => 'Платформа ИИ-агентов · аллоя';
 export const website_platform_monitoring_description = (): string =>
-	'Слушайте звонок и читайте расшифровку по ходу разговора. Нужно уточнить ответ? Шепните подсказку ассистенту — клиент её не услышит.';
+	'Слушайте звонок и читайте расшифровку по ходу разговора. Нужно уточнить ответ? Отправьте подсказку ассистенту — клиент её не услышит.';
 export const website_platform_monitoring_feature1 = (): string => 'Расшифровка звонков в реальном времени';
 export const website_platform_monitoring_feature2 = (): string => 'Подсказки ассистенту во время звонка';
 export const website_platform_monitoring_feature3 = (): string => 'Прослушивание звонка в прямом эфире';
@@ -355,7 +349,7 @@ export const website_platform_security_imagealt = (): string =>
 export const website_platform_numbers_label = (): string => 'Номера';
 export const website_platform_numbers_title = (): string => 'Свой номер или наш — на выбор.';
 export const website_platform_numbers_description = (): string =>
-	'Арендуйте номер в пару кликов или оставьте свой: настройте переадресацию коротким кодом либо подключите SIP-транк напрямую. Каждый номер закрепляется за своим ассистентом.';
+	'Арендуйте новый номер или оставьте свой: через переадресацию либо SIP-транк. Назначьте ассистента, который будет принимать звонки.';
 export const website_platform_numbers_feature1 = (): string =>
 	'Переадресация по коду — номер остаётся у вашего оператора';
 export const website_platform_numbers_feature2 = (): string => 'Свой SIP-транк для тех, у кого уже есть телефония';
@@ -376,32 +370,32 @@ export const website_platform_voiceagents_title = (): string => 'Специал�
 export const website_partners_alt_cta_apply = (): string => 'Подать заявку';
 export const website_partners_alt_cta_dm = (): string => 'Написать в Telegram';
 export const website_partners_alt_subtitle = (): string =>
-	'Заявка занимает две минуты. Или просто напишите основателям.';
+	'Расскажите о своих клиентах и задачах — в заявке или напрямую основателям.';
 export const website_partners_alt_title = (): string => 'Начнём?';
 export const website_partners_faq_attribution_a = (): string =>
-	'Закрепление детерминированное — по зарегистрированной сделке или вашей реферальной ссылке, без cookie и сторонних трекеров. Оно действует 90 дней: в этом окне клиент закреплён за вами, и никто другой не получит по нему выплату. В спорных случаях приоритет у того, кто первым зарегистрировал сделку (п. 7 договора).';
+	'Зарегистрируйте сделку или пригласите клиента по реферальной ссылке. Закрепление действует 90 дней: в этом окне клиент закреплён за вами, и никто другой не получит по нему выплату. В спорных случаях приоритет у того, кто первым зарегистрировал сделку (п. 7 договора).';
 export const website_partners_faq_attribution_q = (): string => 'А если клиент потом придёт через другого партнёра?';
 export const website_partners_faq_churn_a = (): string =>
-	'Доля выручки прекращается. Всё, что было выплачено до этого, остаётся вам — без откатов.';
+	'Без новых оплат начисления прекращаются. Если клиенту вернули деньги, это учитывается при последующих расчётах вознаграждения.';
 export const website_partners_faq_churn_q = (): string => 'Что будет, если мой клиент уйдёт?';
 export const website_partners_faq_ownership_a = (): string =>
 	'Клиент ваш. Мы не делаем прямых перекрёстных продаж вашим клиентам в обход вас.';
 export const website_partners_faq_ownership_q = (): string => 'Кому принадлежит клиент?';
 export const website_partners_faq_payout_a = (): string =>
-	'Ежемесячно. Расчёт около пяти рабочих дней после получения оплаты от клиента.';
+	'По договору — в течение пяти рабочих дней после окончания месяца. Суммы меньше 100 ₽ переносятся на следующий период; выплату можно запросить отдельно до конца отчётного месяца.';
 export const website_partners_faq_payout_q = (): string => 'Когда выплачиваете?';
 export const website_partners_faq_revshare_a = (): string =>
-	'Процент от того, что мы фактически получили от вашего клиента за месяц. Не от подписки, не от прогноза — от поступившей оплаты.';
+	'Процент от того, что мы фактически получили от ваших клиентов за месяц, с учётом возвратов. Не от прогноза — от поступившей оплаты.';
 export const website_partners_faq_revshare_q = (): string => 'Как считаете долю выручки?';
 export const website_partners_faq_subtitle = (): string => 'Если что-то не покрыли — напишите, ответим лично.';
 export const website_partners_faq_title = (): string => 'Частые вопросы.';
 export const website_partners_faq_whitelabel_a = (): string =>
 	'На уровне «Стратег» обсуждаем индивидуальные форматы партнёрства, включая работу под общим брендом. Условия — по запросу основателям.';
 export const website_partners_faq_whitelabel_q = (): string => 'Можно работать под своим брендом?';
-export const website_partners_hero_subtitle = (): string => 'Доля с каждого платежа.';
+export const website_partners_hero_subtitle = (): string => 'Доля от оплат ваших клиентов.';
 export const website_partners_hero_title = (): string => 'Прямое партнёрство.';
 export const website_partners_howitworks_step1_description = (): string =>
-	'Двухминутная форма или сообщение в Telegram. Отвечают сами основатели — не бот.';
+	'Заполните форму или напишите в Telegram. Отвечают сами основатели — не бот.';
 export const website_partners_howitworks_step1_title = (): string => 'Подаёте заявку';
 export const website_partners_howitworks_step2_description = (): string =>
 	'Регистрируете сделку. Оплату от клиента и поддержку мы берём на себя.';
@@ -418,7 +412,7 @@ export const website_partners_jsonld_desc_strategist = (p: { pct: number; mrr: s
 export const website_partners_jsonld_desc_integrator = (p: { pct: number; mrr: string }): string =>
 	`Пожизненная доля выручки ${p.pct}% при активной месячной выручке от ${p.mrr} ₽.`;
 export const website_partners_meta_description = (): string =>
-	'Партнёрская программа аллоя: пожизненная доля выручки до 30%, прямой контакт с основателями, индивидуальные условия по соглашению. Без авансов и фондов.';
+	'Партнёрская программа аллоя: пожизненная доля выручки до 30%, прямой контакт с основателями, индивидуальные условия по соглашению. Реферальная ссылка и регистрация сделок.';
 export const website_partners_meta_title = (): string => 'Партнёрам · аллоя';
 export const website_partners_projector_arpu_label = (): string => 'Средний платёж';
 export const website_partners_projector_clients_label = (): string => 'Активных клиентов';
@@ -454,7 +448,7 @@ export const website_pricing_alt_cta_register = (): string => 'Начать бе
 export const website_pricing_alt_subtitle = (): string =>
 	'Проверьте ассистента на своих задачах. 60 минут бесплатно, без карты.';
 export const website_pricing_alt_title = (): string => 'Сначала попробуйте.';
-export const website_pricing_calc_ai_cost = (): string => 'С аллоя';
+export const website_pricing_calc_ai_cost = (): string => 'С аллоей';
 export const website_pricing_calc_avg_duration = (): string => 'Типичный звонок';
 export const website_pricing_calc_calls_per_day = (): string => 'Звонков в день';
 export const website_pricing_calc_employee_cost = (): string => 'Сотрудники';
@@ -511,15 +505,15 @@ export const website_pricing_faq_mistakes_a = (): string =>
 	'Подскажите ассистенту во время звонка или уточните его знания и инструкции после. Включите самообучение — ассистент будет разбирать ошибки и дополнять инструкции. Каждое изменение видно в истории и можно отменить.';
 export const website_pricing_faq_mistakes_q = (): string => 'Что если ИИ ответит неправильно?';
 export const website_pricing_faq_keepnumber_a = (): string =>
-	'Нет, номер остаётся вашим и у вашего оператора — переносить его не нужно. Мы выдаём номер-приёмник, а вы один раз набираете код переадресации у оператора (работает у МТС, Билайн, МегаФон, t2 и Yota). Рекомендуем переадресацию «только неотвеченные»: сначала звонит ваш телефон, и ассистент подхватывает лишь те звонки, на которые никто не ответил. Отключить можно в любой момент таким же коротким кодом.';
+	'Нет, номер остаётся у вашего оператора. Подключите в кабинете номер для ассистента и настройте на него переадресацию. Можно передавать только неотвеченные звонки: сначала звонит ваш телефон, затем отвечает ассистент. Переадресация работает у МТС, Билайн, МегаФон, t2 и Yota; включить и отключить её можно коротким кодом.';
 export const website_pricing_faq_keepnumber_q = (): string => 'Нужно ли менять номер?';
 export const website_pricing_faq_numbers_a = (): string =>
 	'Нет — тариф покрывает работу ИИ и минуты разговора. Сам номер арендуется у оператора связи: стоимость зависит от региона и выбранного номера. Подключайте сколько угодно номеров — мы не ограничиваем их количество и не берём наценку за аренду.';
 export const website_pricing_faq_numbers_q = (): string => 'Входит ли аренда телефонного номера в тариф?';
 export const website_pricing_faq_paymentmethods_a = (): string =>
-	'Доступны три способа. 1) Картой через CloudPayments — Visa, Mastercard, МИР, СБП, T‑Pay, SberPay или MIR Pay. Подходит для малого бизнеса, автосписания и чек 54-ФЗ приходят на почту. 2) Через СБП — мгновенная оплата по QR-коду из мобильного банка для бизнеса (Альфа‑Бизнес, СберБизнес, Точка Банк и другие): деньги поступают за секунды, реквизиты заполнять не нужно. 3) Безналичный расчёт через Точка Банк — для ООО, ИП и АО. Заполняете реквизиты в настройках, запрашиваете счёт, оплачиваете с расчётного счёта — подписка активируется автоматически после поступления средств.';
+	'Картой через CloudPayments, по QR-коду СБП из банка для бизнеса или по счёту с расчётного счёта. Подписка активируется после подтверждения оплаты. Способ оплаты выбирается в кабинете.';
 export const website_pricing_faq_numbersuspension_a = (): string =>
-	'Если на балансе не хватит на месячную плату за номер, он переходит в статус «приостановлен» — звонки на него не принимаются, но номер закреплён за вашим аккаунтом 30 дней. После пополнения баланса он автоматически возвращается в работу — без обращения в поддержку. По истечении 30 дней без оплаты номер освобождается обратно к оператору. Своих SIP-номеров это не касается — там вы платите оператору напрямую.';
+	'Если на балансе не хватит на месячную плату за номер, приём звонков приостановится. Номер сохраняется за вами 30 дней и возвращается в работу после пополнения, если подписка действует. После срока хранения номер больше не закреплён за вашим аккаунтом. За свои SIP-номера вы платите оператору напрямую.';
 export const website_pricing_faq_numbersuspension_q = (): string =>
 	'Что будет с номером, если на балансе закончатся деньги?';
 export const website_pricing_faq_operatorlicense_a = (): string =>
@@ -534,7 +528,7 @@ export const website_pricing_faq_scripts_a = (): string =>
 	'Нет. Опишите задачу и правила работы, добавьте документы с услугами, ценами и ответами на частые вопросы. ИИ-ассистент опирается на них в разговоре — вам не нужно заранее придумывать каждую реплику.';
 export const website_pricing_faq_scripts_q = (): string => 'Нужно ли мне писать сценарии?';
 export const website_pricing_faq_setup_a = (): string =>
-	'Первый пробный разговор — за пять минут: выберите роль, добавьте сведения о бизнесе и нажмите «Тестировать». Для реальных звонков подключите номер. Без программирования и ИТ-отдела.';
+	'Для первого пробного разговора выберите роль, добавьте сведения о бизнесе и нажмите «Тестировать». Для реальных звонков подключите номер. Без программирования и ИТ-отдела.';
 export const website_pricing_faq_setup_q = (): string => 'Сколько времени занимает настройка?';
 export const website_pricing_faq_subtitle = (): string => 'Что у нас обычно спрашивают.';
 export const website_pricing_faq_title = (): string => 'Вопросы? Отвечаем.';
@@ -542,19 +536,10 @@ export const website_pricing_faq_transfer_a = (): string =>
 	'Укажите номер сотрудника и включите перевод. Если соединиться не получится, ассистент продолжит разговор. Итог сохранится в кабинете и придёт в подключённые уведомления.';
 export const website_pricing_faq_transfer_q = (): string => 'А если клиент попросит позвать менеджера?';
 export const website_pricing_faq_trial_a = (): string =>
-	'После регистрации вы сразу получаете 60 бесплатных минут разговора — без карты и без ограничения по времени. Создавайте ассистентов, подключайте номера, тестируйте сценарии. Когда минуты закончатся, выберите тариф и продолжайте работать — все настройки сохраняются.';
+	'После регистрации — 60 минут разговора без карты и без срока действия. Создайте ассистента и проверьте его в браузере. Для телефонных звонков подключите номер: аренда и услуги оператора оплачиваются отдельно. Когда минуты закончатся, выберите тариф — настройки сохранятся.';
 export const website_pricing_faq_trial_q = (): string => 'Как работает бесплатный пробный период?';
 export const website_pricing_hero_subtitle = (): string => '*без собеседований';
 export const website_pricing_hero_title = (): string => 'Наймите ИИ‑сотрудника.';
-export const website_pricing_howitworks_step1_description = (): string =>
-	'Чем выше тариф — тем дешевле минуты сверх включённых в пакет.';
-export const website_pricing_howitworks_step1_title = (): string => 'Выберите тариф';
-export const website_pricing_howitworks_step2_description = (): string =>
-	'Продажи, поддержка, запись на приём — выберите готовую роль или создайте свою.';
-export const website_pricing_howitworks_step2_title = (): string => 'Выберите роль';
-export const website_pricing_howitworks_step3_description = (): string =>
-	'Подключите свой номер или арендуйте новый — звонки будет принимать аллоя.';
-export const website_pricing_howitworks_step3_title = (): string => 'Назначьте номер';
 export const website_pricing_howitworks_title = (): string => 'Просто как раз-два-три.';
 export const website_pricing_included_analytics_description = (): string =>
 	'Мониторинг в реальном времени, расшифровки, анализ настроения и резюме.';
@@ -592,36 +577,37 @@ export const website_pricing_meta_description = (): string =>
 	'Сравните тарифы аллоя для звонков: включённые минуты и стоимость сверх пакета. Все возможности и неограниченное число ИИ-ассистентов — на любом тарифе.';
 export const website_pricing_meta_title = (): string => 'Цены на ИИ-ассистента · аллоя';
 export const website_pricing_rails_card_description = (): string =>
-	'Оплата картой для физлиц, ИП и самозанятых. Данные карты хранятся на стороне CloudPayments — мы не храним.';
-export const website_pricing_rails_card_feature_methods = (): string => 'МИР, Visa, Mastercard, SberPay, T-Pay';
+	'Данные карты обрабатывает CloudPayments. аллоя их не хранит.';
+export const website_pricing_rails_card_feature_methods = (): string => 'МИР, Visa, Mastercard, SberPay, T‑Pay';
 export const website_pricing_rails_card_feature_receipt = (): string => 'Электронный чек 54-ФЗ';
-export const website_pricing_rails_card_feature_refund = (): string => 'Возврат за 1–3 рабочих дня';
+export const website_pricing_rails_card_feature_audience = (): string => 'Для физлиц, ИП и самозанятых';
 export const website_pricing_rails_card_title = (): string => 'Картой';
 export const website_pricing_rails_subtitle = (): string =>
 	'Выберите подходящий — тариф и включённые минуты одинаковы.';
 export const website_pricing_rails_title = (): string => 'Три способа оплаты.';
 export const website_pricing_rails_wire_description = (): string =>
-	'Счёт в Точка Банк для ООО, ИП, АО и НКО. Подписка активируется после поступления средств на расчётный счёт.';
+	'Запросите счёт в кабинете и оплатите с расчётного счёта.';
 export const website_pricing_rails_wire_feature_accounting = (): string => 'Акт и счёт-фактура для бухгалтерии';
 export const website_pricing_rails_wire_feature_forms = (): string => 'Для ООО, ИП, АО и НКО';
 export const website_pricing_rails_wire_feature_manual = (): string => 'Активация по факту поступления';
-export const website_pricing_rails_wire_title = (): string => 'Безналичный расчёт';
+export const website_pricing_rails_wire_title = (): string => 'По счёту';
 export const website_pricing_rails_sbp_title = (): string => 'СБП';
 export const website_pricing_rails_sbp_description = (): string =>
-	'Мгновенная оплата по QR-коду из мобильного приложения вашего банка для бизнеса. Деньги поступают за секунды.';
-export const website_pricing_rails_sbp_feature_instant = (): string => 'Активация за считанные секунды';
+	'Оплата по QR-коду из мобильного приложения вашего банка.';
+export const website_pricing_rails_sbp_feature_activation = (): string => 'Активация после оплаты';
 export const website_pricing_rails_sbp_feature_no_inn = (): string => 'Не нужно заполнять реквизиты';
 export const website_pricing_rails_sbp_feature_banks = (): string => 'Альфа‑Бизнес, СберБизнес, Точка Банк и другие';
+export const website_pricing_tier_estimate_label = (): string => 'Как рассчитаны звонки';
+export const website_pricing_tier_estimate = (p: { calls: string }): string => `Около ${p.calls} звонков в день`;
+export const website_pricing_tier_estimate_description = (p: { minutes: number; days: number }): string =>
+	`Ориентир: ${p.minutes} минуты на звонок и ${p.days} рабочих дня в месяц. В тариф входят минуты, а не фиксированное число звонков.`;
 export const website_pricing_tier_cta = (): string => 'Начать бесплатно';
 export const website_pricing_tier_feature_all = (): string => 'Все возможности';
 export const website_pricing_tier_included = (): string => 'минут включено';
-export const website_pricing_tier_oasis_desc = (): string => 'От 50 звонков в день';
 export const website_pricing_tier_oasis_name = (): string => 'Оазис';
 export const website_pricing_tier_overage = (): string => '/ мин сверх включённых';
 export const website_pricing_tier_per_month = (): string => '/ мес';
-export const website_pricing_tier_sprout_desc = (): string => 'До 10 звонков в день';
 export const website_pricing_tier_sprout_name = (): string => 'Росток';
-export const website_pricing_tier_tree_desc = (): string => 'Около 20 звонков в день';
 export const website_pricing_tier_tree_name = (): string => 'Дерево';
 export const website_sections_aboutthisrole = (): string => 'Об этой роли';
 export const website_sections_getstarted = (): string => 'Начать';
@@ -636,28 +622,18 @@ export const website_sections_verticalroles = (): string => 'Подходящи�
 export const website_sections_verticalstats = (): string => 'Статистика отрасли';
 export const website_sections_verticaltrust = (): string => 'Безопасность и соответствие';
 export const website_sections_verticalusecases = (): string => 'Сценарии использования';
-export const website_technology_alloya_f1 = (): string => 'Определяет, когда собеседник закончил фразу';
-export const website_technology_alloya_f2 = (): string => 'Управляет паузами и перебиваниями';
-export const website_technology_alloya_f3 = (): string => 'Сопоставляет услышанную речь со своим ответом';
-export const website_technology_alloya_f4 = (): string => 'Подготавливает звук телефонной линии к распознаванию';
-export const website_technology_alloya_f5 = (): string => 'Управляет восстановлением после сбоев связи';
-export const website_technology_alloya_f6 = (): string => 'Решает, когда завершить звонок или позвать человека';
-export const website_technology_alloya_f7 = (): string => 'Передаёт модели сведения из ваших документов';
-export const website_technology_alloya_label = (): string => 'Движок аллоя';
-export const website_technology_alloya_title = (): string => 'Ведёт разговор';
 export const website_technology_benchmark_subtitle = (): string =>
 	'Улица, кафе, метро. Перебивания, поправки и чужие разговоры. Проверяем не удачную реплику, а весь звонок.';
 export const website_technology_benchmark_title = (): string => 'Не только в тишине.';
 export const website_technology_calls = (p: { count: number }): string =>
 	`${p.count} ${plural(p.count, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонка' })}`;
-export const website_technology_cta_subtitle = (): string =>
-	'Позвоните по демо-номеру на главной. Задайте вопрос, уточните детали — оцените разговор сами.';
+export const website_technology_cta_subtitle = (): string => 'Спросите, как аллоя поможет вашему бизнесу.';
 export const website_technology_cta_title = (): string => 'Услышьте сами.';
 export const website_technology_hero_subtitle = (): string =>
-	'Яндекс распознаёт речь, формулирует ответ и произносит его. Когда ассистенту говорить, а когда слушать, решает аллоя.';
-export const website_technology_hero_title = (): string => 'Нейросети Яндекса. Разговор ведёт аллоя.';
+	'аллоя отвечает по вашим материалам и сохраняет итог звонка. Распознавание речи и голос — на технологиях Яндекса.';
+export const website_technology_hero_title = (): string => 'Разговор — с аллоей. Контроль — у вас.';
 export const website_technology_meta_description = (): string =>
-	'Как устроен голосовой ИИ-ассистент аллоя: нейросети Яндекса, управление разговором и проверки на звонках. Результаты тестов в шуме, задержки и ограничения.';
+	'Как работает голосовой ИИ-ассистент аллоя: распознавание и голос на технологиях Яндекса, ответы по вашим документам. Тесты на звонках и замеры задержки.';
 export const website_technology_meta_title = (): string => 'Технологии голосового ИИ-ассистента · аллоя';
 export const website_technology_method_title = (): string => 'Как проверяли';
 export const website_technology_method_sample_title = (): string => 'Что проверяли';
@@ -665,13 +641,19 @@ export const website_technology_method_sample = (p: { perCondition: string }): s
 	`16 вопросов о салоне, шесть синтезированных голосов в двух темпах и записи шума. ${p.perCondition} на условие — выбранные сочетания, не все возможные.`;
 export const website_technology_method_line_title = (): string => 'Как звонили';
 export const website_technology_method_line = (): string =>
-	'Распознавание, генерация ответа и синтез речи. Локальный SIP-стенд, звук 8 кГц. Не сеть мобильного оператора.';
+	'Распознавание, генерация ответа и синтез речи. SIP-стенд в России, звук 8 кГц. Не сеть мобильного оператора.';
 export const website_technology_method_scoring_title = (): string => 'Как оценивали';
-export const website_technology_method_scoring = (p: { calls: number }): string =>
-	`Все ${p.calls} попыток сохранены, включая неудачные и прерванные. Оценка автоматическая. В таблице учитываем полноту и достоверность ответов, в общем итоге — ещё задержку и ход разговора. Недоступная оценка не считается успехом. Когда звонящий молчит, ожидаем тишину.`;
+export const website_technology_method_scoring = (p: { calls: number; unassessed: number }): string =>
+	`Все ${p.calls} попыток сохранены, включая неудачные и прерванные. Оценка автоматическая. В таблице учитываем полноту и достоверность ответов, в общем итоге — ещё задержку и ход разговора. Без оценки ответа — ${website_technology_calls({ count: p.unassessed })}; они не зачтены. Когда звонящий молчит, ожидаем тишину.`;
 export const website_technology_method_scope_title = (): string => 'Чего замер не доказывает';
 export const website_technology_method_scope = (): string =>
 	'Полнота ответа не означает отсутствие повторов. Качество перебиваний этим замером не подтверждено; естественность голоса не оценивали.';
+export const website_technology_method_runtime_title = (): string => 'Как устроен разговор';
+export const website_technology_method_runtime = (): string =>
+	'Распознавание речи, подготовка ответа и синтез голоса работают вместе. аллоя управляет очередностью реплик, использует материалы бизнеса и выполняет действия через подключённые системы.';
+export const website_technology_method_changes_title = (): string => 'Как проверяем изменения';
+export const website_technology_method_changes = (): string =>
+	'Новую версию сравниваем с предыдущей на одинаковых вопросах и шуме. Отдельные программные симуляции проверяют паузы, перебивания и сбои без речевых сервисов — в число звонков выше не входят.';
 export const website_technology_outof = (p: { hits: number; total: number }): string => `${p.hits} из ${p.total}`;
 export const website_technology_row_cafe = (): string => 'Кафе: шум и разговор за соседним столиком';
 export const website_technology_row_cafesilent = (): string => 'Кафе: звонящий молчит, рядом громко говорят';
@@ -692,9 +674,16 @@ export const website_technology_row_correction_street = (): string => 'Попр�
 export const website_technology_row_correction_quiet = (): string => 'Поправка, голос ослаблен на 12 дБ';
 export const website_technology_row_hold = (): string => 'Просьба подождать и вопрос через 10 секунд';
 export const website_technology_row_talkover = (): string => 'Вопрос во время приветствия';
-export const website_technology_split_subtitle = (): string =>
-	'Нейросети умеют слушать и говорить. Разговаривать по телефону их учит аллоя.';
-export const website_technology_split_title = (): string => 'Кто что делает.';
+export const website_technology_controls_title = (): string => 'Вы задаёте условия.';
+export const website_technology_controls_knowledge_title = (): string => 'База знаний';
+export const website_technology_controls_knowledge = (): string =>
+	'Загрузите цены, услуги и правила. Обновляйте базу знаний, когда меняются условия вашего бизнеса.';
+export const website_technology_controls_actions_title = (): string => 'Действия';
+export const website_technology_controls_actions = (): string =>
+	'Разрешите нужные действия: записать на приём или изменить заявку в подключённой системе.';
+export const website_technology_controls_result_title = (): string => 'Итог звонка';
+export const website_technology_controls_result = (): string =>
+	'Читайте резюме и расшифровку: о чём договорились с клиентом и что осталось уточнить.';
 export const website_technology_stat_bystander_label = (): string => 'Чужая речь';
 export const website_technology_stat_bystander_detail = (): string =>
 	'Звонков с нежелательным ответом, когда сам звонящий молчал';
@@ -724,44 +713,23 @@ export const website_technology_table_col_timing = (): string => 'Вопросы
 export const website_technology_table_col_condition = (): string => 'Условие';
 export const website_technology_table_col_onset = (): string => 'До ответа';
 export const website_technology_table_title = (): string => 'Результаты по условиям';
-export const website_technology_testing_live_description = (): string =>
-	'Это замер выше: записи голоса и шума, настоящие речевые сервисы. Локальный SIP-стенд — не сеть мобильного оператора.';
-export const website_technology_testing_live_title = (): string => 'Разговоры в шуме';
-export const website_technology_testing_paired_description = (): string =>
-	'Новое поведение сравниваем со старым на одних и тех же вопросах и одинаковом шуме, а не на удачных примерах.';
-export const website_technology_testing_paired_title = (): string => 'Сравнение на одинаковых звонках';
-export const website_technology_testing_redfirst_description = (): string =>
-	'Каждую найденную ошибку сначала воспроизводим тестом и только потом чиним — так она не вернётся незаметно.';
-export const website_technology_testing_redfirst_title = (): string => 'Сначала тест, потом исправление';
-export const website_technology_testing_simulated_description = (): string =>
-	'Тысячи последовательностей пауз, перебиваний и сбоев — без речевых сервисов. Проверяют логику, в число звонков выше не входят.';
-export const website_technology_testing_simulated_title = (): string => 'Программные симуляции';
-export const website_technology_testing_subtitle = (): string =>
-	'Ошибку в разговоре дешевле поймать до звонка вашего клиента.';
-export const website_technology_testing_title = (): string => 'Как мы проверяем.';
-export const website_technology_yandex_f1 = (): string => 'Распознавание русской речи';
-export const website_technology_yandex_f2 = (): string => 'Языковая модель, которая формулирует ответ';
-export const website_technology_yandex_f3 = (): string => 'Синтез естественного голоса';
-export const website_technology_yandex_f4 = (): string => 'Поиск по вашим документам';
-export const website_technology_yandex_label = (): string => 'Нейросети Яндекса';
-export const website_technology_yandex_title = (): string => 'Слышат и говорят';
-export const website_trust_152fz = (): string => 'Соответствует 152-ФЗ';
+export const website_trust_availability = (): string => 'Приём звонков 24/7';
 export const website_trust_zerosetup = (): string => '0 ₽ за внедрение';
 export const website_trust_yandexai = (): string => 'Нейросети Яндекса';
-export const website_trust_ruhosted = (): string => 'Хостинг в России';
+export const website_trust_152fz = (): string => 'Соответствует 152-ФЗ';
 export const website_verticals_avtosalony_cta_subtitle = (): string =>
-	'Поручите ассистенту первые вопросы о машинах и условиях покупки. 60 минут бесплатно, без карты.';
+	'Спросите: «У нас автосалон. Что вы уточните у покупателя?»';
 export const website_verticals_avtosalony_cta_title = (): string => 'Больше времени на клиента в зале.';
 export const website_verticals_avtosalony_hero_badge = (): string => 'Для автосалонов';
 export const website_verticals_avtosalony_hero_subtitle = (): string =>
 	'ИИ-ассистент расскажет о моделях и условиях покупки, уточнит запрос и сохранит итог разговора.';
 export const website_verticals_avtosalony_hero_title = (): string => 'Пока вы показываете машину — кто берёт трубку?';
 export const website_verticals_avtosalony_meta_description = (): string =>
-	'ИИ-телефонный ассистент для автосалонов: берёт каждый звонок, квалифицирует клиента, присылает карточку в Telegram. Перезваниваете раньше конкурента.';
+	'ИИ-телефонный ассистент для автосалонов: отвечает по вашей базе знаний, уточняет бюджет и собирает заявки на тест-драйв. Резюме звонков — в Telegram.';
 export const website_verticals_avtosalony_meta_title = (): string => 'ИИ-телефонный ассистент для автосалонов · аллоя';
 export const website_verticals_avtosalony_nav_label = (): string => 'Автосалоны';
 export const website_verticals_avtosalony_nav_tagline = (): string => 'Модели, цены и заявки.';
-export const website_verticals_avtosalony_roles_title = (): string => 'Ассистенты, созданные для вашего автосалона.';
+export const website_verticals_avtosalony_roles_title = (): string => 'Ассистенты для автосалона.';
 export const website_verticals_avtosalony_stats_s1 = (): string => '16%';
 export const website_verticals_avtosalony_stats_s1label = (): string =>
 	'прямых звонков в автобизнесе остаются без ответа';
@@ -791,19 +759,19 @@ export const website_verticals_avtosalony_usecases_uc4_description = (): string 
 export const website_verticals_avtosalony_usecases_uc4_label = (): string => 'Наличие на складе';
 export const website_verticals_avtosalony_usecases_uc4_title = (): string => 'Расскажет о наличии.';
 export const website_verticals_avtoservisy_cta_subtitle = (): string =>
-	'Проверьте, как ассистент отвечает на вопросы о вашем сервисе. 60 минут бесплатно, без карты.';
+	'Спросите: «У меня автосервис. Какие звонки вы возьмёте на себя?»';
 export const website_verticals_avtoservisy_cta_title = (): string => 'Мастерам — машины. аллоя — звонки.';
 export const website_verticals_avtoservisy_hero_badge = (): string => 'Для независимых автосервисов и СТО';
 export const website_verticals_avtoservisy_hero_subtitle = (): string =>
 	'Клиент хочет узнать цену или оставить заявку на ремонт. ИИ-ассистент отвечает по вашим условиям, пока мастер занят машиной.';
 export const website_verticals_avtoservisy_hero_title = (): string => 'У ваших мастеров руки в масле — не на телефоне.';
 export const website_verticals_avtoservisy_meta_description = (): string =>
-	'ИИ-телефонный ассистент для автосервисов: запись на ТО и ремонт, уведомления о готовности авто, напоминания о сервисе. Соответствует 152-ФЗ.';
+	'ИИ-телефонный ассистент для автосервиса: заявки на ТО и ремонт, ответы по ценам и условиям, обзвон о готовности авто. 152-ФЗ, данные в России.';
 export const website_verticals_avtoservisy_meta_title = (): string =>
 	'ИИ-телефонный ассистент для автосервисов и СТО · аллоя';
 export const website_verticals_avtoservisy_nav_label = (): string => 'Автосервисы';
 export const website_verticals_avtoservisy_nav_tagline = (): string => 'Цены и заявки на ремонт.';
-export const website_verticals_avtoservisy_roles_title = (): string => 'Ассистенты, созданные для вашего автосервиса.';
+export const website_verticals_avtoservisy_roles_title = (): string => 'Ассистенты для автосервиса.';
 export const website_verticals_avtoservisy_stats_s1 = (): string => '16%';
 export const website_verticals_avtoservisy_stats_s1label = (): string =>
 	'прямых звонков в автобизнесе остаются без ответа';
@@ -838,19 +806,19 @@ export const website_verticals_avtoservisy_usecases_uc4_description = (): string
 export const website_verticals_avtoservisy_usecases_uc4_label = (): string => 'Напоминания о сервисе';
 export const website_verticals_avtoservisy_usecases_uc4_title = (): string => 'Напомнит о сервисе.';
 export const website_verticals_byuti_cta_subtitle = (): string =>
-	'Проверьте ассистента на вопросах об услугах и ценах. 60 минут бесплатно, без карты.';
+	'Спросите: «У меня салон красоты. Чем вы поможете администратору?»';
 export const website_verticals_byuti_cta_title = (): string => 'Клиенту в кресле — ваше внимание.';
 export const website_verticals_byuti_hero_badge = (): string => 'Для салонов красоты и СПА';
 export const website_verticals_byuti_hero_subtitle = (): string =>
 	'Стрижку не поставить на паузу. ИИ-ассистент расскажет об услугах, назовёт ваши цены и соберёт заявку.';
 export const website_verticals_byuti_hero_title = (): string => 'Пока вы стрижёте — клиентам отвечает аллоя.';
 export const website_verticals_byuti_meta_description = (): string =>
-	'Виртуальный администратор для салона красоты: ИИ-ассистент принимает записи 24/7, напоминает о визите и отвечает на вопросы. Соответствует 152-ФЗ.';
+	'Виртуальный администратор для салона красоты: звонки 24/7, услуги и заявки. Запись — через подключённую систему бронирования. 152-ФЗ, данные в России.';
 export const website_verticals_byuti_meta_title = (): string =>
 	'ИИ-телефонный ассистент для салонов красоты и СПА · аллоя';
 export const website_verticals_byuti_nav_label = (): string => 'Красота';
 export const website_verticals_byuti_nav_tagline = (): string => 'Услуги, цены и заявки.';
-export const website_verticals_byuti_roles_title = (): string => 'Ассистенты, созданные для вашего салона.';
+export const website_verticals_byuti_roles_title = (): string => 'Ассистенты для салона.';
 export const website_verticals_byuti_stats_s1 = (): string => '16,8%';
 export const website_verticals_byuti_stats_s1label = (): string =>
 	'звонков теряют компании сферы услуг — от ремонта до бьюти';
@@ -881,21 +849,20 @@ export const website_verticals_byuti_usecases_uc4_label = (): string => 'Обр�
 export const website_verticals_byuti_usecases_uc4_title = (): string => 'Узнает впечатления.';
 export const website_verticals_crosssell_title = (): string => 'Другие отрасли.';
 export const website_verticals_internetmagaziny_cta_subtitle = (): string =>
-	'Проверьте ассистента на вопросах о доставке, оплате и возврате. 60 минут бесплатно, без карты.';
+	'Спросите: «У меня интернет-магазин. Как вы поможете с вопросами о доставке?»';
 export const website_verticals_internetmagaziny_cta_title = (): string => 'Заказами занимаетесь вы. Звонками — аллоя.';
 export const website_verticals_internetmagaziny_hero_badge = (): string => 'Для интернет-магазинов';
 export const website_verticals_internetmagaziny_hero_subtitle = (): string =>
 	'Доставка, оплата, возврат — покупателю нужен ответ сейчас. аллоя объясняет ваши условия, пока команда собирает заказы.';
 export const website_verticals_internetmagaziny_hero_title = (): string =>
-	'Ваши клиенты не хотят ждать на линии — они хотят знать, где их заказ.';
+	'Вы собираете заказы. аллоя отвечает клиентам.';
 export const website_verticals_internetmagaziny_meta_description = (): string =>
-	'ИИ-телефонный ассистент для интернет-магазинов: статус заказа, подтверждение, возвраты и допродажи — круглосуточно. Резюме звонка в Telegram, серверы в России.';
+	'ИИ-телефонный ассистент для интернет-магазина: вопросы о доставке и возвратах, резюме звонков в Telegram. Статус заказа — через подключённую систему.';
 export const website_verticals_internetmagaziny_meta_title = (): string =>
 	'ИИ-телефонный ассистент для интернет-магазинов · аллоя';
 export const website_verticals_internetmagaziny_nav_label = (): string => 'Интернет-магазины';
 export const website_verticals_internetmagaziny_nav_tagline = (): string => 'Доставка, оплата, возврат.';
-export const website_verticals_internetmagaziny_roles_title = (): string =>
-	'Ассистенты, созданные для вашего интернет-магазина.';
+export const website_verticals_internetmagaziny_roles_title = (): string => 'Ассистенты для интернет-магазина.';
 export const website_verticals_internetmagaziny_stats_s1 = (): string => '26%';
 export const website_verticals_internetmagaziny_stats_s1label = (): string =>
 	'звонков в региональные интернет-магазины остаются без ответа';
@@ -926,7 +893,7 @@ export const website_verticals_internetmagaziny_usecases_uc4_description = (): s
 export const website_verticals_internetmagaziny_usecases_uc4_label = (): string => 'Допродажи';
 export const website_verticals_internetmagaziny_usecases_uc4_title = (): string => 'Расскажет о новинках.';
 export const website_verticals_kliniki_cta_subtitle = (): string =>
-	'Начните с вопросов об услугах, ценах и подготовке к приёму. 60 минут бесплатно, без карты.';
+	'Спросите: «У нас клиника. Какие звонки можно вам поручить?»';
 export const website_verticals_kliniki_cta_title = (): string => 'Пациенту — ваше внимание.';
 export const website_verticals_kliniki_hero_badge = (): string => 'Для клиник и стоматологий';
 export const website_verticals_kliniki_hero_subtitle = (): string =>
@@ -939,7 +906,7 @@ export const website_verticals_kliniki_meta_title = (): string =>
 	'ИИ-телефонный ассистент для клиник и стоматологий · аллоя';
 export const website_verticals_kliniki_nav_label = (): string => 'Медицина';
 export const website_verticals_kliniki_nav_tagline = (): string => 'Услуги и подготовка к приёму.';
-export const website_verticals_kliniki_roles_title = (): string => 'Ассистенты, созданные для вашей клиники.';
+export const website_verticals_kliniki_roles_title = (): string => 'Ассистенты для клиники.';
 export const website_verticals_kliniki_stats_s1 = (): string => '20%';
 export const website_verticals_kliniki_stats_s1label = (): string =>
 	'звонков в клинику остаются без ответа — операторская служба не справляется с пиковыми нагрузками';
@@ -969,21 +936,19 @@ export const website_verticals_kliniki_usecases_uc4_description = (): string =>
 export const website_verticals_kliniki_usecases_uc4_label = (): string => 'Итог звонка';
 export const website_verticals_kliniki_usecases_uc4_title = (): string => 'Сохранит суть разговора.';
 export const website_verticals_nedvizhimost_cta_subtitle = (): string =>
-	'Проверьте, как ассистент рассказывает об объектах и выясняет запрос покупателя. 60 минут бесплатно, без карты.';
+	'Спросите: «У нас агентство недвижимости. Что вы уточните у покупателя?»';
 export const website_verticals_nedvizhimost_cta_title = (): string => 'Пока вы на показе — аллоя на линии.';
 export const website_verticals_nedvizhimost_hero_badge = (): string => 'Для застройщиков и агентств недвижимости';
 export const website_verticals_nedvizhimost_hero_subtitle = (): string =>
 	'Покупатель спрашивает о районе, бюджете и сроках. аллоя отвечает по вашим объектам и собирает детали — даже когда агент на показе.';
-export const website_verticals_nedvizhimost_hero_title = (): string =>
-	'Не теряйте клиентов — квалифицируйте их с первого звонка.';
+export const website_verticals_nedvizhimost_hero_title = (): string => 'Вы на показе. аллоя на связи.';
 export const website_verticals_nedvizhimost_meta_description = (): string =>
-	'ИИ-телефонный ассистент для застройщиков и агентств недвижимости: квалифицирует покупателя, отвечает по объектам и записывает на просмотр.';
+	'ИИ-телефонный ассистент для застройщиков и агентств недвижимости: уточняет запрос покупателя, отвечает по вашей базе объектов и принимает заявки на просмотр.';
 export const website_verticals_nedvizhimost_meta_title = (): string =>
 	'ИИ-ассистент для застройщиков и агентств недвижимости · аллоя';
 export const website_verticals_nedvizhimost_nav_label = (): string => 'Недвижимость';
 export const website_verticals_nedvizhimost_nav_tagline = (): string => 'Объекты и запрос покупателя.';
-export const website_verticals_nedvizhimost_roles_title = (): string =>
-	'Ассистенты, созданные для вашего отдела продаж.';
+export const website_verticals_nedvizhimost_roles_title = (): string => 'Ассистенты для отдела продаж.';
 export const website_verticals_nedvizhimost_stats_s1 = (): string => '82,5%';
 export const website_verticals_nedvizhimost_stats_s1label = (): string =>
 	'звонков в отделы продаж недвижимости остались без ответа — 50 534 из 61 229';
@@ -1014,20 +979,20 @@ export const website_verticals_nedvizhimost_usecases_uc4_description = (): strin
 export const website_verticals_nedvizhimost_usecases_uc4_label = (): string => 'Дожим и повторные звонки';
 export const website_verticals_nedvizhimost_usecases_uc4_title = (): string => 'Уточнит интерес.';
 export const website_verticals_obrazovanie_cta_subtitle = (): string =>
-	'Дайте ассистенту программу курса — и задайте вопросы будущего ученика. 60 минут бесплатно, без карты.';
-export const website_verticals_obrazovanie_cta_title = (): string => 'Поручите аллоя первые разговоры о курсе.';
+	'Спросите: «У меня онлайн-школа. Чем вы поможете менеджерам?»';
+export const website_verticals_obrazovanie_cta_title = (): string => 'Поручите аллое первые разговоры о курсе.';
 export const website_verticals_obrazovanie_hero_badge = (): string => 'Для онлайн-школ и инфобизнеса';
 export const website_verticals_obrazovanie_hero_subtitle = (): string =>
 	'Подойдёт ли курс, когда начало, как оплатить? аллоя отвечает по вашим программам и выясняет запрос, пока менеджер занят другим учеником.';
 export const website_verticals_obrazovanie_hero_title = (): string =>
 	'Менеджер разговаривает. Следующая заявка уже пришла.';
 export const website_verticals_obrazovanie_meta_description = (): string =>
-	'Голосовой ИИ-ассистент для онлайн-образования: квалификация, напоминания о вебинарах и честная обратная связь от студентов. Резюме каждого звонка — в Telegram.';
+	'Голосовой ИИ-ассистент для онлайн-образования: вопросы о курсах, напоминания о вебинарах и обратная связь от студентов. Резюме звонков — в Telegram.';
 export const website_verticals_obrazovanie_meta_title = (): string =>
 	'ИИ-телефонный ассистент для онлайн-школ и инфобизнеса · аллоя';
 export const website_verticals_obrazovanie_nav_label = (): string => 'Образование';
 export const website_verticals_obrazovanie_nav_tagline = (): string => 'Курсы и условия обучения.';
-export const website_verticals_obrazovanie_roles_title = (): string => 'Ассистенты, созданные для онлайн-образования.';
+export const website_verticals_obrazovanie_roles_title = (): string => 'Ассистенты для онлайн-образования.';
 export const website_verticals_obrazovanie_stats_s1 = (): string => '154 млрд ₽';
 export const website_verticals_obrazovanie_stats_s1label = (): string => 'выручка российского edtech-рынка за 2025 год';
 export const website_verticals_obrazovanie_stats_s2 = (): string => '8,1 млн';
@@ -1057,18 +1022,18 @@ export const website_verticals_obrazovanie_usecases_uc4_description = (): string
 export const website_verticals_obrazovanie_usecases_uc4_label = (): string => 'Обратная связь и NPS';
 export const website_verticals_obrazovanie_usecases_uc4_title = (): string => 'Соберёт обратную связь.';
 export const website_verticals_oteli_cta_subtitle = (): string =>
-	'Проверьте ассистента на вопросах, которые гости задают каждый день. 60 минут бесплатно, без карты.';
+	'Спросите: «У меня отель. Как вы поможете, пока ресепшн занят?»';
 export const website_verticals_oteli_cta_title = (): string => 'Гостю у стойки — ваше внимание.';
 export const website_verticals_oteli_hero_badge = (): string => 'Для отелей и курортов';
 export const website_verticals_oteli_hero_subtitle = (): string =>
 	'Во сколько заезд, можно ли с собакой, есть ли парковка? аллоя объяснит ваши правила, пока ресепшн оформляет гостей.';
 export const website_verticals_oteli_hero_title = (): string => 'Гости заселяются. Телефон не ждёт.';
 export const website_verticals_oteli_meta_description = (): string =>
-	'ИИ-телефонный ассистент для отелей и курортов: принимает брони круглосуточно, отвечает гостям и присылает заявку в Telegram. Ночной звонок не теряется.';
+	'ИИ-телефонный ассистент для отеля: вопросы гостей, заявки и резюме звонков в Telegram. Проверка мест и бронирование — через подключённую систему.';
 export const website_verticals_oteli_meta_title = (): string => 'ИИ-телефонный ассистент для отелей и курортов · аллоя';
 export const website_verticals_oteli_nav_label = (): string => 'Отели';
 export const website_verticals_oteli_nav_tagline = (): string => 'Заезд, номера, правила.';
-export const website_verticals_oteli_roles_title = (): string => 'Ассистенты, созданные для вашего отеля.';
+export const website_verticals_oteli_roles_title = (): string => 'Ассистенты для отеля.';
 export const website_verticals_oteli_stats_s1 = (): string => 'до 51,2%';
 export const website_verticals_oteli_stats_s1label = (): string =>
 	'клиентов не дозванивались до компаний в индустрии туризма в пиковый месяц';
@@ -1098,7 +1063,7 @@ export const website_verticals_oteli_usecases_uc4_description = (): string =>
 export const website_verticals_oteli_usecases_uc4_label = (): string => 'Опросы после проживания';
 export const website_verticals_oteli_usecases_uc4_title = (): string => 'Узнает, как всё прошло.';
 export const website_verticals_restorany_cta_subtitle = (): string =>
-	'Пусть ассистент познакомится с вашим меню. Проверьте его в разговоре — 60 минут бесплатно, без карты.';
+	'Спросите: «У меня ресторан. Что вы узнаете у гостя по телефону?»';
 export const website_verticals_restorany_cta_title = (): string => 'Освободите хостес для гостей в зале.';
 export const website_verticals_restorany_hero_badge = (): string => 'Для ресторанов и доставки';
 export const website_verticals_restorany_hero_subtitle = (): string =>
@@ -1106,12 +1071,12 @@ export const website_verticals_restorany_hero_subtitle = (): string =>
 export const website_verticals_restorany_hero_title = (): string =>
 	'Пятничный вечер не должен звучать короткими гудками.';
 export const website_verticals_restorany_meta_description = (): string =>
-	'ИИ-телефонный ассистент для ресторанов: бронь столика, вопросы по меню и банкеты — даже когда в зале аншлаг. Заявка приходит в Telegram.';
+	'ИИ-телефонный ассистент для ресторана: вопросы по меню, заявки на столик и резюме звонков в Telegram. Бронирование — через подключённую систему.';
 export const website_verticals_restorany_meta_title = (): string =>
 	'ИИ-телефонный ассистент для ресторанов и доставки · аллоя';
 export const website_verticals_restorany_nav_label = (): string => 'Рестораны';
 export const website_verticals_restorany_nav_tagline = (): string => 'Меню и заявки на бронь.';
-export const website_verticals_restorany_roles_title = (): string => 'Ассистенты, созданные для вашего ресторана.';
+export const website_verticals_restorany_roles_title = (): string => 'Ассистенты для ресторана.';
 export const website_verticals_restorany_stats_s1 = (): string => '42%';
 export const website_verticals_restorany_stats_s1label = (): string =>
 	'ресторанов принимают заказы на доставку по телефону';
@@ -1146,14 +1111,14 @@ export const website_vslegacy_alloya_point1 = (): string => 'Разговор с
 export const website_vslegacy_alloya_point2 = (): string => 'Можно перебить, уточнить и поправить себя';
 export const website_vslegacy_alloya_point3 = (): string => 'Находит ответ в ваших документах';
 export const website_vslegacy_alloya_point4 = (): string => 'Новые цены — просто обновите документ';
-export const website_vslegacy_alloya_point5 = (): string => 'Сам разбирает ошибки и учится на них';
-export const website_vslegacy_alloya_point6 = (): string => 'Импровизирует — ему нужны ваши знания';
+export const website_vslegacy_alloya_point5 = (): string => 'Включите самообучение — учится на ошибках';
+export const website_vslegacy_alloya_point6 = (): string => 'Импровизирует — ей нужны ваши знания';
 export const website_vslegacy_legacy_header = (): string => 'Голосовой робот';
-export const website_vslegacy_legacy_point1 = (): string => 'Выслушиваете заготовку вместо ответа';
+export const website_vslegacy_legacy_point1 = (): string => 'Разговор по заранее заданным репликам';
 export const website_vslegacy_legacy_point2 = (): string => 'Перебили — всё равно дочитывает до конца';
-export const website_vslegacy_legacy_point3 = (): string => 'Вопрос не по шаблону — «Я вас не понял»';
+export const website_vslegacy_legacy_point3 = (): string => 'Ответы нужно прописать заранее';
 export const website_vslegacy_legacy_point4 = (): string => 'Новые цены — снова переделывать ответы';
-export const website_vslegacy_legacy_point5 = (): string => 'Одна и та же ошибка — звонок за звонком';
+export const website_vslegacy_legacy_point5 = (): string => 'Ошибки в сценарии исправляете вы';
 export const website_vslegacy_legacy_point6 = (): string => 'Зато предсказуем: скажет ровно то, что задано';
 export const website_vslegacy_subtitle = (): string => 'Когда разговор пошёл не по плану.';
 export const website_vslegacy_technology_link = (): string => 'Как мы это проверяем';
@@ -1179,7 +1144,7 @@ export const website_mcp_tool_transcript_title = (): string => 'Расшифро
 export const website_mcp_tool_transcript_desc = (): string =>
 	'Полная расшифровка разговора по репликам — собеседник и ассистент.';
 export const website_mcp_tool_recording_title = (): string => 'Запись разговора';
-export const website_mcp_tool_recording_desc = (): string => 'Временная защищённая ссылка на аудиозапись звонка.';
+export const website_mcp_tool_recording_desc = (): string => 'Если включена запись — временная ссылка на аудио звонка.';
 export const website_mcp_tool_assistants_title = (): string => 'Ассистенты';
 export const website_mcp_tool_assistants_desc = (): string => 'Список ассистентов — выберите, кто будет вести звонок.';
 export const website_mcp_tool_cancel_title = (): string => 'Отмена звонка';
@@ -1207,7 +1172,7 @@ export const website_mcp_claude_setup = (): string =>
 	'Добавьте правила подтверждения звонка и отмены в .claude/settings.local.json. Запустите Claude Code в этом терминале, проверьте подключение командой /mcp и попросите показать ассистентов аллоя. Используйте интерактивный режим, без обхода разрешений.';
 export const website_mcp_docs = (i: { client: string }): string => `Документация ${i.client}`;
 export const website_mcp_cta_title = (): string => 'Готовы поручить звонки?';
-export const website_mcp_cta_subtitle = (): string => 'Создайте API-ключ и начните за несколько минут.';
+export const website_mcp_cta_subtitle = (): string => 'Подключите аллоя и проверьте звонок на своём номере.';
 export const website_mcp_cta_button = (): string => 'Создать API-ключ';
 export const website_mcp_faq_title = (): string => 'Частые вопросы.';
 export const website_mcp_faq_subtitle = (): string => 'Коротко о подключении и возможностях.';
@@ -1339,16 +1304,16 @@ export const website_mcp_n8n_faq_a4 = (): string =>
 export const website_forwarding_meta_title = (): string =>
 	'Переадресация на ИИ-ассистента: коды всех операторов · аллоя';
 export const website_forwarding_meta_description = (): string =>
-	'Подключите переадресацию «по неответу» за 5 минут: универсальные GSM-коды для МТС, Билайна, МегаФона, t2 и Yota. Номер остаётся вашим, отключается одним кодом.';
+	'Переадресация звонков на ИИ-ассистента: коды МТС, Билайна, МегаФона, t2 и Yota. Сохраните свой номер и направляйте неотвеченные звонки в аллоя.';
 export const website_forwarding_hero_badge = (): string => 'Свой номер остаётся';
-export const website_forwarding_hero_title = (): string => 'Один код. И ни одного пропущенного.';
+export const website_forwarding_hero_title = (): string => 'Ваш номер. Есть кому ответить.';
 export const website_forwarding_hero_subtitle = (): string =>
 	'Номер остаётся вашим — переносить ничего не нужно. Сначала звонит ваш телефон, а трубку на неотвеченных берёт аллоя.';
 export const website_forwarding_ops_title = (): string => 'Выберите оператора.';
 export const website_forwarding_ops_other = (): string => 'Другие операторы.';
 export const website_forwarding_ops_any = (): string => 'Любой другой оператор';
 export const website_forwarding_ops_subtitle = (): string =>
-	'Коды одинаковые — это стандарт GSM. Мы разложили настройки для каждого.';
+	'Инструкции по подключению, проверке и отключению переадресации.';
 export const website_forwarding_codes_title = (): string => 'Все коды в одном месте.';
 export const website_forwarding_codes_subtitle = (): string => 'Работают у МТС, Билайна, МегаФона, t2 и Yota.';
 export const website_forwarding_codes_col_mode = (): string => 'Режим';
@@ -1360,9 +1325,9 @@ export const website_forwarding_timer_note = (): string =>
 export const website_forwarding_masteroff_note = (): string => 'Передумали — ##002# отключает все переадресации разом.';
 export const website_forwarding_apps_note = (): string =>
 	'То же самое настраивается в приложении оператора — ищите раздел «Переадресация» или «Управление вызовами».';
-export const website_forwarding_step1_title = (): string => 'Возьмите номер-приёмник';
+export const website_forwarding_step1_title = (): string => 'Подключите номер';
 export const website_forwarding_step1_description = (): string =>
-	'аллоя выдаёт его при подключении номера: Кабинет → «Номера». На него будут уходить ваши неотвеченные звонки.';
+	'В кабинете откройте «Номера» и подключите номер для ассистента. На него будут поступать переадресованные звонки.';
 export const website_forwarding_step2_title = (): string => 'Наберите код переадресации';
 export const website_forwarding_step2_description = (): string =>
 	'На своём телефоне: **61*, номер приёмника, # — и вызов. Это режим «по неответу»: сначала звонит ваш телефон.';
@@ -1370,44 +1335,41 @@ export const website_forwarding_step3_title = (): string => 'Проверьте 
 export const website_forwarding_step3_description = (): string =>
 	'Код *#61# покажет статус. Позвоните на свой номер с другого телефона и не берите трубку — ответит ИИ-ассистент.';
 export const website_forwarding_steps_title = (): string => 'Настройка за три шага.';
-export const website_forwarding_steps_subtitle = (): string =>
-	'Пять минут. Без переноса номера и визита в салон связи.';
+export const website_forwarding_steps_subtitle = (): string => 'Без переноса номера и визита в салон связи.';
 export const website_forwarding_cta_title = (): string => 'Начните с пропущенных.';
 export const website_forwarding_cta_subtitle = (): string =>
-	'60 бесплатных минут, запуск за 5 минут, без карты. Отключить переадресацию можно в любой момент.';
+	'60 минут бесплатно, без карты. Переадресацию можно отключить в любой момент.';
 export const website_forwarding_crosslink = (): string => 'Коды переадресации МТС, Билайна, МегаФона, t2 и Yota';
 
 export const website_forwarding_mts_meta_title = (): string =>
 	'Переадресация по неответу на МТС: коды и настройка · аллоя';
 export const website_forwarding_mts_meta_description = (): string =>
 	'Как включить переадресацию «по неответу» на МТС: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
-export const website_forwarding_mts_hero_title = (): string => 'Переадресация на МТС. Один код — и пропущенных нет.';
+export const website_forwarding_mts_hero_title = (): string => 'Переадресация МТС. Когда вы не ответили.';
 export const website_forwarding_beeline_meta_title = (): string =>
 	'Переадресация по неответу на Билайне: коды и настройка · аллоя';
 export const website_forwarding_beeline_meta_description = (): string =>
 	'Как включить переадресацию «по неответу» на Билайне: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
-export const website_forwarding_beeline_hero_title = (): string =>
-	'Переадресация на Билайне. Один код — и пропущенных нет.';
+export const website_forwarding_beeline_hero_title = (): string => 'Переадресация Билайна. Когда вы не ответили.';
 export const website_forwarding_megafon_meta_title = (): string =>
 	'Переадресация по неответу на МегаФоне: коды и настройка · аллоя';
 export const website_forwarding_megafon_meta_description = (): string =>
 	'Как включить переадресацию «по неответу» на МегаФоне: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
-export const website_forwarding_megafon_hero_title = (): string =>
-	'Переадресация на МегаФоне. Один код — и пропущенных нет.';
+export const website_forwarding_megafon_hero_title = (): string => 'Переадресация МегаФона. Когда вы не ответили.';
 export const website_forwarding_t2_meta_title = (): string =>
 	'Переадресация по неответу на t2: коды и настройка · аллоя';
 export const website_forwarding_t2_meta_description = (): string =>
 	'Как включить переадресацию «по неответу» на t2: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
-export const website_forwarding_t2_hero_title = (): string => 'Переадресация на t2. Один код — и пропущенных нет.';
+export const website_forwarding_t2_hero_title = (): string => 'Переадресация t2. Когда вы не ответили.';
 export const website_forwarding_yota_meta_title = (): string =>
 	'Переадресация по неответу на Yota: коды и настройка · аллоя';
 export const website_forwarding_yota_meta_description = (): string =>
 	'Как включить переадресацию «по неответу» на Yota: код **61*, проверка *#61#, отключение ##61#. Пропущенные звонки берёт ИИ-ассистент, номер остаётся вашим.';
-export const website_forwarding_yota_hero_title = (): string => 'Переадресация на Yota. Один код — и пропущенных нет.';
+export const website_forwarding_yota_hero_title = (): string => 'Переадресация Yota. Когда вы не ответили.';
 
 export const website_pricing_faq_forwardingcost_q = (): string => 'Сколько стоит переадресация у оператора?';
 export const website_pricing_faq_forwardingcost_a = (): string =>
-	'Это услуга вашего оператора и тарифицируется по вашему тарифу: у большинства операторов минуты переадресации списываются из пакета, как обычный исходящий. Точные условия — в описании тарифа.';
+	'Стоимость зависит от оператора и вашего тарифа. Переадресация может оплачиваться отдельно от пакета минут. Проверьте условия у оператора перед подключением.';
 export const website_pricing_faq_forwardingclient_q = (): string => 'Что услышит звонящий?';
 export const website_pricing_faq_forwardingclient_a = (): string =>
 	'Обычные гудки, а затем голос ассистента — как будто трубку взял сотрудник. Без «переключаем ваш звонок» и повторного набора.';
@@ -1421,10 +1383,10 @@ export const website_voicerobot_steps_subtitle = (): string =>
 	'Вопрос, уточнение, новые условия — разговор редко идёт по заготовке.';
 export const website_voicerobot_step1_title = (): string => 'Вопрос не по сценарию';
 export const website_voicerobot_step1_description = (): string =>
-	'Робот отвечает «я вас не понял». ИИ-ассистент находит ответ на основе ваших документов и говорит по делу.';
+	'Не нужно угадывать формулировку клиента заранее. ИИ-ассистент находит ответ в ваших документах и говорит по делу.';
 export const website_voicerobot_step2_title = (): string => 'Клиент перебивает';
 export const website_voicerobot_step2_description = (): string =>
-	'Заготовка звучит дальше, хотя вопрос уже другой. аллоя можно перебить — и уточнить, что вы имели в виду.';
+	'Можно перебить, уточнить вопрос и поправить себя. Ассистент учтёт новые детали — без команды «начать сначала».';
 export const website_voicerobot_step3_title = (): string => 'Поменялись цены';
 export const website_voicerobot_step3_description = (): string =>
 	'Не нужно переписывать каждую реплику. Обновите документ в базе знаний — он станет источником ответов.';
@@ -1434,7 +1396,7 @@ export const website_voicerobot_hero_subtitle = (): string =>
 	'Не «нажмите один», а «чем помочь?». аллоя отвечает на вопросы, уточняет детали и принимает заявки — по вашим правилам.';
 export const website_voicerobot_cta_title = (): string => 'Замените скрипт на ИИ-сотрудника.';
 export const website_voicerobot_cta_subtitle = (): string =>
-	'Выберите роль. Через пять минут — первый пробный разговор. 60 минут бесплатно, без карты.';
+	'Выберите роль и проверьте ассистента на своих вопросах. 60 минут бесплатно, без карты.';
 
 export const website_nav_scn_missedcalls = (): string => 'Пропущенные звонки';
 export const website_nav_scn_missedcalls_tagline = (): string => 'ИИ подхватывает, когда никто не ответил.';
@@ -1558,5 +1520,4 @@ export const website_story_ecommerce_4_title = (): string => 'Клиент за�
 export const website_story_ecommerce_4_detail = (): string => 'Просит перезвонить вечером';
 
 export const website_demo_phone_label = (): string => 'Позвонить ИИ';
-export const website_demo_link = (): string => 'Попробовать демо';
 export const website_demo_copy_number = (): string => 'Скопировать номер';

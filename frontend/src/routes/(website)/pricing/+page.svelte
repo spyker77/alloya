@@ -9,8 +9,6 @@
 		Plug,
 		ShieldCheck,
 		CreditCard,
-		Hash,
-		Users,
 		CircleCheck,
 		Landmark,
 		Zap
@@ -28,7 +26,7 @@
 	import CtaSection from '#lib/components/website/CtaSection.svelte';
 	import PricingTierCards from '#lib/components/website/PricingTierCards.svelte';
 	import RoiCalculator from '#lib/components/website/RoiCalculator.svelte';
-	import ScrollSteps from '#lib/components/website/ScrollSteps.svelte';
+	import LifecycleSection from '#lib/components/website/LifecycleSection.svelte';
 	import PageHero from '#lib/components/website/PageHero.svelte';
 	import JsonLd from '#lib/components/website/JsonLd.svelte';
 
@@ -77,27 +75,6 @@
 			}))
 		}
 	});
-
-	const steps = [
-		{
-			icon: CreditCard,
-			title: m.website_pricing_howitworks_step1_title,
-			description: m.website_pricing_howitworks_step1_description,
-			color: 'bg-arc-1'
-		},
-		{
-			icon: Users,
-			title: m.website_pricing_howitworks_step2_title,
-			description: m.website_pricing_howitworks_step2_description,
-			color: 'bg-arc-2'
-		},
-		{
-			icon: Hash,
-			title: m.website_pricing_howitworks_step3_title,
-			description: m.website_pricing_howitworks_step3_description,
-			color: 'bg-arc-4'
-		}
-	] as const;
 </script>
 
 <PageMeta title={m.website_pricing_meta_title()} description={m.website_pricing_meta_description()} />
@@ -171,14 +148,7 @@
 
 <RoiCalculator />
 
-<Section>
-	<div class="website-container">
-		<SectionHeading>
-			{#snippet title()}{m.website_pricing_howitworks_title()}{/snippet}
-		</SectionHeading>
-		<ScrollSteps {steps} layout="three" />
-	</div>
-</Section>
+<LifecycleSection heading={m.website_pricing_howitworks_title()} />
 
 <Section>
 	<div class="website-container">
@@ -187,8 +157,10 @@
 			{#snippet subtitle()}{m.website_pricing_rails_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3">
-			<div class="surface-frosted border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8">
+		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3 md:gap-y-0">
+			<div
+				class="surface-frosted border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8 md:row-span-3 md:grid md:grid-rows-subgrid"
+			>
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
 						<CreditCard class="text-primary h-6 w-6" aria-hidden="true" />
@@ -209,12 +181,14 @@
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
 						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-						{m.website_pricing_rails_card_feature_refund()}
+						{m.website_pricing_rails_card_feature_audience()}
 					</li>
 				</ul>
 			</div>
 
-			<div class="surface-frosted border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8">
+			<div
+				class="surface-frosted border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8 md:row-span-3 md:grid md:grid-rows-subgrid"
+			>
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
 						<Zap class="text-primary h-6 w-6" aria-hidden="true" />
@@ -235,12 +209,14 @@
 					</li>
 					<li class="text-foreground/90 flex items-start gap-2">
 						<CircleCheck class="text-success-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-						{m.website_pricing_rails_sbp_feature_instant()}
+						{m.website_pricing_rails_sbp_feature_activation()}
 					</li>
 				</ul>
 			</div>
 
-			<div class="surface-frosted border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8">
+			<div
+				class="surface-frosted border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8 md:row-span-3 md:grid md:grid-rows-subgrid"
+			>
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
 						<Landmark class="text-primary h-6 w-6" aria-hidden="true" />

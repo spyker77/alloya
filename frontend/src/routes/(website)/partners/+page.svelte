@@ -17,6 +17,7 @@
 	import FaqSection from '#lib/components/website/FaqSection.svelte';
 	import JsonLd from '#lib/components/website/JsonLd.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import { PARTNER_TIERS } from '#lib/data/partner-tiers.js';
 
 	const steps = [
@@ -114,9 +115,7 @@
 		<SectionHeading>
 			{#snippet title()}{m.website_partners_howitworks_title()}{/snippet}
 		</SectionHeading>
-		<div class="mt-10">
-			<ScrollSteps {steps} layout="three" />
-		</div>
+		<ScrollSteps {steps} layout="three" />
 	</div>
 </Section>
 
@@ -141,7 +140,7 @@
 />
 
 <CtaSection title={m.website_partners_alt_title()} subtitle={m.website_partners_alt_subtitle()} compact>
-	<div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+	<ActionGroup layout="adaptive" class="mt-8 justify-center">
 		<Button href="/contacts" variant="default" size="lg" class="px-8">
 			{m.website_partners_alt_cta_apply()}
 		</Button>
@@ -155,5 +154,5 @@
 		>
 			{m.website_partners_alt_cta_dm()}
 		</Button>
-	</div>
+	</ActionGroup>
 </CtaSection>

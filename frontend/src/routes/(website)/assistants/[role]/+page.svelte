@@ -44,26 +44,20 @@
 <PageMeta title={pageTitle} description={pageDesc ?? ''} />
 <JsonLd value={breadcrumbJsonLd} />
 
-<PageHero
-	title={websiteRoleMessages(role.i18nKey)?.name() ?? ''}
-	subtitle={websiteRoleMessages(role.i18nKey)?.tagline() ?? ''}
-/>
+<PageHero title={roleMsgs?.aboutTitle() ?? ''} subtitle={roleMsgs ? `${roleMsgs.metaTitle()}.` : ''} />
 
 <Section ariaLabel={m.website_sections_aboutthisrole()}>
 	<div class="website-container">
 		<div class="mx-auto max-w-3xl">
 			<div class="surface border-surface-border shadow-soft-lg rounded-3xl border p-8 sm:p-12">
-				<h2 class="text-foreground text-xl font-bold sm:text-2xl">
-					{websiteRoleMessages(role.i18nKey)?.aboutTitle()}
-				</h2>
-				<p class="text-muted-foreground mt-3 text-base leading-relaxed">
+				<p class="text-muted-foreground text-base leading-relaxed">
 					{websiteRoleMessages(role.i18nKey)?.aboutDescription()}
 				</p>
 
 				<div class="mt-8">
-					<h3 class="text-foreground text-lg font-semibold">
+					<h2 class="text-foreground text-lg font-semibold">
 						{m.website_assistants_keyfeatures()}
-					</h3>
+					</h2>
 					<ul class="mt-4 space-y-3">
 						{#each websiteRoleMessages(role.i18nKey)?.features ?? [] as featureFn, idx (idx)}
 							<li class="flex items-start gap-3">

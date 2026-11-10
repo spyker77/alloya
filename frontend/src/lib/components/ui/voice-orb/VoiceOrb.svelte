@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import type { Renderer, Vec3 } from 'ogl';
 	import { cn } from '#lib/utils/index.js';
 	import { prefersReducedMotion } from '#lib/motion.js';
@@ -143,16 +142,24 @@
 		return { primary, accent };
 	}
 
-	onMount(() => {
+	$effect(() => {
 		if (!canvas || !wrapper) return;
+		const surface = canvas;
+		const onContextLost = () => (webglOk = false);
+		surface.addEventListener('webglcontextlost', onContextLost);
 		let cleanup: (() => void) | undefined;
 		let disposed = false;
-		void import('ogl').then((ogl) => {
-			if (disposed || !canvas || !wrapper) return;
-			cleanup = startWebGL(ogl);
-		});
+		void import('ogl')
+			.then((ogl) => {
+				if (disposed || !canvas || !wrapper) return;
+				cleanup = startWebGL(ogl);
+			})
+			.catch(() => {
+				if (!disposed) webglOk = false;
+			});
 		return () => {
 			disposed = true;
+			surface.removeEventListener('webglcontextlost', onContextLost);
 			cleanup?.();
 		};
 	});
@@ -290,6 +297,9 @@
 			io.disconnect();
 			ro.disconnect();
 			themeObserver.disconnect();
+			geometry.remove();
+			program.remove();
+			if (!gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
 		};
 	}
 </script>

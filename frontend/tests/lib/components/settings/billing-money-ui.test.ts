@@ -1104,7 +1104,9 @@ describe('archived tariff change', () => {
 		expect(document.querySelector('[data-testid="archived-plan-notice"]')?.textContent).toContain(
 			m.settings_changeplan_archived_notice()
 		);
-		document.querySelector<HTMLButtonElement>('[role="dialog"] .surface button')!.click();
+		[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] .surface button')]
+			.find((button) => button.textContent?.trim() === m.settings_changeplan_select())!
+			.click();
 		await vi.waitFor(() => expect(document.querySelector('[data-testid="plan-change-scheduled"]')).not.toBeNull());
 		const confirmation = document.querySelector('[role="dialog"]')!;
 		for (const terms of [plan, replacement]) {
@@ -1177,7 +1179,11 @@ describe('archived tariff change', () => {
 		const [current, available] = document.querySelectorAll('[role="dialog"] .surface');
 		expect(current.classList.contains('border-primary/40')).toBe(true);
 		expect(current.textContent).toContain(m.settings_changeplan_current());
-		expect(current.querySelector('button')?.disabled).toBe(true);
+		expect(
+			[...current.querySelectorAll('button')].find(
+				(button) => button.textContent?.trim() === m.settings_changeplan_current()
+			)?.disabled
+		).toBe(true);
 		expect(available.classList.contains('border-surface-border')).toBe(true);
 	});
 

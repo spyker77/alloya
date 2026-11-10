@@ -53,7 +53,7 @@
 		</SectionHeading>
 
 		<div class="mx-auto max-w-4xl">
-			<div class="grid grid-cols-1 gap-6 sm:grid-cols-3">
+			<div class="grid grid-cols-1 gap-6 md:grid-cols-3">
 				{#each values as value (value.key)}
 					<FeatureCard
 						icon={value.icon}
@@ -78,13 +78,13 @@
 				<h2 class="text-foreground mb-3 text-2xl font-bold tracking-tight sm:text-3xl">
 					{m.website_about_location_title()}
 				</h2>
-				<p class="text-muted-foreground text-base leading-relaxed sm:text-lg">
+				<p class="text-muted-foreground text-base leading-relaxed text-balance sm:text-lg">
 					{m.website_about_location_description()}
 				</p>
 			</div>
 			<div class="flex items-center gap-2 text-sm">
 				<Shield class="text-primary h-4 w-4" aria-hidden="true" />
-				<span class="text-muted-foreground">{m.website_trust_152fz()}</span>
+				<a href="/privacy" class="website-text-link">{m.website_footer_privacy()}</a>
 			</div>
 		</div>
 	</div>

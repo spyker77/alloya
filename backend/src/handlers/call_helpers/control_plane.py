@@ -1475,6 +1475,7 @@ class ControlPlaneMixin(ABC):
             self._cp_owed_before_onset = False
             self._cp_compensate(CompensationEnum.OWED_REPLY_REDRIVEN, f"turn={self._cp_caller_turns}")
             self._cp_words_owed = False
+            self._cp_last_accepted_turn = self._cp_caller_turns
             self.debt.reopen(self._cp_caller_turns, self.clock.now())
             self._cp_owe_the_caller()
             self.caller_turn.reply_started()

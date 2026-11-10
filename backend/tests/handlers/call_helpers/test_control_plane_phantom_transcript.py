@@ -366,17 +366,19 @@ async def test_retracting_a_noise_turn_gives_back_the_reply_the_caller_was_owed(
     before = requests(h)
     assert h.debt.owed is True
 
-    await onset(h)
-    await forward(h, 0.5)
-    await commit(h)
-    await caller_says(h, "", "item-2")
-    await asyncio.gather(*h._caller_side_tasks)
+    for index in range(3):
+        await onset(h)
+        await forward(h, 0.5)
+        await commit(h)
+        await caller_says(h, "", f"item-noise-{index}")
+        await asyncio.gather(*h._caller_side_tasks)
 
-    assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
-    assert h._cp_compensations[CompensationEnum.OWED_REPLY_REDRIVEN.value] == 1
-    assert requests(h) == before + 1
-    assert h.debt.owed is True
-    assert h.turn.awaiting_words is False
+        assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == index + 1
+        assert h._cp_compensations[CompensationEnum.OWED_REPLY_REDRIVEN.value] == index + 1
+        assert requests(h) == before + index + 1
+        assert h.debt.owed is True
+        assert h.turn.awaiting_words is False
+        assert caller_rows(h) == [QUESTION]
 
 
 @LEGS

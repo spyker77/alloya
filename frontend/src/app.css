@@ -1186,6 +1186,13 @@ html.dashboard {
 	background-color: var(--color-dashboard-bg);
 }
 
+@media (width < 64rem) {
+	html.dashboard,
+	html:has(.website-layout) {
+		scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+	}
+}
+
 /* Use primary color for native form controls (checkboxes, radios, date pickers, etc.) */
 input[type='checkbox'],
 input[type='radio'],

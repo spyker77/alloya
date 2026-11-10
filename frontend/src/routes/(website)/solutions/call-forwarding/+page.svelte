@@ -6,7 +6,7 @@
 	import { page } from '$app/state';
 	import { buildFaqJsonLd, buildHowToJsonLd } from '#lib/seo.js';
 	import { createCopyFeedback } from '#lib/utils/copy-feedback.svelte.js';
-	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Shield, Sparkles } from '@lucide/svelte';
+	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Clock3, AudioLines } from '@lucide/svelte';
 	import PageMeta from '#lib/components/website/PageMeta.svelte';
 	import JsonLd from '#lib/components/website/JsonLd.svelte';
 	import Section from '#lib/components/website/Section.svelte';
@@ -81,9 +81,9 @@
 <TrustBar
 	label={m.website_forwarding_hero_badge()}
 	items={[
-		{ icon: Shield, label: m.website_trust_152fz() },
-		{ icon: Server, label: m.website_trust_ruhosted() },
-		{ icon: Sparkles, label: m.website_trust_yandexai() },
+		{ icon: Clock3, label: m.website_trust_availability() },
+		{ icon: Server, label: m.website_trust_152fz() },
+		{ icon: AudioLines, label: m.website_trust_yandexai() },
 		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />
@@ -95,7 +95,7 @@
 			{#snippet subtitle()}{m.website_forwarding_steps_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="mt-12 grid gap-6 md:grid-cols-3">
+		<div class="grid gap-6 md:grid-cols-3">
 			{#each steps as step (step.title)}
 				<FeatureCard icon={step.icon} title={step.title()} description={step.description()} />
 			{/each}
@@ -111,7 +111,7 @@
 			{#snippet subtitle()}{m.website_forwarding_codes_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="surface-frosted border-surface-border shadow-soft mx-auto mt-12 max-w-2xl rounded-2xl border p-6">
+		<div class="surface-frosted border-surface-border shadow-soft mx-auto max-w-2xl rounded-2xl border p-6">
 			<div class="flex flex-col gap-4 sm:hidden">
 				{#each FORWARDING_CODES as row (row.mode)}
 					<div class="border-border/50 not-first:border-t not-first:pt-4">
@@ -193,9 +193,7 @@
 			{#snippet subtitle()}{m.website_forwarding_ops_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="mt-12">
-			<OperatorGrid operators={FORWARDING_OPERATORS} showFallback />
-		</div>
+		<OperatorGrid operators={FORWARDING_OPERATORS} showFallback />
 	</div>
 </Section>
 

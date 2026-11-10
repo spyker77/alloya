@@ -3,11 +3,10 @@
 	import { faqItems } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
-	import { Headset, PhoneForwarded, Shield, Timer, Gift, BookOpen, Send } from '@lucide/svelte';
+	import { AudioLines, PhoneForwarded, Shield, Server, Gift, BookOpen, Send, ArrowRight } from '@lucide/svelte';
 	import PageMeta from '#lib/components/website/PageMeta.svelte';
 	import Section from '#lib/components/website/Section.svelte';
 	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
-	import ComparisonSection from '#lib/components/website/ComparisonSection.svelte';
 	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
 	import VerticalLossCalculator from '#lib/components/website/VerticalLossCalculator.svelte';
 	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
@@ -34,9 +33,9 @@
 	];
 
 	const trustItems = [
-		{ icon: Headset, label: m.website_missedcalls_trust_transfer() },
+		{ icon: AudioLines, label: m.website_trust_yandexai() },
 		{ icon: Shield, label: m.website_missedcalls_trust_number() },
-		{ icon: Timer, label: m.website_missedcalls_trust_law() },
+		{ icon: Server, label: m.website_trust_152fz() },
 		{ icon: Gift, label: m.website_missedcalls_trust_trial() }
 	];
 
@@ -93,21 +92,25 @@
 			{#snippet subtitle()}{m.website_missedcalls_steps_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="mt-12 grid gap-6 md:grid-cols-3">
+		<div class="grid gap-6 md:grid-cols-3">
 			{#each steps as step (step.title)}
-				<FeatureCard icon={step.icon} title={step.title()} description={step.description()} />
+				<FeatureCard
+					icon={step.icon}
+					title={step.title()}
+					description={step.description()}
+					class="md:row-span-3 md:grid md:grid-rows-subgrid md:gap-y-0"
+				/>
 			{/each}
 		</div>
 
 		<p class="mt-8 text-center">
-			<a href="/solutions/call-forwarding" class="website-text-link inline-flex items-center text-sm">
-				{m.website_forwarding_crosslink()} →
+			<a href="/solutions/call-forwarding" class="website-text-link inline-flex items-center gap-1 text-sm">
+				{m.website_forwarding_crosslink()}
+				<ArrowRight class="h-4 w-4 shrink-0" aria-hidden="true" />
 			</a>
 		</p>
 	</div>
 </Section>
-
-<ComparisonSection />
 
 <VerticalLossCalculator config={MISSED_CALLS_CALCULATOR} />
 

@@ -1,23 +1,6 @@
 <script lang="ts">
 	import * as m from '#lib/i18n/messages-website.js';
-	import {
-		AudioLines,
-		Brain,
-		Bug,
-		Ear,
-		FileSearch,
-		FlaskConical,
-		Hand,
-		Hourglass,
-		PhoneCall,
-		RefreshCw,
-		Repeat2,
-		Route,
-		Scale,
-		ShieldCheck,
-		Timer,
-		Volume2
-	} from '@lucide/svelte';
+	import { Ear, FileSearch, Plug, ScrollText, Timer } from '@lucide/svelte';
 
 	import {
 		applySortDirection,
@@ -38,9 +21,10 @@
 	import PageHero from '#lib/components/website/PageHero.svelte';
 	import Section from '#lib/components/website/Section.svelte';
 	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
-	import TagBadge from '#lib/components/website/TagBadge.svelte';
 	import FeatureCard from '#lib/components/website/FeatureCard.svelte';
 	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
 
 	const benchmark = TURN_TAKING_BENCHMARK;
 	let expanded = $state(false);
@@ -113,48 +97,28 @@
 		{ title: m.website_technology_method_line_title(), body: m.website_technology_method_line() },
 		{
 			title: m.website_technology_method_scoring_title(),
-			body: m.website_technology_method_scoring({ calls: benchmark.calls })
+			body: m.website_technology_method_scoring({ calls: benchmark.calls, unassessed: benchmark.unassessedCalls })
 		},
-		{ title: m.website_technology_method_scope_title(), body: m.website_technology_method_scope() }
+		{ title: m.website_technology_method_scope_title(), body: m.website_technology_method_scope() },
+		{ title: m.website_technology_method_runtime_title(), body: m.website_technology_method_runtime() },
+		{ title: m.website_technology_method_changes_title(), body: m.website_technology_method_changes() }
 	];
 
-	const yandexCapabilities = [
-		{ icon: Ear, text: m.website_technology_yandex_f1 },
-		{ icon: Brain, text: m.website_technology_yandex_f2 },
-		{ icon: AudioLines, text: m.website_technology_yandex_f3 },
-		{ icon: FileSearch, text: m.website_technology_yandex_f4 }
-	];
-
-	const alloyaCapabilities = [
-		{ icon: Hourglass, text: m.website_technology_alloya_f1 },
-		{ icon: Hand, text: m.website_technology_alloya_f2 },
-		{ icon: Repeat2, text: m.website_technology_alloya_f3 },
-		{ icon: Volume2, text: m.website_technology_alloya_f4 },
-		{ icon: RefreshCw, text: m.website_technology_alloya_f5 },
-		{ icon: Route, text: m.website_technology_alloya_f6 },
-		{ icon: ShieldCheck, text: m.website_technology_alloya_f7 }
-	];
-
-	const testing = [
+	const controls = [
 		{
-			icon: FlaskConical,
-			title: m.website_technology_testing_simulated_title,
-			description: m.website_technology_testing_simulated_description
+			icon: FileSearch,
+			title: m.website_technology_controls_knowledge_title,
+			description: m.website_technology_controls_knowledge
 		},
 		{
-			icon: PhoneCall,
-			title: m.website_technology_testing_live_title,
-			description: m.website_technology_testing_live_description
+			icon: Plug,
+			title: m.website_technology_controls_actions_title,
+			description: m.website_technology_controls_actions
 		},
 		{
-			icon: Scale,
-			title: m.website_technology_testing_paired_title,
-			description: m.website_technology_testing_paired_description
-		},
-		{
-			icon: Bug,
-			title: m.website_technology_testing_redfirst_title,
-			description: m.website_technology_testing_redfirst_description
+			icon: ScrollText,
+			title: m.website_technology_controls_result_title,
+			description: m.website_technology_controls_result
 		}
 	];
 </script>
@@ -162,43 +126,6 @@
 <PageMeta title={m.website_technology_meta_title()} description={m.website_technology_meta_description()} />
 
 <PageHero title={m.website_technology_hero_title()} subtitle={m.website_technology_hero_subtitle()} />
-
-<Section ariaLabel={m.website_technology_split_title()}>
-	<div class="website-container">
-		<SectionHeading>
-			{#snippet title()}{m.website_technology_split_title()}{/snippet}
-			{#snippet subtitle()}{m.website_technology_split_subtitle()}{/snippet}
-		</SectionHeading>
-
-		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-5">
-			<div class="surface border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8 md:col-span-2">
-				<TagBadge label={m.website_technology_yandex_label()} size="sm" />
-				<h3 class="text-foreground mt-4 text-xl font-bold">{m.website_technology_yandex_title()}</h3>
-				<ul class="border-border mt-5 space-y-3 border-t pt-5 text-sm">
-					{#each yandexCapabilities as capability (capability.text)}
-						<li class="flex items-start gap-3">
-							<capability.icon class="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-							<span class="text-muted-foreground text-pretty">{capability.text()}</span>
-						</li>
-					{/each}
-				</ul>
-			</div>
-
-			<div class="surface border-surface-border shadow-soft-lg rounded-2xl border p-6 sm:p-8 md:col-span-3">
-				<TagBadge label={m.website_technology_alloya_label()} size="sm" />
-				<h3 class="text-foreground mt-4 text-xl font-bold">{m.website_technology_alloya_title()}</h3>
-				<ul class="border-border mt-5 grid gap-3 border-t pt-5 text-sm sm:grid-cols-2">
-					{#each alloyaCapabilities as capability (capability.text)}
-						<li class="flex items-start gap-3">
-							<capability.icon class="text-primary mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-							<span class="text-foreground text-pretty">{capability.text()}</span>
-						</li>
-					{/each}
-				</ul>
-			</div>
-		</div>
-	</div>
-</Section>
 
 <Section ariaLabel={m.website_technology_benchmark_title()}>
 	<div class="website-container">
@@ -372,25 +299,24 @@
 	</div>
 </Section>
 
-<Section ariaLabel={m.website_technology_testing_title()}>
+<Section ariaLabel={m.website_technology_controls_title()}>
 	<div class="website-container">
 		<SectionHeading>
-			{#snippet title()}{m.website_technology_testing_title()}{/snippet}
-			{#snippet subtitle()}{m.website_technology_testing_subtitle()}{/snippet}
+			{#snippet title()}{m.website_technology_controls_title()}{/snippet}
 		</SectionHeading>
 
-		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-2">
-			{#each testing as practice (practice.title)}
-				<FeatureCard icon={practice.icon} title={practice.title()} description={practice.description()} />
+		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3">
+			{#each controls as control (control.title)}
+				<FeatureCard icon={control.icon} title={control.title()} description={control.description()} />
 			{/each}
 		</div>
 	</div>
 </Section>
 
-<CtaSection
-	title={m.website_technology_cta_title()}
-	subtitle={m.website_technology_cta_subtitle()}
-	compact
-	primaryHref="/"
-	primaryLabel={m.website_demo_link()}
-/>
+<CtaSection title={m.website_technology_cta_title()} subtitle={m.website_technology_cta_subtitle()} compact>
+	<LiveDemoCall class="mt-3">
+		<Button href="/register" variant="outline" size="lg" class="px-8">
+			{m.website_pricing_alt_cta_register()}
+		</Button>
+	</LiveDemoCall>
+</CtaSection>

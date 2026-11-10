@@ -76,11 +76,17 @@
 	import { CONTACTS } from '#lib/identity.js';
 	import FaqSection from '#lib/components/website/FaqSection.svelte';
 	import CtaSection from '#lib/components/website/CtaSection.svelte';
+	import WebsiteFooter from '#lib/components/website/WebsiteFooter.svelte';
+	import TrustBar from '#lib/components/website/TrustBar.svelte';
 	import { aboutValueMessages, faqItems, PRICING_FAQ_KEYS } from '#lib/i18n/lookups-website.js';
 	import * as websiteMessages from '#lib/i18n/messages-website.js';
 	import { STATUS_VARIANTS, StatusBadge, statusVariant } from '#lib/components/ui/status-badge/index.js';
 	import {
 		ArrowRight,
+		AudioLines,
+		Clock3,
+		Gift,
+		Server,
 		ExternalLink,
 		Check,
 		CircleCheck,
@@ -286,11 +292,34 @@
 		</div>
 	</section>
 
+	<section id="website-trust" class="space-y-4">
+		<h2 class="text-xl font-semibold">Website trust: concise facts</h2>
+		<TrustBar
+			items={[
+				{ icon: Server, label: websiteMessages.website_trust_152fz() },
+				{ icon: Clock3, label: websiteMessages.website_trust_availability() },
+				{ icon: AudioLines, label: websiteMessages.website_trust_yandexai() },
+				{ icon: Gift, label: websiteMessages.website_trust_zerosetup() }
+			]}
+		/>
+	</section>
+
 	<section id="website-demo" class="space-y-4">
 		<h2 class="text-xl font-semibold">Website demo: inbound call</h2>
 		<div class="surface border-surface-border shadow-soft-sm rounded-2xl border p-6 text-center sm:p-8">
 			<LiveDemoCall class="mt-0" />
 		</div>
+		<CtaSection
+			title={websiteMessages.website_verticals_avtoservisy_cta_title()}
+			subtitle={websiteMessages.website_verticals_avtoservisy_cta_subtitle()}
+			compact
+		>
+			<LiveDemoCall class="mt-3">
+				<Button href="/register" variant="outline" size="lg" class="px-8">
+					{websiteMessages.website_pricing_alt_cta_register()}
+				</Button>
+			</LiveDemoCall>
+		</CtaSection>
 	</section>
 
 	<section id="website-typography" class="space-y-4">
@@ -326,7 +355,9 @@
 	</section>
 
 	<section id="website-composition" class="space-y-4">
-		<h2 class="text-xl font-semibold">Website composition: hero, introduction, founders, content, FAQ and CTA</h2>
+		<h2 class="text-xl font-semibold">
+			Website composition: hero, introduction, founders, content, FAQ, CTA and footer
+		</h2>
 		<p class="text-muted-foreground text-sm">
 			Real website components and copy, not a miniature. Each section owns the space below it. The hero owns the
 			transition into the first section. Major sections have more separation than headings and related content. The
@@ -382,7 +413,7 @@
 					<SectionHeading>
 						{#snippet title()}{websiteMessages.website_about_values_title()}{/snippet}
 					</SectionHeading>
-					<div class="mx-auto grid max-w-4xl gap-6 sm:grid-cols-3">
+					<div class="mx-auto grid max-w-4xl gap-6 md:grid-cols-3">
 						{#each [{ key: 'humanity', icon: Heart }, { key: 'simplicity', icon: Zap }, { key: 'reliability', icon: ShieldCheck }] as value (value.key)}
 							<FeatureCard
 								icon={value.icon}
@@ -398,8 +429,12 @@
 				title={websiteMessages.website_cta_title()}
 				subtitle={websiteMessages.website_cta_subtitle()}
 				compact
-				primaryHref="/pricing"
+				primaryHref="/register"
+				primaryLabel={websiteMessages.website_pricing_alt_cta_register()}
+				secondaryHref="/pricing"
+				secondaryLabel={websiteMessages.website_cta_primary()}
 			/>
+			<WebsiteFooter />
 		</div>
 	</section>
 
@@ -547,6 +582,9 @@
 				</div>
 				<div class="space-y-3">
 					<h3 class="font-medium">Current tariff · status, not a choice</h3>
+					<p class="text-muted-foreground text-sm">
+						Click or tap the daily call estimate to read its assumptions; Enter opens it and Escape closes it.
+					</p>
 					<TierCard
 						tierKey="sprout"
 						price={9900}

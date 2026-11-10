@@ -4,7 +4,8 @@
 
 	import { page } from '$app/state';
 	import { cn } from '#lib/utils/index.js';
-	import { ArrowRight, Shield, Server, Sparkles, Gift } from '@lucide/svelte';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { ArrowRight, Clock3, Server, AudioLines, Gift } from '@lucide/svelte';
 	import { LEGAL } from '#lib/legal.js';
 	import { BRAND } from '#lib/identity.js';
 	import PageMeta from '#lib/components/website/PageMeta.svelte';
@@ -120,9 +121,9 @@
 <TrustBar
 	label={m.website_sections_verticaltrust()}
 	items={[
-		{ icon: Shield, label: m.website_trust_152fz() },
-		{ icon: Server, label: m.website_trust_ruhosted() },
-		{ icon: Sparkles, label: m.website_trust_yandexai() },
+		{ icon: Clock3, label: m.website_trust_availability() },
+		{ icon: Server, label: m.website_trust_152fz() },
+		{ icon: AudioLines, label: m.website_trust_yandexai() },
 		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />
@@ -184,18 +185,18 @@
 				<a
 					href={`/solutions/${other.slug}`}
 					data-pressable
-					class="surface border-surface-border group hover:shadow-soft-sm duration-slow flex items-center gap-4 rounded-xl border p-5 transition-[transform,box-shadow] hover:-translate-y-0.5"
+					class="surface border-surface-border shadow-soft hover:shadow-soft-lg card-interactive focus-visible:ring-ring group flex items-center gap-4 rounded-xl border p-5 focus-visible:ring-2 focus-visible:outline-none"
 				>
 					<div
 						class={cn('flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white', other.colorClass)}
 					>
 						<other.icon class="h-6 w-6" aria-hidden="true" />
 					</div>
-					<div class="min-w-0 flex-1">
+					<div class="min-w-0 flex-1 self-start">
 						<p class="text-foreground text-sm font-semibold">
 							{otherMsgs?.navLabel()}
 						</p>
-						<p class="text-muted-foreground truncate text-xs">
+						<p class="text-muted-foreground text-xs">
 							{otherMsgs?.navTagline()}
 						</p>
 					</div>
@@ -213,8 +214,10 @@
 	title={msgs?.ctaTitle() ?? m.website_pricing_alt_title()}
 	subtitle={msgs?.ctaSubtitle() ?? m.website_pricing_alt_subtitle()}
 	compact
-	primaryHref="/register"
-	primaryLabel={m.website_pricing_tier_cta()}
-	secondaryHref="/pricing"
-	secondaryLabel={m.website_cta_primary()}
-/>
+>
+	<LiveDemoCall class="mt-3">
+		<Button href="/register" variant="outline" size="lg" class="px-8">
+			{m.website_pricing_alt_cta_register()}
+		</Button>
+	</LiveDemoCall>
+</CtaSection>

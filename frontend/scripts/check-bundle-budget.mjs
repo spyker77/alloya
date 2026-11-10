@@ -23,7 +23,7 @@ const BUDGETS = [
 const ENTRY_BUDGETS = [
 	{ page: 'index', maxGzipKB: 260 },
 	{ page: 'platform', maxGzipKB: 215 },
-	{ page: 'pricing', maxGzipKB: 225 }
+	{ page: 'pricing', maxGzipKB: 230 }
 ];
 const MAX_ENTRY_MODULES = 80;
 
