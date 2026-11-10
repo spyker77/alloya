@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '#lib/i18n/messages-shared.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import { cn } from '#lib/utils/index.js';
 	import { Eye, EyeOff } from '@lucide/svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
@@ -26,7 +27,7 @@
 	{id}
 	type={visible ? 'text' : 'password'}
 	bind:value
-	class={className}
+	class={cn('pr-14', className)}
 	{disabled}
 	aria-describedby={capsLockOn ? capsId : undefined}
 	onkeydown={onKeyEvent}

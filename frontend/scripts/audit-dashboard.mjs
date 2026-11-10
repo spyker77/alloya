@@ -1,6 +1,6 @@
-import { chromium } from 'playwright';
+import { auditSettings, readInputMode, verifyInputMode, verifyViewportWidth } from './audit-browser.mjs';
 
-const BASE = process.env.AUDIT_BASE ?? 'http://localhost:5173';
+const BASE = process.env.AUDIT_BASE ?? 'http://localhost';
 const EMAIL = process.env.AUDIT_EMAIL ?? 'demo@alloya.ru';
 const PASSWORD = process.env.AUDIT_PASSWORD ?? 'DemoPass0+';
 
@@ -101,7 +101,7 @@ async function auditSidebarMotion(page) {
 	});
 }
 
-async function auditPage(page, path, viewport) {
+async function auditPage(page, path, viewport, profile) {
 	const errors = [];
 	const onConsole = (m) => m.type() === 'error' && errors.push(m.text().slice(0, 120));
 	const onPageError = (e) => errors.push(String(e).slice(0, 120));
@@ -110,6 +110,8 @@ async function auditPage(page, path, viewport) {
 	await page.setViewportSize(viewport);
 	await page.goto(`${BASE}${path}`, { waitUntil: 'networkidle' });
 	await page.waitForTimeout(900);
+	verifyInputMode(await page.evaluate(readInputMode), profile);
+	verifyViewportWidth(await page.evaluate(() => window.innerWidth), viewport.width);
 
 	const found = await page.evaluate(() => {
 		const visible = (el) => {
@@ -198,64 +200,105 @@ async function auditPage(page, path, viewport) {
 	return { ...found, identifiers, latin, errors };
 }
 
-const browser = await chromium.launch();
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-const page = await context.newPage();
-await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-await page.fill('input[type="email"]', EMAIL);
-await page.fill('input[type="password"]', PASSWORD);
-await page.click('button[type="submit"]');
-for (let i = 0; i < 40 && !page.url().includes('/dashboard'); i += 1) await page.waitForTimeout(250);
-if (!page.url().includes('/dashboard')) {
-	console.error(`login failed as ${EMAIL} — is the dev stack seeded?`);
-	process.exit(1);
+async function auditProfile(browser, name, profile, colorScheme) {
+	const context = await browser.newContext({ ...profile, colorScheme });
+	try {
+		const page = await context.newPage();
+		const input = await page.evaluate(readInputMode);
+		verifyInputMode(input, profile);
+		console.log(`${name}: ${JSON.stringify({ ...profile, input })}`);
+		await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
+		await page.fill('input[type="email"]', EMAIL);
+		await page.fill('input[type="password"]', PASSWORD);
+		const submit = page.locator('button[type="submit"]');
+		if (profile.hasTouch) await submit.tap();
+		else await submit.click();
+		for (let i = 0; i < 40 && !page.url().includes('/dashboard'); i += 1) await page.waitForTimeout(250);
+		if (!page.url().includes('/dashboard')) {
+			throw new Error(`Login failed for ${name} — is the dev stack seeded?`);
+		}
+
+		const bad = [];
+		const review = [];
+		for (const path of PAGES) {
+			const initial = await auditPage(page, path, profile.viewport, profile);
+			const variants = [['initial', initial]];
+			if (path === '/dashboard' && profile.viewport.width >= 1024) {
+				if (!(await page.locator('aside').isVisible())) throw new Error(`${name}: desktop sidebar is hidden`);
+				const collapse = await auditSidebarMotion(page);
+				variants.push([
+					'toggled sidebar, short window',
+					await auditPage(page, path, { width: profile.viewport.width, height: 466 }, profile)
+				]);
+				const expand = await auditSidebarMotion(page);
+				for (const [direction, result] of [
+					['collapse', collapse],
+					['expand', expand]
+				]) {
+					if (result.movement > 1 || result.overflow > 0 || result.undersized)
+						bad.push(`sidebar ${direction}: ${JSON.stringify(result)}`);
+				}
+			}
+			const mobile = await auditPage(page, path, { width: 390, height: 844 }, profile);
+			variants.push(['narrow', mobile]);
+			const issues = [];
+			for (const [label, result] of variants) {
+				if (result.overflow > 1) issues.push(`${label}: overflow ${result.overflow}px`);
+				if (!result.pageHeader) issues.push(`${label}: missing page header`);
+				else {
+					if (result.pageHeader.titleHeight < 44) issues.push(`${label}: title row below 44px`);
+					if (result.pageHeader.emptyActionsVisible) issues.push(`${label}: empty actions reserve layout space`);
+				}
+				if (result.sidebarLayout?.overflow > 0)
+					issues.push(`${label}: sidebar overflow ${result.sidebarLayout.overflow}px`);
+				if (result.sidebarLayout?.clippedControls.length)
+					issues.push(`${label}: sidebar clips ${result.sidebarLayout.clippedControls.join(', ')}`);
+				if (result.errors.length) issues.push(`${label}: console: ${[...new Set(result.errors)].join(' | ')}`);
+			}
+			if (initial.identifiers.length) issues.push(`identifier on screen: ${initial.identifiers.join(' | ')}`);
+			if (initial.latin.length) issues.push(`latin in russian copy: ${initial.latin.join(' | ')}`);
+			if (initial.duplicateControls.length)
+				issues.push(`duplicate control in a row: ${initial.duplicateControls.join(' | ')}`);
+			if (initial.deadEnds.length) issues.push(`empty state with no action: ${initial.deadEnds.join(' | ')}`);
+			if (issues.length) bad.push(`${path}\n    ${issues.join('\n    ')}`);
+			if (mobile.clipped.length) review.push(`${path}: truncated at 390px — ${mobile.clipped.slice(0, 3).join(' | ')}`);
+		}
+
+		console.log(`\nAUDITED ${PAGES.length} dashboard screens [${name}]\n`);
+		console.log(bad.length ? bad.join('\n') : 'no objective issues found');
+		if (review.length)
+			console.log(
+				`\nREVIEW (truncation is often deliberate — read these, do not fail on them):\n  ${review.join('\n  ')}`
+			);
+		verifyInputMode(await page.evaluate(readInputMode), profile);
+		return bad.length ? 1 : 0;
+	} finally {
+		await context.close();
+	}
 }
 
-const bad = [];
-const review = [];
-for (const path of PAGES) {
-	const desktop = await auditPage(page, path, { width: 1440, height: 1000 });
-	const variants = [['desktop', desktop]];
-	if (path === '/dashboard') {
-		const collapse = await auditSidebarMotion(page);
-		variants.push(['toggled sidebar, short window', await auditPage(page, path, { width: 1440, height: 466 })]);
-		const expand = await auditSidebarMotion(page);
-		for (const [direction, result] of [
-			['collapse', collapse],
-			['expand', expand]
-		]) {
-			if (result.movement > 1 || result.overflow > 0 || result.undersized)
-				bad.push(`sidebar ${direction}: ${JSON.stringify(result)}`);
+async function main() {
+	const settings = auditSettings(process.env);
+	const playwright = await import('playwright');
+	const browser = await playwright[settings.engine].launch(settings.launchOptions);
+	try {
+		console.log(`Engine: ${settings.engine} ${browser.version()}, theme: ${settings.colorScheme}`);
+		let failed = false;
+		for (const [name, profile] of settings.profiles) {
+			const result = await auditProfile(browser, name, profile, settings.colorScheme);
+			failed ||= result !== 0;
 		}
+		process.exitCode = failed ? 1 : 0;
+	} finally {
+		await browser.close();
 	}
-	const mobile = await auditPage(page, path, { width: 390, height: 844 });
-	variants.push(['mobile', mobile]);
-	const issues = [];
-	for (const [label, result] of variants) {
-		if (!result.pageHeader) issues.push(`${label}: missing page header`);
-		else {
-			if (result.pageHeader.titleHeight < 44) issues.push(`${label}: title row below 44px`);
-			if (result.pageHeader.emptyActionsVisible) issues.push(`${label}: empty actions reserve layout space`);
-		}
-		if (result.sidebarLayout?.overflow > 0)
-			issues.push(`${label}: sidebar overflow ${result.sidebarLayout.overflow}px`);
-		if (result.sidebarLayout?.clippedControls.length)
-			issues.push(`${label}: sidebar clips ${result.sidebarLayout.clippedControls.join(', ')}`);
-		if (result.errors.length) issues.push(`${label}: console: ${[...new Set(result.errors)].join(' | ')}`);
-	}
-	if (desktop.identifiers.length) issues.push(`identifier on screen: ${desktop.identifiers.join(' | ')}`);
-	if (desktop.latin.length) issues.push(`latin in russian copy: ${desktop.latin.join(' | ')}`);
-	if (desktop.duplicateControls.length)
-		issues.push(`duplicate control in a row: ${desktop.duplicateControls.join(' | ')}`);
-	if (desktop.deadEnds.length) issues.push(`empty state with no action: ${desktop.deadEnds.join(' | ')}`);
-	if (mobile.overflow > 0) issues.push(`MOBILE overflow ${mobile.overflow}px`);
-	if (issues.length) bad.push(`${path}\n    ${issues.join('\n    ')}`);
-	if (mobile.clipped.length) review.push(`${path}: truncated at 390px — ${mobile.clipped.slice(0, 3).join(' | ')}`);
 }
 
-console.log(`\nAUDITED ${PAGES.length} dashboard screens (desktop + mobile)\n`);
-console.log(bad.length ? bad.join('\n') : 'no objective issues found');
-if (review.length)
-	console.log(`\nREVIEW (truncation is often deliberate — read these, do not fail on them):\n  ${review.join('\n  ')}`);
-await browser.close();
-process.exit(bad.length ? 1 : 0);
+if (import.meta.main) {
+	try {
+		await main();
+	} catch (error) {
+		console.error(`AUDIT FAILED: ${error.message}`);
+		process.exitCode = 1;
+	}
+}

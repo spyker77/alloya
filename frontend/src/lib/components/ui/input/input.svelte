@@ -33,7 +33,7 @@
 </script>
 
 {#if hasAdornment}
-	<div class={cn('relative w-full text-base md:text-sm', wrapperClass)}>
+	<div class={cn('relative w-full text-base md:text-sm pointer-coarse:text-base', wrapperClass)}>
 		<input
 			{type}
 			bind:value

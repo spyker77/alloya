@@ -121,6 +121,14 @@ Prove fixture data reached the DOM before accepting assertions. Inspect below-th
 
 `npm run audit-dashboard` is the objective half, not a substitute for inspection. Its truncation REVIEW items require judgment. `npm run audit-billing-states` covers status/provider/admission combinations; verify stubbed permissions agree with the backend. Validate new audit rules with known defects and count false positives.
 
+### Mobile release checks
+
+For shared navigation, forms, dialogs, touch controls or demo-entry changes, use the bounded journey bank in [frontend adaptive QA](../frontend/README.md#adaptive-layout-qa). Run affected journeys on touch-capable Chromium and WebKit, retain a fine-pointer desktop control, and verify coarse input at a wide viewport. Before measuring, confirm `pointer`, `hover` and touch-point signals: a narrow mouse viewport or forced stylesheet is not touch emulation. `scripts/audit-browser.mjs` supplies that setup to both existing page audits; `tests/audit-browser.test.ts` rejects narrow mouse results presented as touch and mismatched hover/input states. These are instrument controls, not product-layout certification.
+
+Prioritize ad landing → demo/registration, assistant setup and call review. Exercise state transitions and recovery, not every viewport against every page. Keep the existing full-page audits as broad layout coverage, and run the deeper bank when its shared owners change. E2E remains a local release check; do not add a scheduled crawl, per-PR browser matrix or more source-string assertions to claim mobile coverage.
+
+Record engine/version, input capability, viewport, build identity and each journey outcome in the existing ignored run output. Report physical-device checks separately: iPhone Safari and the reported Firefox configuration, plus Android Chrome where available. Keyboard/autofill, dialer return, permission prompts and background audio require device evidence for the affected journey. Missing equipment stays explicitly unverified; neither a WebKit run nor Duo-sized screenshots close that gap. Select representative devices from actual traffic and conversion failures; novel-device dimensions supplement, rather than replace, common-phone coverage.
+
 For playback/visibility issues, use `make verify-sync`, checking actual playback progression, visibility and WebAudio state. Hidden browser surfaces may suspend rAF or throttle timers. Finishing animations can inspect final layout only; it cannot certify motion or return-from-background playback. Recorder capacity uses `make manual M=probe_recorder_concurrency`; measure each recorder's own lifetime rather than charging thread-startup delay to every recording.
 
 ## Did the added complexity help?

@@ -55,7 +55,11 @@
 	{/snippet}
 
 	{#if href}
-		<a {href} aria-current={current ? 'page' : undefined} class={cn('flex items-center gap-2.5', className)}>
+		<a
+			{href}
+			aria-current={current ? 'page' : undefined}
+			class={cn('flex items-center gap-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11', className)}
+		>
 			{@render content()}
 		</a>
 	{:else}

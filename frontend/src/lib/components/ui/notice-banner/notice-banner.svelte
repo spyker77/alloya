@@ -31,7 +31,7 @@
 						type="button"
 						onclick={onDismiss}
 						aria-label={dismissLabel}
-						class="text-foreground/50 hover:text-foreground focus-visible:ring-ring cursor-pointer rounded-full p-1 focus-visible:ring-2 focus-visible:outline-none"
+						class="text-foreground/50 hover:text-foreground focus-visible:ring-ring inline-flex cursor-pointer items-center justify-center rounded-full p-1 focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 					>
 						<X class="h-4 w-4" aria-hidden="true" />
 					</button>

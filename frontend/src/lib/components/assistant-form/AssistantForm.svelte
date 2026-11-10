@@ -338,13 +338,13 @@
 </script>
 
 <Card>
-	<CardHeader class="flex-row items-center gap-4 space-y-0">
+	<CardHeader class="flex-row items-center gap-4 space-y-0 pointer-coarse:items-start">
 		{#if profileSlot}
 			<div class="shrink-0">
 				{@render profileSlot()}
 			</div>
 		{/if}
-		<div class="flex flex-1 flex-col space-y-1.5">
+		<div class="flex flex-1 flex-col space-y-1.5" class:min-h-16={!!profileSlot} class:justify-center={!!profileSlot}>
 			<CardTitle>{m.assistants_form_basicinfo()}</CardTitle>
 			{#if hiredAtLabel}<CardDescription>{hiredAtLabel}</CardDescription>{/if}
 		</div>

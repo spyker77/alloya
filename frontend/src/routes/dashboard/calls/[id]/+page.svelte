@@ -1156,7 +1156,7 @@
 									{#if call?.assistant_id && !isTeamCall}
 										<a
 											href="/dashboard/assistants/{call?.assistant_id}"
-											class="text-muted-foreground hover:text-primary mt-3 inline-flex items-center gap-1 text-xs transition-colors"
+											class="text-muted-foreground hover:text-primary mt-3 inline-flex items-center gap-1 text-xs transition-colors pointer-coarse:min-h-11"
 										>
 											{m.calls_details_recordingenable()}
 											<ArrowRight class="h-3 w-3" />

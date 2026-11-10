@@ -81,7 +81,7 @@
 					<Command.Input
 						bind:value={search}
 						placeholder={searchPlaceholder}
-						class="placeholder:text-muted-foreground flex h-10 w-full border-0 bg-transparent text-sm focus-visible:ring-0 focus-visible:outline-none"
+						class="placeholder:text-muted-foreground flex h-10 w-full border-0 bg-transparent text-sm focus-visible:ring-0 focus-visible:outline-none pointer-coarse:h-11"
 					/>
 				</div>
 				<Command.List class="max-h-60 overflow-y-auto p-1">
@@ -93,7 +93,7 @@
 							value={opt.label}
 							keywords={opt.keywords}
 							onSelect={() => choose(opt.value)}
-							class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-2 rounded-full px-2 py-2 text-sm transition-colors"
+							class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-2 rounded-full px-2 py-2 text-sm transition-colors pointer-coarse:min-h-11"
 						>
 							<Check class={cn('h-4 w-4 shrink-0', opt.value === value ? 'opacity-100' : 'opacity-0')} />
 							<span class="truncate">{opt.label}</span>

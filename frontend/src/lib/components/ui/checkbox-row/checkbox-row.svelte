@@ -29,7 +29,9 @@
 	class={cn(
 		'flex items-start',
 		disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
-		variant === 'default' ? 'border-border hover:bg-muted/30 gap-3 rounded-xl border p-3 transition-colors' : 'gap-2.5'
+		variant === 'default'
+			? 'border-border hover:bg-muted/30 gap-3 rounded-xl border p-3 transition-colors'
+			: 'gap-2.5 pointer-coarse:min-h-11 pointer-coarse:py-3'
 	)}
 >
 	<Checkbox {id} bind:checked {disabled} {required} {onchange} />

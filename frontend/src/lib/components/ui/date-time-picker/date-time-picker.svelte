@@ -116,22 +116,23 @@
 
 	<DatePicker.Portal>
 		<DatePicker.Content
-			class="glass text-popover-foreground border-border shadow-soft-lg z-(--z-floating) rounded-xl border p-4"
+			class="glass text-popover-foreground border-border shadow-soft-lg z-(--z-floating) max-h-[var(--bits-floating-available-height)] overflow-y-auto rounded-xl border p-4 pointer-coarse:p-1"
 			sideOffset={4}
+			collisionPadding={0}
 		>
 			<DatePicker.Calendar>
 				{#snippet children({ months, weekdays })}
 					<DatePicker.Header class="flex items-center justify-between pb-3">
 						<DatePicker.PrevButton
 							data-pressable
-							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors"
+							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 						>
 							<ChevronLeft class="h-4 w-4" />
 						</DatePicker.PrevButton>
 						<DatePicker.Heading class="text-sm font-medium" />
 						<DatePicker.NextButton
 							data-pressable
-							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors"
+							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 						>
 							<ChevronRight class="h-4 w-4" />
 						</DatePicker.NextButton>
@@ -142,7 +143,9 @@
 							<DatePicker.GridHead>
 								<DatePicker.GridRow class="flex w-full">
 									{#each weekdays as day (day)}
-										<DatePicker.HeadCell class="text-muted-foreground w-9 text-center text-xs font-medium">
+										<DatePicker.HeadCell
+											class="text-muted-foreground w-9 text-center text-xs font-medium pointer-coarse:w-11"
+										>
 											{day.slice(0, 2)}
 										</DatePicker.HeadCell>
 									{/each}
@@ -155,7 +158,7 @@
 											<DatePicker.Cell {date} month={month.value} class="relative p-0 text-center text-sm">
 												<DatePicker.Day
 													class={cn(
-														'duration-fast relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-transparent bg-transparent text-sm font-normal transition-colors',
+														'duration-fast relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-transparent bg-transparent text-sm font-normal transition-colors pointer-coarse:h-11 pointer-coarse:w-11',
 														'hover:bg-muted',
 														'data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:font-medium',
 														'data-[disabled]:text-muted-foreground/30 data-[disabled]:pointer-events-none',
@@ -193,7 +196,7 @@
 
 			<div class="border-border mt-3 flex items-center gap-2 border-t pt-3">
 				<DatePicker.Input
-					class="border-input bg-background flex flex-1 items-center rounded-md border px-2 py-1.5 text-sm"
+					class="border-input bg-background flex flex-1 items-center rounded-md border px-2 py-1.5 text-sm pointer-coarse:min-h-11"
 				>
 					{#snippet children({ segments })}
 						{#each segments as { part, value: segValue }, i (part + i)}

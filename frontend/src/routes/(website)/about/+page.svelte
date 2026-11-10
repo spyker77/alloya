@@ -82,10 +82,10 @@
 					{m.website_about_location_description()}
 				</p>
 			</div>
-			<div class="flex items-center gap-2 text-sm">
-				<Shield class="text-primary h-4 w-4" aria-hidden="true" />
-				<a href="/privacy" class="website-text-link">{m.website_footer_privacy()}</a>
-			</div>
+			<a href="/privacy" class="website-text-link inline-flex items-center gap-2 text-sm">
+				<Shield class="h-4 w-4 shrink-0" aria-hidden="true" />
+				<span>{m.website_footer_privacy()}</span>
+			</a>
 		</div>
 	</div>
 </Section>

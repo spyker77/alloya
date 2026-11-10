@@ -53,11 +53,13 @@
 	}
 </script>
 
-<div class="group relative inline-flex shrink-0">
+<div
+	class="group relative inline-flex shrink-0 pointer-coarse:flex-col pointer-coarse:items-center pointer-coarse:gap-1"
+>
 	<Avatar {name} {id} {seed} avatarUrl={previewUrl} {size} />
 
 	<div
-		class="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-full bg-black/60 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100"
+		class="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-full bg-black/60 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:static pointer-coarse:bg-transparent pointer-coarse:opacity-100"
 	>
 		<button
 			type="button"
@@ -65,7 +67,7 @@
 			disabled={busy || disabled}
 			aria-label={canRemove ? m.assistants_avatar_replace() : m.assistants_avatar_upload()}
 			title={canRemove ? m.assistants_avatar_replace() : m.assistants_avatar_upload()}
-			class="focus-visible:ring-ring flex h-6 w-6 items-center justify-center rounded-full text-white transition-colors hover:text-white/80 focus:outline-none focus-visible:ring-2 disabled:cursor-wait"
+			class="focus-visible:ring-ring pointer-coarse:text-muted-foreground pointer-coarse:hover:text-foreground flex h-6 w-6 items-center justify-center rounded-full text-white transition-colors hover:text-white/80 focus:outline-none focus-visible:ring-2 disabled:cursor-wait pointer-coarse:h-11 pointer-coarse:w-11"
 		>
 			{#if busy}
 				<Spinner class="h-4 w-4" />
@@ -80,7 +82,7 @@
 				disabled={busy || disabled}
 				aria-label={m.assistants_avatar_remove()}
 				title={m.assistants_avatar_remove()}
-				class="focus-visible:ring-ring hover:text-destructive flex h-6 w-6 items-center justify-center rounded-full text-white transition-colors focus:outline-none focus-visible:ring-2 disabled:cursor-wait"
+				class="focus-visible:ring-ring hover:text-destructive pointer-coarse:text-muted-foreground pointer-coarse:hover:text-destructive flex h-6 w-6 items-center justify-center rounded-full text-white transition-colors focus:outline-none focus-visible:ring-2 disabled:cursor-wait pointer-coarse:h-11 pointer-coarse:w-11"
 			>
 				<Trash2 class="h-4 w-4" aria-hidden="true" />
 			</button>

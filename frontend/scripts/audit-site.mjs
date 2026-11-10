@@ -1,3 +1,5 @@
+import { auditSettings, readInputMode, verifyInputMode, verifyViewportWidth } from './audit-browser.mjs';
+
 export function sitemapPages(xml) {
 	const doc = new DOMParser().parseFromString(xml, 'application/xml');
 	if (doc.querySelector('parsererror') || doc.documentElement.localName !== 'urlset') {
@@ -44,8 +46,8 @@ export function pageFindings(row) {
 		failures.push(`canonical ${row.canonical}, expected ${row.expectedCanonical}`);
 	if (row.h1s?.length !== 1 || !row.h1s[0]?.trim())
 		failures.push(`h1 count ${row.h1s?.length ?? 0} (expected one nonempty heading)`);
-	if (row.overflow) failures.push(`desktop overflow ${row.overflow}px`);
-	if (row.mobileOverflow) failures.push(`mobile overflow ${row.mobileOverflow}px`);
+	if (row.overflow) failures.push(`initial viewport overflow ${row.overflow}px`);
+	if (row.mobileOverflow) failures.push(`narrow viewport overflow ${row.mobileOverflow}px`);
 	if (row.imgNoAlt) failures.push(`${row.imgNoAlt} img no alt`);
 	if (row.imgBroken?.length) failures.push(`broken img ${row.imgBroken.join(',')}`);
 	if (row.emptyLinks) failures.push(`${row.emptyLinks} empty link targets`);
@@ -59,18 +61,19 @@ export function reportResults(rows) {
 	const warnings = [];
 	for (const row of rows) {
 		const found = pageFindings(row);
-		if (found.failures.length) failures.push(`${row.path}\n    ${found.failures.join('\n    ')}`);
-		if (found.warnings.length) warnings.push(`${row.path}\n    ${found.warnings.join('\n    ')}`);
+		const label = row.profile ? `${row.path} [${row.profile}]` : row.path;
+		if (found.failures.length) failures.push(`${label}\n    ${found.failures.join('\n    ')}`);
+		if (found.warnings.length) warnings.push(`${label}\n    ${found.warnings.join('\n    ')}`);
 	}
 	if (!rows.length) failures.push('No pages audited');
-	console.log(`\nAUDITED ${rows.length} pages\n`);
+	console.log(`\nAUDITED ${rows.length} page/profile checks\n`);
 	if (failures.length) console.error(`FAILURES (${failures.length})\n${failures.join('\n')}`);
 	else console.log('No failures found');
 	if (warnings.length) console.warn(`\nADVISORY ONLY (${warnings.length})\n${warnings.join('\n')}`);
 	return failures.length ? 1 : 0;
 }
 
-async function auditPage(ctx, base, entry) {
+async function auditPage(ctx, base, entry, profile) {
 	const page = await ctx.newPage();
 	const errors = [],
 		failed = [];
@@ -95,6 +98,7 @@ async function auditPage(ctx, base, entry) {
 			const h1s = [...document.querySelectorAll('h1')].map((h) => h.textContent.trim());
 			const imgs = [...document.querySelectorAll('img')];
 			return {
+				viewportWidth: window.innerWidth,
 				title: document.title,
 				desc: q('meta[name="description"]')?.content ?? '',
 				ogImage: q('meta[property="og:image"]')?.content ?? '',
@@ -106,20 +110,24 @@ async function auditPage(ctx, base, entry) {
 				emptyLinks: [...document.querySelectorAll('a[href="#"], a:not([href])')].length
 			};
 		});
+		verifyInputMode(await page.evaluate(readInputMode), profile);
+		verifyViewportWidth(data.viewportWidth, profile.viewport.width);
 
 		await page.setViewportSize({ width: 375, height: 812 });
-		const mobileOverflow = await page.evaluate(async () => {
+		const narrow = await page.evaluate(async () => {
 			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 			const overflow = document.documentElement.scrollWidth - window.innerWidth;
-			return overflow > 1 ? overflow : 0;
+			return { overflow: overflow > 1 ? overflow : 0, width: window.innerWidth };
 		});
+		verifyViewportWidth(narrow.width, 375);
+		verifyInputMode(await page.evaluate(readInputMode), profile);
 
 		return {
 			path: entry.path,
 			expectedCanonical: entry.canonical,
 			status: resp?.status() ?? 0,
 			...data,
-			mobileOverflow,
+			mobileOverflow: narrow.overflow,
 			errors: [...new Set(errors)],
 			failed: [...new Set(failed)]
 		};
@@ -133,17 +141,28 @@ async function auditPage(ctx, base, entry) {
 async function main() {
 	const base = new URL(process.env.AUDIT_BASE ?? 'http://localhost');
 	if (!['http:', 'https:'].includes(base.protocol)) throw new Error('AUDIT_BASE must be an HTTP(S) URL');
-	const { chromium } = await import('playwright');
-	const browser = await chromium.launch(process.env.AUDIT_CHROME ? { executablePath: process.env.AUDIT_CHROME } : {});
+	const settings = auditSettings(process.env);
+	const playwright = await import('playwright');
+	const browser = await playwright[settings.engine].launch(settings.launchOptions);
 	try {
-		const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
-		const response = await ctx.request.get(new URL('/sitemap.xml', base).href);
-		if (response.status() !== 200) throw new Error(`Sitemap HTTP ${response.status()}`);
-		const parser = await ctx.newPage();
-		const pages = await parser.evaluate(sitemapPages, await response.text());
-		await parser.close();
+		console.log(`Engine: ${settings.engine} ${browser.version()}, theme: ${settings.colorScheme}`);
 		const rows = [];
-		for (const entry of pages) rows.push(await auditPage(ctx, base, entry));
+		for (const [name, profile] of settings.profiles) {
+			const ctx = await browser.newContext({ ...profile, colorScheme: settings.colorScheme });
+			try {
+				const parser = await ctx.newPage();
+				const input = await parser.evaluate(readInputMode);
+				verifyInputMode(input, profile);
+				console.log(`${name}: ${JSON.stringify({ ...profile, input })}`);
+				const response = await ctx.request.get(new URL('/sitemap.xml', base).href);
+				if (response.status() !== 200) throw new Error(`Sitemap HTTP ${response.status()}`);
+				const pages = await parser.evaluate(sitemapPages, await response.text());
+				await parser.close();
+				for (const entry of pages) rows.push({ ...(await auditPage(ctx, base, entry, profile)), profile: name });
+			} finally {
+				await ctx.close();
+			}
+		}
 		process.exitCode = reportResults(rows);
 	} finally {
 		await browser.close();

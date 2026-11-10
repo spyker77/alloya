@@ -297,7 +297,7 @@
 							variant="ghost"
 							size="sm"
 							onclick={removeContacts}
-							class="text-muted-foreground hover:text-destructive hover:bg-destructive/10 h-9 w-9 shrink-0 p-0"
+							class="text-muted-foreground hover:text-destructive hover:bg-destructive/10 h-9 w-9 shrink-0 p-0 pointer-coarse:h-11 pointer-coarse:w-11"
 							aria-label={m.campaigns_removecontacts()}
 						>
 							<Trash2 class="h-4 w-4" />

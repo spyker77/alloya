@@ -14,7 +14,8 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { StatCard, StatCardSkeleton } from '#lib/components/ui/stat-card/index.js';
 	import { AudioPlayer } from '#lib/components/ui/audio-player/index.js';
-	import { Avatar } from '#lib/components/ui/avatar/index.js';
+	import { Avatar, AvatarStageField } from '#lib/components/ui/avatar/index.js';
+	import AvatarEditable from '#lib/components/ui/avatar/avatar-editable.svelte';
 	import { CallChart } from '#lib/components/ui/chart/index.js';
 	import { MessageList } from '#lib/components/ui/message-list/index.js';
 	import { MoodSection } from '#lib/components/ui/mood-section/index.js';
@@ -161,6 +162,7 @@
 	let emailValue = $state('hello@alloya.ru');
 	let emails = $state(['owner@alloya.ru', 'reports.with.a.long.department.name@example-company.test']);
 	let passwordValue = $state('секрет');
+	let avatarFile = $state<File | null>(null);
 	let dateValue = $state('');
 	let segment = $state('day');
 	let activeTab = $state('profile');
@@ -1303,6 +1305,20 @@
 		</Card>
 		<Card>
 			<CardContent class="space-y-4 p-6">
+				<h3 class="font-semibold">Avatar actions · mouse, keyboard and touch</h3>
+				<p class="text-muted-foreground text-sm">
+					Stage and remove a local image without saving. Touch actions stay visible below the avatar, with separate 44px
+					targets; mouse actions appear over it on hover or keyboard focus.
+				</p>
+				<div class="flex flex-wrap items-start gap-6">
+					<AvatarStageField name="Алиса" bind:file={avatarFile} />
+					<AvatarEditable name="Загрузка" busy canRemove onpick={() => {}} />
+					<AvatarEditable name="Недоступно" disabled canRemove onpick={() => {}} />
+				</div>
+			</CardContent>
+		</Card>
+		<Card>
+			<CardContent class="space-y-4 p-6">
 				<HandoverDivider variant="teammate" target="Мария из отдела продаж" note="Клиент просит человека" />
 				<HandoverDivider variant="failed" target="оператор" />
 				<LoadError message="Не удалось загрузить список звонков." onRetry={() => {}} />
@@ -1352,7 +1368,7 @@
 				{#snippet action()}
 					<a
 						href="/dashboard/assistants"
-						class="text-muted-foreground hover:text-primary mt-3 inline-flex items-center gap-1 text-xs transition-colors"
+						class="text-muted-foreground hover:text-primary mt-3 inline-flex items-center gap-1 text-xs transition-colors pointer-coarse:min-h-11"
 					>
 						Включить запись
 						<ArrowRight class="h-3 w-3" />

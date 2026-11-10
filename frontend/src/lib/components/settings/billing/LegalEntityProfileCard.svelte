@@ -474,7 +474,7 @@
 								href={legalProfile.invoice_pdf_url}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="text-primary hover:text-primary/80 mt-3 inline-flex items-center gap-1 text-xs font-medium underline-offset-2 hover:underline"
+								class="text-primary hover:text-primary/80 mt-3 inline-flex items-center gap-1 text-xs font-medium underline-offset-2 hover:underline pointer-coarse:min-h-11"
 							>
 								{m.settings_legal_invoice_download_pdf()}
 								<Download class="h-3 w-3" />
