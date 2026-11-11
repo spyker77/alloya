@@ -209,7 +209,6 @@ export const website_footer_tagline = (): string => 'ИИ, который бер
 export const website_footer_terms = (): string => 'Условия использования';
 export const website_foundertelegram = (p: { name: string | number }): string => `${p.name} в Telegram`;
 export const website_hero_badge = (): string => 'Голосовой ИИ для бизнеса';
-export const website_hero_secondarycta = (): string => 'ИИ-сотрудники, которые берут трубку';
 export const website_hero_subtitle = (): string => '*и не уходит на обед';
 export const website_hero_titlehighlight = (): string => 'слушаю.»';
 export const website_hero_titleline1 = (): string => '«Алло, я ';

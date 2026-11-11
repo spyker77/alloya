@@ -1,18 +1,7 @@
 <script lang="ts">
 	import * as m from '#lib/i18n/messages-website.js';
 
-	import { Button } from '#lib/components/ui/button/index.js';
-	import {
-		Brain,
-		UsersRound,
-		Clock3,
-		Headphones,
-		AudioLines,
-		ArrowRight,
-		Server,
-		Sparkles,
-		Gift
-	} from '@lucide/svelte';
+	import { Brain, UsersRound, Clock3, Headphones, AudioLines, Server, Sparkles, Gift } from '@lucide/svelte';
 	import PageMeta from '#lib/components/website/PageMeta.svelte';
 	import Section from '#lib/components/website/Section.svelte';
 	import SectionHeading from '#lib/components/website/SectionHeading.svelte';
@@ -53,13 +42,6 @@
 	</p>
 
 	<LiveDemoCall />
-
-	<div class="mt-6 flex flex-wrap items-center justify-center gap-4">
-		<Button href="/platform" variant="link" class="h-auto min-h-11 max-w-full gap-2 whitespace-normal">
-			<span class="text-balance">{m.website_hero_secondarycta()}</span>
-			<ArrowRight class="h-4 w-4" aria-hidden="true" />
-		</Button>
-	</div>
 </HeroSection>
 
 <TrustBar
