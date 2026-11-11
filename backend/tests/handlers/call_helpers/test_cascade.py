@@ -3314,6 +3314,9 @@ async def test_delayed_native_recognition_preserves_correction_evidence_and_deli
     "transcript,outcome",
     [
         ("", "answer"),
+        ("", "retrieval"),
+        ("Не перезванивайте. Сколько стоит детская стрижка?", "retrieval"),
+        ("", "retrieval-callback"),
         ("", "clarification"),
         ("Нет, детская стрижка", "clarification"),
         ("…", "answer"),
@@ -3326,6 +3329,9 @@ async def test_delayed_native_recognition_preserves_correction_evidence_and_deli
     ],
     ids=[
         "empty",
+        "retrieval",
+        "withdrawal-during-retrieval",
+        "callback-during-retrieval",
         "empty-clarification",
         "corrected-clarification",
         "junk",
@@ -3355,7 +3361,9 @@ async def test_new_input_resolves_before_an_unheard_native_outcome(
 
     async def paused_generation(**kwargs):
         attempted.append(kwargs)
-        if len(attempted) == 1:
+        if len(attempted) == 1 and not (
+            transcript and outcome == "retrieval" and transcript in str(kwargs["messages"])
+        ):
             entered.set()
             await generated.wait()
             response = await create(**kwargs)
@@ -3366,13 +3374,13 @@ async def test_new_input_resolves_before_an_unheard_native_outcome(
                     ),
                     kwargs,
                 )
-            if outcome in {"end", "callback", "clarification"}:
+            if outcome in {"end", "callback", "retrieval-callback", "clarification"}:
                 return completion_response(
                     _completion(
                         {
                             "action": "end" if outcome == "end" else "stay",
-                            "actions": ["schedule_callback"] if outcome == "callback" else [],
-                            "callback": CALLBACK if outcome == "callback" else None,
+                            "actions": ["schedule_callback"] if outcome in {"callback", "retrieval-callback"} else [],
+                            "callback": CALLBACK if outcome in {"callback", "retrieval-callback"} else None,
                             "intent": "other",
                             "speech": answer
                             if outcome == "clarification"
@@ -3405,6 +3413,15 @@ async def test_new_input_resolves_before_an_unheard_native_outcome(
 
     _recognizer(monkeypatch, Recognizer)
     owner = _owner(partial(factory, clock=DrivenClock()), quiet_handler)
+    if outcome in {"retrieval", "retrieval-callback"}:
+
+        async def pending_evidence():
+            entered.set()
+            await generated.wait()
+            return None
+
+        monkeypatch.setattr(owner, "_cp_composed_evidence", pending_evidence)
+
     owner.update_call_messages.side_effect = owner.state.messages.append
     owner._cp_init_caller_turns()
     session = _session(owner)
@@ -3450,7 +3467,7 @@ async def test_new_input_resolves_before_an_unheard_native_outcome(
             while any(not task.done() for task in session.replies) or not session.events.empty():
                 await asyncio.sleep(0)
         meaningful = transcript not in {"", "…"}
-        assert len(attempted) == (2 if meaningful else 1)
+        assert len(attempted) == (2 if meaningful and (outcome != "retrieval" or generation_first) else 1)
         callers = [message.content for message in owner.state.messages if message.speaker is SpeakerEnum.CALLER]
         assert callers == (["Сколько стоит?", transcript] if meaningful else ["Сколько стоит?"])
         if meaningful:
@@ -3462,7 +3479,7 @@ async def test_new_input_resolves_before_an_unheard_native_outcome(
             assert not any(
                 row.speaker is SpeakerEnum.ASSISTANT and row.content == answer for row in owner.state.messages
             )
-        elif outcome in {"answer", "clarification"}:
+        elif outcome in {"answer", "clarification", "retrieval"}:
             assert session.reply is first
             assert not first.cancelled and not origin.retired
             assert origin.audio_admitted and origin.completion_status == "completed"
@@ -3474,9 +3491,11 @@ async def test_new_input_resolves_before_an_unheard_native_outcome(
             assert not synthesized
         if factory is make_web_handler:
             audio = [call for call in owner.send_to_browser.await_args_list if call.args[0].get("type") == "audio"]
-            assert len(audio) == (1 if outcome in {"answer", "clarification", "gap"} else 0)
+            assert len(audio) == (1 if outcome in {"answer", "clarification", "retrieval", "gap"} else 0)
         else:
-            assert owner.telephony.send_audio.await_count == (1 if outcome in {"answer", "clarification", "gap"} else 0)
+            assert owner.telephony.send_audio.await_count == (
+                1 if outcome in {"answer", "clarification", "retrieval", "gap"} else 0
+            )
     finally:
         generated.set()
         recognized.set()

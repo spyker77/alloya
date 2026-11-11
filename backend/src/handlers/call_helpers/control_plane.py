@@ -583,7 +583,6 @@ class ControlPlaneMixin(ABC):
             and reply.task is not None
             and not reply.task.done()
             and reply.completion_status is None
-            and reply.generations
             and reply.control is None
             and not reply.output
             and origin is not None
