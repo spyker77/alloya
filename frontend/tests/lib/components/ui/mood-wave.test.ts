@@ -77,16 +77,21 @@ it('uses the same original-assessment inspection on both extensions without perm
 	const { target, slider } = render([{ score: 0.6, caller_turn_index: 4 }], [0.4], 0.75);
 	vi.spyOn(slider, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 400 } as DOMRect);
 	expect(document.querySelector('[data-tooltip-content]')).toBeNull();
-	slider.dispatchEvent(new PointerEvent('pointermove', { clientX: 40, bubbles: true }));
-	flushSync();
-	expect(slider.getAttribute('aria-valuetext')).toBe('Реплика 5 · очень позитивное');
-	slider.dispatchEvent(new PointerEvent('click', { pointerType: 'touch', clientX: 260, bubbles: true }));
+	slider.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', clientX: 260, bubbles: true }));
+	slider.dispatchEvent(new PointerEvent('pointerup', { pointerType: 'touch', clientX: 260, bubbles: true }));
+	await tick();
+	expect(document.querySelector('[data-tooltip-content]')).toBeNull();
+	slider.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'touch', clientX: 260, bubbles: true }));
+	slider.dispatchEvent(new MouseEvent('click', { clientX: 260, bubbles: true }));
 	flushSync();
 	await tick();
 	flushSync();
 	await vi.waitFor(() =>
 		expect(document.querySelector('[data-tooltip-content]')?.textContent).toBe('Реплика 5 · очень позитивное')
 	);
+	slider.dispatchEvent(new PointerEvent('pointermove', { clientX: 40, bubbles: true }));
+	flushSync();
+	expect(slider.getAttribute('aria-valuetext')).toBe('Реплика 5 · очень позитивное');
 	expect(target.querySelector('circle')?.getAttribute('cx')).toBe('160');
 });
 

@@ -17,7 +17,7 @@
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import { Dialog } from '#lib/components/ui/dialog/index.js';
 	import { Alert } from '#lib/components/ui/alert/index.js';
-	import { Download, Trash2 } from '@lucide/svelte';
+	import { Download, Search, Trash2 } from '@lucide/svelte';
 
 	let phoneNumber = $state('');
 	let phoneError = $state('');
@@ -36,29 +36,30 @@
 		return true;
 	}
 
-	const exportAction = createResource(
-		async () => {
-			const result = await exportDataByPhone({ query: { phone_number: phoneNumber.trim() }, throwOnError: true });
+	async function readPhoneData(signal: AbortSignal) {
+		const result = await exportDataByPhone({ query: { phone_number: phoneNumber.trim() }, signal, throwOnError: true });
+		if (signal.aborted) return;
+		if (result.phone_number === phoneNumber.trim()) {
 			exportResult = result;
-			if (result.total_calls === 0) {
-				toast.info(m.settings_compliance_nodatafound());
-			} else {
-				downloadJson(`data-export-${phoneNumber.trim().replace(/\+/g, '')}-${formatDateISO(new Date())}.json`, result);
-				toast.success(m.settings_compliance_exportcomplete({ count: result.total_calls }));
-			}
+			erasureResult = null;
+		}
+		if (result.total_calls === 0) toast.info(m.settings_compliance_nodatafound());
+		return result;
+	}
+
+	const exportAction = createResource(
+		async (signal) => {
+			const result = await readPhoneData(signal);
+			if (!result || result.total_calls === 0) return;
+			downloadJson(`data-export-${result.phone_number.replace(/\+/g, '')}-${formatDateISO(new Date())}.json`, result);
+			toast.success(m.settings_compliance_exportcomplete({ count: result.total_calls }));
 		},
 		{ onError: (err) => getErrorMessage(err, m.settings_compliance_exporterror()) }
 	);
 
 	const searchAction = createResource(
-		async () => {
-			exportResult = null;
-			erasureResult = null;
-			const result = await exportDataByPhone({ query: { phone_number: phoneNumber.trim() }, throwOnError: true });
-			exportResult = result;
-			if (result.total_calls === 0) {
-				toast.info(m.settings_compliance_nodatafound());
-			}
+		async (signal) => {
+			await readPhoneData(signal);
 		},
 		{ onError: (err) => getErrorMessage(err, m.settings_compliance_searcherror()) }
 	);
@@ -66,12 +67,15 @@
 	const eraseAction = createResource(
 		async () => {
 			const result = await eraseDataByPhone({ body: { phone_number: phoneNumber.trim() }, throwOnError: true });
+			exportResult = null;
 			erasureResult = result;
 			showEraseDialog = false;
 			toast.success(m.settings_compliance_erasecomplete({ count: result.calls_deleted }));
 		},
 		{ onError: (err) => getErrorMessage(err, m.settings_compliance_eraseerror()) }
 	);
+	const canRead = $derived(Boolean(phoneNumber.trim()) && !eraseAction.isLoading);
+	const canErase = $derived(Boolean(phoneNumber.trim()) && !searchAction.isLoading && !exportAction.isLoading);
 
 	const surfaceErr = (msg: string) => {
 		if (msg) toast.error(msg);
@@ -82,7 +86,6 @@
 
 	async function handleExport() {
 		if (!validatePhone()) return;
-		exportResult = null;
 		await exportAction.run();
 	}
 
@@ -93,7 +96,7 @@
 	}
 
 	async function confirmErase() {
-		if (eraseConfirmPhone !== phoneNumber.trim()) return;
+		if (!canErase || eraseConfirmPhone !== phoneNumber.trim()) return;
 		erasureResult = null;
 		await eraseAction.run();
 	}
@@ -122,19 +125,15 @@
 								oninput={() => (phoneError = '')}
 								wrapperClass="flex-1"
 							/>
-							<Button
-								variant="outline"
-								onclick={handleSearch}
-								loading={searchAction.isLoading}
-								disabled={!phoneNumber.trim()}
-							>
+							<Button variant="outline" onclick={handleSearch} loading={searchAction.isLoading} disabled={!canRead}>
+								{#if !searchAction.isLoading}<Search class="size-4" aria-hidden="true" />{/if}
 								{m.settings_compliance_search()}
 							</Button>
 						</div>
 					{/snippet}
 				</Field>
 
-				{#if exportResult}
+				{#if exportResult && exportResult.phone_number === phoneNumber}
 					<Alert variant="neutral">
 						<div class="text-sm font-medium">
 							{m.settings_compliance_searchresult({
@@ -165,7 +164,7 @@
 						variant="outline"
 						onclick={handleExport}
 						loading={exportAction.isLoading}
-						disabled={!phoneNumber.trim()}
+						disabled={!canRead}
 						class="w-full"
 					>
 						{m.settings_compliance_exportbutton()}
@@ -182,7 +181,7 @@
 						variant="destructive"
 						onclick={handleEraseRequest}
 						loading={eraseAction.isLoading}
-						disabled={!phoneNumber.trim()}
+						disabled={!canErase}
 						class="w-full"
 					>
 						{m.settings_compliance_erasebutton()}
@@ -190,7 +189,7 @@
 				</div>
 			</div>
 
-			{#if erasureResult}
+			{#if erasureResult && erasureResult.phone_number === phoneNumber}
 				<div class="mt-4">
 					<Alert variant="success">
 						<div class="text-sm font-medium">{m.settings_compliance_eraseresult()}</div>
@@ -227,7 +226,7 @@
 			variant="destructive"
 			onclick={confirmErase}
 			loading={eraseAction.isLoading}
-			disabled={eraseConfirmPhone !== phoneNumber.trim()}
+			disabled={!canErase || eraseConfirmPhone !== phoneNumber.trim()}
 		>
 			{m.settings_compliance_confirmerase()}
 		</Button>

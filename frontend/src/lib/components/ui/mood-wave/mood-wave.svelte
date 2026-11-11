@@ -107,7 +107,6 @@
 
 	function handleClick(event: MouseEvent) {
 		hoverFraction = pointerFraction(event);
-		if ('pointerType' in event && event.pointerType === 'touch') tooltipOpen = !tooltipOpen;
 		onseek?.(hoverFraction);
 	}
 
@@ -132,7 +131,7 @@
 </script>
 
 <div class={cn('w-full', className)}>
-	<Tooltip content={inspectionText} bind:open={tooltipOpen} disableCloseOnTriggerClick ignoreNonKeyboardFocus>
+	<Tooltip content={inspectionText} bind:open={tooltipOpen} toggleOnTap ignoreNonKeyboardFocus>
 		{#snippet trigger({ props })}
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div

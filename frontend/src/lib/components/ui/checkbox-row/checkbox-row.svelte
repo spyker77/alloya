@@ -3,9 +3,10 @@
 	import { Checkbox } from '#lib/components/ui/checkbox/index.js';
 	import { cn } from '#lib/utils/index.js';
 
-	let id = $props.id();
+	const generatedId = $props.id();
 
 	interface Props {
+		id?: string;
 		checked?: boolean;
 		disabled?: boolean;
 		required?: boolean;
@@ -15,6 +16,7 @@
 	}
 
 	let {
+		id = generatedId,
 		checked = $bindable(false),
 		disabled = false,
 		required = false,

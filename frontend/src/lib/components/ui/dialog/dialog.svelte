@@ -17,6 +17,7 @@
 		onBack?: () => void;
 		backLabel?: string;
 		onOpenChange?: (open: boolean) => void;
+		onCloseAutoFocus?: (event: Event) => void;
 		dismissible?: boolean;
 	}
 
@@ -31,6 +32,7 @@
 		onBack,
 		backLabel,
 		onOpenChange,
+		onCloseAutoFocus,
 		dismissible = true
 	}: Props = $props();
 
@@ -50,6 +52,7 @@
 			class="glass-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out fixed inset-0 z-(--z-modal)"
 		/>
 		<Dialog.Content
+			{onCloseAutoFocus}
 			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
 			interactOutsideBehavior={dismissible ? 'close' : 'ignore'}
 			class={cn(

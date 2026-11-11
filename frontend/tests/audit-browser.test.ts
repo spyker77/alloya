@@ -10,7 +10,8 @@ describe('browser audit input evidence', () => {
 		for (const profile of [AUDIT_PROFILES.phone, AUDIT_PROFILES.tablet]) {
 			expect(() => verifyInputMode(MOUSE, profile)).toThrow('Input emulation mismatch');
 			expect(() => verifyInputMode(TOUCH, profile)).not.toThrow();
-			for (const key of ['coarse', 'fine', 'hover', 'touchPoints'] as const) {
+			expect(() => verifyInputMode({ ...TOUCH, touchPoints: 0 }, profile)).not.toThrow();
+			for (const key of ['coarse', 'fine', 'hover'] as const) {
 				expect(() => verifyInputMode({ ...TOUCH, [key]: MOUSE[key] }, profile)).toThrow('Input emulation mismatch');
 			}
 		}

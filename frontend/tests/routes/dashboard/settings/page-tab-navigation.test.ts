@@ -162,6 +162,21 @@ describe('settings tab URL navigation', () => {
 		expect(target.querySelector<HTMLElement>('[aria-selected="true"]')?.dataset.value).toBe('billing');
 	});
 
+	it('keeps billing selected when the owner stays with an unsaved spend cap', async () => {
+		const target = await show();
+		unsavedChanges.set('billing-balance', true);
+		target.querySelector<HTMLElement>('[data-value="partner"]')!.click();
+		await settle();
+		const stay = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(
+			(button) => button.textContent?.trim() === 'Остаться'
+		);
+		expect(stay).toBeDefined();
+		stay!.click();
+		await settle();
+		expect(target.querySelector<HTMLElement>('[aria-selected=true]')?.dataset.value).toBe('billing');
+		expect(window.location.search).toContain('tab=billing');
+	});
+
 	it('keeps repeated keyboard navigation on the selected tab after each URL update', async () => {
 		const target = await show();
 		const historyLength = window.history.length;

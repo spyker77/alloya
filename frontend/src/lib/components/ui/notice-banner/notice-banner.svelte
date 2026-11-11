@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import { X } from '@lucide/svelte';
 	import { Alert, type AlertVariant } from '#lib/components/ui/alert/index.js';
+	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import type { IconComponent } from '#lib/types.js';
 
 	interface Props {
@@ -18,13 +19,13 @@
 </script>
 
 <Alert {variant} {icon} class="mb-4">
-	<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-		<div class="min-w-0 space-y-1">
+	<div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
+		<div class="min-w-0 space-y-1 wrap-anywhere sm:flex-[1_1_16rem]">
 			<p class="font-medium text-balance">{title}</p>
 			<p class="text-sm text-pretty opacity-90">{@render children()}</p>
 		</div>
 		{#if actions || onDismiss}
-			<div class="flex shrink-0 flex-wrap items-center gap-2">
+			<ActionGroup layout="stack" class="w-fit justify-items-start">
 				{@render actions?.()}
 				{#if onDismiss}
 					<button
@@ -36,7 +37,7 @@
 						<X class="h-4 w-4" aria-hidden="true" />
 					</button>
 				{/if}
-			</div>
+			</ActionGroup>
 		{/if}
 	</div>
 </Alert>

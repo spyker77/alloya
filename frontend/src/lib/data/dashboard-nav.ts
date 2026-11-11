@@ -28,7 +28,7 @@ export interface NavEntry {
 export const CREATE_ACTIONS: NavEntry[] = [
 	{
 		href: '/dashboard/assistants/new',
-		label: () => m.commandpalette_actions_newassistant(),
+		label: () => m.assistants_hire(),
 		icon: Plus,
 		keywords: ['add', 'hire', 'new', 'bot', 'agent']
 	},

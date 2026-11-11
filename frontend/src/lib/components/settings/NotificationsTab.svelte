@@ -17,6 +17,8 @@
 	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { isChannelComingSoon } from '#lib/data/notification-channel-status.js';
 	import { toast } from 'svelte-sonner';
+	import { Switch } from '#lib/components/ui/switch/index.js';
+	import { DisclosureButton } from '#lib/components/ui/disclosure-button/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { SkeletonRows } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
@@ -45,17 +47,17 @@
 	let busyKind = $state<NotificationChannelKind | null>(null);
 	let enrollments = $state<Record<string, NotificationEnrollmentStartResponse>>({});
 	let disposed = false;
+	let showDevices = $state(false);
+	const otherDevices = $derived(push.state.devices.filter((device) => device.endpoint !== push.state.endpoint));
 
 	const pushHint = $derived(
-		!push.state.configured
-			? m.settings_push_notconfigured()
-			: push.current === 'unsupported'
-				? m.settings_push_unsupported()
-				: push.current === 'blocked'
-					? m.settings_push_blocked()
-					: push.current === 'ios-install'
-						? m.settings_push_ios_title()
-						: ''
+		push.current === 'unsupported'
+			? m.settings_push_unsupported()
+			: push.current === 'blocked'
+				? m.settings_push_blocked()
+				: push.current === 'ios-install'
+					? m.settings_push_ios_title()
+					: ''
 	);
 
 	const KIND_DISPLAY: Record<NotificationChannelKind, string> = {
@@ -83,6 +85,10 @@
 	async function refreshBindings(): Promise<void> {
 		if (disposed || busyKind !== null || refreshLoad.isLoading) return;
 		await refreshLoad.run();
+	}
+
+	async function refreshAfterPush(): Promise<void> {
+		if (!disposed) await refreshLoad.run();
 	}
 
 	onDestroy(() => {
@@ -173,6 +179,16 @@
 		return null;
 	}
 
+	async function togglePush(enabled: boolean) {
+		try {
+			if (enabled) await push.enable();
+			else if (push.state.endpoint) await push.removeDevice(push.state.endpoint);
+			await refreshAfterPush();
+		} catch {
+			toast.error(enabled ? m.settings_notifications_enroll_failed() : m.settings_notifications_disable_failed());
+		}
+	}
+
 	async function handleEnroll(kind: NotificationChannelKind) {
 		if (disposed || busyKind !== null) return;
 		busyKind = kind;
@@ -223,7 +239,7 @@
 				{m.settings_notifications_load_failed()}
 			</div>
 		{:else}
-			<div class="bg-muted/20 divide-y rounded-xl">
+			<div class="divide-y">
 				{#each catalog as entry (entry.kind)}
 					{@const comingSoon = isChannelComingSoon(entry.kind)}
 					{@const status = effectiveStatus(entry.kind)}
@@ -231,45 +247,44 @@
 					{@const destination = destinationFor(entry)}
 					{@const enrollment = enrollments[entry.kind]}
 					{@const isBusy = busyKind === entry.kind}
-					<div class={comingSoon ? 'p-4 opacity-60' : 'p-4'} aria-disabled={comingSoon || undefined}>
-						<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-							<div class="flex min-w-0 items-start gap-3">
-								<div
-									class={comingSoon
-										? 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-full grayscale'
-										: 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-full'}
-								>
-									<Icon class="h-4 w-4" />
-								</div>
-								<div class="min-w-0 space-y-1">
-									<div class="flex flex-wrap items-center gap-2">
-										<span class="text-sm font-medium">{translateKey(entry.name_i18n_key)}</span>
-										{#if comingSoon}
-											<Badge variant="secondary">{m.integrations_comingsoon()}</Badge>
-										{:else}
-											<Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>
-										{/if}
-									</div>
-									<p class="text-muted-foreground text-xs">{translateKey(entry.description_i18n_key)}</p>
-									{#if destination && !comingSoon}
-										<p class="text-muted-foreground truncate font-mono text-xs">{destination}</p>
+					<div class="py-3.5 first:pt-0 last:pb-0">
+						<div class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2">
+							<span
+								class="bg-muted text-muted-foreground flex size-9 items-center justify-center rounded-full"
+								aria-hidden="true"
+							>
+								<Icon class="size-4" />
+							</span>
+							<div class="min-w-0 space-y-0.5">
+								<p class="text-sm font-medium">{translateKey(entry.name_i18n_key)}</p>
+								{#if destination && !comingSoon}
+									<p class="text-muted-foreground text-xs break-all">{destination}</p>
+								{:else if entry.enrollment === NotificationEnrollment.BROWSER && (push.current === 'on' || push.current === 'off')}
+									<p class="text-muted-foreground text-xs">{m.settings_push_device_scope()}</p>
+								{/if}
+								{#if !comingSoon && status !== NotificationChannelStatus.DISABLED && entry.enrollment !== NotificationEnrollment.NONE}
+									{#if entry.enrollment !== NotificationEnrollment.BROWSER || status !== NotificationChannelStatus.ACTIVE}
+										<Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>
+									{:else if pushHint && otherDevices.length === 0}
+										<p class="text-muted-foreground text-xs">{m.settings_push_other_active()}</p>
 									{/if}
-								</div>
+								{/if}
 							</div>
-
-							<div class="flex shrink-0 items-center gap-2">
-								{#if !comingSoon && entry.enrollment !== NotificationEnrollment.NONE}
+							<div
+								class={status === NotificationChannelStatus.PENDING
+									? 'col-span-2 col-start-2 flex flex-wrap items-center gap-2 sm:col-span-1 sm:col-start-3'
+									: 'flex items-center justify-end gap-2'}
+							>
+								{#if comingSoon}
+									<Badge variant="secondary">{m.integrations_comingsoon()}</Badge>
+								{:else if entry.enrollment !== NotificationEnrollment.NONE}
 									{#if entry.enrollment === NotificationEnrollment.BROWSER}
-										{#if push.current === 'on'}
-											<Button variant="outline" size="sm" onclick={() => push.disableHere()} disabled={push.state.busy}>
-												{#if push.state.busy}<Spinner size="sm" class="mr-2" />{/if}
-												{m.settings_push_disable_here()}
-											</Button>
-										{:else if push.current === 'off'}
-											<Button size="sm" onclick={() => push.enable()} disabled={push.state.busy}>
-												{#if push.state.busy}<Spinner size="sm" class="mr-2" />{/if}
-												{m.settings_push_enable()}
-											</Button>
+										{#if push.current === 'on' || push.current === 'off'}
+											<Switch
+												bind:checked={() => push.current === 'on', togglePush}
+												aria-label={m.settings_push_switch()}
+												disabled={push.state.busy}
+											/>
 										{:else if push.state.installPrompt}
 											<Button variant="outline" size="sm" onclick={() => push.install()}>
 												{m.settings_push_install()}
@@ -289,7 +304,12 @@
 										</Button>
 									{:else if status === NotificationChannelStatus.PENDING}
 										{#if !enrollment}
-											<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={busyKind !== null}>
+											<Button
+												variant="outline"
+												size="sm"
+												onclick={() => handleEnroll(entry.kind)}
+												disabled={busyKind !== null}
+											>
 												{#if isBusy}<Spinner size="sm" class="mr-2" />{/if}
 												{m.settings_notifications_continue()}
 											</Button>
@@ -303,7 +323,12 @@
 											{m.common_cancel()}
 										</Button>
 									{:else}
-										<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={busyKind !== null}>
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={() => handleEnroll(entry.kind)}
+											disabled={busyKind !== null}
+										>
 											{#if isBusy}
 												<Spinner size="sm" class="mr-2" />
 											{/if}
@@ -315,55 +340,53 @@
 								{/if}
 							</div>
 						</div>
-						{#if (entry.enrollment === NotificationEnrollment.BROWSER && (pushHint || push.state.devices.length > 0)) || (!comingSoon && status === NotificationChannelStatus.PENDING && enrollment)}
-							<div class="mt-3 space-y-3 sm:pl-12">
+						{#if (entry.enrollment === NotificationEnrollment.BROWSER && (pushHint || otherDevices.length > 0)) || (!comingSoon && status === NotificationChannelStatus.PENDING && enrollment)}
+							<div class="mt-2 space-y-2 pl-12">
 								{#if entry.enrollment === NotificationEnrollment.BROWSER && pushHint}
-									<div class="bg-muted/50 space-y-3 rounded-xl p-3">
-										{#if push.current === 'ios-install'}
-											<p class="text-xs font-medium">{m.settings_push_ios_title()}</p>
-											<ol class="text-muted-foreground list-decimal space-y-1.5 pl-4 text-xs">
-												<li>{m.settings_push_ios_step1()}</li>
-												<li>{m.settings_push_ios_step2()}</li>
-											</ol>
-										{:else}
-											<p class="text-muted-foreground text-xs">{pushHint}</p>
-										{/if}
-									</div>
+									<p class="text-muted-foreground text-xs leading-relaxed">{pushHint}</p>
 								{/if}
-								{#if entry.enrollment === NotificationEnrollment.BROWSER && push.state.devices.length > 0}
-									<ul class="space-y-1.5">
-										{#each push.state.devices as device (device.id)}
-											{@const parts = deviceParts(device.user_agent)}
-											<li class="flex items-center justify-between gap-2 text-xs">
-												<span class="min-w-0">
-													<span class="block truncate">
-														{parts.browser && parts.platform
-															? m.settings_push_device_on({ browser: parts.browser, platform: parts.platform })
-															: (parts.browser ?? parts.platform ?? m.settings_push_device_unknown())}
+								{#if entry.enrollment === NotificationEnrollment.BROWSER && otherDevices.length > 0}
+									<DisclosureButton
+										label={m.settings_push_other_devices({ count: otherDevices.length })}
+										expanded={showDevices}
+										onclick={() => (showDevices = !showDevices)}
+										class="tracking-normal normal-case"
+									/>
+									{#if showDevices}
+										<ul class="space-y-1.5">
+											{#each otherDevices as device (device.id)}
+												{@const parts = deviceParts(device.user_agent)}
+												<li class="flex items-center justify-between gap-2 text-xs">
+													<span class="min-w-0">
+														<span class="block truncate">
+															{parts.browser && parts.platform
+																? m.settings_push_device_on({ browser: parts.browser, platform: parts.platform })
+																: (parts.browser ?? parts.platform ?? m.settings_push_device_unknown())}
+														</span>
+														<span class="text-muted-foreground block">
+															{#if device.last_used_at}
+																{m.settings_push_device_lastused({ date: formatDateShort(device.last_used_at, true) })}
+															{:else}
+																{m.settings_push_device_added({ date: formatDateShort(device.created_at, true) })}
+															{/if}
+														</span>
 													</span>
-													<span class="text-muted-foreground block">
-														{#if device.endpoint === push.state.endpoint}
-															{m.settings_push_this_device()}
-														{:else if device.last_used_at}
-															{m.settings_push_device_lastused({ date: formatDateShort(device.last_used_at, true) })}
-														{:else}
-															{m.settings_push_device_added({ date: formatDateShort(device.created_at, true) })}
-														{/if}
-													</span>
-												</span>
-												{#if device.endpoint !== push.state.endpoint}
 													<Button
 														variant="ghost"
 														size="sm"
-														onclick={() => push.removeDevice(device.endpoint)}
+														onclick={() =>
+															push
+																.removeDevice(device.endpoint)
+																.then(refreshAfterPush)
+																.catch(() => toast.error(m.settings_notifications_disable_failed()))}
 														disabled={push.state.busy}
 													>
 														{m.settings_push_remove_device()}
 													</Button>
-												{/if}
-											</li>
-										{/each}
-									</ul>
+												</li>
+											{/each}
+										</ul>
+									{/if}
 								{/if}
 								{#if !comingSoon && status === NotificationChannelStatus.PENDING && enrollment}
 									<div class="bg-muted/50 space-y-2 rounded-xl p-3">

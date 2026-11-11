@@ -27,7 +27,6 @@ const state = $state({
 	endpoint: null as string | null,
 	devices: [] as PushSubscriptionResponse[],
 	installPrompt: null as InstallPromptEvent | null,
-	configured: true,
 	busy: false
 });
 
@@ -37,6 +36,8 @@ async function registration(): Promise<ServiceWorkerRegistration | null> {
 }
 
 async function currentSubscription(): Promise<PushSubscription | null> {
+	readPermission();
+	if (state.permission !== 'granted') return null;
 	const reg = await registration();
 	return reg ? reg.pushManager.getSubscription() : null;
 }
@@ -53,9 +54,15 @@ async function upload(subscription: PushSubscription): Promise<void> {
 	});
 }
 
-async function refreshDevices(): Promise<void> {
-	const result = await listPushSubscriptions({ throwOnError: true });
-	state.devices = result.items;
+async function refreshDevices(): Promise<PushSubscriptionResponse[] | null> {
+	try {
+		const result = await listPushSubscriptions({ throwOnError: true });
+		state.devices = result.items;
+		return result.items;
+	} catch {
+		state.devices = [];
+		return null;
+	}
 }
 
 let listenersBound = false;
@@ -92,33 +99,32 @@ async function init(): Promise<void> {
 async function resync(): Promise<void> {
 	if (state.platform !== 'ready' || state.permission !== 'granted') return;
 	const existing = await currentSubscription();
-	state.endpoint = existing?.endpoint ?? null;
 	if (existing) await upload(existing);
+	state.endpoint = existing?.endpoint ?? null;
 }
 
 async function loadForSettings(): Promise<void> {
-	if (state.platform !== 'ready') return;
+	if (state.platform !== 'ready' || state.busy) return;
+	state.busy = true;
 	try {
-		state.endpoint = (await currentSubscription())?.endpoint ?? null;
-		await refreshDevices();
+		const endpoint = (await currentSubscription())?.endpoint ?? null;
+		const devices = await refreshDevices();
+		const enrolled = devices ? devices.some((device) => device.endpoint === endpoint) : state.endpoint === endpoint;
+		state.endpoint = enrolled ? endpoint : null;
 	} catch {
 		state.devices = [];
+	} finally {
+		state.busy = false;
 	}
 }
 
 async function enable(): Promise<PushState> {
 	state.busy = true;
 	try {
-		let publicKey: string;
-		try {
-			publicKey = (await pushPublicKey({ throwOnError: true })).public_key;
-		} catch {
-			state.configured = false;
-			return current();
-		}
-		state.configured = true;
-		state.permission = await Notification.requestPermission();
+		readPermission();
+		if (state.permission === 'default') state.permission = await Notification.requestPermission();
 		if (state.permission !== 'granted') return current();
+		const { public_key: publicKey } = await pushPublicKey({ throwOnError: true });
 		const reg = await registration();
 		if (!reg) return current();
 
@@ -138,31 +144,20 @@ async function enable(): Promise<PushState> {
 	}
 }
 
-async function disableHere(): Promise<void> {
-	state.busy = true;
-	try {
-		const subscription = await currentSubscription();
-		if (subscription) {
-			await removePushSubscription({ body: { endpoint: subscription.endpoint }, throwOnError: false });
-			await subscription.unsubscribe();
-		}
-		state.endpoint = null;
-		await refreshDevices();
-	} finally {
-		state.busy = false;
-	}
-}
-
 async function removeDevice(endpoint: string): Promise<void> {
 	state.busy = true;
 	try {
 		await removePushSubscription({ body: { endpoint }, throwOnError: true });
-		if (endpoint === state.endpoint) {
-			const subscription = await currentSubscription();
-			await subscription?.unsubscribe();
+		state.devices = state.devices.filter((device) => device.endpoint !== endpoint);
+		if (state.endpoint === endpoint) {
 			state.endpoint = null;
+			try {
+				const subscription = await currentSubscription();
+				if (subscription?.endpoint === endpoint) await subscription.unsubscribe();
+			} catch {
+				console.warn('Could not clean up the local push subscription');
+			}
 		}
-		await refreshDevices();
 	} finally {
 		state.busy = false;
 	}
@@ -190,7 +185,6 @@ export const push = {
 	init,
 	loadForSettings,
 	enable,
-	disableHere,
 	removeDevice,
 	install,
 	resync

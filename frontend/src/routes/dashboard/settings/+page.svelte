@@ -87,6 +87,7 @@
 		void goto(url.toString(), { replace: true, reset: false, shallow: true });
 	}
 
+	let settingsPanel: HTMLElement;
 	let showUnsavedDialog = $state(false);
 	let pendingTab: Tab | null = null;
 
@@ -138,7 +139,7 @@
 
 <DashboardPageMeta title={m.settings_title()} />
 
-<div class="space-y-6">
+<div bind:this={settingsPanel} class="space-y-6">
 	<PageHeader title={m.settings_title()} actionLayout="compact">
 		{#snippet actions()}
 			<Button variant="outline" onclick={handleLogout}>
@@ -200,6 +201,13 @@
 
 <Dialog
 	open={showUnsavedDialog}
+	onCloseAutoFocus={(event) => {
+		const selected = settingsPanel?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+		if (selected) {
+			event.preventDefault();
+			selected.focus({ preventScroll: true });
+		}
+	}}
 	title={m.common_unsavedchanges_title()}
 	onOpenChange={(open) => {
 		if (!open) cancelNavigation();

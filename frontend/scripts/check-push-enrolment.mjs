@@ -52,10 +52,11 @@ try {
 		.catch(async () => page.getByText('Уведомления', { exact: true }).first().click());
 	await page.getByText('Push-уведомления').first().waitFor();
 
-	const enable = page.getByRole('button', { name: 'Включить на этом устройстве' });
+	const enable = page.getByRole('switch', { name: 'Push-уведомления на этом устройстве', checked: false });
 	await enable.waitFor();
 	await enable.click();
-	await page.getByText('это устройство').waitFor({ timeout: 10000 });
+	const disable = page.getByRole('switch', { name: 'Push-уведомления на этом устройстве', checked: true });
+	await disable.waitFor({ timeout: 10000 });
 	assert.ok(
 		api.some((line) => line.startsWith('GET /api/notifications/push/public-key 200')),
 		api.join('\n')
@@ -65,10 +66,8 @@ try {
 		api.join('\n')
 	);
 
-	const disable = page.getByRole('button', { name: 'Отключить на этом устройстве' });
-	await disable.waitFor();
 	await disable.click();
-	await page.getByRole('button', { name: 'Включить на этом устройстве' }).waitFor({ timeout: 10000 });
+	await enable.waitFor({ timeout: 10000 });
 	assert.ok(
 		api.some((line) => line.startsWith('DELETE /api/notifications/push/subscriptions 204')),
 		api.join('\n')

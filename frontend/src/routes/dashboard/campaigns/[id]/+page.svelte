@@ -5,7 +5,7 @@
 	import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
 		cloneCampaign,
@@ -145,8 +145,6 @@
 		onError: () => m.errors_failedtoupdate()
 	});
 
-	onMount(() => callsList.dispose);
-
 	let formRef = $state<CampaignForm>();
 
 	let showStopDialog = $state(false);
@@ -177,19 +175,6 @@
 			campaign?.status === CampaignStatus.SCHEDULED
 	);
 
-	async function reloadData() {
-		if (!campaign) return;
-		const id = campaign.id;
-		const [freshCampaign, freshStats] = await Promise.all([
-			getCampaign({ path: { campaign_id: id }, throwOnError: true }),
-			getCampaignStats({ path: { campaign_id: id }, throwOnError: true })
-		]);
-		campaign = freshCampaign;
-		stats = freshStats;
-
-		await callsList.reload();
-	}
-
 	let loadedCampaignId: string | undefined;
 	$effect(() => {
 		const campaign_data = data.campaign;
@@ -202,9 +187,7 @@
 			scheduleType = campaign_data.schedule_type as ScheduleTypeType;
 			scheduledAt = campaign_data.scheduled_at ?? '';
 			cronExpression = campaign_data.cron_expression || '';
-			if (campaign_data.call_list && Array.isArray(campaign_data.call_list)) {
-				callList = campaign_data.call_list;
-			}
+			callList = campaign_data.call_list ?? [];
 		});
 		queueMicrotask(() => unsavedTracker.capture());
 	});
@@ -215,7 +198,7 @@
 	};
 
 	const saveAction = createResource(
-		async () => {
+		async (signal) => {
 			if (!campaign) return;
 			await updateCampaign({
 				path: { campaign_id: campaign.id },
@@ -229,6 +212,7 @@
 				},
 				throwOnError: true
 			});
+			if (signal.aborted) return;
 			unsavedTracker.release();
 			toast.success(m.toasts_campaignupdated());
 			goto('/dashboard/campaigns');
@@ -260,57 +244,39 @@
 		onError: (err) => getErrorMessage(err, m.campaigns_attest_error())
 	});
 
-	const startAction = consentGate.guard(
-		null,
-		createResource(
-			async () => {
+	function statusAction(
+		change: (options: { path: { campaign_id: string }; throwOnError: true }) => Promise<unknown>,
+		success: () => string
+	) {
+		return createResource(
+			async (signal) => {
 				if (!campaign) return;
-				const prev = campaign.status;
-				campaign.status = 'running';
-				try {
-					await apiStartCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
-					toast.success(m.toasts_campaignstarted());
-					await reloadData();
-				} catch (err) {
-					if (campaign) campaign.status = prev;
-					throw err;
-				}
+				const path = { campaign_id: campaign.id };
+				await change({ path, throwOnError: true });
+				if (signal.aborted) return;
+				toast.success(success());
+				const [freshCampaign, freshStats] = await Promise.all([
+					getCampaign({ path, signal, throwOnError: true }),
+					getCampaignStats({ path, signal, throwOnError: true })
+				]);
+				if (signal.aborted) return;
+				campaign = freshCampaign;
+				stats = freshStats;
+				await callsList.reload();
 			},
 			{ onError: onApiError }
-		)
-	);
+		);
+	}
 
-	const pauseAction = createResource(
-		async () => {
-			if (!campaign) return;
-			const prev = campaign.status;
-			campaign.status = 'paused';
-			try {
-				await apiPauseCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
-				toast.success(m.toasts_campaignpaused());
-				await reloadData();
-			} catch (err) {
-				if (campaign) campaign.status = prev;
-				throw err;
-			}
-		},
-		{ onError: onApiError }
-	);
-
-	const stopAction = createResource(
-		async () => {
-			if (!campaign) return;
-			await apiStopCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
-			toast.success(m.toasts_campaignstopped());
-			await reloadData();
-		},
-		{ onError: onApiError }
-	);
+	const startAction = consentGate.guard(null, statusAction(apiStartCampaign, m.toasts_campaignstarted));
+	const pauseAction = statusAction(apiPauseCampaign, m.toasts_campaignpaused);
+	const stopAction = statusAction(apiStopCampaign, m.toasts_campaignstopped);
 
 	const deleteAction = createResource(
-		async () => {
+		async (signal) => {
 			if (!campaign) return;
 			await apiDeleteCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
+			if (signal.aborted) return;
 			unsavedTracker.release();
 			toast.success(m.toasts_campaigndeleted());
 			goto('/dashboard/campaigns');
@@ -319,9 +285,10 @@
 	);
 
 	const cloneAction = createResource(
-		async () => {
+		async (signal) => {
 			if (!campaign) return;
 			const cloned = await cloneCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
+			if (signal.aborted) return;
 			unsavedTracker.release();
 			toast.success(m.toasts_campaigncloned());
 			goto(`/dashboard/campaigns/${cloned.id}`);
@@ -331,33 +298,41 @@
 
 	const rerunAction = consentGate.guard(
 		m.campaigns_attest_rerun_note(),
-		createResource(
-			async () => {
-				if (!campaign) return;
-				await apiRerunCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
-				toast.success(m.toasts_campaignrerun());
-				await reloadData();
-			},
-			{ onError: onApiError }
-		)
+		statusAction(apiRerunCampaign, m.toasts_campaignrerun)
 	);
+	const actions = [
+		saveAction,
+		startAction,
+		pauseAction,
+		stopAction,
+		deleteAction,
+		cloneAction,
+		rerunAction,
+		confirmConsent
+	];
 
-	$effect(() => surfaceErr(saveAction.error));
-	$effect(() => surfaceErr(startAction.error));
-	$effect(() => surfaceErr(pauseAction.error));
-	$effect(() => surfaceErr(stopAction.error));
-	$effect(() => surfaceErr(deleteAction.error));
-	$effect(() => surfaceErr(cloneAction.error));
-	$effect(() => surfaceErr(rerunAction.error));
-	$effect(() => surfaceErr(confirmConsent.error));
+	const campaignId = $derived(data.campaign.id);
+	$effect.pre(() => {
+		void campaignId;
+		return () => {
+			callsList.dispose();
+			consentGate.cancel();
+			showStopDialog = false;
+			showDeleteDialog = false;
+			for (const action of actions) action.reset();
+		};
+	});
+
+	for (const action of actions) $effect(() => surfaceErr(action.error));
 
 	const isActioning = $derived(startAction.isLoading || pauseAction.isLoading || stopAction.isLoading);
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		if (!campaign) return;
-		const isValid = await formRef?.validate();
-		if (!isValid) return;
+		const form = formRef;
+		const id = campaign.id;
+		if (!(await form?.validate()) || form !== formRef || id !== campaign?.id) return;
 		await saveAction.run();
 	}
 
@@ -461,7 +436,7 @@
 						{:else}
 							<Copy class="mr-2 h-4 w-4" />
 						{/if}
-						{m.campaigns_clone()}
+						{m.common_duplicate()}
 					</Button>
 				{/if}
 			{/if}
@@ -477,9 +452,9 @@
 		onTabChange={(tab) => switchTab(tab as Tab)}
 	/>
 
-	{#if activeTab === 'config'}
+	{#key campaign?.id}
 		{#if campaign}
-			<form onsubmit={handleSubmit} novalidate class="space-y-6">
+			<form hidden={activeTab !== 'config'} onsubmit={handleSubmit} novalidate class="space-y-6">
 				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 					<StatCard title={m.campaigns_stats_totalcontacts()} icon={Users}>
 						{#snippet value()}{stats?.total_contacts ?? 0}{/snippet}
@@ -539,17 +514,14 @@
 				</ActionGroup>
 			</form>
 		{/if}
-	{/if}
+	{/key}
 
 	{#if activeTab === 'calls'}
-		{#if callsList.error}
-			<LoadError message={callsList.error} onRetry={() => callsList.reload()} />
-		{/if}
-		{#if callsList.isLoading && calls.length === 0}
+		{#if callsList.isLoading && !callsList.error && calls.length === 0}
 			<div class="flex items-center justify-center py-12">
 				<Spinner size="md" />
 			</div>
-		{:else if calls.length === 0}
+		{:else if calls.length === 0 && !callsList.error}
 			<EmptyState
 				icon={Phone}
 				title={m.calls_nocalls()}
@@ -561,7 +533,7 @@
 					': ' +
 					(stats?.total_contacts ?? 0)}
 			/>
-		{:else}
+		{:else if calls.length > 0}
 			<div class="md:hidden">
 				<MobileSortSelector
 					options={[
@@ -689,6 +661,9 @@
 				isLoading={callsList.isLoading}
 				onchange={(target: number) => callsList.goTo(target)}
 			/>
+		{/if}
+		{#if callsList.error}
+			<LoadError message={callsList.error} onRetry={() => callsList.reload()} retrying={callsList.isLoading} />
 		{/if}
 	{/if}
 </div>

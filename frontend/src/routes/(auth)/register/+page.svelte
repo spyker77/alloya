@@ -63,11 +63,7 @@
 
 		if (password !== confirmPassword) {
 			register.setError(m.settings_passwordmismatch());
-			return;
-		}
-
-		if (password.length < 8) {
-			register.setError(m.errors_validationerror());
+			document.getElementById('confirmPassword')?.focus();
 			return;
 		}
 
@@ -105,7 +101,7 @@
 		{/if}
 
 		{#if register.error}
-			<Alert variant="error" id="register-error">{register.error}</Alert>
+			<Alert variant="error">{register.error}</Alert>
 		{/if}
 
 		<div class="space-y-2">
@@ -133,8 +129,6 @@
 				bind:value={email}
 				required
 				disabled={register.isLoading}
-				aria-invalid={register.error ? true : undefined}
-				aria-describedby={register.error ? 'register-error' : undefined}
 				class="focus-visible:border-primary focus-visible:ring-primary/30 border-input bg-background/50 text-foreground placeholder:text-muted-foreground"
 			/>
 		</div>
@@ -143,6 +137,7 @@
 			<Label for="password" class="text-foreground/70">{m.auth_password()}</Label>
 			<PasswordInput
 				id="password"
+				minlength={8}
 				autocomplete="new-password"
 				enterkeyhint="next"
 				placeholder="••••••••"
@@ -185,7 +180,7 @@
 		</div>
 
 		<div class="space-y-2.5 pt-1">
-			<CheckboxRow bind:checked={pdConsent} required disabled={register.isLoading} variant="compact">
+			<CheckboxRow id="pd-consent" bind:checked={pdConsent} required disabled={register.isLoading} variant="compact">
 				{m.auth_consent_pd_prefix()}
 				<a href="/privacy" target="_blank" rel="noopener" class="text-primary underline underline-offset-2"
 					>{m.auth_consent_privacy()}</a

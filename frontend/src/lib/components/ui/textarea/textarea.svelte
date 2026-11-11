@@ -15,6 +15,7 @@
 	let el = $state<HTMLTextAreaElement | null>(null);
 
 	function fit(node: HTMLTextAreaElement) {
+		if (!node.clientWidth) return;
 		node.style.height = 'auto';
 		node.style.height = node.scrollHeight + 'px';
 	}
@@ -27,9 +28,19 @@
 	$effect(() => {
 		if (!autoResize || !el) return;
 		const node = el;
-		const observer = new ResizeObserver(() => fit(node));
+		let width = node.clientWidth;
+		let frame: number;
+		const observer = new ResizeObserver(() => {
+			if (node.clientWidth === width) return;
+			width = node.clientWidth;
+			cancelAnimationFrame(frame);
+			if (width) frame = requestAnimationFrame(() => fit(node));
+		});
 		observer.observe(node);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+			cancelAnimationFrame(frame);
+		};
 	});
 </script>
 

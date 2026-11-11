@@ -3,6 +3,7 @@
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { formatChartLabel, formatChartTooltip } from '#lib/utils/index.js';
+	import { Tooltip } from '#lib/components/ui/tooltip/index.js';
 	import type { ChartGranularity } from '#lib/constants.js';
 	import type { AnalyticsCallsItem } from '#lib/api/generated/index.js';
 
@@ -14,25 +15,6 @@
 	let { data, granularity = 'day' }: Props = $props();
 
 	let activeTooltip: string | null = $state(null);
-
-	function toggleTooltip(dateStr: string) {
-		activeTooltip = activeTooltip === dateStr ? null : dateStr;
-	}
-
-	function closeTooltip() {
-		activeTooltip = null;
-	}
-
-	function handleKeydown(event: KeyboardEvent) {
-		if (event.key === 'Escape' && activeTooltip !== null) {
-			event.stopPropagation();
-			closeTooltip();
-		}
-	}
-
-	function tooltipId(date: string): string {
-		return `callchart-tooltip-${date}`;
-	}
 
 	function pickLabelStride(count: number): number {
 		if (count <= 7) return 1;
@@ -55,7 +37,7 @@
 	const chartHeight = 140;
 </script>
 
-<div class="w-full">
+<div class="w-full [contain:inline-size]">
 	{#if data.length === 0}
 		<div class="text-muted-foreground py-8 text-center">
 			<p>{m.dashboard_nocalldata()}</p>
@@ -84,111 +66,98 @@
 			</div>
 		</div>
 
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="relative" onclick={closeTooltip} onkeydown={handleKeydown}>
-			<div class="pointer-events-none absolute inset-0 flex flex-col justify-between" style:height="{chartHeight}px">
-				{#each [0, 1, 2, 3] as n (n)}
-					<div class="border-muted-foreground/10 w-full border-t border-dashed"></div>
-				{/each}
-			</div>
+		<div class="scrollbar-thin overflow-x-auto">
+			<div
+				class="relative px-1 py-1 pointer-coarse:min-w-(--plot-width)"
+				style:--plot-width="{chartData.length * 44 + 8}px"
+			>
+				<div
+					class="pointer-events-none absolute inset-x-1 top-1 flex flex-col justify-between"
+					style:height="{chartHeight}px"
+				>
+					{#each [0, 1, 2, 3] as n (n)}
+						<div class="border-muted-foreground/10 w-full border-t border-dashed"></div>
+					{/each}
+				</div>
 
-			<div class="relative flex items-end justify-around" style:height="{chartHeight}px">
-				{#each chartData as day, i (day.date)}
-					{@const barHeightPx = day.calls > 0 ? Math.max((day.calls / maxCount) * chartHeight, 16) : 0}
-					{@const completedPx = day.calls > 0 ? (day.completed / day.calls) * barHeightPx : 0}
-					{@const errorPx = day.calls > 0 ? (day.errors / day.calls) * barHeightPx : 0}
-					{@const otherCount = Math.max(day.calls - day.completed - day.errors, 0)}
-					{@const otherPx = Math.max(barHeightPx - completedPx - errorPx, 0)}
-					{@const isActive = activeTooltip === day.date}
+				<div class="relative flex items-end justify-around" style:height="{chartHeight}px">
+					{#each chartData as day, i (day.date)}
+						{@const barHeightPx = day.calls > 0 ? Math.max((day.calls / maxCount) * chartHeight, 16) : 0}
+						{@const otherCount = Math.max(day.calls - day.completed - day.errors, 0)}
+						{@const isActive = activeTooltip === day.date}
 
-					<div class="group relative flex min-w-0 flex-1 flex-col items-center justify-end">
-						{#if day.calls > 0}
-							<button
-								type="button"
-								class="focus-visible:ring-ring duration-fast relative flex w-full origin-bottom cursor-pointer touch-manipulation flex-col items-center justify-end gap-0.5 rounded-sm transition-transform ease-out hover:scale-110 focus-visible:ring-2 focus-visible:outline-none"
-								onclick={(e) => {
-									e.stopPropagation();
-									toggleTooltip(day.date);
-								}}
-								aria-label={m.dashboard_chartbar_aria({
-									count: day.calls,
-									date: day.fullDate
-								})}
-								aria-describedby={tooltipId(day.date)}
-								aria-expanded={isActive}
-								style:--delay="{i * 60}ms"
+						<div class="relative flex min-w-0 flex-1 flex-col items-center justify-end">
+							<Tooltip
+								bind:open={
+									() => activeTooltip === day.date,
+									(open) => {
+										if (open) activeTooltip = day.date;
+										else if (activeTooltip === day.date) activeTooltip = null;
+									}
+								}
+								toggleOnTap
+								ignoreNonKeyboardFocus
 							>
-								{#if day.completed > 0}
-									<div
-										class="bg-chart-2 w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
-										style:height="{completedPx}px"
-									></div>
-								{/if}
-
-								{#if day.errors > 0}
-									<div
-										class="bg-destructive w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
-										style:height="{errorPx}px"
-									></div>
-								{/if}
-
-								{#if otherCount > 0}
-									<div
-										class="bg-muted-foreground/50 w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
-										style:height="{otherPx}px"
-									></div>
-								{/if}
-							</button>
-						{:else}
-							<div class="bg-muted-foreground/20 h-1 w-1 rounded-full"></div>
-						{/if}
-
-						<div
-							id={tooltipId(day.date)}
-							role="tooltip"
-							class="glass border-border duration-fast shadow-soft-lg pointer-events-none absolute -top-16 left-1/2 z-20 -translate-x-1/2 rounded-lg border px-3 py-2 text-xs whitespace-nowrap transition-[opacity,transform]"
-							class:opacity-0={!isActive}
-							class:translate-y-1={!isActive}
-							class:opacity-100={isActive}
-							class:translate-y-0={isActive}
-							class:group-hover:opacity-100={!activeTooltip}
-							class:group-hover:translate-y-0={!activeTooltip}
-						>
-							<div
-								class="glass border-border absolute -bottom-1 left-1/2 h-2 w-2 -translate-x-1/2 rotate-45 border-r border-b"
-							></div>
-							<div class="font-semibold">
-								{m.common_calls_count({ count: day.calls })}
-							</div>
-							{#if day.completed > 0}
-								<div class="text-success-700 mt-0.5">{day.completed} {m.dashboard_completed().toLowerCase()}</div>
-							{/if}
-							{#if day.errors > 0}
-								<div class="text-error-700 mt-0.5">{day.errors} {m.dashboard_error().toLowerCase()}</div>
-							{/if}
-							{#if otherCount > 0}
-								<div class="text-muted-foreground mt-0.5">
-									{otherCount}
-									{m.dashboard_chart_other().toLowerCase()}
-								</div>
-							{/if}
+								{#snippet content()}
+									<div class="font-semibold">{day.fullDate}</div>
+									<div>{m.common_calls_count({ count: day.calls })}</div>
+									{#if day.completed > 0}<div class="text-success-700">
+											{m.dashboard_completed_count({ count: day.completed })}
+										</div>{/if}
+									{#if day.errors > 0}<div class="text-error-700">
+											{m.dashboard_error_count({ count: day.errors })}
+										</div>{/if}
+									{#if otherCount > 0}<div>{m.dashboard_chart_other()}: {otherCount}</div>{/if}
+								{/snippet}
+								{#snippet trigger({ props })}
+									<button
+										{...props}
+										type="button"
+										class="focus-visible:ring-ring duration-fast relative flex min-h-4 w-full origin-bottom cursor-pointer touch-manipulation flex-col items-center justify-end rounded-sm transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
+										onclick={(event) => {
+											if (event.detail === 0) activeTooltip = isActive ? null : day.date;
+										}}
+										aria-label={m.dashboard_chartbar_aria({
+											count: day.calls,
+											date: day.fullDate
+										})}
+										aria-expanded={isActive}
+										style:--delay="{i * 60}ms"
+									>
+										{#if day.calls > 0}
+											<div
+												class="flex w-1.5 origin-bottom [animation:var(--animate-grow-up)] flex-col gap-0.5 [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
+												style:height="{barHeightPx}px"
+											>
+												{#if day.completed > 0}<div
+														class="bg-chart-2 rounded-full"
+														style:flex-grow={day.completed}
+													></div>{/if}
+												{#if day.errors > 0}<div
+														class="bg-destructive rounded-full"
+														style:flex-grow={day.errors}
+													></div>{/if}
+												{#if otherCount > 0}<div
+														class="bg-muted-foreground/50 rounded-full"
+														style:flex-grow={otherCount}
+													></div>{/if}
+											</div>
+										{:else}
+											<span class="bg-muted-foreground/20 h-1 w-1 rounded-full"></span>
+										{/if}
+									</button>
+								{/snippet}
+							</Tooltip>
 						</div>
-					</div>
-				{/each}
-			</div>
-		</div>
+					{/each}
+				</div>
 
-		<div class="text-muted-foreground mt-4 flex justify-around text-xs font-medium">
-			{#each chartData as day (day.date)}
-				<span class="group relative min-w-0 flex-1 cursor-default text-center whitespace-nowrap">
-					{day.label}
-					<span
-						class="glass border-border duration-fast shadow-soft pointer-events-none absolute -top-8 left-1/2 z-10 -translate-x-1/2 rounded-sm border px-2 py-1 text-xs whitespace-nowrap opacity-0 transition-opacity group-hover:opacity-100"
-					>
-						{day.fullDate}
-					</span>
-				</span>
-			{/each}
+				<div class="text-muted-foreground mt-4 flex justify-around text-xs font-medium">
+					{#each chartData as day (day.date)}
+						<span class="min-w-0 flex-1 text-center whitespace-nowrap" title={day.fullDate}>{day.label}</span>
+					{/each}
+				</div>
+			</div>
 		</div>
 	{/if}
 </div>

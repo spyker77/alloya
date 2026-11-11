@@ -54,6 +54,17 @@ it('offers an inbound call and copies the same number without collecting or send
 	expect(document.querySelector('[role="status"]')?.textContent).toBe(shared.common_copied());
 	expect(request).not.toHaveBeenCalled();
 	expect(ym).not.toHaveBeenCalled();
+	document.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch', bubbles: true }));
+	copy.focus();
+	await tick();
+	expect(document.querySelector('[data-tooltip-content]')).toBeNull();
+	copy.blur();
+	document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+	copy.focus();
+	await tick();
+	await vi.waitFor(() =>
+		expect(document.querySelector('[data-tooltip-content]')?.textContent).toBe(shared.common_copied())
+	);
 });
 
 it('tracks only telephone-link intent without claiming an accepted request or conversation', async () => {

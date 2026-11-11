@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import select, update
 
+from src.config import CONFIG
 from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum, NotificationEventEnum
 from src.enums.telephony import CallOutcomeEnum
 from src.models.push_subscription import PushSubscription
@@ -90,7 +91,16 @@ def test_a_push_message_carries_no_personal_data_from_the_payload():
 
     message = push_message(payload)
 
-    assert set(message) == {"event", "call_id", "title", "body", "url", "tag"}
+    assert set(message) == {"event", "call_id", "title", "body", "url", "tag", "web_push", "notification"}
+    assert message["web_push"] == 8030
+    assert message["notification"] == {
+        "title": message["title"],
+        "body": message["body"],
+        "tag": message["tag"],
+        "lang": "ru",
+        "navigate": f"{CONFIG.PUBLIC_BASE_URL.rstrip('/')}{message['url']}?source=push",
+        "app_badge": "1",
+    }
     flat = " ".join(str(v) for v in message.values())
     assert PHONE not in flat
     assert "Иван" not in flat and "балаяж" not in flat
@@ -113,6 +123,7 @@ def test_low_balance_push_does_not_claim_package_calls_stop():
 
     assert message["body"] == "Пополните баланс для звонков сверх пакета и аренды номеров"
     assert message["url"] == "/dashboard/settings?tab=billing"
+    assert message["notification"]["navigate"].endswith("/dashboard/settings?tab=billing&source=push")
 
 
 async def test_send_refuses_without_vapid_keys(monkeypatch):

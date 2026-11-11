@@ -89,6 +89,26 @@ describe('createConsentGate', () => {
 		expect(attempts).toBe(2);
 	});
 
+	it('keeps a departed campaign’s attestation from authorizing the next campaign', async () => {
+		const first = Promise.withResolvers<void>();
+		const gate = createConsentGate(() => first.promise);
+		const dial = vi.fn();
+		const action = gate.guard(null, createResource(dial));
+		const departed = action.run();
+		gate.accepted = true;
+		const confirming = gate.confirm();
+		gate.cancel();
+
+		const next = action.run();
+		first.resolve();
+		await confirming;
+		expect(gate.open).toBe(true);
+		expect(gate.accepted).toBe(false);
+		gate.cancel();
+		await Promise.all([departed, next]);
+		expect(dial).not.toHaveBeenCalled();
+	});
+
 	it('keeps the human wait off the resource timeout clock', async () => {
 		vi.useFakeTimers();
 		try {

@@ -37,6 +37,10 @@
 		catalog.reset();
 	});
 
+	$effect(() => {
+		if (disabled) preview.stop();
+	});
+
 	const PREVIEW_MAX = 250;
 	const previewText = $derived(greeting.trim().slice(0, PREVIEW_MAX) || undefined);
 

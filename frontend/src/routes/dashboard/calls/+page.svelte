@@ -160,9 +160,7 @@
 	let selectedAssistantId = $derived(data.assistants[0]?.id ?? '');
 	let phoneError = $state('');
 
-	const hasActiveFilters = $derived(
-		searchQuery !== '' || statusFilter !== 'all' || directionFilter !== 'all' || sentimentFilter !== 'all'
-	);
+	const hasSelectedFilters = $derived(statusFilter !== 'all' || directionFilter !== 'all' || sentimentFilter !== 'all');
 
 	function buildFilterParams() {
 		return {
@@ -401,10 +399,6 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if data.callsError || list.error}
-		<LoadError message={data.callsError || list.error} onRetry={refreshCalls} retrying={list.isPending} />
-	{/if}
-
 	{#if showNewCallForm}
 		<Card>
 			<CardHeader>
@@ -485,7 +479,8 @@
 		<FilterBar
 			bind:searchValue={searchQuery}
 			searchPlaceholder={m.calls_filters_searchplaceholder()}
-			{hasActiveFilters}
+			{hasSelectedFilters}
+			pending={list.isPending}
 			onClear={clearFilters}
 			onSearchInput={handleSearchInput}
 		>
@@ -544,32 +539,24 @@
 		</FilterBar>
 	{/if}
 
-	{#if !hasCalls}
-		<EmptyState icon={Phone} title={m.calls_nocalls()} description={m.calls_nocallsdescription()}>
-			{#snippet actions()}
-				{#if assistants.length === 0}
-					<Button href="/dashboard/assistants/new" size="lg">
-						<Plus class="mr-2 h-4 w-4" />
-						{m.dashboard_createfirstassistant()}
-					</Button>
-				{/if}
-			{/snippet}
-		</EmptyState>
-	{:else}
-		<div class="relative">
-			{#if list.isPending}
-				<div class="bg-background/40 absolute inset-0 z-10 flex items-start justify-center rounded-lg pt-12">
-					<Spinner />
-				</div>
-			{/if}
-			<div class={list.isPending ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
-				{#if sortedCalls.length === 0}
-					{#if !data.callsError && !list.error}
-						<NoResults
-							message={searchQuery ? m.calls_search_noresults({ query: searchQuery }) : undefined}
-							onClear={clearFilters}
-						/>
+	<div aria-busy={list.isLoading}>
+		{#if data.callsError || list.error}
+			<LoadError message={data.callsError || list.error} onRetry={refreshCalls} retrying={list.isLoading} />
+		{:else if !hasCalls}
+			<EmptyState icon={Phone} title={m.calls_nocalls()} description={m.calls_nocallsdescription()}>
+				{#snippet actions()}
+					{#if assistants.length === 0}
+						<Button href="/dashboard/assistants/new" size="lg">
+							<Plus class="mr-2 h-4 w-4" />
+							{m.assistants_hire()}
+						</Button>
 					{/if}
+				{/snippet}
+			</EmptyState>
+		{:else}
+			<div inert={list.isPending}>
+				{#if sortedCalls.length === 0}
+					<NoResults message={searchQuery ? m.calls_search_noresults({ query: searchQuery }) : undefined} />
 				{:else}
 					<div class="md:hidden">
 						<MobileSortSelector
@@ -880,6 +867,6 @@
 					</div>
 				{/if}
 			</div>
-		</div>
-	{/if}
+		{/if}
+	</div>
 </div>

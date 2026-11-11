@@ -1,11 +1,10 @@
 <script lang="ts">
 	import * as mShared from '#lib/i18n/messages-shared.js';
-	import { DEFAULT_PAGE_SIZE, buildListUrl } from '#lib/utils/paginate.js';
+	import { buildListUrl } from '#lib/utils/paginate.js';
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { voiceLabel } from '#lib/i18n/lookups-dashboard.js';
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getAssistantsAnalytics, listAssistants } from '#lib/api/generated/index.js';
@@ -38,7 +37,6 @@
 		return match ? [match[1], match[2]] : [formatted, ''];
 	}
 
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { EmptyState, NoResults } from '#lib/components/ui/empty-state/index.js';
 	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
 	import { FilterBar } from '#lib/components/ui/filter-bar/index.js';
@@ -100,14 +98,11 @@
 		return analyticsMap.get(assistantId);
 	}
 
-	let pageSize = $state(DEFAULT_PAGE_SIZE);
-	let hasAssistants = $state(false);
-	$effect.pre(() => {
-		if (data.totalAssistants > 0) hasAssistants = true;
-	});
+	const pageSize = $derived(data.pageSize);
+	let showList = $derived(data.totalAssistants > 0 || Boolean(data.search || data.voice));
 
-	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
-	let voiceFilter = $state<string>(page.url.searchParams.get('voice') ?? 'all');
+	let searchQuery = $derived(data.search);
+	let voiceFilter = $derived<string>(data.voice ?? 'all');
 
 	type SortColumn = 'name' | 'voice' | 'calls' | 'cost' | 'created';
 	let sortColumn = $state<SortColumn>('created');
@@ -148,7 +143,8 @@
 		});
 	});
 
-	const hasActiveFilters = $derived(searchQuery !== '' || voiceFilter !== 'all');
+	const hasSelectedFilters = $derived(voiceFilter !== 'all');
+	const hasActiveFilters = $derived(searchQuery !== '' || hasSelectedFilters);
 
 	function buildFilterParams() {
 		return {
@@ -162,21 +158,23 @@
 	}
 
 	const list = createFilteredList({
-		pageSize: 20,
+		get pageSize() {
+			return pageSize;
+		},
 		serverTotal: () => data.totalAssistants,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			goto(updateUrl(targetPage), { shallow: true, replace: true });
-
 			const [response, analytics] = await Promise.all([
 				listAssistants({
 					query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
 					signal,
 					throwOnError: true
 				}),
-				getAssistantsAnalytics({ throwOnError: true })
+				getAssistantsAnalytics({ signal, throwOnError: true })
 			]);
 			if (signal.aborted) return undefined;
+			void goto(updateUrl(response.page), { shallow: true, replace: true, reset: false });
+			showList = response.total > 0 || hasActiveFilters;
 			assistants = response.items;
 			assistantsAnalytics = analytics;
 			for (const rid of removedAssistantIds) {
@@ -207,7 +205,10 @@
 		void list.apply();
 	}
 
-	onMount(() => list.dispose);
+	$effect.pre(() => {
+		void data.assistants;
+		return list.dispose;
+	});
 </script>
 
 <DashboardPageMeta title={m.assistants_title()} />
@@ -222,10 +223,6 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if list.error}
-		<LoadError message={list.error} onRetry={() => list.reload()} />
-	{/if}
-
 	{#snippet leaderboardLink(entry: AssistantLeaderboardEntry)}
 		<a
 			href="/dashboard/assistants/{entry.assistant_id}"
@@ -235,7 +232,7 @@
 		</a>
 	{/snippet}
 
-	{#if hasAssistants}
+	{#if showList}
 		<div class="grid gap-4 @xl:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-5">
 			<StatCard title={m.assistants_leaderboard_topperformer()} icon={Trophy}>
 				{#snippet value()}
@@ -327,11 +324,12 @@
 		</div>
 	{/if}
 
-	{#if hasAssistants}
+	{#if showList}
 		<FilterBar
 			bind:searchValue={searchQuery}
 			searchPlaceholder={m.assistants_filters_searchplaceholder()}
-			{hasActiveFilters}
+			{hasSelectedFilters}
+			pending={list.isPending}
 			onClear={clearFilters}
 			onSearchInput={handleSearchInput}
 		>
@@ -352,48 +350,45 @@
 		</FilterBar>
 	{/if}
 
-	{#if !hasAssistants}
-		<EmptyState icon={User} title={m.assistants_noassistants()} description={m.assistants_noassistantsdescription()}>
-			<div class="mx-auto mt-6 grid max-w-sm gap-3 text-left">
-				<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
-					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
-						<Mic class="h-4 w-4" />
+	<div aria-busy={list.isLoading}>
+		{#if list.error}
+			<LoadError message={list.error} onRetry={() => list.reload()} retrying={list.isLoading} />
+		{:else if !showList}
+			<EmptyState icon={User} title={m.assistants_noassistants()} description={m.assistants_noassistantsdescription()}>
+				<div class="mx-auto mt-6 grid max-w-sm gap-3 text-left">
+					<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
+						<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
+							<Mic class="h-4 w-4" />
+						</div>
+						<div>
+							<p class="text-sm font-medium">{m.assistants_features_customvoice()}</p>
+							<p class="text-muted-foreground text-xs">{m.assistants_features_customvoicedesc()}</p>
+						</div>
 					</div>
-					<div>
-						<p class="text-sm font-medium">{m.assistants_features_customvoice()}</p>
-						<p class="text-muted-foreground text-xs">{m.assistants_features_customvoicedesc()}</p>
+					<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
+						<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
+							<Globe class="h-4 w-4" />
+						</div>
+						<div>
+							<p class="text-sm font-medium">{m.assistants_features_smartconversations()}</p>
+							<p class="text-muted-foreground text-xs">{m.assistants_features_smartconversationsdesc()}</p>
+						</div>
+					</div>
+					<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
+						<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
+							<MessageSquare class="h-4 w-4" />
+						</div>
+						<div>
+							<p class="text-sm font-medium">{m.assistants_features_callanalytics()}</p>
+							<p class="text-muted-foreground text-xs">{m.assistants_features_callanalyticsdesc()}</p>
+						</div>
 					</div>
 				</div>
-				<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
-					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
-						<Globe class="h-4 w-4" />
-					</div>
-					<div>
-						<p class="text-sm font-medium">{m.assistants_features_smartconversations()}</p>
-						<p class="text-muted-foreground text-xs">{m.assistants_features_smartconversationsdesc()}</p>
-					</div>
-				</div>
-				<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
-					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
-						<MessageSquare class="h-4 w-4" />
-					</div>
-					<div>
-						<p class="text-sm font-medium">{m.assistants_features_callanalytics()}</p>
-						<p class="text-muted-foreground text-xs">{m.assistants_features_callanalyticsdesc()}</p>
-					</div>
-				</div>
-			</div>
-		</EmptyState>
-	{:else}
-		<div class="relative">
-			{#if list.isPending}
-				<div class="bg-background/40 absolute inset-0 z-10 flex items-start justify-center rounded-lg pt-12">
-					<Spinner />
-				</div>
-			{/if}
-			<div class={list.isPending ? 'pointer-events-none opacity-50 transition-opacity' : 'transition-opacity'}>
+			</EmptyState>
+		{:else}
+			<div inert={list.isPending}>
 				{#if sortedAssistants.length === 0}
-					<NoResults onClear={clearFilters} />
+					<NoResults />
 				{:else}
 					<div class="md:hidden">
 						<MobileSortSelector
@@ -544,6 +539,6 @@
 					</div>
 				{/if}
 			</div>
-		</div>
-	{/if}
+		{/if}
+	</div>
 </div>

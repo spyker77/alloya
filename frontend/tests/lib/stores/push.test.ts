@@ -136,16 +136,84 @@ describe('push store', () => {
 		expect(browser.pushManager.subscribe).not.toHaveBeenCalled();
 	});
 
-	it('reports the server as not configured when the public key is missing', async () => {
+	it('keeps a successful enrollment when the follow-up device list fails', async () => {
+		installBrowser({ permission: 'granted' });
+		mockPublicKey.mockResolvedValue({ public_key: 'BAAA' });
+		mockList.mockRejectedValue(new Error('list unavailable'));
+		const push = await load();
+		await push.init();
+		expect(await push.enable()).toBe('on');
+		expect(push.state.endpoint).toBe('https://push.example/new');
+		expect(push.state.busy).toBe(false);
+		await push.loadForSettings();
+		expect(push.current).toBe('on');
+		expect(mockSave).toHaveBeenCalledTimes(1);
+		expect(mockGoal).toHaveBeenCalledWith('push_enabled');
+	});
+
+	it('loads device settings without querying native push before permission or after revocation', async () => {
+		const browser = installBrowser();
+		const devices = [{ id: 'other', endpoint: 'https://push.example/other' }];
+		mockList.mockResolvedValue({ items: devices });
+		const push = await load();
+		await push.init();
+		for (const permission of ['default', 'denied'] as const) {
+			Object.defineProperty(Notification, 'permission', { configurable: true, value: permission });
+			push.state.endpoint = 'https://push.example/stale';
+			await push.loadForSettings();
+			expect(browser.pushManager.getSubscription).not.toHaveBeenCalled();
+			expect(push.current).toBe(permission === 'denied' ? 'blocked' : 'off');
+			expect(push.state.endpoint).toBeNull();
+			expect(push.state.devices).toEqual(devices);
+		}
+		expect(Notification.requestPermission).not.toHaveBeenCalled();
+	});
+
+	it('requests permission within the enabling gesture, before waiting for the server key', async () => {
 		installBrowser();
-		mockPublicKey.mockRejectedValue(new Error('404'));
+		const key = Promise.withResolvers<{ public_key: string }>();
+		mockPublicKey.mockReturnValue(key.promise);
+		const push = await load();
+		await push.init();
+		const enabling = push.enable();
+		expect(Notification.requestPermission).toHaveBeenCalledTimes(1);
+		key.resolve({ public_key: 'BAAA' });
+		await enabling;
+		expect(push.current).toBe('on');
+	});
+
+	it('surfaces a key failure and lets the person retry without another permission request', async () => {
+		installBrowser();
+		mockPublicKey.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ public_key: 'BAAA' });
 		const push = await load();
 		await push.init();
 
-		await push.enable();
+		await expect(push.enable()).rejects.toThrow('offline');
 
-		expect(push.state.configured).toBe(false);
+		expect(push.state.busy).toBe(false);
 		expect(mockSave).not.toHaveBeenCalled();
+		Object.defineProperty(Notification, 'permission', { configurable: true, value: 'granted' });
+		await push.enable();
+		expect(push.current).toBe('on');
+		expect(Notification.requestPermission).toHaveBeenCalledTimes(1);
+	});
+
+	it('offers enrollment again after reopening settings with a native subscription that failed to upload', async () => {
+		const browser = installBrowser({ permission: 'granted' });
+		mockPublicKey.mockResolvedValue({ public_key: 'BAAA' });
+		mockSave.mockRejectedValueOnce(new Error('offline'));
+		const push = await load();
+		await push.init();
+		await expect(push.enable()).rejects.toThrow('offline');
+		await push.loadForSettings();
+		expect(push.current).toBe('off');
+		expect(mockGoal).not.toHaveBeenCalled();
+
+		await push.enable();
+		expect(push.current).toBe('on');
+		expect(browser.pushManager.subscribe).toHaveBeenCalledTimes(1);
+		expect(Notification.requestPermission).not.toHaveBeenCalled();
+		expect(mockSave).toHaveBeenCalledTimes(2);
 	});
 
 	it('stays off when the person refuses the permission and never uploads', async () => {
@@ -167,12 +235,36 @@ describe('push store', () => {
 	it('disables on this device by unsubscribing and removing the endpoint', async () => {
 		const existing = fakeSubscription('https://push.example/here');
 		installBrowser({ permission: 'granted', existing });
+		const list = Promise.withResolvers<{ items: { endpoint: string }[] }>();
+		mockList.mockReturnValueOnce(list.promise);
 		const push = await load();
 		await push.init();
-		await push.loadForSettings();
+		const loading = push.loadForSettings();
+		expect(push.state.busy).toBe(true);
+		list.resolve({ items: [{ endpoint: existing.endpoint }, { endpoint: 'https://push.example/other' }] });
+		await loading;
+		expect(push.state.busy).toBe(false);
 		expect(push.current).toBe('on');
 
-		await push.disableHere();
+		mockRemove.mockImplementationOnce(async ({ throwOnError }) => {
+			if (throwOnError) throw new Error('offline');
+		});
+		await expect(push.removeDevice(existing.endpoint)).rejects.toThrow('offline');
+		expect(existing.unsubscribe).not.toHaveBeenCalled();
+		expect(push.current).toBe('on');
+		expect(push.state.busy).toBe(false);
+		expect(push.state.devices.map((device) => device.endpoint)).toEqual([
+			existing.endpoint,
+			'https://push.example/other'
+		]);
+		const nativeRemoval = Promise.withResolvers<boolean>();
+		existing.unsubscribe.mockReturnValueOnce(nativeRemoval.promise);
+		const disabling = push.removeDevice(existing.endpoint);
+		await vi.waitFor(() => expect(existing.unsubscribe).toHaveBeenCalled());
+		expect(push.current).toBe('off');
+		expect(push.state.devices.map((device) => device.endpoint)).toEqual(['https://push.example/other']);
+		nativeRemoval.resolve(true);
+		await disabling;
 
 		expect(mockRemove).toHaveBeenCalledWith(
 			expect.objectContaining({ body: { endpoint: 'https://push.example/here' } })
@@ -181,9 +273,44 @@ describe('push store', () => {
 		expect(push.current).toBe('off');
 	});
 
+	it('removes the registered endpoint when the browser has already dropped its subscription', async () => {
+		const existing = fakeSubscription('https://push.example/here');
+		const browser = installBrowser({ permission: 'granted', existing });
+		mockList.mockResolvedValueOnce({ items: [{ endpoint: existing.endpoint }] });
+		const push = await load();
+		await push.init();
+		await push.loadForSettings();
+		browser.pushManager.getSubscription.mockResolvedValue(null);
+		await push.removeDevice(existing.endpoint);
+		expect(mockRemove).toHaveBeenCalledWith(expect.objectContaining({ body: { endpoint: existing.endpoint } }));
+		expect(push.current).toBe('off');
+	});
+
+	it.each(['lookup', 'unsubscribe'])(
+		'keeps a committed removal successful after a native %s failure',
+		async (stage) => {
+			const existing = fakeSubscription('https://push.example/here');
+			const browser = installBrowser({ permission: 'granted', existing });
+			mockList.mockResolvedValueOnce({ items: [{ endpoint: existing.endpoint }] });
+			const push = await load();
+			await push.init();
+			await push.loadForSettings();
+			expect(push.current).toBe('on');
+			if (stage === 'lookup') browser.pushManager.getSubscription.mockRejectedValueOnce(new Error('unavailable'));
+			else existing.unsubscribe.mockRejectedValueOnce(new Error('unavailable'));
+
+			await expect(push.removeDevice(existing.endpoint)).resolves.toBeUndefined();
+			expect(mockRemove).toHaveBeenCalledExactlyOnceWith({ body: { endpoint: existing.endpoint }, throwOnError: true });
+			expect(push.current).toBe('off');
+			expect(push.state.devices).toEqual([]);
+			expect(push.state.busy).toBe(false);
+		}
+	);
+
 	it('removes another device without touching this browser, and this device through the browser', async () => {
 		const existing = fakeSubscription('https://push.example/here');
 		installBrowser({ permission: 'granted', existing });
+		mockList.mockResolvedValueOnce({ items: [{ endpoint: existing.endpoint }] });
 		const push = await load();
 		await push.init();
 		await push.loadForSettings();

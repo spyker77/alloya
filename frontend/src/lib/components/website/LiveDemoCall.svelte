@@ -18,7 +18,7 @@
 
 <div class={cn('mx-auto mt-10 w-full max-w-2xl text-center', className)} data-live-demo-call>
 	<div class="mb-3 flex justify-center">
-		<Tooltip content={copied ? shared.common_copied() : m.website_demo_copy_number()} side="bottom">
+		<Tooltip content={copied ? shared.common_copied() : m.website_demo_copy_number()} ignoreNonKeyboardFocus>
 			{#snippet trigger({ props })}
 				<Button
 					{...props}

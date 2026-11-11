@@ -5,6 +5,7 @@
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import {
+		callSignature,
 		deletePhoneNumber,
 		getPhoneNumber,
 		listAssistants,
@@ -17,8 +18,7 @@
 	import type {
 		PhoneNumberResponse as PhoneNumber,
 		PhoneNumberUpdate,
-		AssistantResponse as Assistant,
-		CallSignatureResponse
+		AssistantResponse as Assistant
 	} from '#lib/api/generated/index.js';
 	import CallSignatureCard from './CallSignatureCard.svelte';
 	import { collectPaged } from '#lib/utils/paginate.js';
@@ -80,23 +80,23 @@
 		showAddWizard?: boolean;
 		initialPhoneNumbers?: PhoneNumber[];
 		initialAssistants?: Assistant[];
-		initialSignature?: CallSignatureResponse | null;
 	}
 
-	let {
-		showAddWizard = $bindable(false),
-		initialPhoneNumbers,
-		initialAssistants,
-		initialSignature = null
-	}: Props = $props();
+	let { showAddWizard = $bindable(false), initialPhoneNumbers, initialAssistants }: Props = $props();
 
 	let phoneNumbers = $state<PhoneNumber[]>([]);
 
 	const activeCount = $derived(phoneNumbers.filter((p) => p.status === PhoneNumberStatus.ACTIVE).length);
 	const unassignedCount = $derived(phoneNumbers.filter((p) => !p.assistant_id).length);
 
-	let signature = $state<CallSignatureResponse | null>(null);
 	const signatureNumber = $derived(originatingRentedNumber(phoneNumbers));
+	const showSignature = $derived(signatureNumber !== null);
+	const signature = createResource((signal) => callSignature({ signal, throwOnError: true }));
+	$effect(() => {
+		if (!showSignature) return;
+		untrack(() => void signature.run());
+		return () => signature.reset();
+	});
 	const hasByocNumber = $derived(phoneNumbers.some((p) => p.source === PhoneNumberSource.BYOC_SIP));
 
 	let wizardStep = $state<'goal' | 'sip'>('goal');
@@ -142,7 +142,6 @@
 	$effect.pre(() => {
 		if (initialPhoneNumbers) phoneNumbers = initialPhoneNumbers;
 		if (initialAssistants) assistants = initialAssistants;
-		signature = initialSignature;
 	});
 
 	let forwardingInstructionsFor = $state<PhoneNumber | null>(null);
@@ -415,7 +414,7 @@
 	<SectionEmpty icon={Phone} title={m.settings_nophonenumbers()} description={m.settings_nophonenumbersdescempty()} />
 {:else}
 	<div class="grid grid-cols-1 gap-3 md:hidden">
-		{#each phoneNumbers as phone (phone.id)}
+		{#each sortedPhoneNumbers as phone (phone.id)}
 			{@const reason = diagnosticReason(phone)}
 			<Card data-testid="phone-mobile-card">
 				<CardContent class="p-4">
@@ -657,9 +656,9 @@
 	</Card>
 {/if}
 
-{#if signature && signatureNumber}
+{#if signature.data && signatureNumber}
 	<CallSignatureCard
-		{signature}
+		signature={signature.data}
 		displayNumber={signatureNumber}
 		showByocNote={hasByocNumber}
 		onConnectOwnNumber={connectOwnNumber}

@@ -20,7 +20,20 @@ function content() {
 }
 
 function pointer(target: Element, type: string, pointerType: string) {
-	target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, clientX: 100, clientY: 100 }));
+	const bubbles = type !== 'pointerenter' && type !== 'pointerleave';
+	target.dispatchEvent(new PointerEvent(type, { bubbles, pointerType, clientX: 100, clientY: 100 }));
+}
+
+function enter(value: string, pointerType = 'mouse') {
+	const button = trigger(value);
+	pointer(button.closest('li')!, 'pointerenter', pointerType);
+	pointer(button, 'pointerenter', pointerType);
+	pointer(button, 'pointermove', pointerType);
+}
+
+function leave(value: string) {
+	pointer(trigger(value), 'pointerleave', 'mouse');
+	pointer(trigger(value).closest('li')!, 'pointerleave', 'mouse');
 }
 
 async function settle() {
@@ -60,8 +73,7 @@ afterEach(async () => {
 
 it('opens on sustained mouse hover without moving focus, and keeps the bridge into the panel traversable', async () => {
 	trigger('solutions').focus();
-	pointer(trigger('solutions'), 'pointerenter', 'mouse');
-	pointer(trigger('solutions'), 'pointermove', 'mouse');
+	enter('solutions');
 	expect(trigger('solutions').getAttribute('aria-expanded')).toBe('false');
 	await settle();
 	expect(trigger('solutions').getAttribute('aria-expanded')).toBe('true');
@@ -72,20 +84,20 @@ it('opens on sustained mouse hover without moving focus, and keeps the bridge in
 	await settle();
 	expect(content()).not.toBeNull();
 	pointer(content()!, 'pointerleave', 'mouse');
+	pointer(trigger('solutions').closest('li')!, 'pointerleave', 'mouse');
 	await settle();
 	expect(content()).toBeNull();
 });
 
 it('ignores passing hover, switches menus exclusively, and does not reopen after Escape until re-entry', async () => {
-	pointer(trigger('solutions'), 'pointermove', 'mouse');
-	pointer(trigger('solutions'), 'pointerleave', 'mouse');
+	enter('solutions');
+	leave('solutions');
 	await settle();
 	expect(content()).toBeNull();
-	pointer(trigger('solutions'), 'pointermove', 'mouse');
+	enter('solutions');
 	await settle();
-	pointer(trigger('solutions'), 'pointerleave', 'mouse');
-	pointer(trigger('assistants'), 'pointerenter', 'mouse');
-	pointer(trigger('assistants'), 'pointermove', 'mouse');
+	leave('solutions');
+	enter('assistants');
 	await settle();
 	expect(trigger('solutions').getAttribute('aria-expanded')).toBe('false');
 	expect(trigger('assistants').getAttribute('aria-expanded')).toBe('true');
@@ -98,8 +110,25 @@ it('ignores passing hover, switches menus exclusively, and does not reopen after
 	expect(content()).toBeNull();
 });
 
+it('opens and switches on click during pending mouse hover and stays closed after a second click', async () => {
+	for (const value of ['solutions', 'assistants']) {
+		const button = trigger(value);
+		enter(value);
+		button.click();
+		flushSync();
+		expect(button.getAttribute('aria-expanded')).toBe('true');
+		expect(document.querySelectorAll('[data-navigation-menu-trigger][aria-expanded="true"]')).toHaveLength(1);
+		if (value === 'solutions') leave(value);
+	}
+	trigger('assistants').click();
+	flushSync();
+	expect(trigger('assistants').getAttribute('aria-expanded')).toBe('false');
+	await settle();
+	expect(content()).toBeNull();
+});
+
 it('leaves touch activation to click and closes when a destination is chosen', async () => {
-	pointer(trigger('solutions'), 'pointermove', 'touch');
+	enter('solutions', 'touch');
 	await settle();
 	expect(content()).toBeNull();
 	trigger('solutions').click();

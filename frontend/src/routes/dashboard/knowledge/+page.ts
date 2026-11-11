@@ -11,6 +11,7 @@ export const load: PageLoad = async ({ url }) => {
 	return {
 		documents: docsResponse.items,
 		total: docsResponse.total,
+		pageSize: docsResponse.page_size,
 		currentPage: docsResponse.page
 	};
 };

@@ -83,10 +83,9 @@
 		Phone,
 		User,
 		Clock,
-		MessageSquare,
-		Headphones
+		MessageSquare
 	} from '@lucide/svelte';
-	import { AudioListenStore } from '#lib/stores/audio-listen.svelte.js';
+	import ListenButton from '#lib/components/calls/listen-button.svelte';
 
 	type CallMessage = Omit<MessageResponse, 'updated_at'> & { updated_at: string | null };
 	type Call = Omit<CallResponse, 'messages'> & { messages: CallMessage[] };
@@ -134,8 +133,6 @@
 		selectedConfig = config ?? null;
 		showConfigModal = true;
 	}
-
-	let audioListen: AudioListenStore | null = $state(null);
 
 	let audioPlayerRef: ReturnType<typeof RecordingSection> | null = $state(null);
 	let messageListRef: ReturnType<typeof MessageList> | null = $state(null);
@@ -202,7 +199,6 @@
 		if (!active) {
 			stopLiveTimer();
 			liveCost = null;
-			audioListen?.disconnect();
 		}
 		isLive = active;
 	}
@@ -356,7 +352,6 @@
 					isLive = false;
 					stopLiveTimer();
 					liveCost = null;
-					audioListen?.disconnect();
 					toast.success(m.calls_details_callended(), { id: `call-ended:${callId}` });
 
 					const refresh = getCall({ path: { call_id: callId }, throwOnError: true });
@@ -418,7 +413,6 @@
 			unsubs.forEach((fn) => fn());
 			stopLiveTimer();
 			liveCost = null;
-			audioListen?.disconnect();
 			isLive = false;
 		};
 
@@ -458,14 +452,14 @@
 	);
 
 	const downloadAction = createResource(
-		async () => {
+		async (signal) => {
 			if (!call) return;
-			downloadError = '';
 			const { url: presignedUrl } = await getCallRecording({
 				path: { call_id: call.id },
+				signal,
 				throwOnError: true
 			});
-			const recordingResponse = await fetch(presignedUrl);
+			const recordingResponse = await fetch(presignedUrl, { signal });
 			if (!recordingResponse.ok) throw new Error('Failed to download recording');
 			const blob = await recordingResponse.blob();
 			downloadBlob(blob, `call_${call.id}.mp3`);
@@ -510,9 +504,6 @@
 	$effect(() => {
 		if (cancelAction.error) toast.error(cancelAction.error);
 	});
-	$effect(() => {
-		if (downloadAction.error) downloadError = downloadAction.error;
-	});
 
 	function handleHangup() {
 		void hangupAction.run();
@@ -520,8 +511,9 @@
 	function handleCancel() {
 		void cancelAction.run();
 	}
-	function handleDownloadRecording() {
-		void downloadAction.run();
+	async function handleDownloadRecording() {
+		await downloadAction.run();
+		downloadError = downloadAction.error;
 	}
 	function handleDownloadTranscript() {
 		void downloadTranscriptAction.run();
@@ -738,6 +730,7 @@
 		let cancelled = false;
 		untrack(() => {
 			isLoading = true;
+			downloadError = '';
 			error = '';
 			call = null;
 			assistant = null;
@@ -782,6 +775,7 @@
 
 		return () => {
 			cancelled = true;
+			downloadAction.reset();
 			live?.cleanup();
 		};
 	});
@@ -813,20 +807,9 @@
 				</Button>
 			{/if}
 			{#if call?.status === CallStatus.PROCESSING}
-				<Button
-					variant={audioListen?.isListening ? 'default' : 'outline'}
-					onclick={() => {
-						if (!audioListen) audioListen = new AudioListenStore();
-						if (audioListen.isListening) {
-							audioListen.disconnect();
-						} else if (call) {
-							audioListen.connect(call.id);
-						}
-					}}
-				>
-					<Headphones class="mr-2 h-4 w-4 {audioListen?.isListening ? 'animate-pulse' : ''}" />
-					{audioListen?.isListening ? m.calls_details_stoplistening() : m.calls_details_listen()}
-				</Button>
+				{#key call.id}
+					<ListenButton callId={call.id} variant="outline" />
+				{/key}
 				<Button variant="destructive" onclick={handleHangup} disabled={hangupAction.isLoading}>
 					{#if hangupAction.isLoading}
 						<Spinner size="sm" class="mr-2" />
@@ -1256,12 +1239,7 @@
 						{:else}
 							<SectionEmpty
 								icon={MessageSquare}
-								title={m.calls_details_nomessages()}
-								description={call.status === CallStatus.ERROR
-									? m.calls_details_callfaileddescription()
-									: call.status === CallStatus.PROCESSING
-										? m.calls_details_callinprogressdescription()
-										: m.calls_details_nomessagesdescription()}
+								title={call.status === CallStatus.PROCESSING ? m.live_nomessages() : m.calls_details_nomessages()}
 							/>
 						{/if}
 						{#if isLive}
@@ -1279,7 +1257,7 @@
 		bind:open={showConfigModal}
 		title={selectedConfigName}
 		description={m.calls_details_assistantconfigdescription()}
-		class="max-w-2xl"
+		class="my-0 max-w-2xl"
 	>
 		<AssistantConfigSnapshot config={selectedConfig} />
 	</Dialog>

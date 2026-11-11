@@ -10,7 +10,7 @@ import { dashboardReturnTo, resumeDashboard } from '#lib/utils/auth-navigation.j
 import * as m from '#lib/i18n/messages-shared.js';
 import { createMockUser } from '../../setup';
 
-const { state, pageUrl, login, joinWorkspace, createWorkspace, switchWorkspace, logout } = await vi.hoisted(
+const { state, pageUrl, login, register, joinWorkspace, createWorkspace, switchWorkspace, logout } = await vi.hoisted(
 	async () => {
 		const { fromStore, writable } = await import('svelte/store');
 		return {
@@ -24,6 +24,7 @@ const { state, pageUrl, login, joinWorkspace, createWorkspace, switchWorkspace, 
 			),
 			pageUrl: fromStore(writable(new URL('http://localhost/login'))),
 			login: vi.fn(),
+			register: vi.fn(),
 			joinWorkspace: vi.fn(),
 			createWorkspace: vi.fn(),
 			switchWorkspace: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('#lib/stores/auth.svelte.js', () => ({
 			return { ...state.current, isLoading: state.current.status === 'loading' };
 		},
 		login,
+		register,
 		joinWorkspace,
 		createWorkspace,
 		switchWorkspace,
@@ -92,6 +94,7 @@ function authenticated(memberships = user.memberships) {
 beforeEach(() => {
 	state.current = { status: 'anonymous', isAuthenticated: false, hasWorkspace: false, user: null };
 	login.mockImplementation(async () => authenticated());
+	register.mockImplementation(async () => authenticated());
 	joinWorkspace.mockImplementation(async () => authenticated());
 	createWorkspace.mockImplementation(async () => authenticated());
 	switchWorkspace.mockResolvedValue(undefined);
@@ -121,6 +124,36 @@ it.each([
 	const target = await show(component, path);
 	expect(document.title).toBe(`${title} · ${m.meta_titlesuffix()}`);
 	if (path === '/register') expect(target.textContent).toContain(m.auth_registersubtitle());
+});
+
+it('focuses missing registration consent and submits only after the same control is checked', async () => {
+	const target = await show(Register, '/register');
+	for (const [id, value] of [
+		['email', 'mobile@example.com'],
+		['password', 'LocalTouch0+'],
+		['confirmPassword', 'LocalTouch0+']
+	]) {
+		const input = target.querySelector<HTMLInputElement>(`#${id}`)!;
+		input.value = value;
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+	await settle();
+	await submit(target);
+	const consent = target.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+	expect(target.textContent).toContain(m.auth_consent_required());
+	expect(document.activeElement).toBe(consent);
+	expect(register).not.toHaveBeenCalled();
+	consent.click();
+	await settle();
+	await submit(target);
+	expect(register).toHaveBeenCalledExactlyOnceWith(
+		expect.objectContaining({
+			email: 'mobile@example.com',
+			pdConsent: true,
+			marketingConsent: false
+		})
+	);
+	expect(resumeDashboard).toHaveBeenCalledOnce();
 });
 
 it('the shared auth layout blocks clicks during initialization and enables the real login handler afterward', async () => {

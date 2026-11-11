@@ -21,7 +21,7 @@
 		'max-w-full min-w-0 gap-2 empty:hidden',
 		layout === 'compact'
 			? 'flex flex-wrap items-center'
-			: 'grid w-full sm:flex sm:w-auto sm:flex-wrap [&>*]:min-h-max [&>*]:min-w-0 [&>*]:wrap-anywhere [&>*]:whitespace-normal',
+			: 'grid w-full sm:flex sm:w-auto sm:flex-wrap [&>*]:min-w-0 [&>*]:wrap-anywhere [&>*]:whitespace-normal',
 		layout === 'adaptive' && 'grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))]',
 		className
 	)}

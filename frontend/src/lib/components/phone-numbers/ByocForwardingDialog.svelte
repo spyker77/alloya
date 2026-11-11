@@ -8,11 +8,12 @@
 		AssistantResponse as Assistant,
 		ByocForwardingCreate,
 		PhoneNumberResponse as PhoneNumber,
-		AvailableNumberResponse,
 		RentalCategorySchema,
 		RentalRegionSchema
 	} from '#lib/api/generated/index.js';
+	import { onDestroy, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import { createResource } from '#lib/utils/resource.svelte.js';
 	import { formatCostMinor, getErrorMessage } from '#lib/utils/index.js';
 	import { Alert } from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -42,11 +43,9 @@
 
 	let categories = $state<RentalCategorySchema[]>([]);
 	let regions = $state<RentalRegionSchema[]>([]);
-	let numbers = $state<AvailableNumberResponse[]>([]);
-	let isLoadingNumbers = $state(false);
-	let numbersSeq = 0;
 	let isLoadingCatalog = $state(false);
 	let isLoadingRegions = $state(false);
+	let regionError = $state('');
 	let isSubmitting = $state(false);
 	$effect(() => {
 		busy = isSubmitting;
@@ -62,10 +61,22 @@
 	const marketedError = $derived(touched.marketedNumber ? validateE164(marketedNumber) : null);
 
 	const selectedCategory = $derived(categories.find((c) => c.name === categoryName) ?? null);
-	const quotedNumber = $derived(numbers[0] ?? null);
+	const inventory = createResource(
+		async (signal) => {
+			const numbers = await rentalNumbers({
+				query: { country_code: COUNTRY, category_name: categoryName, region_id: regionId, limit: NUMBER_LIMIT },
+				throwOnError: true,
+				signal
+			});
+			return numbers[0] ?? null;
+		},
+		{ onError: (err) => getErrorMessage(err, m.errors_loadingdata()) }
+	);
+	onDestroy(inventory.reset);
+	const quotedNumber = $derived(inventory.data);
 	const monthlyFee = $derived(quotedNumber?.monthly_fee_minor ?? 0);
 	const setupFee = $derived(quotedNumber?.setup_fee_minor ?? 0);
-	const isPriced = $derived(quotedNumber !== null);
+	const isPriced = $derived(quotedNumber !== null && !inventory.isLoading && !inventory.error);
 	const totalDue = $derived(monthlyFee + setupFee);
 	const canSubmit = $derived(validateE164(marketedNumber) === null && Boolean(categoryName) && Boolean(regionId));
 
@@ -85,7 +96,8 @@
 	});
 
 	$effect(() => {
-		if (open && categoryName && regionId) void loadNumbers(categoryName, regionId);
+		if (open && categoryName && regionId) untrack(() => void inventory.run());
+		else inventory.reset();
 	});
 
 	function reset() {
@@ -96,7 +108,7 @@
 		assistantId = '';
 		categories = [];
 		regions = [];
-		numbers = [];
+		regionError = '';
 		touched = { marketedNumber: false };
 	}
 
@@ -125,6 +137,7 @@
 
 	async function loadRegions(category: string) {
 		isLoadingRegions = true;
+		regionError = '';
 		regions = [];
 		regionId = '';
 		try {
@@ -137,28 +150,9 @@
 				regionId = (regions.find((r) => r.name === 'Москва') ?? regions[0]).region_id;
 			}
 		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_loadingdata()));
+			regionError = getErrorMessage(err, m.errors_loadingdata());
 		} finally {
 			isLoadingRegions = false;
-		}
-	}
-
-	async function loadNumbers(category: string, region: string) {
-		const seq = ++numbersSeq;
-		isLoadingNumbers = true;
-		try {
-			const response = await rentalNumbers({
-				query: { country_code: COUNTRY, category_name: category, region_id: region, limit: NUMBER_LIMIT },
-				throwOnError: true
-			});
-			if (seq !== numbersSeq) return;
-			numbers = response;
-		} catch (err) {
-			if (seq !== numbersSeq) return;
-			numbers = [];
-			toast.error(getErrorMessage(err, m.errors_loadingdata()));
-		} finally {
-			if (seq === numbersSeq) isLoadingNumbers = false;
 		}
 	}
 
@@ -171,7 +165,7 @@
 	async function handleSubmit(e: Event) {
 		e.preventDefault();
 		touched = { marketedNumber: true };
-		if (!canSubmit || isSubmitting) return;
+		if (!canSubmit || !isPriced || !quotedNumber || isSubmitting) return;
 
 		isSubmitting = true;
 		try {
@@ -180,7 +174,7 @@
 				country_code: COUNTRY,
 				category_name: categoryName,
 				region_id: regionId,
-				number_code: quotedNumber?.id ?? null,
+				number_code: quotedNumber.id,
 				friendly_name: friendlyName.trim() || undefined,
 				assistant_id: assistantId || undefined
 			};
@@ -251,6 +245,12 @@
 				emptyText={m.settings_phonerental_region_empty()}
 				options={regions.map((r) => ({ value: r.region_id, label: r.name }))}
 			/>
+			{#if regionError}
+				<Alert variant="error">{regionError}</Alert>
+				<Button variant="outline" size="sm" type="button" onclick={() => loadRegions(categoryName)}>
+					{m.common_retry()}
+				</Button>
+			{/if}
 		</div>
 
 		<div class="space-y-2">
@@ -277,38 +277,48 @@
 			/>
 		</div>
 
-		{#if selectedCategory}
+		{#if selectedCategory && regionId}
 			<div class="bg-muted/30 space-y-1.5 rounded-lg p-3 text-sm">
 				<div class="flex justify-between">
 					<span class="text-muted-foreground">{m.settings_phonerental_costlabel()}</span>
 					<span class="font-medium">
-						{m.settings_phonerental_costvalue({ monthly: formatMinorAsMajor(monthlyFee) })}
+						{isPriced ? m.settings_phonerental_costvalue({ monthly: formatMinorAsMajor(monthlyFee) }) : '—'}
 					</span>
 				</div>
 				{#if setupFee > 0}
 					<div class="flex justify-between">
 						<span class="text-muted-foreground">{m.settings_phonerental_setuplabel()}</span>
-						<span class="font-medium">{formatCostMinor(setupFee)}</span>
+						<span class="font-medium">{isPriced ? formatCostMinor(setupFee) : '—'}</span>
 					</div>
 				{/if}
 				<p class="text-muted-foreground border-border mt-2 border-t pt-2 text-xs">
-					{m.settings_phonefwd_postattach_hint()}
+					{#if inventory.isLoading}
+						{m.settings_phonerental_loading_numbers()}
+					{:else if inventory.error}
+						{inventory.error}
+					{:else if !isPriced}
+						{m.settings_phonerental_no_numbers()}
+					{:else}
+						{m.settings_phonefwd_postattach_hint()}
+					{/if}
 				</p>
+				{#if inventory.error}<Button variant="outline" size="sm" type="button" onclick={() => inventory.run()}
+						>{m.common_retry()}</Button
+					>{/if}
 			</div>
 		{/if}
 
 		<ActionGroup layout="stack" class="border-t pt-4 sm:justify-end">
 			{#if isLoadingCatalog || categories.length > 0}
-				<Button
-					type="submit"
-					disabled={!canSubmit || !isPriced || isSubmitting || isLoadingCatalog || isLoadingNumbers}
-				>
+				<Button type="submit" disabled={!canSubmit || !isPriced || isSubmitting || isLoadingCatalog}>
 					{#if isSubmitting}
 						<Spinner size="sm" class="mr-2" />
 						{m.settings_phonefwd_attaching()}
 					{:else}
 						<span class="flex items-center gap-1.5">
-							{m.settings_phonefwd_confirm({ amount: formatMinorAsMajor(totalDue) })}
+							{isPriced
+								? m.settings_phonefwd_confirm({ amount: formatMinorAsMajor(totalDue) })
+								: m.settings_phonerental_confirm_short()}
 							<ArrowRight class="h-4 w-4" strokeWidth={2} />
 						</span>
 					{/if}

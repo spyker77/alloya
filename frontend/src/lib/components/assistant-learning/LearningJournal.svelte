@@ -14,6 +14,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { EmptyState } from '#lib/components/ui/empty-state/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { Pagination } from '#lib/components/ui/pagination/index.js';
 	import { SegmentedControl } from '#lib/components/ui/segmented-control/index.js';
 	import { Select } from '#lib/components/ui/select/index.js';
@@ -40,6 +41,7 @@
 	let loaded = $state(false);
 	let page = $state(1);
 	let requestedPage = $state(1);
+	let requestedFilter: Filter = $state('all');
 	let filter: Filter = $state('all');
 	let expanded: string[] = $state([]);
 	let pendingStatus = $state<{ id: string; next: AssistantGuidelineStatusEnum } | null>(null);
@@ -52,7 +54,7 @@
 	const fetchPage = createResource(
 		async (signal) => {
 			const wantedPage = requestedPage;
-			const wantedFilter = filter;
+			const wantedFilter = requestedFilter;
 			const result = await listAssistantGuidelines({
 				path: { assistant_id: assistantId },
 				query: {
@@ -64,19 +66,30 @@
 				throwOnError: true
 			});
 			if (signal.aborted) return;
+			if (filter !== wantedFilter || page !== wantedPage) expanded = [];
+			filter = wantedFilter;
 			guidelines = result.items;
 			total = result.total;
 			counts = result.counts;
 			page = wantedPage;
 			loaded = true;
 		},
-		{ onError: () => m.errors_loadingdata(), toast: true }
+		{
+			onError: () => {
+				requestedFilter = filter;
+				requestedPage = page;
+				return m.errors_loadingdata();
+			},
+			toast: true
+		}
 	);
 
 	$effect(() => {
 		void assistantId;
 		untrack(() => {
 			filter = 'all';
+			requestedFilter = 'all';
+			loaded = false;
 			page = 1;
 			requestedPage = 1;
 			expanded = [];
@@ -120,10 +133,9 @@
 	}
 
 	async function applyFilter(id: string) {
-		if (id === filter) return;
-		filter = id as Filter;
+		if (id === filter && !fetchPage.isLoading) return;
+		requestedFilter = id as Filter;
 		requestedPage = 1;
-		expanded = [];
 		await fetchPage.run();
 	}
 
@@ -176,6 +188,8 @@
 			</Card>
 		{/each}
 	</div>
+{:else if fetchPage.error && !loaded}
+	<LoadError message={fetchPage.error} onRetry={() => void fetchPage.run()} />
 {:else if loaded && journalSize === 0}
 	<EmptyState
 		icon={History}
@@ -189,7 +203,7 @@
 		{/snippet}
 	</EmptyState>
 {:else if loaded}
-	<div class="scroll-mt-4 space-y-6" bind:this={section}>
+	<div class="scroll-mt-4 space-y-6" bind:this={section} aria-busy={fetchPage.isLoading}>
 		<SectionHeader title={m.assistants_learning_title()} description={m.assistants_learning_titledesc()}>
 			<SegmentedControl
 				{segments}
@@ -202,8 +216,7 @@
 				<label class="sr-only" for="learning-status">{m.common_status()}</label>
 				<Select
 					id="learning-status"
-					value={filter}
-					onchange={applyFilter}
+					bind:value={() => filter, applyFilter}
 					disabled={fetchPage.isPending}
 					options={segments.map((segment) => ({ value: segment.id, label: segment.label }))}
 				/>
@@ -250,9 +263,9 @@
 												</div>
 											</CardContent>
 										</button>
-										<CardContent class="p-5 pt-0">
-											{#if isOpen}
-												{@const positions = groupPositions(guideline.excerpt_turns, (turn) => turn.speaker)}
+										{#if isOpen}
+											{@const positions = groupPositions(guideline.excerpt_turns, (turn) => turn.speaker)}
+											<CardContent class="p-5 pt-0">
 												<div class="space-y-4">
 													<p class="text-muted-foreground text-sm leading-relaxed">{guideline.reason}</p>
 													<div class="space-y-1">
@@ -293,8 +306,8 @@
 														</Button>
 													</div>
 												</div>
-											{/if}
-										</CardContent>
+											</CardContent>
+										{/if}
 									</Card>
 								</li>
 							{/each}

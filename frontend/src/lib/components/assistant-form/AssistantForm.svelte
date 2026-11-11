@@ -99,6 +99,7 @@
 	} = $props();
 
 	let isLoadingKnowledge = $state(false);
+	let knowledgeFailed = $state(false);
 	let isUploadingKnowledge = $state(false);
 	const knowledgeUploadController = new AbortController();
 	onDestroy(() => knowledgeUploadController.abort());
@@ -207,8 +208,10 @@
 		try {
 			const docsResponse = await listDocuments({ query: { page: 1, page_size: 100 }, throwOnError: true });
 			availableKnowledgeDocs = docsResponse.items;
+			knowledgeFailed = false;
 		} catch (err) {
 			console.error('Failed to load knowledge documents:', err);
+			knowledgeFailed = true;
 		} finally {
 			isLoadingKnowledge = false;
 		}
@@ -308,7 +311,7 @@
 		if (transcriptEmailDraft.trim()) warnings.push(m.assistants_form_pendingemailreview());
 		if (isLoadingIntegrations || isLoadingMcp || isLoadingKnowledge)
 			warnings.push(m.assistants_form_configurationloading());
-		if (integrationsFailed || mcpFailed) warnings.push(m.errors_failedtoloaddata());
+		if (knowledgeFailed || integrationsFailed || mcpFailed) warnings.push(m.errors_failedtoloaddata());
 		return { issues, warnings };
 	}
 
@@ -536,7 +539,7 @@
 		<CardDescription>{m.assistants_knowledge_description()}</CardDescription>
 	</CardHeader>
 	<CardContent>
-		{#if isLoadingKnowledge}
+		{#if isLoadingKnowledge && !knowledgeFailed}
 			<div class="flex items-center justify-center py-4">
 				<Spinner size="sm" />
 			</div>
@@ -573,7 +576,9 @@
 					</Field>
 				{/if}
 
-				{#if availableKnowledgeDocs.length > 0}
+				{#if knowledgeFailed}
+					<LoadError onRetry={loadKnowledgeDocuments} retrying={isLoadingKnowledge} />
+				{:else if availableKnowledgeDocs.length > 0}
 					<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
 						{#each knowledgeItems as item (item.id)}
 							{@const switchId = `kb-toggle-${item.id}`}

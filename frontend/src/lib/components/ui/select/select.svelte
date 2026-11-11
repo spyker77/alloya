@@ -46,7 +46,7 @@
 	}
 </script>
 
-<Select.Root type="single" {value} onValueChange={handleValueChange} {disabled} {name} {required}>
+<Select.Root type="single" bind:value={() => value, handleValueChange} {disabled} {name} {required}>
 	<Select.Trigger
 		{id}
 		aria-invalid={invalid || undefined}

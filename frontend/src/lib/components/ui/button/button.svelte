@@ -14,9 +14,9 @@
 				link: 'text-primary underline-offset-4 hover:underline'
 			},
 			size: {
-				default: 'h-11 px-5 py-2.5',
-				sm: 'h-10 px-4 pointer-coarse:h-11',
-				lg: 'h-12 px-7',
+				default: 'h-11 px-5 py-2.5 wrapping-action:h-auto wrapping-action:min-h-11',
+				sm: 'h-10 px-4 pointer-coarse:h-11 wrapping-action:h-auto wrapping-action:min-h-10 wrapping-action:py-1 pointer-coarse:wrapping-action:h-auto pointer-coarse:wrapping-action:min-h-11',
+				lg: 'h-12 px-7 wrapping-action:h-auto wrapping-action:min-h-12 wrapping-action:py-2',
 				icon: 'h-11 w-11'
 			}
 		},

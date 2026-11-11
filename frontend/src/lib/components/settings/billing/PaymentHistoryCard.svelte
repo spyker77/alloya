@@ -115,14 +115,17 @@
 						size="sm"
 						variant="outline"
 						disabled={!!checkingPaymentId}
+						aria-busy={checkingPaymentId === payment.id}
 						onclick={() => onCheckStatus?.(payment.id)}
 					>
-						{checkingPaymentId === payment.id ? m.settings_payment_checking() : m.settings_payment_check()}
+						{m.settings_payment_check()}
 					</Button>
 				{/if}
 			</div>
-			{#if checkedPaymentId === payment.id}
-				<p class="text-muted-foreground text-xs" role="status">{m.settings_payment_checked()}</p>
+			{#if (recovery.can_check_status && onCheckStatus) || checkedPaymentId === payment.id}
+				<p class="text-muted-foreground min-h-lh text-xs" role="status">
+					{#if checkingPaymentId === payment.id}{m.settings_payment_checking()}{:else if checkedPaymentId === payment.id}{m.settings_payment_checked()}{/if}
+				</p>
 			{/if}
 		</div>
 	{:else}

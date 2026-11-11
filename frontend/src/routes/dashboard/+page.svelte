@@ -5,14 +5,10 @@
 	import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { getAnalyticsSummary, getBillingOverview, getCallsAnalytics } from '#lib/api/generated/index.js';
-	import type {
-		AnalyticsCallsResponse,
-		AnalyticsSummary,
-		PhoneNumberResponse,
-		PhoneNumberStatusEnum
-	} from '#lib/api/generated/index.js';
+	import type { PhoneNumberResponse, PhoneNumberStatusEnum } from '#lib/api/generated/index.js';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import { PageHeader } from '#lib/components/ui/page-header/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
 	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
@@ -49,14 +45,37 @@
 
 	let { data } = $props();
 
-	// svelte-ignore state_referenced_locally
-	let period = $state<DashboardPeriod>(data.initialPeriod);
-	// svelte-ignore state_referenced_locally
-	let summary = $state<AnalyticsSummary | null>(data.summary);
-	// svelte-ignore state_referenced_locally
-	let callsData = $state<AnalyticsCallsResponse | null>(data.callsData);
+	let requestedPeriod: DashboardPeriod;
+	const periodFetch = createResource(
+		async (signal) => {
+			const requested = requestedPeriod;
+			const endDate = todayLocalISO();
+			const startDate = todayLocalISO(PERIOD_DAYS[requested]);
+			const [summaryRes, callsRes] = await Promise.all([
+				getAnalyticsSummary({
+					query: { start_date: startDate, end_date: endDate },
+					signal,
+					throwOnError: true
+				}),
+				getCallsAnalytics({
+					query: { start_date: startDate, end_date: endDate, granularity: PERIOD_GRANULARITY[requested] },
+					signal,
+					throwOnError: true
+				})
+			]);
+			return { period: requested, summary: summaryRes, chart: callsRes };
+		},
+		{ onError: () => m.errors_loadingdata(), toast: true }
+	);
+
+	const period = $derived(periodFetch.data?.period ?? data.initialPeriod);
+	const summary = $derived(periodFetch.data?.summary ?? data.summary);
+	const callsData = $derived(periodFetch.data?.chart ?? data.callsData);
 	let totalAssistants = $derived(data.totalAssistants);
 	let recentCalls = $derived(data.recentCalls);
+	const showFirstStep = $derived(
+		recentCalls.length === 0 && auth.activeRole !== null && auth.activeRole !== WorkspaceRole.VIEWER
+	);
 
 	// svelte-ignore state_referenced_locally
 	let phoneNumbers = $state<PhoneNumberResponse[]>(data.phoneNumbers);
@@ -81,7 +100,7 @@
 			return firstName
 				? m.dashboard_greeting_firstcall_named({ name: firstName })
 				: m.dashboard_greeting_firstcall_plain();
-		if (totalAssistants === 0)
+		if (totalAssistants === 0 && recentCalls.length === 0)
 			return firstName ? m.dashboard_greeting_newuser_named({ name: firstName }) : m.dashboard_greeting_newuser_plain();
 		if (isReturningToday)
 			return firstName
@@ -98,7 +117,7 @@
 	});
 
 	const summaryLine = $derived.by(() => {
-		if (totalAssistants === 0) return m.dashboard_summary_newuser();
+		if (showFirstStep) return totalAssistants === 0 ? m.dashboard_summary_firsthire() : m.dashboard_summary_firsttest();
 		const answered = summary?.completed_calls ?? 0;
 		if (answered <= 0) return m.dashboard_summary_empty();
 		const calls = `${formatNumber(answered)} ${plural(answered, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонков' })}`;
@@ -138,6 +157,7 @@
 		return () => {
 			flourish.stop();
 			offPhoneStatus();
+			periodFetch.reset();
 		};
 	});
 
@@ -158,31 +178,9 @@
 					: m.dashboard_period_year_label()
 	);
 
-	const periodFetch = createResource(
-		async () => {
-			const requested = period;
-			const endDate = todayLocalISO();
-			const startDate = todayLocalISO(PERIOD_DAYS[requested]);
-			const [summaryRes, callsRes] = await Promise.all([
-				getAnalyticsSummary({
-					query: { start_date: startDate, end_date: endDate },
-					throwOnError: true
-				}),
-				getCallsAnalytics({
-					query: { start_date: startDate, end_date: endDate, granularity: PERIOD_GRANULARITY[requested] },
-					throwOnError: true
-				})
-			]);
-			if (requested !== period) return;
-			summary = summaryRes;
-			callsData = callsRes;
-		},
-		{ onError: () => m.errors_loadingdata(), toast: true }
-	);
-
 	async function changePeriod(next: DashboardPeriod) {
-		if (next === period) return;
-		period = next;
+		if (next === period && !periodFetch.isLoading) return;
+		requestedPeriod = next;
 		await periodFetch.run();
 	}
 
@@ -218,7 +216,7 @@
 <DashboardPageMeta title={m.dashboard_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.dashboard_title()} description={summaryLine} actionLayout="compact">
+	<PageHeader title={m.dashboard_title()} description={summaryLine} actionLayout="stack" class="flex-wrap">
 		{#snippet titleContent()}
 			<span
 				class="duration-slow grid transition-[min-block-size] ease-out"
@@ -238,6 +236,15 @@
 			</span>
 		{/snippet}
 		{#snippet actions()}
+			{#if showFirstStep}
+				{#if totalAssistants === 0}
+					<Button href="/dashboard/assistants/new">{m.assistants_hire()}</Button>
+				{:else if data.onlyAssistantId}
+					<Button href="/dashboard/assistants/{data.onlyAssistantId}">{m.assistants_profile()}</Button>
+				{:else}
+					<Button href="/dashboard/assistants">{m.dashboard_chooseassistant()}</Button>
+				{/if}
+			{/if}
 			<SegmentedControl
 				segments={periodSegments}
 				value={period}
@@ -268,7 +275,7 @@
 
 	<RunwayCard {runway} pending={runwayPending} blocked={callsBlocked} blockedKey={callsBlockedKey} />
 
-	<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
+	<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3" aria-busy={periodFetch.isLoading}>
 		<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 			{#snippet value()}{summary?.total_calls ?? 0}{/snippet}
 			{#snippet subtitle()}<p class="text-muted-foreground text-xs">{periodLabel}</p>{/snippet}
@@ -344,19 +351,7 @@
 		</CardHeader>
 		<CardContent>
 			{#if recentCalls.length === 0}
-				<div class="py-8 text-center">
-					<div class="bg-primary/10 mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full">
-						<Phone class="text-primary h-8 w-8" />
-					</div>
-					<h3 class="text-foreground text-lg font-semibold">{m.dashboard_nocallsyet()}</h3>
-					<p class="text-muted-foreground mx-auto mt-1 max-w-sm">
-						{m.dashboard_nocallsdescription()}
-					</p>
-					<div class="mt-4 flex justify-center gap-3">
-						<Button variant="outline" href="/dashboard/assistants">{m.dashboard_createfirstassistant()}</Button>
-						<Button href="/dashboard/calls">{m.dashboard_makefirstcall()}</Button>
-					</div>
-				</div>
+				<SectionEmpty icon={Phone} title={m.dashboard_nocallsyet()} />
 			{:else}
 				<div class="space-y-3">
 					{#each recentCalls as call (call.id)}

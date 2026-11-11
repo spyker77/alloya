@@ -169,9 +169,9 @@ async function measure(page) {
 }
 
 async function capture(page, key, width, theme, expected) {
-	const warnings = page.locator('button[aria-pressed="true"]').filter({ hasText: 'Без файлов знаний' });
+	const warnings = page.locator('button[aria-pressed="true"]').filter({ hasText: 'Без документов' });
 	assert.deepEqual(await warnings.locator('p.truncate.font-medium').allTextContents(), expected.warning ?? [], key);
-	const test = page.getByRole('button', { name: 'Тестировать', exact: true });
+	const test = page.getByRole('button', { name: 'Поговорить', exact: true });
 	if (expected.test !== undefined) {
 		assert.equal(await test.count(), expected.test === null ? 0 : 1, key);
 		if (expected.test !== null) assert.equal(await test.isDisabled(), !expected.test, key);
@@ -233,7 +233,7 @@ try {
 			});
 			let state = fixture([], { ...TEAM, members: [], entry_assistant_id: null });
 			let page = await open(context, state, '/dashboard/teams/new');
-			assert.ok(await page.getByText('Сначала создайте ассистентов, чтобы добавить их в команду.').count());
+			assert.ok(await page.getByText('Сначала наймите ассистентов, затем соберите команду.').count());
 			await capture(page, 'new-empty', width, theme, { test: null });
 			await page.close();
 
@@ -280,7 +280,7 @@ try {
 				'existing unsaved-navigation guard protects selected-member links'
 			);
 			state.pending = '/api/teams';
-			await page.getByRole('button', { name: 'Создать', exact: true }).click();
+			await page.getByRole('button', { name: 'Собрать команду', exact: true }).click();
 			await waitPending(state);
 			await capture(page, 'new-create-loading', width, theme, { warning: ['Анна'], test: null });
 			state.release();
@@ -314,7 +314,7 @@ try {
 				draft: false,
 				entry: 'Анна'
 			});
-			await page.getByRole('button', { name: 'Тестировать', exact: true }).click();
+			await page.getByRole('button', { name: 'Поговорить', exact: true }).click();
 			await capture(page, 'edit-test-phone', width, theme, { warning: ['Анна', 'Вера'], entry: 'Анна' });
 			await page.getByRole('radio', { name: 'Браузер', exact: true }).click();
 			await page.getByText('Соединяем…', { exact: true }).waitFor();
@@ -358,7 +358,7 @@ try {
 				draft: true,
 				entry: 'Борис'
 			});
-			assert.equal(await page.getByText('Протестируйте команду', { exact: true }).count(), 0);
+			assert.equal(await page.getByText('Разговор с командой', { exact: true }).count(), 0);
 			state.pending = '/api/teams/team';
 			await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
 			await waitPending(state);

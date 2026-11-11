@@ -17,19 +17,13 @@
 		listAssistantCalls,
 		updateAssistant
 	} from '#lib/api/generated/index.js';
-	import type {
-		AssistantResponse as Assistant,
-		AssistantUpdate,
-		CallSummaryResponse as Call,
-		AnalyticsSummary,
-		AnalyticsCallsResponse,
-		BuiltinToolEnum
-	} from '#lib/api/generated/index.js';
+	import type { AssistantResponse as Assistant, AssistantUpdate, BuiltinToolEnum } from '#lib/api/generated/index.js';
 
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
+	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
 	import { StatCard, StatCardSkeleton } from '#lib/components/ui/stat-card/index.js';
 	import {
@@ -53,7 +47,7 @@
 	import { SectionHeader } from '#lib/components/ui/section-header/index.js';
 	import { AvatarUpload } from '#lib/components/ui/avatar/index.js';
 	import {
-		FlaskConical,
+		AudioLines,
 		Copy,
 		Send,
 		Inbox,
@@ -113,50 +107,56 @@
 			(assistant?.enabled_mcp_connection_ids?.length ?? 0) > 0
 	);
 
-	let analyticsSummary: AnalyticsSummary | null = $state(null);
-	let analyticsCallsData: AnalyticsCallsResponse | null = $state(null);
-	let assistantCalls: Call[] = $state([]);
-	let assistantCallsTotal = $state(0);
-	let chartPeriod: DashboardPeriod = $state('week');
-	let chartGranularity = $derived(PERIOD_GRANULARITY[chartPeriod]);
+	let requestedPeriod: DashboardPeriod = $state('week');
 	const assistantCallsPageSize = 10;
 
 	const analyticsFetch = createResource(
-		async () => {
+		async (signal) => {
 			const id = page.params.id;
 			if (!id) return;
-			const requested = chartPeriod;
+			const period = requestedPeriod;
 			const endDate = todayLocalISO();
-			const startDate = todayLocalISO(PERIOD_DAYS[requested]);
+			const startDate = todayLocalISO(PERIOD_DAYS[period]);
 
 			const [summaryRes, callsRes, assistantCallsRes] = await Promise.all([
 				getAnalyticsSummary({
 					query: { assistant_id: id, start_date: startDate, end_date: endDate },
+					signal,
 					throwOnError: true
 				}),
 				getCallsAnalytics({
-					query: { assistant_id: id, start_date: startDate, end_date: endDate, granularity: chartGranularity },
+					query: {
+						assistant_id: id,
+						start_date: startDate,
+						end_date: endDate,
+						granularity: PERIOD_GRANULARITY[period]
+					},
+					signal,
 					throwOnError: true
 				}),
 				listAssistantCalls({
 					path: { assistant_id: id },
 					query: { page: 1, page_size: assistantCallsPageSize },
+					signal,
 					throwOnError: true
 				})
 			]);
 
-			if (requested !== chartPeriod) return;
-			analyticsSummary = summaryRes;
-			analyticsCallsData = callsRes;
-			assistantCalls = assistantCallsRes.items;
-			assistantCallsTotal = assistantCallsRes.total;
+			return { period, summary: summaryRes, chart: callsRes, calls: assistantCallsRes };
 		},
 		{ onError: () => m.errors_loadingdata(), toast: true }
 	);
 
+	const chartPeriod = $derived(analyticsFetch.data?.period ?? 'week');
+	const chartGranularity = $derived(PERIOD_GRANULARITY[chartPeriod]);
+	const analyticsSummary = $derived(analyticsFetch.data?.summary);
+	const analyticsCallsData = $derived(analyticsFetch.data?.chart);
+	const assistantCalls = $derived(analyticsFetch.data?.calls.items ?? []);
+	const assistantCallsTotal = $derived(analyticsFetch.data?.calls.total ?? 0);
+
 	async function updateChartPeriod(period: DashboardPeriod) {
-		if (period === chartPeriod) return;
-		chartPeriod = period;
+		if (period === chartPeriod && !analyticsFetch.isLoading) return;
+		requestedPeriod = period;
 		await analyticsFetch.run();
 	}
 
@@ -424,22 +424,29 @@
 		const a = data.assistant;
 		if (!a || a.id === loadedAssistantId) return;
 		loadedAssistantId = a.id;
-		untrack(() => populateForm(a));
+		untrack(() => {
+			analyticsFetch.reset();
+			requestedPeriod = 'week';
+			activeTab = 'config';
+			learningOpened = false;
+			showAdvanced = false;
+			populateForm(a);
+		});
 	});
 </script>
 
 <DashboardPageMeta title={assistant?.name ?? m.assistants_title()} />
 
 <div class="space-y-6">
-	<PageHeader backHref="/dashboard/assistants" title={assistant?.name ?? m.assistants_editassistant()}>
+	<PageHeader backHref="/dashboard/assistants" title={assistant?.name ?? m.assistants_profile()}>
 		{#snippet actions()}
 			{#if assistant}
-				<Button onclick={() => (showTestPanel = !showTestPanel)} disabled={isActioning}>
+				<Button onclick={() => (showTestPanel = !showTestPanel)} aria-expanded={showTestPanel} disabled={isActioning}>
 					{#if showTestPanel}
-						{m.common_cancel()}
+						{m.common_close()}
 					{:else}
-						<FlaskConical class="h-4 w-4" />
-						{m.assistants_test()}
+						<AudioLines class="h-4 w-4" />
+						{m.try_conversation()}
 					{/if}
 				</Button>
 				<Button variant="outline" onclick={handleClone} disabled={isActioning}>
@@ -448,7 +455,7 @@
 					{:else}
 						<Copy />
 					{/if}
-					{m.assistants_clone()}
+					{m.common_duplicate()}
 				</Button>
 			{/if}
 		{/snippet}
@@ -476,9 +483,9 @@
 		<Alert variant="error">{error}</Alert>
 	{/if}
 
-	{#if activeTab === 'config'}
+	{#key assistant?.id}
 		{#if deleteAction.isLoading || cloneAction.isLoading}
-			<div class="space-y-6">
+			<div hidden={activeTab !== 'config'} class="space-y-6">
 				{#each Array.from({ length: 4 }) as _, i (i)}
 					<Card>
 						<CardHeader>
@@ -505,7 +512,7 @@
 				</div>
 			</div>
 		{:else if assistant}
-			<form onsubmit={handleSubmit} novalidate class="space-y-6">
+			<form hidden={activeTab !== 'config'} onsubmit={handleSubmit} novalidate class="space-y-6">
 				{#snippet profileSlot()}
 					{#if assistant}
 						<AvatarUpload
@@ -538,7 +545,7 @@
 					bind:selectedIntegrationConnectionIds
 					bind:selectedMcpConnectionIds
 					selectedRoleKey={assistant?.role_type}
-					disabled={saveAction.isLoading}
+					disabled={saveAction.isLoading || activeTab !== 'config'}
 					hiredAtLabel={assistant
 						? m.assistants_detail_hired({ date: formatDate(assistant.created_at, 'date') })
 						: undefined}
@@ -575,7 +582,7 @@
 				</ActionGroup>
 			</form>
 		{/if}
-	{/if}
+	{/key}
 
 	{#if learningOpened && page.params.id}
 		<div class={activeTab === 'learning' ? '' : 'hidden'}>
@@ -606,8 +613,8 @@
 			</div>
 		{:else if analyticsSummary}
 			{@const summary = analyticsSummary}
-			<div class="space-y-6">
-				<SectionHeader title={m.assistants_analytics_title()} description={m.assistants_analytics_titledesc()}>
+			<div class="space-y-6" aria-busy={analyticsFetch.isLoading}>
+				<SectionHeader title={m.assistants_analytics_title()}>
 					<SegmentedControl
 						segments={[
 							{ id: 'week', label: m.dashboard_period_week() },
@@ -667,7 +674,6 @@
 					<Card>
 						<CardHeader>
 							<CardTitle>{m.assistants_analytics_costsummary()}</CardTitle>
-							<CardDescription>{m.assistants_analytics_costsummarydesc()}</CardDescription>
 						</CardHeader>
 						<CardContent>
 							<div class="grid gap-4 @xl:grid-cols-2">
@@ -694,7 +700,6 @@
 					<CardHeader class="flex flex-row items-center justify-between gap-4">
 						<div class="min-w-0 flex-1 space-y-1.5">
 							<CardTitle>{m.assistants_analytics_recentcalls()}</CardTitle>
-							<CardDescription>{m.assistants_analytics_recentcallsdesc()}</CardDescription>
 						</div>
 						{#if assistantCallsTotal > assistantCallsPageSize}
 							<Button variant="outline" size="sm" href="/dashboard/calls">
@@ -837,6 +842,8 @@
 					</CardContent>
 				</Card>
 			</div>
+		{:else if analyticsFetch.error}
+			<LoadError message={analyticsFetch.error} onRetry={() => void analyticsFetch.run()} />
 		{:else}
 			<Card>
 				<CardContent class="p-6 text-center">

@@ -33,6 +33,7 @@
 	} from '#lib/components/ui/table/index.js';
 	import { SkeletonTable } from '#lib/components/ui/skeleton/index.js';
 	import { Dialog } from '#lib/components/ui/dialog/index.js';
+	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
 	import { RowActions } from '#lib/components/ui/row-actions/index.js';
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { Alert } from '#lib/components/ui/alert/index.js';
@@ -56,7 +57,7 @@
 	});
 
 	type ServerSortColumn = 'name' | 'url' | 'transport';
-	let serverSortColumn = $state<ServerSortColumn | null>(null);
+	let serverSortColumn = $state<ServerSortColumn>('name');
 	let serverSortDirection = $state<SortDirection>('asc');
 
 	function handleServerSort(column: ServerSortColumn) {
@@ -66,7 +67,6 @@
 	}
 
 	const sortedConnections = $derived.by(() => {
-		if (!serverSortColumn) return connections;
 		return [...connections].sort((a, b) => {
 			let comparison = 0;
 			switch (serverSortColumn) {
@@ -189,9 +189,7 @@
 					},
 					throwOnError: true
 				});
-				connections = connections
-					.map((c) => (c.id === updated.id ? updated : c))
-					.sort((a, b) => a.display_name.localeCompare(b.display_name));
+				connections = connections.map((c) => (c.id === updated.id ? updated : c));
 				setDialogOpen(false);
 				toast.success(m.mcpservers_updated());
 				return;
@@ -210,7 +208,7 @@
 				},
 				throwOnError: true
 			});
-			connections = [...connections, created].sort((a, b) => a.display_name.localeCompare(b.display_name));
+			connections = [...connections, created];
 			setDialogOpen(false);
 			toast.success(m.mcpservers_created());
 		},
@@ -241,6 +239,20 @@
 	);
 </script>
 
+{#snippet rowActions(connection: McpConnection)}
+	<RowActions
+		actions={[
+			{ label: m.common_edit(), icon: Pencil, onclick: () => openEditDialog(connection) },
+			{
+				label: m.mcpservers_delete(),
+				icon: Trash2,
+				kind: 'destructive',
+				onclick: () => openDeleteDialog(connection)
+			}
+		]}
+	/>
+{/snippet}
+
 <Card>
 	<CardHeader>
 		<CardTitle>{m.mcpservers_title()}</CardTitle>
@@ -259,7 +271,39 @@
 			<SectionEmpty icon={Server} title={m.mcpservers_empty()} description={m.mcpservers_emptydesc()} />
 		</CardContent>
 	{:else}
-		<div class="overflow-x-auto">
+		<CardContent class="space-y-3 md:hidden">
+			{#if connections.length > 1}
+				<MobileSortSelector
+					options={[
+						{ column: 'name', direction: 'asc', label: m.mcpservers_table_name() + ' ↑' },
+						{ column: 'name', direction: 'desc', label: m.mcpservers_table_name() + ' ↓' },
+						{ column: 'url', direction: 'asc', label: m.mcpservers_table_url() + ' ↑' },
+						{ column: 'url', direction: 'desc', label: m.mcpservers_table_url() + ' ↓' },
+						{ column: 'transport', direction: 'asc', label: m.mcpservers_table_transport() + ' ↑' },
+						{ column: 'transport', direction: 'desc', label: m.mcpservers_table_transport() + ' ↓' }
+					]}
+					sortColumn={serverSortColumn}
+					sortDirection={serverSortDirection}
+					onSortChange={(column, direction) => {
+						serverSortColumn = column as ServerSortColumn;
+						serverSortDirection = direction;
+					}}
+				/>
+			{/if}
+			{#each sortedConnections as connection (connection.id)}
+				<div class="border-border space-y-2 border-t pt-3">
+					<div class="flex items-start justify-between gap-2">
+						<div class="min-w-0">
+							<p class="font-medium wrap-anywhere">{connection.display_name}</p>
+							<p class="text-muted-foreground text-xs">{transportLabel(connection.transport)}</p>
+						</div>
+						{@render rowActions(connection)}
+					</div>
+					<code class="text-muted-foreground block font-mono text-xs wrap-anywhere">{connection.server_url}</code>
+				</div>
+			{/each}
+		</CardContent>
+		<div class="hidden md:block">
 			<Table>
 				<TableHeader>
 					<TableRow>
@@ -296,17 +340,7 @@
 							</TableCell>
 							<TableCell>{transportLabel(connection.transport)}</TableCell>
 							<TableCell class="text-right">
-								<RowActions
-									actions={[
-										{ label: m.common_edit(), icon: Pencil, onclick: () => openEditDialog(connection) },
-										{
-											label: m.mcpservers_delete(),
-											icon: Trash2,
-											kind: 'destructive',
-											onclick: () => openDeleteDialog(connection)
-										}
-									]}
-								/>
+								{@render rowActions(connection)}
 							</TableCell>
 						</TableRow>
 					{/each}

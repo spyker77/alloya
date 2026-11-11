@@ -15,7 +15,7 @@
 	import { ConfirmDialog } from '#lib/components/ui/confirm-dialog/index.js';
 	import { TeamForm } from '#lib/components/team-form/index.js';
 	import { AssistantTestCard } from '#lib/components/assistant-test-card/index.js';
-	import { Copy, FlaskConical } from '@lucide/svelte';
+	import { Copy, AudioLines } from '@lucide/svelte';
 	import { getErrorMessage } from '#lib/utils/index.js';
 	import { createResource } from '#lib/utils/resource.svelte.js';
 	import { trackUnsaved } from '#lib/stores/unsaved-changes.svelte.js';
@@ -122,14 +122,15 @@
 			{#if testAssistantId || memberIds.length > 0}
 				<Button
 					onclick={() => (showTestPanel = !showTestPanel)}
+					aria-expanded={showTestPanel}
 					disabled={testUnavailable}
 					aria-describedby={hasDraftSetupChanges ? 'team-test-draft' : undefined}
 				>
 					{#if showTestPanel}
-						{m.common_cancel()}
+						{m.common_close()}
 					{:else}
-						<FlaskConical class="h-4 w-4" />
-						{m.teams_test()}
+						<AudioLines class="h-4 w-4" />
+						{m.try_conversation()}
 					{/if}
 				</Button>
 			{/if}
@@ -139,14 +140,10 @@
 				{:else}
 					<Copy />
 				{/if}
-				{m.teams_clone()}
+				{m.common_duplicate()}
 			</Button>
 		{/snippet}
 	</PageHeader>
-
-	{#if hasDraftSetupChanges}
-		<Alert id="team-test-draft" variant="info">{m.teams_testsavefirst()}</Alert>
-	{/if}
 
 	{#if showTestPanel && testAssistantId && !testUnavailable}
 		<AssistantTestCard
@@ -167,6 +164,10 @@
 			currentTeamId={data.team.id}
 			disabled={busy}
 		/>
+
+		{#if hasDraftSetupChanges}
+			<Alert id="team-test-draft" variant="info">{m.teams_testsavefirst()}</Alert>
+		{/if}
 
 		<ActionGroup layout="stack" class="gap-3 sm:justify-between">
 			<ActionGroup layout="stack">

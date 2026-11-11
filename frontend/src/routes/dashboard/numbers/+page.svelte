@@ -27,10 +27,5 @@
 		{/snippet}
 	</PageHeader>
 
-	<PhoneNumbers
-		bind:showAddWizard
-		initialPhoneNumbers={data.phoneNumbers}
-		initialAssistants={data.assistants}
-		initialSignature={data.signature}
-	/>
+	<PhoneNumbers bind:showAddWizard initialPhoneNumbers={data.phoneNumbers} initialAssistants={data.assistants} />
 </div>

@@ -17,6 +17,13 @@
 	import { ASSISTANT_ROLES } from '#lib/data/assistant-roles.js';
 	import { SOLUTIONS_NAV_GROUPS } from '#lib/data/solutions-nav.js';
 
+	const FLYOUTS = [
+		{ key: 'solutions', label: m.website_nav_solutions },
+		{ key: 'assistants', label: m.website_nav_assistants }
+	];
+	const HOVER_OPEN_MS = 200;
+	const HOVER_SWITCH_MS = 150;
+	let hoverTarget = $state<string | null>(null);
 	let openMenu = $state('');
 	let scrollY = $state(0);
 
@@ -32,14 +39,21 @@
 		return path === href;
 	}
 
-	function isActivePrefix(prefix: string) {
-		const path = page.url.pathname;
-		return path.startsWith(prefix);
+	function setMenu(value: string) {
+		hoverTarget = null;
+		openMenu = value;
 	}
 
-	function dismissOutside(event: PointerEvent) {
-		if (!navContainerEl?.contains(event.target as Node)) openMenu = '';
+	function hoverMenu(event: PointerEvent, value: string) {
+		if (event.pointerType === 'mouse') hoverTarget = value;
 	}
+
+	$effect(() => {
+		const target = hoverTarget;
+		if (target === null || target === openMenu) return;
+		const timer = setTimeout(() => setMenu(target), openMenu ? HOVER_SWITCH_MS : HOVER_OPEN_MS);
+		return () => clearTimeout(timer);
+	});
 
 	const activeNavIndex = $derived.by(() => {
 		const path = page.url.pathname;
@@ -75,9 +89,7 @@
 
 	onMount(() => {
 		const observer = new ResizeObserver(() => {
-			if (!navContainerEl?.clientWidth) {
-				openMenu = '';
-			}
+			if (!navContainerEl?.clientWidth) setMenu('');
 			measureIndicator();
 		});
 		if (navContainerEl) observer.observe(navContainerEl);
@@ -101,7 +113,11 @@
 		></div>
 		<Logo href="/" current={isActive('/')} />
 
-		<NavigationMenu.Root bind:value={openMenu} aria-label={m.nav_mainnavigation()} class="hidden lg:flex">
+		<NavigationMenu.Root
+			bind:value={() => openMenu, setMenu}
+			aria-label={m.nav_mainnavigation()}
+			class="hidden lg:flex"
+		>
 			<NavigationMenu.List bind:ref={navContainerEl} class="relative flex items-center gap-1">
 				{#if indicatorReady && activeNavIndex >= 0}
 					<li
@@ -146,120 +162,97 @@
 					</NavigationMenu.Link>
 				</NavigationMenu.Item>
 
-				<NavigationMenu.Item value="solutions">
-					<NavigationMenu.Trigger
-						bind:ref={navItemEls[2]}
-						data-pressable
-						aria-current={isActivePrefix('/solutions') ? 'page' : undefined}
-						class={cn(
-							'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
-							isActivePrefix('/solutions')
-								? 'text-foreground'
-								: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-						)}
+				{#each FLYOUTS as menu, i (menu.key)}
+					{@const active = activeNavIndex === i + 2}
+					<NavigationMenu.Item
+						value={menu.key}
+						openOnHover={false}
+						onpointerenter={(event) => hoverMenu(event, menu.key)}
+						onpointerleave={(event) => hoverMenu(event, '')}
 					>
-						{m.website_nav_solutions()}
-						<ChevronDown
-							class={cn('h-3.5 w-3.5 transition-transform', openMenu === 'solutions' && 'rotate-180')}
-							aria-hidden="true"
-						/>
-					</NavigationMenu.Trigger>
-					<NavigationMenu.Content
-						onInteractOutside={dismissOutside}
-						class="absolute top-full left-1/2 z-50 w-[720px] -translate-x-1/2 pt-6"
-					>
-						<div
-							class="glass border-border shadow-soft-lg max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-xl border p-3"
+						<NavigationMenu.Trigger
+							bind:ref={navItemEls[i + 2]}
+							data-pressable
+							aria-current={active ? 'page' : undefined}
+							class={cn(
+								'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
+								active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+							)}
 						>
-							{#each SOLUTIONS_NAV_GROUPS as group, groupIndex (group.key)}
-								<p
-									class={cn(
-										'text-muted-foreground px-3 pb-2 text-xs font-semibold tracking-wider uppercase',
-										groupIndex === 0 ? 'pt-1' : 'border-border mt-2 border-t pt-3'
-									)}
-								>
-									{group.heading()}
-								</p>
-								<div class="grid grid-cols-3 gap-1">
-									{#each group.entries as entry (entry.href)}
-										<NavigationMenu.Link
-											href={entry.href}
-											active={isActive(entry.href)}
-											data-pressable
-											class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
-										>
-											<div
-												class={cn(
-													'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
-													entry.colorClass
-												)}
-											>
-												<entry.icon class="h-4 w-4" aria-hidden="true" />
-											</div>
-											<div class="min-w-0">
-												<p class="text-foreground text-sm font-medium">{entry.label()}</p>
-												<p class="text-muted-foreground truncate text-xs">{entry.tagline()}</p>
-											</div>
-										</NavigationMenu.Link>
-									{/each}
-								</div>
-							{/each}
-						</div>
-					</NavigationMenu.Content>
-				</NavigationMenu.Item>
-
-				<NavigationMenu.Item value="assistants">
-					<NavigationMenu.Trigger
-						bind:ref={navItemEls[3]}
-						data-pressable
-						aria-current={isActivePrefix('/assistants') ? 'page' : undefined}
-						class={cn(
-							'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
-							isActivePrefix('/assistants')
-								? 'text-foreground'
-								: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-						)}
-					>
-						{m.website_nav_assistants()}
-						<ChevronDown
-							class={cn('h-3.5 w-3.5 transition-transform', openMenu === 'assistants' && 'rotate-180')}
-							aria-hidden="true"
-						/>
-					</NavigationMenu.Trigger>
-					<NavigationMenu.Content
-						onInteractOutside={dismissOutside}
-						class="absolute top-full left-1/2 z-50 w-[720px] -translate-x-1/2 pt-6"
-					>
-						<div
-							class="glass border-border shadow-soft-lg max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-xl border p-3"
-						>
-							<div class="grid grid-cols-3 gap-1">
-								{#each ASSISTANT_ROLES as role (role.slug)}
-									{@const roleMsgs = websiteRoleMessages(role.i18nKey)}
-									<NavigationMenu.Link
-										href={`/assistants/${role.slug}`}
-										active={isActive(`/assistants/${role.slug}`)}
-										data-pressable
-										class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
-									>
-										<div
+							{menu.label()}
+							<ChevronDown
+								class={cn('h-3.5 w-3.5 transition-transform', openMenu === menu.key && 'rotate-180')}
+								aria-hidden="true"
+							/>
+						</NavigationMenu.Trigger>
+						<NavigationMenu.Content class="absolute top-full left-1/2 z-50 w-[720px] -translate-x-1/2 pt-6">
+							<div
+								class="glass border-border shadow-soft-lg max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-xl border p-3"
+							>
+								{#if menu.key === 'solutions'}
+									{#each SOLUTIONS_NAV_GROUPS as group, groupIndex (group.key)}
+										<p
 											class={cn(
-												'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
-												role.colorClass
+												'text-muted-foreground px-3 pb-2 text-xs font-semibold tracking-wider uppercase',
+												groupIndex === 0 ? 'pt-1' : 'border-border mt-2 border-t pt-3'
 											)}
 										>
-											<role.icon class="h-4 w-4" aria-hidden="true" />
+											{group.heading()}
+										</p>
+										<div class="grid grid-cols-3 gap-1">
+											{#each group.entries as entry (entry.href)}
+												<NavigationMenu.Link
+													href={entry.href}
+													active={isActive(entry.href)}
+													data-pressable
+													class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
+												>
+													<div
+														class={cn(
+															'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
+															entry.colorClass
+														)}
+													>
+														<entry.icon class="h-4 w-4" aria-hidden="true" />
+													</div>
+													<div class="min-w-0">
+														<p class="text-foreground text-sm font-medium">{entry.label()}</p>
+														<p class="text-muted-foreground truncate text-xs">{entry.tagline()}</p>
+													</div>
+												</NavigationMenu.Link>
+											{/each}
 										</div>
-										<div class="min-w-0">
-											<p class="text-foreground text-sm font-medium">{roleMsgs?.name()}</p>
-											<p class="text-muted-foreground truncate text-xs">{roleMsgs?.tagline()}</p>
-										</div>
-									</NavigationMenu.Link>
-								{/each}
+									{/each}
+								{:else}
+									<div class="grid grid-cols-3 gap-1">
+										{#each ASSISTANT_ROLES as role (role.slug)}
+											{@const roleMsgs = websiteRoleMessages(role.i18nKey)}
+											<NavigationMenu.Link
+												href={`/assistants/${role.slug}`}
+												active={isActive(`/assistants/${role.slug}`)}
+												data-pressable
+												class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
+											>
+												<div
+													class={cn(
+														'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
+														role.colorClass
+													)}
+												>
+													<role.icon class="h-4 w-4" aria-hidden="true" />
+												</div>
+												<div class="min-w-0">
+													<p class="text-foreground text-sm font-medium">{roleMsgs?.name()}</p>
+													<p class="text-muted-foreground truncate text-xs">{roleMsgs?.tagline()}</p>
+												</div>
+											</NavigationMenu.Link>
+										{/each}
+									</div>
+								{/if}
 							</div>
-						</div>
-					</NavigationMenu.Content>
-				</NavigationMenu.Item>
+						</NavigationMenu.Content>
+					</NavigationMenu.Item>
+				{/each}
 
 				<NavigationMenu.Item>
 					<NavigationMenu.Link

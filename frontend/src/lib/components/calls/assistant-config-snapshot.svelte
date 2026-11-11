@@ -17,7 +17,7 @@
 </script>
 
 <div class="space-y-5 text-sm wrap-anywhere">
-	{#if config.specialty || config.description}<p>{config.specialty || config.description}</p>{/if}
+	{#if config.description}<p>{config.description}</p>{/if}
 	<section class="space-y-2">
 		<h3 class="font-medium">{m.assistants_form_systemprompt()}</h3>
 		<MarkdownContent value={config.raw_system_prompt || '—'} />
@@ -32,10 +32,7 @@
 		<dl class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 			<div>
 				<dt class="text-muted-foreground">{m.assistants_form_voice()}</dt>
-				<dd>
-					{voiceLabel(config.voice)}{#if config.amplua}
-						· {ampluaLabel(config.amplua)}{/if}
-				</dd>
+				<dd>{voiceLabel(config.voice)}{config.amplua ? ` · ${ampluaLabel(config.amplua)}` : ''}</dd>
 			</div>
 			<div>
 				<dt class="text-muted-foreground">{m.assistants_form_recording()}</dt>
@@ -52,13 +49,12 @@
 		</dl>
 		<section class="space-y-2">
 			<h3 class="font-medium">{m.assistants_form_firstmessage()}</h3>
-			<p class="text-muted-foreground">
-				{config.first_message_mode === 'assistant-speaks-first'
-					? m.calls_snapshot_assistant_first()
-					: m.calls_snapshot_caller_first()}
-			</p>
-			{#if config.first_message_mode === 'assistant-speaks-first' && config.first_message}
+			{#if config.first_message_mode === 'user-speaks-first'}
+				<p class="text-muted-foreground">{m.calls_snapshot_caller_first()}</p>
+			{:else if config.first_message?.trim()}
 				<p class="whitespace-pre-wrap">{config.first_message}</p>
+			{:else}
+				<p class="text-muted-foreground">{m.calls_snapshot_no_greeting_text()}</p>
 			{/if}
 		</section>
 		{#if config.recording_enabled && config.recording_consent_message}

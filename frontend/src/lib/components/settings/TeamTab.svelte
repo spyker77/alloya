@@ -65,7 +65,12 @@
 	type TeamSection = 'members' | 'invites';
 	let activeTeamSection = $state<TeamSection>('members');
 
-	let members = $state<WorkspaceMember[]>([]);
+	const membersLoad = createResource((signal) => listWorkspaceMembers({ signal, throwOnError: true }), {
+		onError: () => m.errors_loadingdata(),
+		toast: true
+	});
+
+	let members = $derived(membersLoad.data ?? []);
 
 	type MemberSortColumn = 'email' | 'role' | 'joined';
 	let memberSortColumn = $state<MemberSortColumn | null>(null);
@@ -155,13 +160,6 @@
 		{ value: '7', label: `7 ${m.time_days()}` },
 		{ value: '30', label: `30 ${m.time_days()}` }
 	]);
-
-	const membersLoad = createResource(
-		async () => {
-			members = await listWorkspaceMembers({ throwOnError: true });
-		},
-		{ onError: () => m.errors_loadingdata(), toast: true }
-	);
 
 	const invitesLoad = createResource(
 		async () => {
@@ -309,7 +307,11 @@
 		<Card>
 			<CardHeader>
 				<CardTitle>{m.settings_teammembers()}</CardTitle>
-				<CardDescription>{m.settings_teammembersdesc({ count: members.length })}</CardDescription>
+				{#if membersLoad.data}
+					<CardDescription>{m.settings_teammembersdesc({ count: members.length })}</CardDescription>
+				{:else if !membersLoad.error}
+					<div class="skeleton-shimmer h-5 w-56 max-w-full rounded-sm" aria-hidden="true"></div>
+				{/if}
 			</CardHeader>
 			<CardContent>
 				{#if membersLoad.isLoading}

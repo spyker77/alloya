@@ -265,7 +265,7 @@
 <DashboardPageMeta title={m.assistants_new_title()} />
 
 <div class="space-y-6">
-	<PageHeader backHref="/dashboard/assistants" title={m.assistants_newassistant()} />
+	<PageHeader backHref="/dashboard/assistants" title={m.assistants_new_title()} />
 
 	<Card>
 		<CardHeader>
@@ -307,7 +307,7 @@
 	<form onsubmit={handleSubmit} novalidate class="space-y-6">
 		{#snippet profileSlot()}
 			<AvatarStageField
-				name={name || m.assistants_newassistant()}
+				name={name || m.assistants_new_title()}
 				seed={name || 'alloya-new'}
 				size="lg"
 				bind:file={stagedAvatar}
@@ -344,7 +344,7 @@
 				{#if createAction.isLoading}
 					<Spinner />
 				{/if}
-				{m.assistants_createassistant()}
+				{m.assistants_newassistant()}
 			</Button>
 			<Button variant="outline" href="/dashboard/assistants" disabled={!draftReady || createAction.isLoading}
 				>{m.common_cancel()}</Button

@@ -105,6 +105,7 @@
 		Trash2
 	} from '@lucide/svelte';
 	import * as m from '#lib/i18n/messages-dashboard.js';
+	import { common_duplicate } from '#lib/i18n/messages-shared.js';
 	import { browser } from '$app/env';
 	import {
 		AUDIO_WAV_B64,
@@ -762,6 +763,10 @@
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Chat bubbles, idle and active</h2>
+		<p class="text-muted-foreground text-sm">
+			Tap a timestamped bubble to reveal its time; tap again to hide it. Scrolling must not open it. Mouse hover and
+			keyboard focus keep the same inspection available.
+		</p>
 		<Card>
 			<CardContent class="space-y-2 p-6">
 				<ChatBubble
@@ -878,10 +883,7 @@
 					onchange={(id) => (learningFilter = id)}
 				/>
 			</SectionHeader>
-			<SectionHeader
-				title="Аттестация"
-				description="Очень длинное описание, которое переносится на вторую строку и всё равно не сдвигает контрол вниз на широком экране."
-			>
+			<SectionHeader title={m.assistants_analytics_title()}>
 				<SegmentedControl
 					segments={[
 						{ id: 'week', label: 'Неделя' },
@@ -914,6 +916,9 @@
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Form controls, filled and failing</h2>
+		<p class="text-muted-foreground text-sm">
+			A filter shows the selection that produced the visible rows. A failed change can be selected again.
+		</p>
 		<Card>
 			<CardContent class="grid grid-cols-1 gap-6 p-6 lg:grid-cols-2">
 				<Field label="Название компании" required hint="Как ассистент представляется клиентам">
@@ -928,7 +933,7 @@
 				</Field>
 				<Field label="Описание">
 					{#snippet control(props)}
-						<Textarea {...props} bind:value={textareaValue} rows={2} />
+						<Textarea {...props} bind:value={textareaValue} rows={2} autoResize />
 					{/snippet}
 				</Field>
 				<Field label="Тариф">
@@ -1007,6 +1012,7 @@
 						description="Останавливать звонки при достижении лимита"
 						bind:checked={spendLimitOn}
 					/>
+					<SwitchRow loading title="Email-рассылка" description="Новости, обновления и предложения." />
 					<CheckboxRow bind:checked={consentRowOn}>Согласие в диалоге — вся карточка кликается.</CheckboxRow>
 					<div class="space-y-1.5">
 						<p class="text-muted-foreground text-xs">Цель звонков</p>
@@ -1025,10 +1031,10 @@
 						</p>
 					</div>
 					<NoticeBanner variant="warning" icon={Mail} title="Подтвердите адрес почты">
-						Мы отправили письмо на demo@alloya.ru. Пока адрес не подтверждён, звонки на реальные номера, аренда номеров
-						и оплата недоступны.
+						Мы отправили письмо на administrator@example.invalid. Пока адрес не подтверждён, звонки на реальные номера,
+						аренда номеров и оплата недоступны.
 						{#snippet actions()}
-							<Button variant="outline" size="sm">Отправить снова</Button>
+							<Button variant="outline" size="sm">Отправить письмо ещё раз</Button>
 						{/snippet}
 					</NoticeBanner>
 					<NoticeBanner
@@ -1075,8 +1081,8 @@
 						<CircleCheck class="h-4 w-4" aria-hidden="true" />{m.live_connected()}
 					</span>
 				{:else if example.id === 'buttons' || headerActionsVisible}
-					<Button loading={headerLoading}>{m.assistants_test()}</Button>
-					<Button variant="outline" loading={headerLoading}><Copy />{m.assistants_clone()}</Button>
+					<Button loading={headerLoading}>{m.try_conversation()}</Button>
+					<Button variant="outline" loading={headerLoading}><Copy />{common_duplicate()}</Button>
 				{/if}
 			{/snippet}
 			<Card>
@@ -1112,8 +1118,8 @@
 				<div data-action-example="pair" class="space-y-3">
 					<h3 class="font-medium">Короткая пара</h3>
 					<ActionGroup layout="adaptive">
-						<Button loading={headerLoading}>{m.assistants_test()}</Button>
-						<Button variant="outline" loading={headerLoading}><Copy />{m.assistants_clone()}</Button>
+						<Button loading={headerLoading}>{m.try_conversation()}</Button>
+						<Button variant="outline" loading={headerLoading}><Copy />{common_duplicate()}</Button>
 					</ActionGroup>
 				</div>
 				<div data-action-example="stack" class="space-y-3">
@@ -1162,8 +1168,8 @@
 			<CardContent class="space-y-5 p-6">
 				<PageHeader backHref="/dashboard" title="Заголовок страницы">
 					{#snippet actions()}
-						<Button>{m.assistants_test()}</Button>
-						<Button variant="outline"><Copy />{m.assistants_clone()}</Button>
+						<Button>{m.try_conversation()}</Button>
+						<Button variant="outline"><Copy />{common_duplicate()}</Button>
 					{/snippet}
 				</PageHeader>
 				<TabNavigation tabs={TABS} {activeTab} onTabChange={(id) => (activeTab = id)} />
@@ -1200,8 +1206,8 @@
 				<MarkdownEditor value={HISTORICAL_INSTRUCTIONS} />
 				<FilterBar
 					bind:searchValue
-					searchPlaceholder="Поиск по звонкам"
-					hasActiveFilters={searchValue !== ''}
+					searchPlaceholder={m.calls_filters_searchplaceholder()}
+					pending={headerLoading}
 					onClear={() => (searchValue = '')}
 				/>
 				<Pagination

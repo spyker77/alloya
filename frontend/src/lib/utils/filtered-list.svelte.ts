@@ -32,30 +32,30 @@ export interface FilteredList {
 export function createFilteredList(options: FilteredListOptions): FilteredList {
 	let page = $state(options.serverPage());
 	let total = $state(options.serverTotal());
-	let controller: AbortController | null = null;
-	let debounce: ReturnType<typeof setTimeout> | null = null;
+	let requestedPage = options.serverPage();
+	let error = $state('');
+	let debounce = $state<ReturnType<typeof setTimeout> | null>(null);
 
 	$effect.pre(() => {
-		page = options.serverPage();
+		requestedPage = options.serverPage();
+		page = requestedPage;
 		total = options.serverTotal();
 	});
 
-	function abandonInFlight(): void {
-		controller?.abort();
-		controller = null;
-	}
-
 	const resource = createResource(
-		async () => {
-			abandonInFlight();
-			controller = new AbortController();
-			const result = await options.load(page, controller.signal);
-			if (controller.signal.aborted || !result) return;
+		async (signal) => {
+			const result = await options.load(requestedPage, signal);
+			if (signal.aborted || !result) return;
 			total = result.total;
 			page = result.page;
+			requestedPage = result.page;
+			error = '';
 		},
 		{
-			onError: (err) => (err instanceof Error && err.name === 'AbortError' ? '' : options.onError(err))
+			onError: (err) => {
+				error = err instanceof Error && err.name === 'AbortError' ? '' : options.onError(err);
+				return error;
+			}
 		}
 	);
 
@@ -77,26 +77,27 @@ export function createFilteredList(options: FilteredListOptions): FilteredList {
 	}
 
 	async function apply(): Promise<void> {
-		page = 1;
+		requestedPage = 1;
 		await reload();
 	}
 
 	function search(): void {
 		cancelPending();
-		abandonInFlight();
+		resource.reset();
 		debounce = setTimeout(() => void apply(), SEARCH_DEBOUNCE_MS);
 	}
 
 	async function goTo(target: number): Promise<void> {
 		const last = Math.max(1, Math.ceil(total / options.pageSize));
 		if (target < 1 || target > last || target === page) return;
-		page = target;
+		requestedPage = target;
 		await reload();
 	}
 
 	function dispose(): void {
+		error = '';
 		cancelPending();
-		abandonInFlight();
+		resource.reset();
 	}
 
 	return {
@@ -110,10 +111,10 @@ export function createFilteredList(options: FilteredListOptions): FilteredList {
 			return Math.max(1, Math.ceil(total / options.pageSize));
 		},
 		get error() {
-			return resource.error;
+			return error;
 		},
 		get isLoading() {
-			return resource.isLoading;
+			return debounce !== null || resource.isLoading;
 		},
 		get isPending() {
 			return resource.isPending;

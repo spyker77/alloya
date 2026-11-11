@@ -164,7 +164,7 @@
 				{#if createAction.isLoading}
 					<Spinner />
 				{/if}
-				{m.common_create()}
+				{m.teams_createteam()}
 			</Button>
 			<Button variant="outline" href="/dashboard/teams" disabled={createAction.isLoading}>
 				{m.common_cancel()}

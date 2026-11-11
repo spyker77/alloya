@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
+import { toast } from 'svelte-sonner';
 import NotificationsTab from '#lib/components/settings/NotificationsTab.svelte';
 
 const api = vi.hoisted(() => ({
@@ -8,11 +9,15 @@ const api = vi.hoisted(() => ({
 	startEnrollment: vi.fn(),
 	disableChannel: vi.fn()
 }));
+const push = vi.hoisted(() => ({
+	loadForSettings: vi.fn(),
+	enable: vi.fn(),
+	current: 'unsupported',
+	state: { busy: false, devices: [] }
+}));
 vi.mock('#lib/api/generated/index.js', async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock('#lib/stores/auth.svelte.js', () => ({ auth: { state: { user: { email: 'test@example.com' } } } }));
-vi.mock('#lib/stores/push.svelte.js', () => ({
-	push: { loadForSettings: vi.fn(), current: 'unsupported', state: { configured: false, devices: [] } }
-}));
+vi.mock('#lib/stores/push.svelte.js', () => ({ push }));
 
 let component: ReturnType<typeof mount> | undefined;
 let state: string;
@@ -40,7 +45,8 @@ function button(label: string) {
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	vi.clearAllMocks();
+	vi.resetAllMocks();
+	push.current = 'unsupported';
 	state = 'pending';
 	api.listChannelCatalog.mockResolvedValue({
 		items: [
@@ -86,6 +92,90 @@ it('offers a fresh link after reload and expires it using authoritative server s
 	await settle();
 	expect(api.startEnrollment).toHaveBeenCalledTimes(2);
 	expect(document.querySelector('a[href*="start=new-token"]')).not.toBeNull();
+});
+
+it('surfaces failed push enrollment and keeps the enable action available for retry', async () => {
+	push.current = 'off';
+	state = 'error';
+	push.enable.mockRejectedValueOnce(new Error('Subscription failed')).mockImplementation(async () => {
+		state = 'active';
+		return 'on';
+	});
+	api.listMyBindings.mockImplementation(async () => ({ items: [{ ...binding(), kind: 'push' }] }));
+	api.listChannelCatalog.mockResolvedValue({
+		items: [
+			{
+				kind: 'push',
+				name_i18n_key: 'notifications_channel_push_name',
+				description_i18n_key: 'notifications_channel_push_description',
+				enrollment: 'browser'
+			}
+		]
+	});
+	const error = vi.spyOn(toast, 'error').mockImplementation(() => 'push-error');
+	await show();
+	document.querySelector<HTMLButtonElement>('[role=switch][aria-label="Push-уведомления на этом устройстве"]')!.click();
+	await settle();
+	expect(error).toHaveBeenCalledExactlyOnceWith('Не удалось начать подключение. Попробуйте ещё раз.');
+	expect(document.body.textContent).toContain('Ошибка');
+	document.querySelector<HTMLButtonElement>('[role=switch][aria-label="Push-уведомления на этом устройстве"]')!.click();
+	await settle();
+	expect(push.enable).toHaveBeenCalledTimes(2);
+	expect(error).toHaveBeenCalledTimes(1);
+	expect(document.body.textContent).not.toContain('Ошибка');
+});
+
+it.each([false, true])('supersedes an older channel refresh after enabling push, old first: %s', async (oldFirst) => {
+	push.current = 'off';
+	push.enable.mockResolvedValue('on');
+	const stale = Promise.withResolvers<{ items: object[] }>();
+	const fresh = Promise.withResolvers<{ items: object[] }>();
+	const initial = {
+		items: [binding(), { id: 'push-binding', kind: 'push', status: 'disabled', destination: '', last_error: null }]
+	};
+	api.listChannelCatalog.mockResolvedValue({
+		items: [
+			{
+				kind: 'telegram',
+				name_i18n_key: 'notifications_channel_telegram_name',
+				description_i18n_key: 'notifications_channel_telegram_description',
+				enrollment: 'bot_deep_link'
+			},
+			{
+				kind: 'push',
+				name_i18n_key: 'notifications_channel_push_name',
+				description_i18n_key: 'notifications_channel_push_description',
+				enrollment: 'browser'
+			}
+		]
+	});
+	api.listMyBindings
+		.mockResolvedValueOnce(initial)
+		.mockReturnValueOnce(stale.promise)
+		.mockReturnValueOnce(fresh.promise);
+	await show();
+	window.dispatchEvent(new Event('focus'));
+	await settle();
+	document.querySelector<HTMLButtonElement>('[role=switch][aria-label="Push-уведомления на этом устройстве"]')!.click();
+	await settle();
+	expect(api.listMyBindings).toHaveBeenCalledTimes(3);
+	if (oldFirst) {
+		stale.resolve(initial);
+		await settle();
+	}
+	fresh.resolve({
+		items: [
+			{ ...binding(), status: 'active' },
+			{ ...initial.items[1], status: 'active' }
+		]
+	});
+	await settle();
+	expect(document.body.textContent).toContain('Активно');
+	if (!oldFirst) {
+		stale.resolve(initial);
+		await settle();
+		expect(document.body.textContent).toContain('Активно');
+	}
 });
 
 it('refreshes on return, coalesces events, exposes errors and stops polling after activation', async () => {
@@ -205,9 +295,9 @@ it('cannot restore a disabled connection from an older status response', async (
 	});
 	button('Отмена').click();
 	await settle();
-	expect(document.body.textContent).toContain('Не подключено');
+	expect(button('Подключить')).toBeTruthy();
 	oldPoll.resolve({ items: [{ ...binding(), status: 'pending' }] });
 	await settle();
-	expect(document.body.textContent).toContain('Не подключено');
+	expect(button('Подключить')).toBeTruthy();
 	expect(document.querySelector('a[href*="start="]')).toBeNull();
 });

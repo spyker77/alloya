@@ -5,7 +5,7 @@
 	import type { CountryCodeEnum } from '#lib/api/generated/index.js';
 	import { cn } from '#lib/utils/index.js';
 	import { tick, type Snippet } from 'svelte';
-	import type { HTMLInputAttributes } from 'svelte/elements';
+	import type { FormEventHandler, HTMLInputAttributes } from 'svelte/elements';
 	import {
 		canonicalize,
 		countDigitsBefore,
@@ -25,7 +25,15 @@
 		leadingIcon?: Snippet;
 	};
 
-	let { value = $bindable(''), country = 'RU', class: className, wrapperClass, leadingIcon, ...rest }: Props = $props();
+	let {
+		value = $bindable(''),
+		country = 'RU',
+		class: className,
+		wrapperClass,
+		leadingIcon,
+		oninput,
+		...rest
+	}: Props = $props();
 
 	const lpnCountry = $derived(country as CountryCode);
 	const callingCode = $derived(`+${getCountryCallingCode(lpnCountry)}`);
@@ -38,8 +46,8 @@
 		}
 	});
 
-	function handleInput(e: Event) {
-		const inputEl = e.target as HTMLInputElement;
+	const handleInput: FormEventHandler<HTMLInputElement> = (e) => {
+		const inputEl = e.currentTarget;
 		const raw = inputEl.value;
 
 		const caretBefore = inputEl.selectionStart ?? raw.length;
@@ -50,12 +58,13 @@
 		displayValue = formatted;
 		value = canonicalize(displayValue, lpnCountry);
 
+		oninput?.(e);
 		void tick().then(() => {
 			if (!inputEl.isConnected) return;
 			const restored = positionAtDigitCount(formatted, digitsLeftOfCaret);
 			inputEl.setSelectionRange(restored, restored);
 		});
-	}
+	};
 </script>
 
 <Input

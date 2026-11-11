@@ -1,8 +1,8 @@
 import type { AnalyticsCallsItem, MoodPointResponse } from '#lib/api/generated/index.js';
 import type { Runway } from '#lib/utils/runway.js';
 
-export const CHART_DAYS: AnalyticsCallsItem[] = Array.from({ length: 14 }, (_, i) => {
-	const calls = [3, 5, 8, 6, 12, 9, 4, 7, 11, 14, 10, 6, 9, 13][i];
+export const CHART_DAYS: AnalyticsCallsItem[] = Array.from({ length: 30 }, (_, i) => {
+	const calls = [3, 5, 8, 6, 12, 9, 4, 0, 11, 14, 10, 6, 9, 13][i % 14];
 	const errors = i === 4 || i === 9 ? 2 : 0;
 	return {
 		date: `2026-08-${String(i + 1).padStart(2, '0')}`,

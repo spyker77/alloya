@@ -279,11 +279,11 @@
 			{/if}
 		{:else}
 			<div class="space-y-4">
-				<div class="flex items-center justify-between">
-					<div class="flex items-center gap-2">
-						<FileText class="text-success-700 h-5 w-5" />
+				<div class="flex items-center justify-between gap-2">
+					<div class="flex min-w-0 items-center gap-2">
+						<FileText class="text-success-700 h-5 w-5 shrink-0" />
 						<div>
-							<p class="text-sm font-medium">
+							<p class="text-sm font-medium wrap-anywhere">
 								{uploadedFileName || m.campaigns_form_existingcontacts()}
 							</p>
 							<p class="text-muted-foreground text-xs">

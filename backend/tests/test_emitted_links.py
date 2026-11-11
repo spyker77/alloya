@@ -117,6 +117,7 @@ def test_the_link_helper_list_is_derived_not_maintained():
         "BILLING_URL",
         "BRAND_MARK_URL",
         "CALLS_URL",
+        "DASHBOARD_URL",
         "NUMBERS_URL",
         "PARTNER_URL",
         "PRIVACY_URL",

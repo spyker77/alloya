@@ -1,9 +1,8 @@
 <script lang="ts">
 	import * as mShared from '#lib/i18n/messages-shared.js';
-	import { DEFAULT_PAGE_SIZE, buildListUrl } from '#lib/utils/paginate.js';
+	import { buildListUrl } from '#lib/utils/paginate.js';
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
-	import { onMount } from 'svelte';
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
 	import { applySortDirection } from '#lib/utils/index.js';
@@ -30,19 +29,21 @@
 	import { EmptyState, NoResults } from '#lib/components/ui/empty-state/index.js';
 	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
 	import { FilterBar } from '#lib/components/ui/filter-bar/index.js';
-	import { Alert } from '#lib/components/ui/alert/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { createFilteredList } from '#lib/utils/filtered-list.svelte.js';
 	import { Plus, Megaphone, ChevronRight } from '@lucide/svelte';
 
 	let { data } = $props();
 	let campaigns: Campaign[] = $derived(data.campaigns);
 	let assistants = $derived(data.assistants);
-	let pageSize = $state(DEFAULT_PAGE_SIZE);
+	let pageSize = $derived(data.pageSize);
 
-	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
-	let statusFilter = $state<string>(page.url.searchParams.get('status') ?? 'all');
+	let searchQuery = $derived(data.search);
+	let statusFilter = $derived<string>(data.status ?? 'all');
 
-	const hasActiveFilters = $derived(searchQuery !== '' || statusFilter !== 'all');
+	const hasSelectedFilters = $derived(statusFilter !== 'all');
+	const hasActiveFilters = $derived(searchQuery !== '' || hasSelectedFilters);
+	let showFilters = $derived(data.totalCampaigns > 0 || Boolean(data.search || data.status));
 
 	type SortColumn = 'name' | 'assistant' | 'contacts' | 'status' | 'created';
 	let sortColumn = $state<SortColumn>('created');
@@ -68,18 +69,21 @@
 	}
 
 	const list = createFilteredList({
-		pageSize: 20,
+		get pageSize() {
+			return pageSize;
+		},
 		serverTotal: () => data.totalCampaigns,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			goto(updateUrl(targetPage), { shallow: true, replace: true });
 			const response = await listCampaigns({
 				query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
 				signal,
 				throwOnError: true
 			});
 			if (signal.aborted) return undefined;
+			void goto(updateUrl(response.page), { shallow: true, replace: true, reset: false });
 			campaigns = response.items;
+			showFilters = response.total > 0 || hasActiveFilters;
 			return { total: response.total, page: response.page };
 		},
 		onError: (err) => getErrorMessage(err, m.errors_failedtoloadcampaigns())
@@ -131,7 +135,10 @@
 		return assistantNameMap.get(assistantId) || m.common_default();
 	}
 
-	onMount(() => list.dispose);
+	$effect.pre(() => {
+		void data.campaigns;
+		return list.dispose;
+	});
 </script>
 
 <DashboardPageMeta title={m.campaigns_title()} />
@@ -146,16 +153,12 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if list.error}
-		<Alert variant="error">{list.error}</Alert>
-	{/if}
-
-	{#if list.total > 0 || hasActiveFilters}
+	{#if showFilters}
 		<FilterBar
 			bind:searchValue={searchQuery}
 			searchPlaceholder={m.campaigns_filters_searchplaceholder()}
-			{hasActiveFilters}
-			clearLabel={m.common_clearfilters()}
+			{hasSelectedFilters}
+			pending={list.isPending}
 			onClear={clearFilters}
 			onSearchInput={handleSearchInput}
 		>
@@ -181,19 +184,21 @@
 		</FilterBar>
 	{/if}
 
-	{#if list.total === 0 && !hasActiveFilters}
+	{#if list.error}
+		<LoadError message={list.error} onRetry={() => list.reload()} retrying={list.isLoading} />
+	{:else if !showFilters}
 		<EmptyState icon={Megaphone} title={m.campaigns_nocampaigns()} description={m.campaigns_nocampaignsdescription()}>
 			{#snippet actions()}
 				{#if assistants.length === 0}
 					<Button href="/dashboard/assistants/new" size="lg">
 						<Plus class="mr-2 h-4 w-4" />
-						{m.dashboard_createfirstassistant()}
+						{m.assistants_hire()}
 					</Button>
 				{/if}
 			{/snippet}
 		</EmptyState>
 	{:else if sortedCampaigns.length === 0}
-		<NoResults onClear={clearFilters} clearLabel={m.common_clearfilters()} />
+		<NoResults />
 	{:else}
 		<div class="md:hidden">
 			<MobileSortSelector

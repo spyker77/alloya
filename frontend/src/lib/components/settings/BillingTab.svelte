@@ -33,7 +33,7 @@
 	const billing = createResource((signal) => getBillingOverview({ signal, throwOnError: true }), {
 		onError: () => m.errors_loadingdata()
 	});
-	let refreshTask: Promise<void> | null = null;
+	let refreshTask = $state<Promise<void> | null>(null);
 	let disposed = false;
 
 	let showTopupDialog = $state(false);
@@ -46,7 +46,7 @@
 		if (disposed) return Promise.resolve();
 		if (refreshTask) return refreshTask;
 		refreshTask = billing
-			.run({ silent: billing.data !== null })
+			.run({ silent: billing.data !== null || Boolean(billing.error) })
 			.then((result) => {
 				if (!disposed) billing.setError(result ? '' : m.errors_loadingdata());
 			})
@@ -196,7 +196,7 @@
 	{#if billing.error}
 		<Card>
 			<CardContent>
-				<LoadError onRetry={refreshBilling} />
+				<LoadError onRetry={refreshBilling} retrying={refreshTask !== null} />
 			</CardContent>
 		</Card>
 	{:else if !billing.data}

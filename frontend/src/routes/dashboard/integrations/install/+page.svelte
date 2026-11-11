@@ -9,6 +9,7 @@
 	import { marketplaceInstallCallback } from '#lib/api/generated/index.js';
 	import type { IntegrationProviderEnum } from '#lib/api/generated/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import { Alert } from '#lib/components/ui/alert/index.js';
 	import { getErrorMessage } from '#lib/utils/index.js';
 
@@ -53,8 +54,6 @@
 		<p class="text-muted-foreground text-sm">{m.integrations_connecting()}</p>
 	{:else if errorMsg}
 		<Alert variant="error">{errorMsg}</Alert>
-		<a href="/dashboard/integrations" class="text-primary text-sm hover:underline">
-			{m.integrations_title()}
-		</a>
+		<Button variant="outline" href="/dashboard/integrations">{m.integrations_title()}</Button>
 	{/if}
 </div>

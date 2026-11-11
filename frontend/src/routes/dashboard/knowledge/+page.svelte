@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as mShared from '#lib/i18n/messages-shared.js';
-	import { DEFAULT_PAGE_SIZE, buildListUrl } from '#lib/utils/paginate.js';
+	import { buildListUrl } from '#lib/utils/paginate.js';
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
@@ -48,9 +48,8 @@
 
 	let { data } = $props();
 
-	// svelte-ignore state_referenced_locally
-	let knowledgeDocs = $state<KnowledgeDocument[]>(data.documents);
-	let pageSize = $state(DEFAULT_PAGE_SIZE);
+	let knowledgeDocs: KnowledgeDocument[] = $derived(data.documents);
+	const pageSize = $derived(data.pageSize);
 	let isDeletingDocument = $state<string | null>(null);
 	let showDeleteDocConfirm = $state<string | null>(null);
 	let pendingFiles = $state<File[] | null>(null);
@@ -88,17 +87,19 @@
 	}
 
 	const docsList = createFilteredList({
-		pageSize: 20,
+		get pageSize() {
+			return pageSize;
+		},
 		serverTotal: () => data.total,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			goto(updateUrl(targetPage), { shallow: true, replace: true });
 			const response = await listDocuments({
 				query: { page: targetPage, page_size: pageSize },
 				signal,
 				throwOnError: true
 			});
 			if (signal.aborted) return undefined;
+			void goto(updateUrl(response.page), { shallow: true, replace: true, reset: false });
 			knowledgeDocs = response.items;
 			return { total: response.total, page: response.page };
 		},
@@ -112,7 +113,7 @@
 		void docsList.reload();
 	}
 
-	onMount(() => docsList.dispose);
+	let disposed = false;
 
 	const uploadAction = createResource(
 		async () => {
@@ -132,7 +133,7 @@
 			}
 			const successCount = files.length - errorCount;
 			if (successCount > 0) {
-				await docsList.apply();
+				if (!disposed) await docsList.apply();
 				toast.success(
 					m.toasts_documentsuploaded({
 						count: successCount,
@@ -169,7 +170,7 @@
 				() => deleteDocument({ path: { document_id: docId }, throwOnError: true })
 			);
 			toast.success(m.toasts_documentdeleted());
-			await docsList.refreshAfterRemoval();
+			if (!disposed) await docsList.refreshAfterRemoval();
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtodeletedocument()));
 		} finally {
@@ -215,6 +216,8 @@
 		});
 
 		return () => {
+			disposed = true;
+			docsList.dispose();
 			unsubReady();
 			unsubFailed();
 			unsubReconnect();
@@ -226,10 +229,6 @@
 
 <div class="space-y-6">
 	<PageHeader title={m.knowledge_title()} />
-
-	{#if docsList.error}
-		<LoadError message={docsList.error} onRetry={() => loadDocuments()} />
-	{/if}
 
 	<Card>
 		<CardHeader>
@@ -255,7 +254,9 @@
 		</CardContent>
 	</Card>
 
-	{#if docsList.isLoading && knowledgeDocs.length === 0}
+	{#if docsList.error}
+		<LoadError message={docsList.error} onRetry={loadDocuments} retrying={docsList.isLoading} />
+	{:else if docsList.isLoading && knowledgeDocs.length === 0}
 		<SkeletonRows />
 	{:else if knowledgeDocs.length === 0}
 		<div class="py-8 text-center">

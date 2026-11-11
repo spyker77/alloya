@@ -18,6 +18,9 @@ export const load: PageLoad = async ({ url }) => {
 		campaigns: campaignsRes.items,
 		totalCampaigns: campaignsRes.total,
 		currentPage: campaignsRes.page,
+		pageSize: campaignsRes.page_size,
+		search: search ?? '',
+		status,
 		assistants
 	};
 };

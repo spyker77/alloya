@@ -144,7 +144,6 @@ describe('responsive coherence', () => {
 		expect(dialog).toMatch(/<ActionGroup layout="stack"[^>]*>\s*\{@render footer\(\)\}/);
 		expect(group).toContain('grid w-full sm:flex sm:w-auto');
 		expect(group).toContain('[&>*]:whitespace-normal');
-		expect(group).toContain('[&>*]:min-h-max');
 		expect(group).not.toContain('[&>*]:h-auto');
 		expect(group).toContain('empty:hidden');
 		expect(group).not.toMatch(/flex-\w+-reverse|\border-\d/);

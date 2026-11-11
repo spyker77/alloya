@@ -285,8 +285,8 @@ describe('selected members knowledge guidance', () => {
 		fill(target, '#team-name', 'Приём обращений');
 		selectMember(target, 'Анна');
 		expect(target.textContent).toContain(m.teams_form_noknowledge());
-		expect(button(target, shared.common_create()).disabled).toBe(false);
-		button(target, shared.common_create()).click();
+		expect(button(target, m.teams_createteam()).disabled).toBe(false);
+		button(target, m.teams_createteam()).click();
 		await vi.waitFor(() =>
 			expect(api.createTeam).toHaveBeenCalledWith(
 				expect.objectContaining({
@@ -306,8 +306,8 @@ describe('saved team test boundary', () => {
 			[...target.querySelectorAll('[data-page-header] [data-action-layout="adaptive"] button')].map((action) =>
 				action.textContent?.trim()
 			)
-		).toEqual([m.teams_test(), m.teams_clone()]);
-		expect(button(target, m.teams_clone()).textContent?.trim()).toBe(m.teams_clone());
+		).toEqual([m.try_conversation(), shared.common_duplicate()]);
+		expect(button(target, shared.common_duplicate()).textContent?.trim()).toBe(shared.common_duplicate());
 		expect(target.querySelector('#team-entry')?.textContent).toContain('Анна');
 		for (const member of team.members) {
 			expect(target.querySelectorAll(`a[href="/dashboard/assistants/${member.id}"]`)).toHaveLength(1);
@@ -315,8 +315,8 @@ describe('saved team test boundary', () => {
 				target.querySelector(`a[href="/dashboard/assistants/${member.id}"]`)?.getAttribute('aria-label')
 			).toContain(member.name);
 		}
-		expect(button(target, m.teams_test()).disabled).toBe(false);
-		button(target, m.teams_test()).click();
+		expect(button(target, m.try_conversation()).disabled).toBe(false);
+		button(target, m.try_conversation()).click();
 		flushSync();
 		button(target, m.playground_webcall()).click();
 		flushSync();
@@ -327,7 +327,7 @@ describe('saved team test boundary', () => {
 
 	it.each(['entry', 'membership'])('gates a changed %s and unmounts an already open test', async (change) => {
 		const target = show(TeamEdit, { data: { team, assistants } });
-		button(target, m.teams_test()).click();
+		button(target, m.try_conversation()).click();
 		flushSync();
 		button(target, m.playground_webcall()).click();
 		flushSync();
@@ -336,13 +336,13 @@ describe('saved team test boundary', () => {
 		vi.mocked(closeSocket).mockClear();
 		if (change === 'entry') await selectEntry(target, 'specialist');
 		else selectMember(target, 'Борис');
-		expect(button(target, m.teams_test()).disabled).toBe(true);
+		expect(button(target, m.try_conversation()).disabled).toBe(true);
 		expect(target.querySelector('#team-test-draft')?.textContent).toBe(m.teams_testsavefirst());
 		expect(target.textContent).not.toContain(m.teams_testpanel_title());
 		expect(closeSocket).toHaveBeenCalledWith(socket, expect.any(String));
 		if (change === 'entry') await selectEntry(target, 'entry');
 		else selectMember(target, 'Борис');
-		expect(button(target, m.teams_test()).disabled).toBe(false);
+		expect(button(target, m.try_conversation()).disabled).toBe(false);
 		expect(target.querySelector('#team-test-draft')).toBeNull();
 		expect(target.textContent).not.toContain(m.teams_testpanel_title());
 	});
@@ -350,27 +350,27 @@ describe('saved team test boundary', () => {
 	it('compares membership as a set and does not gate metadata-only drafts', () => {
 		const target = show(TeamEdit, { data: { team: { ...team, members: assistants }, assistants } });
 		selectMember(target, 'Борис');
-		expect(button(target, m.teams_test()).disabled).toBe(true);
+		expect(button(target, m.try_conversation()).disabled).toBe(true);
 		selectMember(target, 'Борис');
 		fill(target, '#team-name', 'Другое название');
 		fill(target, '#team-description', 'Другое описание');
-		expect(button(target, m.teams_test()).disabled).toBe(false);
+		expect(button(target, m.try_conversation()).disabled).toBe(false);
 		expect(target.querySelector('#team-test-draft')).toBeNull();
 	});
 
 	it('requires saving a new member in an empty saved team', () => {
 		const target = show(TeamEdit, { data: { team: { ...team, members: [], entry_assistant_id: null }, assistants } });
-		expect(target.textContent).not.toContain(m.teams_test());
-		expect(button(target, m.teams_clone()).disabled).toBe(false);
+		expect(target.textContent).not.toContain(m.try_conversation());
+		expect(button(target, shared.common_duplicate()).disabled).toBe(false);
 		selectMember(target, 'Анна');
-		expect(button(target, m.teams_test()).disabled).toBe(true);
+		expect(button(target, m.try_conversation()).disabled).toBe(true);
 		expect(target.querySelector('#team-test-draft')).not.toBeNull();
 		expect(openSocket).not.toHaveBeenCalled();
 	});
 
 	it('normalizes the existing null-entry fallback without a false draft gate', () => {
 		const target = show(TeamEdit, { data: { team: { ...team, entry_assistant_id: null }, assistants } });
-		expect(button(target, m.teams_test()).disabled).toBe(false);
+		expect(button(target, m.try_conversation()).disabled).toBe(false);
 		expect(target.querySelector('#team-entry')?.textContent).toContain('Анна');
 	});
 
@@ -386,12 +386,12 @@ describe('saved team test boundary', () => {
 		button(target, shared.common_save()).click();
 		flushSync();
 		expect(button(target, shared.common_save()).disabled).toBe(true);
-		expect(button(target, m.teams_test()).disabled).toBe(true);
+		expect(button(target, m.try_conversation()).disabled).toBe(true);
 		fail(new Error('Не удалось сохранить команду'));
 		await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('Не удалось сохранить команду'));
 		flushSync();
 		expect(button(target, shared.common_save()).disabled).toBe(false);
-		expect(button(target, m.teams_test()).disabled).toBe(true);
+		expect(button(target, m.try_conversation()).disabled).toBe(true);
 		expect(goto).not.toHaveBeenCalled();
 	});
 
@@ -405,9 +405,9 @@ describe('saved team test boundary', () => {
 			expect.objectContaining({ body: expect.objectContaining({ entry_assistant_id: 'specialist' }) })
 		);
 		const reopened = show(TeamEdit, { data: { team: { ...team, entry_assistant_id: 'specialist' }, assistants } });
-		expect(button(reopened, m.teams_test()).disabled).toBe(false);
+		expect(button(reopened, m.try_conversation()).disabled).toBe(false);
 		expect(reopened.querySelector('#team-entry')?.textContent).toContain('Борис');
-		button(reopened, m.teams_test()).click();
+		button(reopened, m.try_conversation()).click();
 		flushSync();
 		button(reopened, m.playground_webcall()).click();
 		flushSync();

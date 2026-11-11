@@ -14,7 +14,10 @@ it('renders historical instructions and learning as safe Markdown, with settings
 	const config: Snapshot = {
 		workspace_id: 'workspace',
 		name: 'Мария',
-		voice: 'sofia',
+		voice: 'marina',
+		amplua: 'neutral',
+		specialty: 'Служебная специализация',
+		description: 'Запись на приём',
 		raw_system_prompt:
 			'# Инструкции\n\n- Уточняйте **имя**\n\n## Усвоенные рекомендации\n\nНе обещайте скидку\n\n<script>alert(1)</script><img src="https://tracker.invalid/pixel" onerror="alert(1)"><a href="javascript:alert(1)">ссылка</a>',
 		enabled_integration_connection_ids: null,
@@ -46,6 +49,8 @@ it('renders historical instructions and learning as safe Markdown, with settings
 			(label) => label.textContent === m.assistants_form_firstmessage()
 		)
 	).toHaveLength(1);
-	expect(settings.textContent).toContain(m.calls_snapshot_assistant_first());
-	expect(settings.textContent).toContain(config.first_message);
+	expect(settings.querySelector('dd')?.textContent?.trim()).toBe('Марина · Нейтральное');
+	expect(Array.from(settings.querySelectorAll('section p'), (p) => p.textContent)).toEqual([config.first_message]);
+	expect(document.body.textContent).toContain(config.description);
+	expect(document.body.textContent).not.toContain(config.specialty);
 });

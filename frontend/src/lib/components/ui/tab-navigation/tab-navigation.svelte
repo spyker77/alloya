@@ -49,7 +49,7 @@
 </script>
 
 <div bind:this={wrapperEl}>
-	<Tabs.Root value={activeTab} onValueChange={onTabChange} activationMode="automatic">
+	<Tabs.Root bind:value={() => activeTab, onTabChange} activationMode="automatic">
 		<Tabs.List
 			class={cn(
 				'border-border flex gap-1 border-b',

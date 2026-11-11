@@ -37,50 +37,51 @@ VAPID_TOKEN_TTL_SECONDS = 12 * 3600
 DELIVERED_STATUSES = frozenset({200, 201, 202})
 GONE_STATUSES = frozenset({404, 410})
 RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
-BILLING_PATH = "/dashboard/settings?tab=billing"
 
 
 @dataclass(frozen=True)
 class PushPolicy:
     title: str
     body: str
-    path: str
+    url: str
     ttl_seconds: int
     urgency: str
 
 
 PUSH_POLICIES: dict[NotificationEventEnum, PushPolicy] = {
     NotificationEventEnum.NEW_CALL: PushPolicy(
-        "Новый звонок", "Ассистент завершил разговор", "/dashboard/calls/{call_id}", 3600, "high"
+        "Новый звонок", "Ассистент завершил разговор", CONFIG.CALLS_URL, 3600, "high"
     ),
     NotificationEventEnum.DAILY_DIGEST: PushPolicy(
-        "Итоги дня", "Сводка звонков за день готова", "/dashboard", 86400, "normal"
+        "Итоги дня", "Сводка звонков за день готова", CONFIG.DASHBOARD_URL, 86400, "normal"
     ),
     NotificationEventEnum.BILLING_INVOICE_ISSUED: PushPolicy(
-        "Счёт выставлен", "Счёт ждёт оплаты", BILLING_PATH, 86400, "normal"
+        "Счёт выставлен", "Счёт ждёт оплаты", CONFIG.BILLING_URL, 86400, "normal"
     ),
-    NotificationEventEnum.BILLING_RENEWED: PushPolicy("Подписка продлена", "Оплата прошла", BILLING_PATH, 86400, "low"),
+    NotificationEventEnum.BILLING_RENEWED: PushPolicy(
+        "Подписка продлена", "Оплата прошла", CONFIG.BILLING_URL, 86400, "low"
+    ),
     NotificationEventEnum.BILLING_PAST_DUE: PushPolicy(
-        "Оплата не прошла", "Проверьте способ оплаты", BILLING_PATH, 86400, "high"
+        "Оплата не прошла", "Проверьте способ оплаты", CONFIG.BILLING_URL, 86400, "high"
     ),
     NotificationEventEnum.BILLING_CANCELLED: PushPolicy(
-        "Подписка отменена", "Подробности в разделе оплаты", BILLING_PATH, 86400, "normal"
+        "Подписка отменена", "Подробности в разделе оплаты", CONFIG.BILLING_URL, 86400, "normal"
     ),
     NotificationEventEnum.BALANCE_LOW: PushPolicy(
         "Баланс заканчивается",
         "Пополните баланс для звонков сверх пакета и аренды номеров",
-        BILLING_PATH,
+        CONFIG.BILLING_URL,
         86400,
         "high",
     ),
     NotificationEventEnum.PHONE_SUSPENDED: PushPolicy(
-        "Номер приостановлен", "Входящие звонки не принимаются", "/dashboard/numbers", 86400, "high"
+        "Номер приостановлен", "Входящие звонки не принимаются", CONFIG.NUMBERS_URL, 86400, "high"
     ),
     NotificationEventEnum.PHONE_RELEASED: PushPolicy(
-        "Номер отключён", "Подробности в разделе номеров", "/dashboard/numbers", 86400, "normal"
+        "Номер отключён", "Подробности в разделе номеров", CONFIG.NUMBERS_URL, 86400, "normal"
     ),
     NotificationEventEnum.PARTNER_TIER_PROMOTED: PushPolicy(
-        "Новый уровень партнёрства", "Ваша комиссия выросла", "/dashboard/settings?tab=partner", 86400, "low"
+        "Новый уровень партнёрства", "Ваша комиссия выросла", CONFIG.PARTNER_URL, 86400, "low"
     ),
 }
 
@@ -94,20 +95,31 @@ OUTCOME_BODIES: dict[CallOutcomeEnum, str] = {
 }
 
 
-def push_message(payload: NotificationPayload) -> dict[str, str | None]:
+def push_message(payload: NotificationPayload) -> dict[str, object]:
     policy = PUSH_POLICIES[payload.event]
     call_id = str(payload.facts.call_id) if payload.facts.call_id else None
     body = policy.body
     if payload.event is NotificationEventEnum.NEW_CALL and payload.facts.outcome:
         body = OUTCOME_BODIES[CallOutcomeEnum(payload.facts.outcome)]
-    path = policy.path.replace("{call_id}", call_id) if call_id else policy.path.split("/{call_id}")[0]
+    url = CONFIG.call_url(call_id) if payload.event is NotificationEventEnum.NEW_CALL and call_id else policy.url
+    path = urlsplit(url)._replace(scheme="", netloc="").geturl()
+    tag = f"{payload.event.value}:{call_id or 'latest'}"
     return {
+        "web_push": 8030,
+        "notification": {
+            "title": policy.title,
+            "body": body,
+            "tag": tag,
+            "lang": "ru",
+            "navigate": f"{url}{'&' if '?' in url else '?'}source=push",
+            "app_badge": "1",
+        },
         "event": payload.event.value,
         "call_id": call_id,
         "title": policy.title,
         "body": body,
         "url": path,
-        "tag": f"{payload.event.value}:{call_id or 'latest'}",
+        "tag": tag,
     }
 
 

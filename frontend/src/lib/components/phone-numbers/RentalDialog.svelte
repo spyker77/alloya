@@ -67,13 +67,13 @@
 	let numbers = $state<AvailableNumberResponse[]>([]);
 	let isLoadingCatalog = $state(false);
 	let catalogFailed = $state(false);
-	let isLoadingRegions = $state(false);
-	let isLoadingNumbers = $state(false);
+	let loading = $state<'regions' | 'numbers' | null>(null);
+	let inventoryError = $state('');
 	let isSubmitting = $state(false);
 	$effect(() => {
 		busy = isSubmitting;
 	});
-	let numbersSeq = 0;
+	let inventoryRequest = 0;
 
 	let tierCode = $state('REGULAR');
 	let regionId = $state('');
@@ -108,11 +108,10 @@
 		wasOpen = open;
 	});
 
-	$effect(() => {
-		if (open && resolvedCategoryName && regionId) void loadNumbers(resolvedCategoryName, regionId);
-	});
-
 	function reset() {
+		inventoryRequest++;
+		loading = null;
+		inventoryError = '';
 		tiers = [];
 		regions = [];
 		numbers = [];
@@ -159,48 +158,60 @@
 	}
 
 	async function loadRegions(category: string) {
-		isLoadingRegions = true;
-		regions = [];
-		regionId = '';
+		const request = ++inventoryRequest;
+		loading = 'regions';
+		inventoryError = '';
 		try {
 			const response = await rentalRegions({
 				query: { country_code: COUNTRY, category_name: category },
 				throwOnError: true
 			});
+			if (request !== inventoryRequest) return;
 			regions = [...response].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
-			if (regions.length > 0) {
-				regionId = (regions.find((r) => r.name === 'Москва') ?? regions[0]).region_id;
+			const region =
+				regions.find((r) => r.region_id === regionId) ?? regions.find((r) => r.name === 'Москва') ?? regions[0];
+			if (region) {
+				regionId = region.region_id;
+				void loadNumbers(category, regionId, false);
+				return;
 			}
 		} catch (err) {
-			toast.error(getErrorMessage(err, m.errors_loadingdata()));
-		} finally {
-			isLoadingRegions = false;
+			if (request !== inventoryRequest) return;
+			regions = [];
+			inventoryError = getErrorMessage(err, m.errors_loadingdata());
 		}
+		regionId = '';
+		selectedCode = '';
+		numbers = [];
+		loading = null;
 	}
 
-	async function loadNumbers(category: string, region: string) {
-		const seq = ++numbersSeq;
-		isLoadingNumbers = true;
-		selectedCode = '';
+	async function loadNumbers(category: string, region: string, keepSelection: boolean) {
+		const seq = ++inventoryRequest;
+		loading = 'numbers';
+		inventoryError = '';
 		try {
 			const response = await rentalNumbers({
 				query: { country_code: COUNTRY, category_name: category, region_id: region, limit: NUMBER_LIMIT },
 				throwOnError: true
 			});
-			if (seq !== numbersSeq) return;
+			if (seq !== inventoryRequest) return;
 			numbers = response;
-			selectedCode = numbers[0]?.id ?? '';
+			if (!keepSelection) selectedCode = response[0]?.id ?? '';
+			else if (!response.some((number) => number.id === selectedCode)) selectedCode = '';
 		} catch (err) {
-			if (seq !== numbersSeq) return;
+			if (seq !== inventoryRequest) return;
 			numbers = [];
-			toast.error(getErrorMessage(err, m.errors_loadingdata()));
+			if (!keepSelection) selectedCode = '';
+			inventoryError = getErrorMessage(err, m.errors_loadingdata());
 		} finally {
-			if (seq === numbersSeq) isLoadingNumbers = false;
+			if (seq === inventoryRequest) loading = null;
 		}
 	}
 
 	function refreshNumbers() {
-		if (resolvedCategoryName && regionId) void loadNumbers(resolvedCategoryName, regionId);
+		if (regionId) void loadNumbers(resolvedCategoryName, regionId, true);
+		else void loadRegions(resolvedCategoryName);
 	}
 
 	function handleClose() {
@@ -219,7 +230,8 @@
 
 	async function handleSubmit(e: Event) {
 		e.preventDefault();
-		if (!resolvedCategoryName || !regionId || !selectedCode || isSubmitting) return;
+		if (!resolvedCategoryName || !regionId || !selected || loading !== null || insufficientBalance || isSubmitting)
+			return;
 
 		isSubmitting = true;
 		try {
@@ -269,9 +281,10 @@
 				<SearchSelect
 					id="rentalRegion"
 					bind:value={regionId}
-					disabled={isSubmitting || isLoadingRegions || regions.length === 0}
+					onchange={(region) => void loadNumbers(resolvedCategoryName, region, false)}
+					disabled={isSubmitting || loading === 'regions' || regions.length === 0}
 					options={regionOptions}
-					placeholder={isLoadingRegions
+					placeholder={loading === 'regions'
 						? m.settings_phonerental_loading_regions()
 						: m.settings_phonerental_region_placeholder()}
 					searchPlaceholder={m.settings_phonerental_region_search()}
@@ -281,7 +294,13 @@
 
 			<div class="space-y-2">
 				<Label for="rentalTier">{m.settings_phonerental_category()}</Label>
-				<Select id="rentalTier" bind:value={tierCode} disabled={isSubmitting} options={tierOptions} />
+				<Select
+					id="rentalTier"
+					bind:value={tierCode}
+					disabled={isSubmitting}
+					options={tierOptions}
+					onchange={() => void loadRegions(resolvedCategoryName)}
+				/>
 				<p class="text-muted-foreground text-xs">{m.settings_phonerental_category_hint()}</p>
 			</div>
 
@@ -291,49 +310,58 @@
 					<button
 						type="button"
 						onclick={refreshNumbers}
-						disabled={isSubmitting || isLoadingNumbers || !regionId}
+						disabled={isSubmitting || loading !== null}
 						class="text-muted-foreground hover:bg-muted inline-flex min-h-8 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 pointer-coarse:min-h-11"
 						aria-label={m.settings_phonerental_refresh()}
 						title={m.settings_phonerental_refresh()}
 					>
-						<RefreshCw class="h-3.5 w-3.5 {isLoadingNumbers ? 'animate-spin' : ''}" strokeWidth={2} />
+						<RefreshCw class="h-3.5 w-3.5 {loading !== null ? 'animate-spin' : ''}" strokeWidth={2} />
 						{m.settings_phonerental_refresh()}
 					</button>
 				</div>
 
-				{#if isLoadingNumbers}
-					<div class="text-muted-foreground flex items-center justify-center py-8 text-sm">
-						<Spinner size="sm" class="mr-2" />
-						{m.settings_phonerental_loading_numbers()}
-					</div>
-				{:else if numbers.length === 0}
-					<Alert variant="error">{m.settings_phonerental_no_numbers()}</Alert>
-				{:else}
-					<div class="max-h-64 space-y-1 overflow-y-auto rounded-lg border p-1.5">
-						{#each numbers as n (n.id)}
-							{@const isSelected = selectedCode === n.id}
-							<button
-								type="button"
-								onclick={() => (selectedCode = n.id)}
-								disabled={isSubmitting}
-								aria-pressed={isSelected}
-								class="selection-surface flex w-full items-center justify-between gap-3 rounded-full px-4 py-2 text-left"
-							>
-								<span class="flex min-w-0 items-center gap-2">
-									<Check
-										class="text-primary h-4 w-4 shrink-0 {isSelected ? '' : 'invisible'}"
-										strokeWidth={2.5}
-										aria-hidden="true"
-									/>
-									<span class="truncate font-mono text-sm">{formatRuPhone(n.phone_number)}</span>
-								</span>
-								<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
-									{m.settings_phonerental_costvalue({ monthly: formatMinorAsMajor(n.monthly_fee_minor) })}
-								</span>
-							</button>
-						{/each}
-					</div>
-				{/if}
+				<div class="grid" aria-busy={loading !== null}>
+					{#if numbers.length}
+						<div
+							class:invisible={loading !== null}
+							inert={loading !== null}
+							class="col-start-1 row-start-1 max-h-64 space-y-1 overflow-y-auto rounded-lg border p-1.5"
+						>
+							{#each numbers as n (n.id)}
+								{@const isSelected = selectedCode === n.id}
+								<button
+									type="button"
+									onclick={() => (selectedCode = n.id)}
+									disabled={isSubmitting}
+									aria-pressed={isSelected}
+									class="selection-surface flex w-full items-center justify-between gap-3 rounded-full px-4 py-2 text-left pointer-coarse:min-h-11"
+								>
+									<span class="flex min-w-0 items-center gap-2">
+										<Check
+											class="text-primary h-4 w-4 shrink-0 {isSelected ? '' : 'invisible'}"
+											strokeWidth={2.5}
+											aria-hidden="true"
+										/>
+										<span class="truncate font-mono text-sm">{formatRuPhone(n.phone_number)}</span>
+									</span>
+									<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
+										{m.settings_phonerental_costvalue({ monthly: formatMinorAsMajor(n.monthly_fee_minor) })}
+									</span>
+								</button>
+							{/each}
+						</div>
+					{/if}
+					{#if loading !== null}
+						<div class="text-muted-foreground col-start-1 row-start-1 flex items-center justify-center py-8 text-sm">
+							<Spinner size="sm" class="mr-2" />
+							{m.settings_phonerental_loading_numbers()}
+						</div>
+					{:else if inventoryError}
+						<Alert variant="error">{inventoryError}</Alert>
+					{:else if numbers.length === 0}
+						<Alert>{regions.length ? m.settings_phonerental_no_numbers() : m.settings_phonerental_no_regions()}</Alert>
+					{/if}
+				</div>
 			</div>
 
 			<div class="space-y-2">
@@ -362,7 +390,7 @@
 			</div>
 
 			{#if selected}
-				<div class="bg-muted/30 space-y-1.5 rounded-lg p-3 text-sm">
+				<div class:invisible={loading !== null} class="bg-muted/30 space-y-1.5 rounded-lg p-3 text-sm">
 					<div class="flex justify-between">
 						<span class="text-muted-foreground">{m.settings_phonerental_costlabel()}</span>
 						<span class="font-medium">
@@ -383,7 +411,7 @@
 						{m.settings_phonerental_billing_note()}
 					</p>
 				</div>
-				{#if insufficientBalance}
+				{#if insufficientBalance && loading === null}
 					<Alert variant="warning">
 						{m.settings_phonerental_insufficient({
 							balance: formatMinorAsMajor(balanceMinor ?? 0),
@@ -408,14 +436,14 @@
 					loading={isSubmitting}
 					disabled={isSubmitting ||
 						isLoadingCatalog ||
-						isLoadingNumbers ||
+						loading !== null ||
 						!selected ||
 						!regionId ||
 						insufficientBalance}
 				>
 					{#if isSubmitting}
 						{m.settings_phonerental_renting()}
-					{:else if selected}
+					{:else if selected && loading === null}
 						{m.settings_phonerental_confirm({ amount: formatMinorAsMajor(totalDue) })}
 					{:else}
 						{m.settings_phonerental_confirm_short()}

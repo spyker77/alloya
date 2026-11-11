@@ -97,12 +97,14 @@ export const common_calls_count = (p: { count: number }): string =>
 		many: `${p.count} звонков`,
 		other: `${p.count} звонков`
 	});
+export const common_clearsearch = (): string => 'Очистить поиск';
 export const common_clearfilters = (): string => 'Сбросить фильтры';
 export const common_close = (): string => 'Закрыть';
 export const common_confirm = (): string => 'Подтвердить';
 export const common_copy = (): string => 'Копировать';
 export const common_copied = (): string => 'Скопировано';
 export const common_copylink = (): string => 'Копировать ссылку';
+export const common_duplicate = (): string => 'Дублировать';
 export const common_create = (): string => 'Создать';
 export const common_default = (): string => 'По умолчанию';
 export const common_delete = (): string => 'Удалить';
@@ -143,9 +145,9 @@ export const errors_accessdenieddesc = (): string => 'У вас нет прав 
 export const errors_assistantnotfound = (): string => 'Ассистент не найден';
 export const errors_copy_failed = (): string => 'Не удалось скопировать — скопируйте вручную.';
 export const errors_failedtocancelcall = (): string => 'Не удалось отменить звонок';
-export const errors_failedtoclone = (): string => 'Не удалось дублировать ассистента';
-export const errors_failedtoclonecampaign = (): string => 'Не удалось дублировать кампанию';
-export const errors_failedtocloneteam = (): string => 'Не удалось клонировать команду';
+export const errors_failedtoclone = (): string => 'Не удалось создать копию ассистента';
+export const errors_failedtoclonecampaign = (): string => 'Не удалось создать копию кампании';
+export const errors_failedtocloneteam = (): string => 'Не удалось создать копию команды';
 export const errors_failedtocreate = (): string => 'Не удалось создать';
 export const errors_failedtoattachsip = (): string => 'Не удалось подключить SIP-транк';
 export const errors_failedtocreatephonenumber = (): string => 'Не удалось добавить номер телефона';

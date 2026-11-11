@@ -17,6 +17,7 @@
 	import { auth } from '#lib/stores/auth.svelte.js';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { SwitchRow } from '#lib/components/ui/switch-row/index.js';
 	import { EmailInput } from '#lib/components/ui/email-input/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -141,7 +142,6 @@
 		}
 	}
 
-	$effect(() => surfaceErr(loadConsents.error));
 	$effect(() => surfaceErr(updateEmail.error));
 	$effect(() => surfaceErr(updatePassword.error));
 	$effect(() => surfaceErr(updateWorkspaceAction.error));
@@ -291,13 +291,18 @@
 			<CardDescription>{m.settings_consent_section_desc()}</CardDescription>
 		</CardHeader>
 		<CardContent class="divide-border divide-y">
-			<SwitchRow
-				checked={marketingConsent}
-				onchange={handleMarketingToggle}
-				disabled={loadConsents.isLoading || consentSaving}
-				title={m.settings_consent_marketing_title()}
-				description={m.settings_consent_marketing_desc()}
-			/>
+			{#if loadConsents.error}
+				<LoadError message={loadConsents.error} onRetry={() => loadConsents.run()} />
+			{:else}
+				<SwitchRow
+					checked={marketingConsent}
+					onchange={handleMarketingToggle}
+					loading={loadConsents.isLoading}
+					disabled={consentSaving}
+					title={m.settings_consent_marketing_title()}
+					description={m.settings_consent_marketing_desc()}
+				/>
+			{/if}
 			<div class="flex flex-col gap-4 py-4 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
 				<div class="space-y-0.5">
 					<p class="text-sm font-medium">{m.settings_dataexport_title()}</p>

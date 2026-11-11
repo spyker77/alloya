@@ -9,6 +9,7 @@
    ``dark:bg-foo`` and our PlatformFeature image swap respond to the
    user's explicit choice, not what the OS thinks. */
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant wrapping-action (:where([data-action-layout='stack'], [data-action-layout='adaptive']) > &);
 
 /* ═══════════════════════════════════════════════════════════════════════════
    alloya Brand Theme — 2026 Edition

@@ -36,6 +36,7 @@ export const load: PageLoad = async () => {
 		summary,
 		callsData,
 		totalAssistants: assistantsRes.total,
+		onlyAssistantId: assistantsRes.total === 1 ? assistantsRes.items[0]?.id : undefined,
 		phoneNumbers,
 		recentCalls: recentRes.items
 	};

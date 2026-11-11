@@ -9,14 +9,17 @@ const PAGES = [
 	'/dashboard/calls',
 	'/dashboard/live',
 	'/dashboard/assistants',
+	'/dashboard/assistants/new',
 	'/dashboard/teams',
+	'/dashboard/teams/new',
 	'/dashboard/campaigns',
+	'/dashboard/campaigns/new',
 	'/dashboard/numbers',
 	'/dashboard/knowledge',
 	'/dashboard/integrations',
-	'/dashboard/settings?tab=profile',
+	'/dashboard/settings',
 	'/dashboard/settings?tab=notifications',
-	'/dashboard/settings?tab=members',
+	'/dashboard/settings?tab=team',
 	'/dashboard/settings?tab=partner',
 	'/dashboard/settings?tab=billing',
 	'/dashboard/settings?tab=apikeys',
@@ -108,10 +111,19 @@ async function auditPage(page, path, viewport, profile) {
 	page.on('console', onConsole);
 	page.on('pageerror', onPageError);
 	await page.setViewportSize(viewport);
-	await page.goto(`${BASE}${path}`, { waitUntil: 'networkidle' });
+	await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
+	await page.locator('main [data-page-header] h1').waitFor({ state: 'visible' });
 	await page.waitForTimeout(900);
 	verifyInputMode(await page.evaluate(readInputMode), profile);
 	verifyViewportWidth(await page.evaluate(() => window.innerWidth), viewport.width);
+
+	if (path.startsWith('/dashboard/settings')) {
+		const expected = new URL(path, BASE).searchParams.get('tab') ?? 'account';
+		const selected = await page.locator('[role="tab"][aria-selected="true"]').getAttribute('data-value');
+		if (expected === 'notifications')
+			await page.locator('main').getByText('Push-уведомления', { exact: true }).waitFor({ state: 'visible' });
+		if (selected !== expected) throw new Error(`Expected settings tab ${expected}, opened ${selected}`);
+	}
 
 	const found = await page.evaluate(() => {
 		const visible = (el) => {
@@ -174,6 +186,7 @@ async function auditPage(page, path, viewport, profile) {
 							.map((control) => control.getAttribute('title') || control.textContent.trim())
 					}
 				: null;
+		const main = document.querySelector('main');
 		return {
 			pageHeader,
 			sidebarLayout,
@@ -181,7 +194,10 @@ async function auditPage(page, path, viewport, profile) {
 			clipped,
 			duplicateControls,
 			deadEnds,
-			overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+			overflow: Math.max(
+				document.documentElement.scrollWidth - document.documentElement.clientWidth,
+				main ? main.scrollWidth - main.clientWidth : 0
+			)
 		};
 	});
 
@@ -217,6 +233,8 @@ async function auditProfile(browser, name, profile, colorScheme) {
 		if (!page.url().includes('/dashboard')) {
 			throw new Error(`Login failed for ${name} — is the dev stack seeded?`);
 		}
+
+		await page.locator('main [data-page-header] h1').waitFor({ state: 'visible' });
 
 		const bad = [];
 		const review = [];

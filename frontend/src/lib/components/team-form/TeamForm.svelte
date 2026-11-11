@@ -97,7 +97,7 @@
 								onclick={() => toggleMember(assistant.id)}
 								{disabled}
 								aria-pressed={selected}
-								class="flex min-w-0 flex-1 items-center gap-3 rounded-[inherit] p-3 text-left focus-visible:outline-none disabled:opacity-50 pointer-coarse:min-h-11"
+								class="flex min-w-0 flex-1 items-center gap-3 self-stretch rounded-[inherit] p-3 text-left focus-visible:outline-none disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								<Avatar name={assistant.name} seed={assistant.id} size="sm" />
 								<div class="min-w-0 flex-1">

@@ -8,7 +8,7 @@ export function createConsentGate(commit: () => Promise<void>) {
 	let settle: ((granted: boolean) => void) | null = null;
 
 	function require(actionNote: string | null): Promise<boolean> {
-		accepted = false;
+		finish(false);
 		note = actionNote;
 		open = true;
 		return new Promise<boolean>((resolve) => {
@@ -70,12 +70,14 @@ export function createConsentGate(commit: () => Promise<void>) {
 		},
 
 		async confirm(): Promise<void> {
-			if (!accepted || pending) return;
+			if (!accepted || pending || !settle) return;
+			const request = settle;
 			pending = true;
 			try {
 				await commit();
-				finish(true);
+				if (request === settle) finish(true);
 			} catch (error) {
+				if (request !== settle) return;
 				pending = false;
 				throw error;
 			}

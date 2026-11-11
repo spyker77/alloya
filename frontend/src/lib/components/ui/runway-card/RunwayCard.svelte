@@ -68,7 +68,12 @@
 		if (runway.remainingPct <= LOW_MINUTES_PCT) {
 			return { ...base, caption: m.dashboard_runway_low(), tone: 'warning', cta: false };
 		}
-		return { ...base, caption: m.dashboard_runway_ok(), tone: 'muted', cta: false };
+		return {
+			...base,
+			caption: m.dashboard_runway_included({ count: formatNumber(runway.includedMinutes) }),
+			tone: 'muted',
+			cta: false
+		};
 	});
 
 	const captionClass = $derived(

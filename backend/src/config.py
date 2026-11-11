@@ -199,6 +199,10 @@ class Config(BaseSettings):
         return f"{self.PUBLIC_BASE_URL.rstrip('/')}/terms"
 
     @property
+    def DASHBOARD_URL(self) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard"
+
+    @property
     def BILLING_URL(self) -> str:
         return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard/settings?tab=billing"
 

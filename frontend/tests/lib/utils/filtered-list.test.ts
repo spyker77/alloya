@@ -126,36 +126,50 @@ describe('createFilteredList', () => {
 		expect(load).toHaveBeenCalledTimes(1); // neither out-of-range hop issued a request
 	});
 
-	it('aborts the previous request when a newer one starts', async () => {
-		const seen: AbortSignal[] = [];
-		const load = vi.fn(async (page: number, signal: AbortSignal) => {
-			seen.push(signal);
-			return { total: 40, page };
-		});
-		const list = makeList(load);
-
-		await list.reload();
-		await list.reload();
-
-		expect(seen[0].aborted).toBe(true);
-		expect(seen[1].aborted).toBe(false);
+	it('keeps the displayed page on failure and retries the requested page', async () => {
+		const pending = Promise.withResolvers<{ total: number; page: number }>();
+		const load = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ total: 40, page: 2 });
+		const list = makeList(load, { initialTotal: 40, initialPage: 1 });
+		const request = list.goTo(2);
+		expect(list.page).toBe(1);
+		pending.reject(new Error('offline'));
+		await request;
+		expect(list.page).toBe(1);
+		expect(list.error).toBe('boom');
+		const retry = list.reload();
+		expect(list.error).toBe('boom');
+		await retry;
+		expect(list.page).toBe(2);
+		expect(list.error).toBe('');
+		expect(load.mock.calls.map(([page]) => page)).toEqual([2, 2]);
 	});
 
-	it('dispose clears the pending debounce and aborts in flight — the unmount leak', async () => {
-		const seen: AbortSignal[] = [];
-		const load = vi.fn(async (page: number, signal: AbortSignal) => {
-			seen.push(signal);
-			return { total: 40, page };
-		});
+	it('ignores a late result after a newer page has loaded', async () => {
+		const pending = Promise.withResolvers<{ total: number; page: number }>();
+		const load = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ total: 60, page: 3 });
+		const list = makeList(load, { initialTotal: 60, initialPage: 1 });
+		const older = list.goTo(2);
+		await list.goTo(3);
+		expect(load.mock.calls[0][1].aborted).toBe(true);
+		pending.resolve({ total: 30, page: 2 });
+		await older;
+		expect([list.page, list.total]).toEqual([3, 60]);
+	});
+
+	it('cancels an active load on disposal and clears a queued search', async () => {
+		const pending = Promise.withResolvers<{ page: number; total: number }>();
+		const load = vi.fn().mockReturnValue(pending.promise);
 		const list = makeList(load);
-
-		await list.reload();
-		list.search(); // a search is queued when the user navigates away
+		const active = list.reload();
 		list.dispose();
-
-		await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS * 4);
-		expect(load).toHaveBeenCalledTimes(1); // the queued search never fired
-		expect(seen[0].aborted).toBe(true); // and the in-flight request was cancelled
+		expect(load.mock.calls[0][1].aborted).toBe(true);
+		pending.resolve({ page: 3, total: 60 });
+		await active;
+		expect(list.page).toBe(1);
+		list.search();
+		list.dispose();
+		await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+		expect(load).toHaveBeenCalledTimes(1);
 	});
 
 	it('does not surface our own abort as an error', async () => {

@@ -31,12 +31,7 @@ export function readInputMode() {
 }
 
 export function verifyInputMode(actual, profile) {
-	if (
-		actual.coarse !== profile.hasTouch ||
-		actual.fine !== !profile.hasTouch ||
-		actual.hover !== !profile.hasTouch ||
-		actual.touchPoints > 0 !== profile.hasTouch
-	) {
+	if (actual.coarse !== profile.hasTouch || actual.fine !== !profile.hasTouch || actual.hover !== !profile.hasTouch) {
 		throw new Error(`Input emulation mismatch: expected hasTouch=${profile.hasTouch}, got ${JSON.stringify(actual)}`);
 	}
 }

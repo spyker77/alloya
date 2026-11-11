@@ -17,7 +17,10 @@ export const load: PageLoad = async ({ url }) => {
 	return {
 		assistants: assistantsRes.items,
 		totalAssistants: assistantsRes.total,
+		pageSize: assistantsRes.page_size,
 		currentPage: assistantsRes.page,
+		search: search ?? '',
+		voice,
 		leaderboard,
 		assistantsAnalytics
 	};
