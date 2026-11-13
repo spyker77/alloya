@@ -24,11 +24,8 @@ async def test_a_stalled_judge_expires_within_its_own_budget(monkeypatch):
     assert not outer.expired()
 
 
-@pytest.mark.parametrize(
-    ("provider", "effort"),
-    [("openai/flex", "medium"), ("openai/flex", None), (None, "medium"), (None, None)],
-)
-async def test_judge_sends_its_route_and_reasoning_without_changing_the_verdict(monkeypatch, provider, effort):
+@pytest.mark.parametrize("effort", ["medium", None])
+async def test_judge_sends_its_reasoning_without_changing_the_verdict(monkeypatch, effort):
     requests = []
 
     def respond(request):
@@ -39,7 +36,7 @@ async def test_judge_sends_its_route_and_reasoning_without_changing_the_verdict(
                 "id": "chatcmpl-judge",
                 "object": "chat.completion",
                 "created": 1,
-                "model": "openai/gpt-6-sol",
+                "model": json.loads(request.content)["model"],
                 "choices": [
                     {
                         "index": 0,
@@ -50,7 +47,6 @@ async def test_judge_sends_its_route_and_reasoning_without_changing_the_verdict(
             },
         )
 
-    monkeypatch.setattr(_judge, "JUDGE_PROVIDER", provider)
     monkeypatch.setattr(_judge, "JUDGE_REASONING_EFFORT", effort)
     async with AsyncOpenAI(
         api_key="test",
@@ -73,5 +69,5 @@ async def test_judge_sends_its_route_and_reasoning_without_changing_the_verdict(
     request = requests[0]
     assert request["model"] == _judge.JUDGE_MODEL
     assert request["response_format"]["type"] == "json_schema"
-    assert request.get("provider") == ({"only": [provider], "allow_fallbacks": False} if provider else None)
+    assert "provider" not in request
     assert request.get("reasoning") == ({"effort": effort} if effort else None)

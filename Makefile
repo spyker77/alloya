@@ -155,7 +155,7 @@ manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — 
 	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
 	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.$(M) $(ARGS)
 
-vitals:  ## Native voice vitals: extractor, outcome gate and 2 live capture calls (REAL spend; CALLER=gemini to skip OpenAI)
+vitals:  ## Native voice vitals: extractor, outcome gate and 2 live capture calls (REAL spend; Gemini Live caller by default)
 	@red=""; \
 	echo "── 1/3 callback extractor (real agent model) ──"; \
 	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.probe_callback_extract || red="$$red extractor"; \
@@ -168,10 +168,10 @@ vitals:  ## Native voice vitals: extractor, outcome gate and 2 live capture call
 		  --lane handler-chain --handler-arms cascade --handler-cases qualification no_booking callback callback_question \
 		  --repeats 1 $(if $(VITALS_REFERENCE),--reference "$(VITALS_REFERENCE)") --output "$$artifact/bank" || red="$$red native-outcomes"; \
 	else echo "Native evidence directory could not be created"; red="$$red native-outcomes"; fi; \
-	echo "── 3/3 data capture over a live /web-call (caller: $(or $(CALLER),openai)) ──"; \
+	echo "── 3/3 data capture over a live /web-call ──"; \
 	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 	REDIS_URL="redis://localhost:6379/0" \
-	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.check_data_capture --caller $(or $(CALLER),openai) --only phone-plain time-tomorrow-afternoon --repeat 1 || red="$$red capture"; \
+	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.check_data_capture $(if $(CALLER),--caller "$(CALLER)") --only phone-plain time-tomorrow-afternoon --repeat 1 || red="$$red capture"; \
 	if [ -z "$$red" ]; then echo "── vitals GREEN ──"; else echo "── vitals RED:$$red ──"; exit 1; fi
 
 canary-kb:  ## Nightly-able KB grounding canary: qualifier family over real voice calls (REAL Yandex spend ~30 calls)

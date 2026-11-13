@@ -29,7 +29,7 @@ RECONCILED = {
         "src.ai.self_improve:_is_semantic_duplicate",
         "only a reference to an existing rule can discard a candidate; invalid references keep it without retry",
     ),
-    ("ExtractedCallback", "request_turn"): Reconciled(
+    ("TranscriptCallback", "request_turn"): Reconciled(
         "src.ai.agents.callback_extract_agent:callback_output_valid",
         "src.ai.agents.callback_extract_agent:validate_callback_source",
         "a missing, out-of-range or non-caller source cannot authorize a callback or its cancellation",
@@ -39,12 +39,12 @@ RECONCILED = {
         "src.ai.control:decide_route",
         "an unavailable destination fails selection before generation or handoff",
     ),
-    ("ExtractedCallback", "datetime_iso"): Reconciled(
+    ("TranscriptCallback", "datetime_iso"): Reconciled(
         "src.utils.time_utils:parse_local_future_iso",
         "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_callback_terms",
         "a past or unparsable time books nothing, on the fire path and on the consented hang-up path alike",
     ),
-    ("ExtractedCallback", "phone"): Reconciled(
+    ("TranscriptCallback", "phone"): Reconciled(
         "src.ai.grounding:digits_the_caller_said",
         "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_dictated_callback_number",
         "a number the caller never spoke is never dialled, and a wrong shape sends them back to redictate it",
@@ -169,10 +169,10 @@ JUDGEMENTS = {
     ("CallEnding", "caller_closes"),
     ("DedupVerdict", "reasoning"),
     ("DerivedSpecialty", "specialty"),
-    ("ExtractedCallback", "asap"),
-    ("ExtractedCallback", "request_state"),
-    ("ExtractedCallback", "destination"),
-    ("ExtractedCallback", "notes"),
+    ("TranscriptCallback", "asap"),
+    ("TranscriptCallback", "request_state"),
+    ("TranscriptCallback", "destination"),
+    ("TranscriptCallback", "notes"),
     ("FraudResult", "risk_level"),
     ("FraudResult", "risk_score"),
     ("FraudResult", "rationale"),

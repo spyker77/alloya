@@ -43,7 +43,15 @@ from src.infrastructure.timeweb import get_timeweb_provider
 from src.infrastructure.yandex import build_yandex_agent_model
 from src.schemas.call import ActionOutcome
 from src.schemas.role_config import ROLE_CONFIGS
-from tests.manual._judge import JUDGE_VERSION, JudgeKind, QualityAssessment, format_assessment, judge, judge_rubric
+from tests.manual._judge import (
+    JUDGE_MODEL,
+    JUDGE_VERSION,
+    JudgeKind,
+    QualityAssessment,
+    format_assessment,
+    judge,
+    judge_rubric,
+)
 from tests.manual._summary_cases import summary_messages
 
 
@@ -1594,7 +1602,7 @@ async def main():
         default=None,
         help=f"Model id to test. Configured uses role models: {POST_CALL_MODEL} for post-call, "
         f"{REFLECTION_MODEL} for reflection, {DEDUP_MODEL} for deduplication. Other defaults: "
-        "openai/gpt-6-sol (openrouter), yandex/yandexgpt-pro-5.1 (timeweb)",
+        f"{JUDGE_MODEL} (openrouter), yandex/yandexgpt-pro-5.1 (timeweb)",
     )
     parser.add_argument(
         "--repeats",
@@ -1621,13 +1629,13 @@ async def main():
         parser.error("--repeats must be positive")
     _REPEATS = args.repeats
 
-    _DEFAULT_MODELS = {
+    default_models = {
+        "openrouter": JUDGE_MODEL,
         "timeweb": "yandex/yandexgpt-pro-5.1",
         "yandex": "deepseek-v4.1-flash",
         "configured": TEXT_MODEL,
     }
-    default_model = _DEFAULT_MODELS.get(args.provider, "openai/gpt-6-sol")
-    model_id = args.model or default_model
+    model_id = args.model or default_models[args.provider]
     override = args.model is not None or args.provider != "configured"
     if override:
         print(f"\n  Agents under test → provider: {args.provider} · model: {model_id}")
@@ -1636,7 +1644,8 @@ async def main():
             f"\n  Production role models → post-call: {POST_CALL_MODEL} · reflection: {REFLECTION_MODEL} "
             f"· deduplication: {DEDUP_MODEL}"
         )
-    print("  Judge stays on the fixed OpenAI baseline — a consistent yardstick across runs.")
+    if _JUDGE_ENABLED:
+        print(f"  QA judge: {JUDGE_MODEL} ({JUDGE_VERSION})")
 
     total_failures = 0
 

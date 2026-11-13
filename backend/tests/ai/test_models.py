@@ -50,17 +50,17 @@ def test_registry_chat_models_have_positive_input_price():
 
 
 def test_price_usage_sums_line_items():
-    cost = price_usage("gpt-6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
-    assert cost == pytest.approx((500 * 2.0 + 100 * 10.0) / PER_M)
+    cost = price_usage(VOICE_ANSWER_MODEL, {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
+    assert cost == pytest.approx((500 * 243.2 + 100 * 486.4) / PER_M)
 
 
 def test_price_usage_ignores_units_a_model_does_not_bill():
-    cost = price_usage("gpt-6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
-    assert cost == pytest.approx(500 * 2.0 / PER_M)
+    cost = price_usage(VOICE_ANSWER_MODEL, {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
+    assert cost == pytest.approx(500 * 243.2 / PER_M)
 
 
 def test_price_usage_empty_units_is_zero():
-    assert price_usage("gpt-6-sol", {}) == 0.0
+    assert price_usage(VOICE_ANSWER_MODEL, {}) == 0.0
 
 
 @pytest.mark.parametrize("model", ["nonexistent-model", "gpt-realtime-2.1"])

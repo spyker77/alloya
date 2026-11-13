@@ -1583,6 +1583,7 @@ async def test_capture_fidelity_uses_independent_contracts_and_preserves_correct
         assert assessment["utterances"][2]["start"] - assessment["utterances"][1]["end"] > 30
         prompt = judge.await_args.args[0]
         assert middle in prompt
+        assert f"'stop_word_limit': {len(assessment['utterances'][1]['words'])}" in prompt
         assert case.goal not in prompt
         assert run.conv.dialogue not in prompt
         assert now.isoformat() in prompt

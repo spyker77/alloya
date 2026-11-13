@@ -302,7 +302,7 @@ async def collect(args: argparse.Namespace) -> int:
         )
         lanes = (VoiceLane.REALTIME,)
     arms = [{"lane": lane.value, "voice": voice, "role": role} for lane in lanes for voice, role in settings]
-    if args.suite == "prosody":
+    if args.live_reference:
         arms.append({"lane": VoiceLane.LIVE.value, "voice": "marin", "role": "reference"})
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = {
@@ -313,7 +313,7 @@ async def collect(args: argparse.Namespace) -> int:
         "cases": [asdict(case) for case in cases],
         "attempts": planned_attempts(cases, arms, args.repeats),
         "realtime_model": BASELINE_REALTIME_MODEL,
-        "live_model": "gpt-live-1",
+        "live_model": "gpt-live-1" if args.live_reference else None,
         "speechkit": "UtteranceSynthesis v3",
         "transport": "contextual readings with a frozen spoken trigger; no microphone, handler or PSTN",
         "trigger": "Начинайте, пожалуйста.; SpeechKit LiveTTS denis/neutral; PCM24",
@@ -752,6 +752,11 @@ def main() -> None:
     parser.add_argument("--suite", choices=["catalog", "prosody"], default="catalog")
     parser.add_argument("--phase", choices=["collect", "prepare", "assess", "controls", "summarize"], default="collect")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--live-reference",
+        action="store_true",
+        help="Include the GPT-Live reference in prosody collection",
+    )
     parser.add_argument("--voices", nargs="+")
     parser.add_argument("--only", nargs="+")
     parser.add_argument("--label", default=AUDIO_JUDGE_VERSION)
@@ -759,6 +764,8 @@ def main() -> None:
     args = parser.parse_args()
     if not 1 <= args.repeats <= 5:
         parser.error("--repeats must be between 1 and 5")
+    if args.live_reference and (args.suite != "prosody" or args.phase != "collect"):
+        parser.error("--live-reference requires --suite prosody --phase collect")
     if args.suite == "prosody" and args.voices:
         parser.error("Prosody uses the declared matched settings, not --voices")
     phase = {"collect": collect, "prepare": prepare, "assess": assess, "controls": controls, "summarize": summarize}[

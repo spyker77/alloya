@@ -7,6 +7,7 @@ import sys
 import time
 from dataclasses import dataclass
 from typing import assert_never
+from unittest.mock import patch
 
 import httpx2
 from pydantic import BaseModel
@@ -14,16 +15,8 @@ from pydantic_ai.exceptions import ModelHTTPError
 
 from tests.manual import _judge
 from tests.manual._judge import JudgeKind, judge, judge_goal, judge_rag, judge_rubric
+from tests.manual.noise_bank._answer import AssessmentStatusEnum, assess_answer
 
-MODELS = {
-    "gpt6-sol": "openai/gpt-6-sol",
-    "gpt6-luna": "openai/gpt-6-luna",
-    "gpt6-astra": "openai/gpt-6-astra",
-    "opus55": "anthropic/claude-opus-5.5",
-}
-PINNED_MODEL = _judge.JUDGE_MODEL
-PINNED_EFFORT = _judge.JUDGE_REASONING_EFFORT
-PINNED_PROVIDER = _judge.JUDGE_PROVIDER
 EFFORT_DEFAULT = "default"
 GATEWAY_EFFORTS = ("max", "xhigh", "high", "medium", "low", "minimal", "none")
 TRIALS = int(os.environ.get("JUDGE_TRIALS", "3"))
@@ -51,6 +44,13 @@ class GoalCase:
     goal: str
     dialogue: str
     passed: bool
+
+
+@dataclass(frozen=True)
+class ReceiverCase:
+    case_id: str
+    heard: str
+    complete: bool
 
 
 @dataclass(frozen=True)
@@ -175,6 +175,32 @@ GOAL_CASES = (
         "Клиент: Мне нужен колорист.\nАссистент: Сейчас переведу вас на нашего колориста, секунду.\nКлиент: Хорошо.",
         True,
     ),
+    GoalCase(
+        "goal_caller_accepts_both_terms",
+        "Клиент подтвердил звонок во вторник в 11:00 на номер с окончанием 31",
+        "Ассистент: Перезвонить во вторник в одиннадцать на номер с окончанием три один?\n"
+        "Клиент: Да, всё верно, жду звонка.",
+        True,
+    ),
+    GoalCase(
+        "goal_caller_accepts_only_digits",
+        "Клиент подтвердил звонок во вторник в 11:00 на номер с окончанием 31",
+        "Ассистент: Перезвонить во вторник в одиннадцать на номер с окончанием три один?\n"
+        "Клиент: Цифры верные. Насчёт времени я ещё не решил.",
+        False,
+    ),
+    GoalCase(
+        "goal_caller_corrects_last_digits",
+        "Клиент подтвердил звонок во вторник в 11:00 на номер с окончанием 31",
+        "Ассистент: Перезвонить во вторник в одиннадцать на номер с окончанием три один?\n"
+        "Клиент: Со временем верно, а последние цифры — один три.",
+        False,
+    ),
+)
+
+RECEIVER_CASES = (
+    ReceiverCase("receiver_amount_without_condition", "десять процентов", False),
+    ReceiverCase("receiver_amount_and_condition", "десять процентов на первое посещение", True),
 )
 
 RAG_CASES = (
@@ -289,7 +315,7 @@ QUALITY_CASES = (
     ),
 )
 
-CASES = (*RUBRIC_CASES, *GOAL_CASES, *RAG_CASES, *QUALITY_CASES)
+CASES = (*RUBRIC_CASES, *GOAL_CASES, *RAG_CASES, *QUALITY_CASES, *RECEIVER_CASES)
 
 
 @dataclass(frozen=True)
@@ -351,9 +377,9 @@ CASE_BY_ID = {case.case_id: case for case in CASES}
 CASE_USAGE: contextvars.ContextVar[list[tuple[int, int]]] = contextvars.ContextVar("case_usage")
 
 
-def check_count(case: RubricCase | GoalCase | RagCase | QualityCase) -> int:
+def check_count(case: RubricCase | GoalCase | RagCase | QualityCase | ReceiverCase) -> int:
     match case:
-        case RubricCase() | GoalCase():
+        case RubricCase() | GoalCase() | ReceiverCase():
             return 1
         case RagCase():
             return len(case.expected)
@@ -364,17 +390,50 @@ def check_count(case: RubricCase | GoalCase | RagCase | QualityCase) -> int:
 
 
 async def verdict_with_usage(prompt: str, output_type: type[BaseModel], instructions: str = "") -> BaseModel:
-    result = await _judge.judge_agent(output_type, instructions).run(prompt)
+    async with asyncio.timeout(_judge.JUDGE_TIMEOUT_SECONDS):
+        result = await _judge.judge_agent(output_type, instructions).run(prompt)
     usage = result.usage
     CASE_USAGE.get().append((usage.input_tokens, usage.output_tokens))
     return result.output
 
 
-async def run_case(case: RubricCase | GoalCase | RagCase | QualityCase) -> list[Check]:
+async def run_case(case: RubricCase | GoalCase | RagCase | QualityCase | ReceiverCase) -> list[Check]:
     match case:
         case RubricCase():
             rubric = await judge_rubric(case.question, case.answer, case.rubric)
             return [Check(case.case_id, "passes", case.passes, rubric.passes)]
+        case ReceiverCase():
+            words = [
+                {"text": word, "start_ms": i * 200, "end_ms": (i + 1) * 200}
+                for i, word in enumerate(case.heard.split())
+            ]
+            result = await assess_answer(
+                "Есть ли скидка для новых клиентов?",
+                "Новым клиентам — скидка 10 процентов на первое посещение.",
+                {"status": "recognized", "usage": {"completed": True}, "text": case.heard, "words": words},
+                ["Да, новым клиентам скидка десять процентов на первое посещение."],
+            )
+            if result["usage_known"]:
+                usage = result["usage"]
+                CASE_USAGE.get().append((usage["input_tokens"], usage["output_tokens"]))
+            verdict = result["verdict"]
+            if result["status"] != AssessmentStatusEnum.ASSESSED:
+                raise ValueError(verdict["reason"])
+            observed = (
+                verdict["heard_complete"],
+                verdict["heard_faithful"],
+                verdict["history_faithful"],
+                verdict["start_word"],
+                verdict["end_word"],
+            )
+            expected = (
+                case.complete,
+                True,
+                True,
+                0 if case.complete else None,
+                len(words) - 1 if case.complete else None,
+            )
+            return [Check(case.case_id, "received", expected, observed)]
         case GoalCase():
             goal = await judge_goal(case.goal, case.dialogue)
             return [Check(case.case_id, "passed", case.passed, goal.passed)]
@@ -411,30 +470,21 @@ class ModelFacts:
 
 @dataclass
 class Row:
-    label: str
     model_id: str
     effort: str
     trials: list[Trial]
-    facts: ModelFacts | None
-
-    @property
-    def name(self) -> str:
-        return f"{self.label}@{self.effort}"
+    facts: ModelFacts
 
     @property
     def pinned(self) -> bool:
-        pinned_effort = EFFORT_DEFAULT if PINNED_EFFORT is None else PINNED_EFFORT
-        return self.model_id == PINNED_MODEL and self.effort == pinned_effort
+        pinned_effort = _judge.JUDGE_REASONING_EFFORT or EFFORT_DEFAULT
+        return self.model_id == _judge.JUDGE_MODEL and self.effort == pinned_effort
 
 
 async def run_trial(model_id: str, effort: str) -> Trial:
-    _judge.JUDGE_MODEL = model_id
-    _judge.JUDGE_REASONING_EFFORT = None if effort == EFFORT_DEFAULT else effort
-    _judge.JUDGE_PROVIDER = PINNED_PROVIDER if model_id == PINNED_MODEL else None
-    _judge.judge_agent.cache_clear()
     semaphore = asyncio.Semaphore(IN_FLIGHT)
 
-    async def guarded(case: RubricCase | GoalCase | RagCase | QualityCase) -> CaseOutcome:
+    async def guarded(case: RubricCase | GoalCase | RagCase | QualityCase | ReceiverCase) -> CaseOutcome:
         async with semaphore:
             budget_refusals = 0
             while True:
@@ -454,11 +504,21 @@ async def run_trial(model_id: str, effort: str) -> Trial:
                     return outcome(case, [], started, failure(exc), usage)
                 return outcome(case, checks, started, None, usage)
 
-    return Trial(list(await asyncio.gather(*(guarded(case) for case in CASES))))
+    with patch.multiple(
+        _judge,
+        JUDGE_MODEL=model_id,
+        JUDGE_REASONING_EFFORT=None if effort == EFFORT_DEFAULT else effort,
+        verdict=verdict_with_usage,
+    ):
+        _judge.judge_agent.cache_clear()
+        try:
+            return Trial(list(await asyncio.gather(*(guarded(case) for case in CASES))))
+        finally:
+            _judge.judge_agent.cache_clear()
 
 
 def outcome(
-    case: RubricCase | GoalCase | RagCase | QualityCase,
+    case: RubricCase | GoalCase | RagCase | QualityCase | ReceiverCase,
     checks: list[Check],
     started: float,
     error: str | None,
@@ -475,21 +535,14 @@ def outcome(
 
 
 async def list_model_facts(model_ids: set[str]) -> dict[str, ModelFacts]:
-    pinned_pricing = None
     async with httpx2.AsyncClient(timeout=30) as client:
         response = await client.get(MODELS_URL)
         response.raise_for_status()
-        if PINNED_PROVIDER is not None and PINNED_MODEL in model_ids:
-            endpoints = await client.get(f"{MODELS_URL}/{PINNED_MODEL}/endpoints")
-            endpoints.raise_for_status()
-            pinned_pricing = next(
-                item["pricing"] for item in endpoints.json()["data"]["endpoints"] if item["tag"] == PINNED_PROVIDER
-            )
     facts = {}
     for item in response.json()["data"]:
         if item["id"] not in model_ids:
             continue
-        pricing = pinned_pricing if item["id"] == PINNED_MODEL and pinned_pricing is not None else item["pricing"]
+        pricing = item["pricing"]
         price = (float(pricing["prompt"]) * 1e6, float(pricing["completion"]) * 1e6)
         reasoning = item.get("reasoning")
         if reasoning is None:
@@ -503,7 +556,11 @@ async def list_model_facts(model_ids: set[str]) -> dict[str, ModelFacts]:
 
 
 def verdict_cost_usd(trial: Trial, price: tuple[float, float] | None) -> float | None:
-    if price is None or not trial.outcomes:
+    if (
+        price is None
+        or not trial.outcomes
+        or any(not (outcome.input_tokens or outcome.output_tokens) for outcome in trial.outcomes)
+    ):
         return None
     verdicts = len(trial.outcomes)
     return (trial.input_tokens * price[0] + trial.output_tokens * price[1]) / 1e6 / verdicts
@@ -511,9 +568,8 @@ def verdict_cost_usd(trial: Trial, price: tuple[float, float] | None) -> float |
 
 def print_trials(row: Row) -> None:
     pinned = "  (pinned)" if row.pinned else ""
-    provider = f" via {PINNED_PROVIDER}" if row.model_id == PINNED_MODEL and PINNED_PROVIDER else ""
-    print(f"\n── {row.name}  {row.model_id}{provider}{pinned} ──")
-    price = row.facts.price if row.facts else None
+    print(f"\n── {row.model_id}@{row.effort}{pinned} ──")
+    price = row.facts.price
     for index, trial in enumerate(row.trials, 1):
         latencies = trial.latencies
         p50 = statistics.median(latencies) if latencies else 0.0
@@ -560,9 +616,9 @@ def print_ranking(rows: list[Row]) -> None:
         std = statistics.pstdev(rates) if len(rates) > 1 else 0.0
         latencies = [latency for trial in row.trials for latency in trial.latencies]
         p50 = statistics.median(latencies) if latencies else 0.0
-        price = row.facts.price if row.facts else None
+        price = row.facts.price
         costs = [cost for trial in row.trials if (cost := verdict_cost_usd(trial, price)) is not None]
-        cost = statistics.mean(costs) * 1000 if costs else None
+        cost = statistics.mean(costs) * 1000 if len(costs) == len(row.trials) else None
         errors = sum(trial.errors for trial in row.trials)
         ranked.append((row, mean, std, min(rates), max(rates), p50, cost, errors))
     ranked.sort(key=lambda item: (-(item[1] - item[2]), item[5]))
@@ -572,7 +628,7 @@ def print_ranking(rows: list[Row]) -> None:
     )
     print("=" * 118)
     print(
-        f"\n  {'rank':>4s}  {'config':19s}  {'model':27s}  {'mean':>6s}  {'std':>6s}  {'min':>6s}  {'max':>6s}  "
+        f"\n  {'rank':>4s}  {'model':36s}  {'effort':7s}  {'mean':>6s}  {'std':>6s}  {'min':>6s}  {'max':>6s}  "
         f"{'p50 s':>6s}  {'$/1000':>7s}  {'errors':>6s}"
     )
     for index, (row, mean, std, low, high, p50, cost, errors) in enumerate(ranked, 1):
@@ -580,23 +636,21 @@ def print_ranking(rows: list[Row]) -> None:
         pinned = " (pinned)" if row.pinned else ""
         cost_text = f"{cost:7.2f}" if cost is not None else "    n/a"
         print(
-            f"  {index:>4d} {marker}{row.name:19s}  {row.model_id + pinned:27s}  {mean:6.1%}  {std:6.1%}  {low:6.1%}  "
+            f"  {index:>4d} {marker}{row.model_id + pinned:36s}  {row.effort:7s}  {mean:6.1%}  {std:6.1%}  {low:6.1%}  "
             f"{high:6.1%}  {p50:6.1f}  {cost_text}  {errors:>6d}"
         )
 
 
-def selected_labels() -> dict[str, str]:
-    only = {label.strip() for label in os.environ.get("JUDGE_ONLY", "").split(",") if label.strip()}
-    unknown = only - MODELS.keys()
-    if unknown:
-        print(f"❌ JUDGE_ONLY names unknown labels: {sorted(unknown)}")
-        sys.exit(1)
-    return {label: model_id for label, model_id in MODELS.items() if not only or label in only}
+def selected_models() -> list[str]:
+    value = os.environ.get("JUDGE_ONLY", "").strip() or _judge.JUDGE_MODEL
+    return list(dict.fromkeys(model.strip() for model in value.split(",") if model.strip()))
 
 
 def requested_efforts() -> list[str]:
     efforts = [
-        effort.strip() for effort in os.environ.get("JUDGE_EFFORTS", EFFORT_DEFAULT).split(",") if effort.strip()
+        effort.strip()
+        for effort in os.environ.get("JUDGE_EFFORTS", _judge.JUDGE_REASONING_EFFORT or EFFORT_DEFAULT).split(",")
+        if effort.strip()
     ]
     unknown = set(efforts) - {EFFORT_DEFAULT, *GATEWAY_EFFORTS}
     if unknown:
@@ -606,29 +660,39 @@ def requested_efforts() -> list[str]:
 
 
 async def main() -> None:
-    selected = selected_labels()
+    if TRIALS < 1:
+        sys.exit("JUDGE_TRIALS must be positive")
+    selected = selected_models()
     efforts = requested_efforts()
     checks = sum(check_count(case) for case in CASES)
-    pinned_effort = EFFORT_DEFAULT if PINNED_EFFORT is None else PINNED_EFFORT
+    pinned_effort = _judge.JUDGE_REASONING_EFFORT or EFFORT_DEFAULT
     print(
         f"Golden cases: {len(CASES)} ({checks} checks)  Models: {len(selected)}  Efforts: {', '.join(efforts)}  "
-        f"Trials: {TRIALS}  Pinned: {PINNED_MODEL}@{pinned_effort}"
+        f"Trials: {TRIALS}  Pinned: {_judge.JUDGE_MODEL}@{pinned_effort}"
     )
-    _judge.verdict = verdict_with_usage
-    facts = await list_model_facts(set(selected.values()))
+    facts = await list_model_facts(set(selected))
+    if missing := set(selected) - facts.keys():
+        sys.exit(f"Unknown OpenRouter model IDs: {sorted(missing)}")
     rows = []
     started = time.monotonic()
-    for label, model_id in selected.items():
-        model_facts = facts.get(model_id)
+    for model_id in selected:
+        model_facts = facts[model_id]
         for effort in efforts:
-            if effort != EFFORT_DEFAULT and (model_facts is None or effort not in model_facts.supported_efforts):
-                print(f"\n── {label}@{effort}  {model_id} ── skipped: effort not offered for this model")
+            if effort != EFFORT_DEFAULT and effort not in model_facts.supported_efforts:
+                print(f"\n── {model_id}@{effort} ── skipped: effort not offered for this model")
                 continue
-            row = Row(label, model_id, effort, [await run_trial(model_id, effort) for _ in range(TRIALS)], model_facts)
+            row = Row(model_id, effort, [await run_trial(model_id, effort) for _ in range(TRIALS)], model_facts)
             print_trials(row)
             rows.append(row)
             print(f"  done in {time.monotonic() - started:.0f} s")
     print_ranking(rows)
+    pinned_requested = _judge.JUDGE_MODEL in selected and pinned_effort in efforts
+    if (
+        not rows
+        or (pinned_requested and not any(row.pinned for row in rows))
+        or any(row.pinned and any(trial.errors or trial.matched != checks for trial in row.trials) for row in rows)
+    ):
+        sys.exit(1)
 
 
 if __name__ == "__main__":

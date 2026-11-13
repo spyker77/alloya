@@ -11,18 +11,19 @@ from src.handlers.call_helpers.tool_dispatch import MCP_TOOL_PREFIX
 
 from ._caller_bridge import (
     FREE_PREAMBLE,
-    HANG_UP_TOOL,
+    GEMINI_CALLER_MODEL,
     BridgeRun,
-    RealtimeCaller,
+    GeminiCaller,
     bridge_run,
     format_caller_cost,
     save_bridge_run,
 )
-from ._caller_stream import CallerCoach, CallerModel
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
 from ._judge import judge_goal
 from ._speech_chain import frozen_sources, sources_unchanged
 
+BITRIX_GOAL = "Ассистент назвал метод crm.deal.add или crm.item.add с типом «сделка» для создания сделки в Битрикс24"
+FASTAPI_GOAL = "Ассистент объяснил, как Depends передаёт результат зависимости обработчику запроса в FastAPI"
 BITRIX_SERVER = "Bitrix24 Docs MCP"
 DEEPWIKI_SERVER = "DeepWiki"
 BITRIX_ASSISTANT = "QA Битрикс-эксперт"
@@ -104,7 +105,7 @@ async def _call(auth: AuthHeaders, assistant_id: str, persona: str) -> BridgeRun
         auth,
         assistant_id,
         instructions,
-        RealtimeCaller(CallerModel.REALTIME, "medium", (HANG_UP_TOOL,), CallerCoach.OFF),
+        GeminiCaller(GEMINI_CALLER_MODEL, True),
         [],
         False,
         None,
@@ -127,6 +128,7 @@ async def _probe_single(
     assistant_id: str,
     tool: str,
     persona: str,
+    goal: str,
     label: str,
     output: Path,
     sources: dict,
@@ -134,10 +136,10 @@ async def _probe_single(
     run = await _call(auth, assistant_id, persona)
     _report(label, run)
     checks = _execution_checks(run, {tool: assistant_id})
-    save_bridge_run(run, output / label, {"goal": persona, "tools": {tool: assistant_id}, "sources": sources})
-    checks["customer_outcome"] = (
-        (await judge_goal(persona, run.conv.dialogue)).passed if all(checks.values()) else False
+    save_bridge_run(
+        run, output / label, {"persona": persona, "goal": goal, "tools": {tool: assistant_id}, "sources": sources}
     )
+    checks["customer_outcome"] = (await judge_goal(goal, run.conv.dialogue)).passed if all(checks.values()) else False
     checks["source_stable"] = sources_unchanged(sources)
     print(f"    checks: {checks}")
     return checks
@@ -155,14 +157,13 @@ async def _probe_team(
         "второй вопрос — уже не про Битрикс, а про открытый репозиторий на GitHub: спроси, как в репозитории "
         "tiangolo/fastapi устроена система зависимостей. Получив оба ответа, попрощайся."
     )
+    goal = f"{BITRIX_GOAL}. {FASTAPI_GOAL}."
     run = await _call(auth, entry_id, persona)
     _report("team", run)
     checks = _execution_checks(run, tools)
     checks["handoff"] = _handoffs(run) > 0
-    save_bridge_run(run, output / "team", {"goal": persona, "tools": tools, "sources": sources})
-    checks["customer_outcome"] = (
-        (await judge_goal(persona, run.conv.dialogue)).passed if all(checks.values()) else False
-    )
+    save_bridge_run(run, output / "team", {"persona": persona, "goal": goal, "tools": tools, "sources": sources})
+    checks["customer_outcome"] = (await judge_goal(goal, run.conv.dialogue)).passed if all(checks.values()) else False
     checks["source_stable"] = sources_unchanged(sources)
     print(f"    checks: {checks}")
     return checks
@@ -200,6 +201,7 @@ async def _main_async(suites: list[str], output: Path) -> int:
                     _require(names, BITRIX_ASSISTANT),
                     bitrix_tool,
                     "Спроси, какой метод REST API Битрикс24 создаёт сделку.",
+                    BITRIX_GOAL,
                     "bitrix",
                     output,
                     sources,
@@ -216,6 +218,7 @@ async def _main_async(suites: list[str], output: Path) -> int:
                     _require(names, DEEPWIKI_ASSISTANT),
                     deepwiki_tool,
                     "Спроси, как в репозитории tiangolo/fastapi устроена система зависимостей.",
+                    FASTAPI_GOAL,
                     "deepwiki",
                     output,
                     sources,

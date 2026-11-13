@@ -316,7 +316,8 @@ async def test_prompt_projects_only_recognized_text_and_original_word_indices(mo
     }
     assert evaluation == original
     assert "not-for-judge" not in json.dumps(requests)
-    assert requests[0]["provider"] == {"only": [answer._judge.JUDGE_PROVIDER], "allow_fallbacks": False}
+    assert requests[0]["model"] == "google/gemini-4-carbon"
+    assert "provider" not in requests[0]
     assert requests[0]["reasoning"] == {"effort": answer._judge.JUDGE_REASONING_EFFORT}
     assert requests[0]["response_format"]["type"] == "json_schema"
     assert result["judge"]["output_retries"] == result["judge"]["sdk_retries"] == 0

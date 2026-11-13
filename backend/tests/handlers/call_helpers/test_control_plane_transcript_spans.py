@@ -6,10 +6,12 @@ from uuid import uuid4
 import orjson
 import pytest
 
+from src.ai.eou.detector import EndOfUtterance
 from src.enums.telephony import CallerIntentEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call import PROVIDER_SESSION_CLOSED_MESSAGE
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.caller_turn_engine import NotifyCallerSpeaking
+from src.handlers.call_helpers.caller_vad import VadEvent
 from src.handlers.call_helpers.cascade import CallerInput
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.constants import AUDIO
@@ -22,7 +24,7 @@ from src.infrastructure.speechkit import SynthesizedSpeech
 from tests.handlers._factories import native_response_created, run_native_turn
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _assert_lifecycle_history
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event, _Tape
-from tests.handlers._turn_replay import spoken_turn
+from tests.handlers._turn_replay import hear, spoken_turn
 from tests.handlers._wire import wire_frames
 
 LEGS = pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
@@ -407,6 +409,36 @@ async def test_native_item_provenance_preserves_caller_repetition_but_not_carrie
     assert h._launch_control_decision.call_args.args[0][-1].content == FAREWELL
     offset = None if leg.name == "web" else int(farewell_started_at * 1000) - AUDIO.OFFSET_REWIND_MS
     await _assert_lifecycle_history(leg, db_session, [*history, (FAREWELL, offset, None)])
+
+
+@LEGS
+async def test_late_words_release_only_their_own_provisional_wait(make_leg, lifecycle_leg, monkeypatch):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    monkeypatch.setattr(control_plane_module, "score_caller_window", lambda *_: EndOfUtterance(True, 0.99))
+    await h._cp_own_playout(True)
+    await spoken_turn(h, 0.20 if leg.name == "web" else 1.0, 0.99)
+    await asyncio.gather(*(h._caller_side_tasks or ()))
+    first = CallerInput(None).identity
+    h._cp_replay.bind_input(first)
+    assert h.caller_turn.provisional_pending
+    await h._cp_own_playout(False)
+    await h._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+    await hear(h, 0.36)
+    assert not h._cp_replay.is_current_input(first)
+    assert h.caller_turn.silence_began() == []
+
+    await transcribe(leg, "Нет.", first)
+    assert h.state.messages[-1].content == "Нет."
+    assert not h.caller_turn.provisional_pending
+    assert not h._launch_control_decision.called
+    (score,) = h.caller_turn.silence_began()
+    h.caller_turn.endpoint_scored(score.score_id, True, 0.99)
+    await h._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
+    second = CallerInput(None).identity
+    h._cp_replay.bind_input(second)
+    await transcribe(leg, "На пять.", second)
+    assert h._launch_control_decision.call_args.args[0][-1].content == "На пять."
 
 
 @LEGS

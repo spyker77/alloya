@@ -92,7 +92,7 @@ and available confirmation/farewell opportunities are separate from assistant ou
 Missing recognition or assessment fails qualification; a failed actor never erases a failed
 assistant outcome. Caption start/amendment times, audible frames and empty audio-queue
 intervals share the recording clock; none establishes physical telephone playback.
-`CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
+Vitals and standalone capture use the Gemini Live caller by default. Use `CALLER=openai` or `CALLER=live` for an explicit OpenAI caller comparison. The compose backend does NOT
 hot-reload: restart the backend before any live run, preserving the intended Compose overrides,
 or you measure stale code.
 The shared salon fixture explicitly disables integration/MCP connections; a caller or KB
@@ -316,10 +316,10 @@ This is contextual reading, not an adaptive conversation or a production release
 
 New captures use Sofia casual, Sofia support, Denis neutral and Irina support
 separately through native Yandex realtime and buffered SpeechKit LiveTTS v3,
-plus GPT-Live/Marin as a reference, not an assumed winner.
+with an optional GPT-Live/Marin reference (`--live-reference` at collection).
 Realtime providers receive the same frozen spoken cue; SpeechKit receives the
 same reply text and voice/role, but has no dialogue-context instruction input.
-The default two repeats give 216 planned captures. Orders rotate and reverse
+Two repeats give 192 planned captures, or 216 with the optional live reference. Orders rotate and reverse
 between repeats. Failed or unstarted attempts remain in the denominator; there
 are no replacement retries. SpeechKit retains its production bounded retry policy.
 
@@ -340,9 +340,9 @@ uv run --directory backend python -m tests.manual.bench_voice_amplua \
   --suite prosody --phase summarize --output output/voice-sound-run
 ```
 
-Requires FFmpeg and Yandex/OpenAI/Google credentials; Praat is an ephemeral QA
-dependency, not part of the application. `--only brief_price --repeats 1` is a
-nine-arm pilot, not the full bank. Collection snapshots measured source files and
+Collection requires FFmpeg and Yandex credentials. Assessment uses Google. Only the
+optional live reference requires OpenAI credentials. Praat is an ephemeral QA dependency.
+`--only brief_price --repeats 1` covers eight voice settings, or nine with the reference. Collection snapshots measured source files and
 records model IDs, raw events, audio offsets, configuration and request clocks.
 Keep source frozen during each phase. Evaluations have their own source snapshot
 under `evaluations/<label>`; `--label` defaults to the judge version. A new label
@@ -1289,11 +1289,9 @@ from different versions are not comparable;
 `_team_scenarios.py`, `_reception_scenarios.py` and `_robustness_scenarios.py` are scenario data; `_provider_facts.py`
 writes the provider-evidence table.
 
-The text judge uses GPT-6 Sol at `medium` reasoning, pinned to `JUDGE_PROVIDER = "openai/flex"`
-without a costlier provider fallback. This changes capacity and pricing, not the v4 rubric.
-Flex may be unavailable; a failed verdict remains a failed attempt. Calibration applies the pin
-only to that model, prints the endpoint and uses its current list rates (not actual cached charges).
-The 2026-10-01 matched tier comparison and limits are recorded in `PROVIDER_FACTS.md`.
+Gemini 4 Carbon at medium reasoning is the shared text judge (v7). The café benchmark uses the same model to assess the timed receiver words separately from generated history. Callback execution still requires a receipt. The native Gemini audio diagnostic also uses Carbon; identical speech samples received different texture scores in a blind repeat. Use that diagnostic for inspection only. Gemini Live supplies speech for Vitals and MCP test callers.
+
+Run `make manual M=check_judge_calibration` to repeat the reference cases. The default runs Carbon alone at its configured effort. For comparisons, pass full comma-separated OpenRouter model IDs in `JUDGE_ONLY` and reasoning levels in `JUDGE_EFFORTS`. The harness checks IDs against the live catalog before making a verdict request. Prices are OpenRouter catalog estimates. Keep withheld cases separate from these development controls. Several labels share a conversation. A judge must cite the caller's latest terms and the words actually received by the deadline.
 
 ### Server-process load profile
 
@@ -1356,7 +1354,7 @@ matched evidence, not a high aggregate latency alone.
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
 | `check_email` | Does Postbox accept a test email? Inbox placement and SPF/DKIM/DMARC require inspecting the received message. | Postbox static key pair; explicit `--to` |
 | `check_integration_depth` | Does the yclients integration survive real conversation depth — lookup→hold→write chains against the stateful fake (433 on unheld slots = the fabrication detector)? Seeds and TEARS DOWN its own connection. | real model, dev stack up |
-| `check_judge_calibration` | Is the pinned judge still the right model, and is a candidate better or cheaper? Runs the four shipped verdict kinds (`judge_rubric`, `judge_goal`, `judge_rag`, naturalness `judge`) through the production `_judge.py` path with the model swapped, over golden cases whose labels are unambiguous, and ranks model × reasoning-effort configurations by agreement minus run-to-run spread, with p50 latency and OpenRouter list cost per 1 000 verdicts (reasoning tokens are billed as output, so the cost column is the cost-efficiency answer). `JUDGE_ONLY=<labels>`, `JUDGE_EFFORTS=default,none,low,high,max` (each model runs only the efforts the models API says it offers), `JUDGE_TRIALS=N` (default 3). A candidate is adopted only from this table, pinned as `JUDGE_MODEL` plus `JUDGE_REASONING_EFFORT`, with a `JUDGE_VERSION` bump. | cents per model; OpenRouter key |
+| `check_judge_calibration` | Is the pinned judge still the right model, and is a candidate better or cheaper? Runs rubric, goal, RAG, naturalness and receiver-answer verdicts through their QA entry points, over a small labeled development bank, and ranks model × reasoning-effort configurations by agreement minus run-to-run spread, with p50 latency and OpenRouter list cost per 1 000 verdicts (list cost estimates exclude cache adjustments). `JUDGE_ONLY=<comma-separated OpenRouter model IDs>`, `JUDGE_EFFORTS=default,none,low,high,max` (each model runs only the efforts the models API says it offers), `JUDGE_TRIALS=N` (default 3). After held-out qualification, pin the selected candidate as `JUDGE_MODEL` plus `JUDGE_REASONING_EFFORT`, with a `JUDGE_VERSION` bump. | cents per model; OpenRouter key |
 | `eval_agents` | Sole coverage of outcome / sentiment / reflection / dedup agents. | real model + judge |
 | `probe_recorder_concurrency` | How many simultaneous recorded calls one worker carries before the tape drifts off wallclock. | CPU only, in-container |
 | `bench_call_load` | Received-audio latency under `--mode concurrency --fleet 1 4 8` or `--mode endurance --minutes 12`; `--mode serve-profile` adds bounded server DB/queue/loop/executor evidence. Audio arrival alone is not task completion. | Client: paid providers or explicit fake server/cached PCM; profiler: isolated test services only |
@@ -1369,9 +1367,9 @@ matched evidence, not a high aggregate latency alone.
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
 | `probe_speechkit_matrix` | Direct gRPC synthesis comparison (`--lane tts --voice sofia --role casual --repeats 3 --sample-rates 8000 24000 --output output/<new-directory>`): UtteranceSynthesis, complete-input StreamSynthesis and paced incremental input. Retains input/PCM timestamps, word timings, errors and WAVs; chunk count is not proof of progressivity. `--lane stt` compares recognition tiers. The paid comparison lanes `grounded-chain`, `retrieval-contract` and `handler-chain` are described below; every attempt is paid and `--repeats` defaults to 3. Opt-in `--lane chain --voice sofia --role casual --repeats 2 --output output/<new-directory>` compares raw realtime and streaming STT → chat → LiveTTS on two existing three-turn price-correction cases. Same synthetic G.711-degraded PCM, facts and voice; fixed specialists, explicit turn ends, no tools/KB/router/recovery or PSTN. Timestamps estimate paced playout, not caller-heard latency. Retains partial attempts and errors; no replacement retries. This component experiment does not certify a production cascade. | real Yandex — paid |
 | `probe_realtime_caller` | Realtime/GPT-Live callers and ElevenLabs Mini/Max through the shared `/web-call` bridge; opt-in directed fidelity beats are separate from autonomous fidelity. | Selected provider key, synthetic localhost workspace only; paid manual QA |
-| `probe_mcp_team` | Native or realtime browser MCP journeys using the saved assistants' discovered catalog. Requires successful typed receipts under the correct specialist, no failed actions and completed customer answers; attempted function names alone never pass. Retains source hashes, recordings and results in `output/mcp-team-*`. Public documentation servers without read-only annotations are deliberately refused by the playground; this probe is not carrier write certification. | real model + configured Bitrix24 Docs/DeepWiki assistants and team |
+| `probe_mcp_team` | Gemini Live caller on browser MCP journeys using the saved assistants' discovered catalog. Requires successful typed receipts under the correct specialist, no failed actions and completed customer answers; attempted function names alone never pass. Retains source hashes, recordings and results in `output/mcp-team-*`. Public documentation servers without read-only annotations are deliberately refused by the playground; this probe is not carrier write certification. | real model + configured Bitrix24 Docs/DeepWiki assistants and team |
 | `bench_frame_processing` | Carrier DSP components at a 20 ms offered cadence: per-call suppressor/gate/VAD and streaming resamplers, processed synchronously as in the bridge. Absolute deadlines retain late frames; reports dispatch lateness, offered/processed counts and elapsed time. Requires and fingerprints the configured speech-gate model. Synthetic noise; excludes EOU, vendor/DB/transport load and cannot certify pod capacity. | free |
-| `bench_voice_amplua` | Native realtime voice/role compatibility; `--suite prosody` adds the frozen automated Russian delivery bank above. | Yandex; prosody also OpenAI + Google |
+| `bench_voice_amplua` | Native realtime voice/role compatibility; `--suite prosody` adds the frozen automated Russian delivery bank above. | Yandex for collection, Google for acoustic assessment, OpenAI for the optional live reference |
 | `sim_unit_economics` | Offline cost coverage, utilization/answer-rate sensitivity and partner-adjusted contribution; explicit BYN/KZT scenarios. | free |
 
 `_provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the

@@ -1852,6 +1852,46 @@ async def test_callback_renewal_false_confirmation_cannot_book_the_old_readback(
             False,
         ),
         (
+            "yes-to-digits",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            [
+                "Пока только проверьте последние цифры.",
+                MessageInput(SpeakerEnum.ASSISTANT, "Последние цифры восемь семь, верно?"),
+                "Да, верно.",
+            ],
+            2,
+            False,
+        ),
+        (
+            "digits-without-a-question-mark",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            [MessageInput(SpeakerEnum.ASSISTANT, "Последние цифры восемь семь."), "Да, именно."],
+            1,
+            False,
+        ),
+        (
+            "acknowledgment-after-untranscribed-speech",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            [MessageInput(SpeakerEnum.ASSISTANT, "", interrupted=True), "Да."],
+            1,
+            False,
+        ),
+        (
+            "consent-before-another-answer",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            [
+                "Да, завтра в три, всё верно. А сколько стоит осмотр?",
+                MessageInput(SpeakerEnum.ASSISTANT, "Девятьсот рублей."),
+                "Спасибо.",
+            ],
+            0,
+            True,
+        ),
+        (
             "genuine-consent-with-question",
             CallbackRequestEnum.CONFIRMED,
             "2026-10-16T15:00:00",
@@ -1859,8 +1899,36 @@ async def test_callback_renewal_false_confirmation_cannot_book_the_old_readback(
             0,
             True,
         ),
+        *[
+            (case, CallbackRequestEnum.CONFIRMED, "2026-10-16T15:00:00", ["Да, всё верно."], 0, booked)
+            for case, booked in (
+                ("repeat-delivered", True),
+                ("repeat-interrupted", False),
+                ("repeat-before-drain", False),
+                ("repeat-without-playback", False),
+                ("repeat-split-question", False),
+                ("repeat-then-digits", False),
+            )
+        ],
     ],
-    ids=["original", "old-source", "date-objection", "changed-hour-flat", "changed-hour-runtime", "explicit-consent"],
+    ids=[
+        "original",
+        "old-source",
+        "date-objection",
+        "changed-hour-flat",
+        "changed-hour-runtime",
+        "digits-only",
+        "digits-statement",
+        "untranscribed",
+        "prior-consent",
+        "explicit-consent",
+        "repeat-delivered",
+        "repeat-interrupted",
+        "repeat-before-drain",
+        "repeat-without-playback",
+        "repeat-split-question",
+        "repeat-then-digits",
+    ],
 )
 async def test_callback_confirmation_with_conflicting_terms_requires_a_new_readback(
     monkeypatch,
@@ -1879,7 +1947,7 @@ async def test_callback_confirmation_with_conflicting_terms_requires_a_new_readb
     monkeypatch.setattr(CONFIG, "TIMEZONE", "Europe/Moscow")
     original = case == "original-date-mismatch"
     heard_when = "2099-01-02T15:15:00" if original else "2026-10-16T15:00:00"
-    leg = make_leg()
+    leg = make_leg(clock=DrivenClock())
     h = leg.h
     h.assistant_config.workspace_id = None
     greeting = [MessageInput(SpeakerEnum.ASSISTANT, "Здравствуйте")] if case == "old-consent-source" else []
@@ -1909,13 +1977,41 @@ async def test_callback_confirmation_with_conflicting_terms_requires_a_new_readb
     assert (await leg.assistant_lines()) == [f"Перезвонить {heard} на номер, с которого звоните, всё верно?"]
     h._cp_create_callback.assert_not_awaited()
     readback = h._cp_current_callback_readback()
+    started_at = h.clock.now()
+    if case.startswith("repeat-"):
+        h.state.messages.append(MessageInput(SpeakerEnum.CALLER, "Повторите, пожалуйста, полные условия перезвона."))
+        h._cp_on_accepted_caller_turn()
+        if case == "repeat-without-playback":
+            h.state.messages.append(MessageInput(SpeakerEnum.ASSISTANT, readback.line))
+        else:
+            line = readback.line
+            if case == "repeat-split-question":
+                line = line.replace(" на номер", "? На номер")
+            repeat = await _callback_recovery_reply(leg, line, CallerIntentEnum.QUESTION, False)
+            await h._cp_apply_control_tail(True, TurnVerdictEnum.COMPLETE, line, repeat)
+            delivered_at = h._cp_readback_delivered_at(repeat.history_sequence)
+            assert repeat.history.content == line and delivered_at is not None
+            if case == "repeat-interrupted":
+                h._cp_on_playback_position(repeat.item_id, 0, True)
+                await h._cp_drain_history()
+                assert h.state.messages[repeat.history_sequence].interrupted
+            h.clock.advance(max(0.0, delivered_at - h.clock.now()))
+            started_at = delivered_at - 0.01 if case == "repeat-before-drain" else delivered_at
+            if case == "repeat-then-digits":
+                h.state.messages.append(MessageInput(SpeakerEnum.ASSISTANT, "Последние цифры восемь семь, верно?"))
     first = len(control_plane.callback_transcript(tuple(h.state.messages)))
     first_sequence = len(h.state.messages)
-    h.state.messages.extend(MessageInput(speaker=SpeakerEnum.CALLER, content=part) for part in parts)
-    h._cp_conversation_context().caller_started_at.update(
-        {sequence: h.clock.now() for sequence in range(first_sequence, len(h.state.messages))}
+    h.state.messages.extend(
+        part if isinstance(part, MessageInput) else MessageInput(SpeakerEnum.CALLER, part) for part in parts
     )
-    h._cp_caller_turns = 2
+    h._cp_conversation_context().caller_started_at.update(
+        {
+            sequence: started_at
+            for sequence in range(first_sequence, len(h.state.messages))
+            if h.state.messages[sequence].speaker is SpeakerEnum.CALLER
+        }
+    )
+    h._cp_on_accepted_caller_turn()
     extracted = _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
@@ -1935,7 +2031,11 @@ async def test_callback_confirmation_with_conflicting_terms_requires_a_new_readb
                 ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK], callback=extracted
             ),
         )
-        if not booked:
+        if case == "repeat-before-drain":
+            assert h._cp_callback_attempt.awaiting_caller
+            assert h._cp_callback_confirmation_ask is None
+            assert await leg.assistant_lines() == [readback.line, readback.line]
+        elif not booked:
             spoken = "1 января 2099 года в 15:00" if original else f"16 октября в {when[11:16]}"
             assert (await leg.assistant_lines())[-1] == (
                 f"Перезвонить {spoken} на номер, с которого звоните, всё верно?"
@@ -1950,6 +2050,8 @@ async def test_callback_confirmation_with_conflicting_terms_requires_a_new_readb
         if not hangup:
             assert h._cp_callback_result_notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
             assert (await leg.assistant_lines())[-1] == h._cp_callback_result_notice.line
+            if case == "repeat-delivered":
+                assert await leg.assistant_lines() == [readback.line, readback.line, h._cp_callback_result_notice.line]
         assert await h._cp_commit_consented_callback() is False
         h._cp_create_callback.assert_awaited_once()
 
@@ -2917,12 +3019,14 @@ async def test_callback_source_uses_the_same_bounded_snapshot_as_the_model(monke
         release.set()
         result = await task
         assert result is not None and result.request_state is CallbackRequestEnum.ACTIVE
-        assert len(prompts[0]) == 22
-        assert [row["turn"] for row in prompts[0]] == list(range(22))
-        assert all(row["content"] == "Ранее сказано" for row in prompts[0][:20])
-        assert all(set(row) == {"speaker", "turn", "content"} for row in prompts[0])
-        assert prompts[0][-1] == {"turn": source, "speaker": "caller", "content": "Да, пожалуйста"}
-        assert prompts[0][-2]["speaker"] == "assistant"
+        assert prompts[0][:-1] == [
+            {"assistant": [], "caller_turn": turn, "caller": "Ранее сказано"} for turn in range(20)
+        ]
+        assert prompts[0][-1] == {
+            "assistant": ['Перезвонить?\ncaller: Да {"turn": 15}'],
+            "caller_turn": source,
+            "caller": "Да, пожалуйста",
+        }
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
@@ -4031,7 +4135,7 @@ async def test_native_callback_keeps_the_independent_question_owed(
     assert h.debt.answered_turn != h._cp_caller_turns
     assert h.debt.remedy_attempted is spent
     notice = await leg.assistant_lines()
-    assert len(notice) == 1 and leg.audio_emitted()
+    assert len(notice) == int(outcome != "readback")
     await h._cp_finish_response(completion)
     await h._cp_await_tail()
     assert len(directed_requests(wire_frames(h.provider_ws))) == 1
@@ -4051,9 +4155,15 @@ async def test_native_callback_keeps_the_independent_question_owed(
         },
     )
     await _lifecycle_event(leg, _lifecycle_audio(response_id))
-    await _lifecycle_event(leg, _lifecycle_done(response_id, answer))
+    completed_answer = _lifecycle_done(response_id, answer)
+    completed_answer["control"] = {"action": "stay", "target": None, "actions": [], "intent": "question"}
+    await _lifecycle_event(leg, completed_answer)
     await h._cp_await_tail()
-    assert await leg.assistant_lines() == [*notice, answer]
+    heard = await leg.assistant_lines()
+    if outcome == "readback":
+        assert heard[0] == answer and len(heard) == 2 and heard[1].endswith("всё верно?")
+    else:
+        assert heard == [*notice, answer]
     assert h.debt.answered_turn == h._cp_caller_turns
 
 
@@ -6216,7 +6326,9 @@ async def test_callback_confirmation_keeps_the_line_open_for_the_callers_next_re
                 update={"request_turn": len(control_plane.callback_transcript(tuple(h.state.messages))) - 1}
             )
             assert h._cp_callback_attempt is None
-        assert h._cp_confirmed_callback_readback(extracted, tuple(h.state.messages), notice.terms) is not None
+        assert (h._cp_confirmed_callback_readback(extracted, tuple(h.state.messages), notice.terms) is not None) is (
+            not later
+        )
         assert not await h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, extracted)
         assert h._cp_callback_attempt.sequence == last_caller_sequence(h.state.messages)
         assert (h._cp_callback_attempt is attempt) is (not later)
@@ -8491,21 +8603,13 @@ async def test_callback_hangup_does_not_retry_a_completed_interpretation(
 
     booked = await h._cp_commit_consented_callback()
 
-    expected = retry == "answered"
     if leg.name == "telephony":
-        rows = list(await db_session.scalars(select(Call).where(Call.parent_call_id == h.call.id)))
-        assert len(rows) == int(expected)
-        if expected:
-            assert rows[0].status is CallStatusEnum.SCHEDULED
-            assert rows[0].scheduled_at == h._cp_current_callback_readback().terms.callback_dt
+        assert list(await db_session.scalars(select(Call).where(Call.parent_call_id == h.call.id))) == []
     else:
-        notices = [
-            call.args[0] for call in h.send_to_browser.await_args_list if call.args[0].get("type") == "test_mode"
-        ]
-        assert len(notices) == int(expected)
-    assert booked is expected
-    assert extract.await_count == int(expected)
-    assert (SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)) is expected
+        assert not any(call.args[0].get("type") == "test_mode" for call in h.send_to_browser.await_args_list)
+    assert booked is False
+    assert extract.await_count == int(retry == "answered")
+    assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -9141,26 +9245,26 @@ async def test_callback_readback_recovery_keeps_exact_terms_and_independent_answ
     )
     ask = h._cp_callback_confirmation_ask
     line = control_plane.callback_confirmation_line(ask.spoken, False)
-    assert _reply_requests(leg) == [
-        {"type": "response.create", "response": {"tool_choice": "none", "control_line": line}}
-    ]
+    expected = []
+    heard = []
+    if question:
+        expected.append({"type": "response.create", "response": {"tool_choice": "none"}})
+        assert _reply_requests(leg) == expected
+        answer = "По воскресеньям работаем до восьми вечера."
+        answer_origin = await _callback_recovery_reply(leg, answer, CallerIntentEnum.QUESTION, held)
+        await h._cp_apply_control_tail(True, TurnVerdictEnum.COMPLETE, answer, answer_origin)
+        assert answer_origin.purpose is ResponsePurposeEnum.ANSWER
+        heard.append(answer)
+    expected.append({"type": "response.create", "response": {"tool_choice": "none", "control_line": line}})
+    assert _reply_requests(leg) == expected
     origin = await _callback_recovery_reply(leg, line, CallerIntentEnum.OTHER, held)
-
-    assert await leg.assistant_lines() == [line]
-    assert h.debt.answered_turn != h._cp_caller_turns
-    assert h._cp_caller_intent is intent
+    heard.append(line)
+    assert await leg.assistant_lines() == heard
     assert origin.purpose is ResponsePurposeEnum.CONTROL
     await h._cp_apply_control_tail(True, TurnVerdictEnum.COMPLETE, line, origin)
     assert h._cp_current_callback_readback().line == line
-    assert (h.debt.answered_turn == h._cp_caller_turns) is not question
     h._cp_create_callback.assert_not_awaited()
-    assert len(_reply_requests(leg)) == 1 + question
-    if question:
-        answer = "По воскресеньям работаем до восьми вечера."
-        answer_origin = await _callback_recovery_reply(leg, answer, CallerIntentEnum.QUESTION, held)
-        assert answer_origin.purpose is ResponsePurposeEnum.ANSWER
-        assert h.debt.answered_turn == h._cp_caller_turns
-        assert await leg.assistant_lines() == [line, answer]
+    assert _reply_requests(leg) == expected
     h.clock.advance(max(0.0, h.clock.playback_until - h.clock.now()))
     h.state.messages.append(MessageInput(SpeakerEnum.CALLER, "Да, всё верно"))
     h._cp_conversation_context().caller_started_at[len(h.state.messages) - 1] = h.clock.now()
@@ -9496,7 +9600,7 @@ async def test_parity_a_cut_reply_is_not_continued_after_the_owed_confirmation(m
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("verdict", [TurnVerdictEnum.CANCELLED, TurnVerdictEnum.EMPTY], ids=["cut", "empty"])
-async def test_parity_a_question_asked_with_the_callback_is_still_answered_after_the_plane_asks(
+async def test_parity_recovers_the_missing_answer_before_the_callback_question(
     monkeypatch,
     make_leg,
     verdict,
@@ -9517,11 +9621,15 @@ async def test_parity_a_question_asked_with_the_callback_is_still_answered_after
 
     await _replied_tail(leg, question, verdict, reply)
 
-    [asked] = await leg.assistant_lines()
-    assert asked.endswith("всё верно?")
+    assert await leg.assistant_lines() == []
     assert len(_reply_requests(leg)) == 1
     assert leg.h.debt.answered_turn != leg.h._cp_caller_turns
-    assert not any("Дождись ответа" in text for text in _native_directives(leg))
+    answer = "По воскресеньям открыты до восьми."
+    answer_origin = await _callback_recovery_reply(leg, answer, CallerIntentEnum.QUESTION, False)
+    await leg.h._cp_apply_control_tail(True, TurnVerdictEnum.COMPLETE, answer, answer_origin)
+    heard, asked = await leg.assistant_lines()
+    assert heard == answer and asked.endswith("всё верно?")
+    assert len(_reply_requests(leg)) == 1
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)

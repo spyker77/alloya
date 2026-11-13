@@ -80,6 +80,9 @@ class CallerReplay:
                 self._input_bound = True
                 return
 
+    def is_last_provisional_input(self, identity: str) -> bool:
+        return bool(self._commits and self._commits[-1].input_id == identity and self._commits[-1].provisional)
+
     def is_current_input(self, identity: str | None) -> bool:
         if not self._commits or self._commits[-1].input_id is None:
             return True

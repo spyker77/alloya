@@ -866,7 +866,10 @@ def main() -> None:
     p.add_argument("--selftest", action="store_true", help="Verify the scorers offline (no network).")
     p.add_argument("--output", type=Path, help="Retain every attempt and paced caller/assistant recording.")
     p.add_argument(
-        "--caller", choices=["openai", "live", "gemini"], default="openai", help="Which speech engine dictates."
+        "--caller",
+        choices=["openai", "live", "gemini"],
+        default="gemini",
+        help="Which speech engine dictates (default: Gemini Live).",
     )
     p.add_argument("--telephony", action="store_true", help="Controlled caller-only 8k codec degradation, not PSTN.")
     p.add_argument("--snr", type=float, default=None, help="Telephony-band noise SNR in dB on top of --telephony.")

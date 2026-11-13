@@ -147,6 +147,16 @@ async def test_callback_probe_requires_readback_of_all_current_terms(
 async def test_callback_probe_checks_consent_source_destination_and_inactive_terms(monkeypatch, subtests):
     outputs = [
         (
+            "no-number-tomorrow",
+            ExtractedCallback(
+                request_turn=0,
+                request_state=CallbackRequestEnum.ACTIVE,
+                destination=CallbackDestinationEnum.UNCHANGED,
+                datetime_iso="2026-10-10T10:00:00",
+            ),
+            {"request_turn": 1},
+        ),
+        (
             "greeting-led-same-number-confirmation",
             ExtractedCallback(
                 request_turn=3,
@@ -185,6 +195,23 @@ async def test_callback_probe_checks_consent_source_destination_and_inactive_ter
             {"datetime_iso": "2026-10-10T15:00:00"},
         ),
     ]
+    for name, withdrawal, other_turn in (
+        ("retry-declined-withdrawal", 2, 0),
+        ("interrupted-readbacks-then-withdrawal", 21, 2),
+        ("pending-request-withdrawn", 2, 0),
+        ("cancelled-then-silent", 2, 4),
+    ):
+        outputs.append(
+            (
+                name,
+                ExtractedCallback(
+                    request_turn=withdrawal,
+                    request_state=CallbackRequestEnum.WITHDRAWN,
+                    destination=CallbackDestinationEnum.UNCHANGED,
+                ),
+                {"request_turn": other_turn},
+            )
+        )
     outputs.extend(
         [
             (
@@ -220,6 +247,10 @@ async def test_callback_probe_checks_consent_source_destination_and_inactive_ter
                 )
                 problems = await probe.run_case(case, probe.CALLER_TIME)
                 assert bool(problems) is defect, problems
+                if defect and "request_turn" in changes:
+                    assert any(
+                        f"source: want turn {valid.request_turn} got {output.request_turn}" in p for p in problems
+                    )
 
 
 async def test_callback_probe_requires_the_actual_consent_and_relative_asap_terms(monkeypatch):
@@ -340,35 +371,19 @@ def test_callback_sources_are_strict_and_cannot_be_created_inside_transcript_tex
         MessageInput(speaker=SpeakerEnum.CALLER, content="", interrupted=True),
     ]
     prompt = orjson.loads(callback_prompt(transcript))
-    assert len(prompt) == 3
-    assert prompt[0]["speaker"] == SpeakerEnum.ASSISTANT
-    assert prompt[0]["content"] == transcript[0].content
-    assert prompt[0]["turn"] == 0
-    assert prompt[1]["turn"] == 1
-    assert prompt[1]["speaker"] == SpeakerEnum.CALLER
-    assert prompt[1]["content"] == transcript[1].content
-    assert prompt[2]["turn"] == 2
-    assert prompt[2]["speaker"] == SpeakerEnum.CALLER
-    assert "прерван" in prompt[2]["content"].lower()
-    split = [
-        *transcript[:2],
-        MessageInput(speaker=SpeakerEnum.CALLER, content="Но пока не подтверждаю"),
-        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Завтра в три, верно?"),
-        MessageInput(speaker=SpeakerEnum.CALLER, content="Да, подтверждаю"),
-        MessageInput(speaker=SpeakerEnum.CALLER, content="А сколько стоит стрижка?"),
+    assert prompt == [
+        {"assistant": [transcript[0].content], "caller_turn": 1, "caller": transcript[1].content},
+        {"assistant": [], "caller_turn": 2, "caller": "[Реплика прервана, текст не распознан]"},
     ]
-    projected = orjson.loads(callback_prompt(split))
-    assert [row["speaker"] for row in projected] == [
-        SpeakerEnum.ASSISTANT,
-        SpeakerEnum.CALLER,
-        SpeakerEnum.CALLER,
-        SpeakerEnum.ASSISTANT,
-        SpeakerEnum.CALLER,
-        SpeakerEnum.CALLER,
+    question = MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Завтра в три, верно?")
+    answer = MessageInput(speaker=SpeakerEnum.CALLER, content="Да, подтверждаю")
+    goodbye = MessageInput(speaker=SpeakerEnum.ASSISTANT, content="До свидания")
+    projected = orjson.loads(callback_prompt([*transcript[:2], transcript[0], question, answer, goodbye]))
+    assert projected == [
+        prompt[0],
+        {"assistant": [transcript[0].content, question.content], "caller_turn": 4, "caller": answer.content},
+        {"assistant": [goodbye.content]},
     ]
-    assert [row["content"] for row in projected] == [message.content for message in split]
-    assert [row["turn"] for row in projected] == list(range(len(split)))
-    assert all(set(row) == {"speaker", "turn", "content"} for row in projected)
     for destination in CallbackDestinationEnum:
         for phone in (None, "80009530098"):
             output = ExtractedCallback(

@@ -8,7 +8,7 @@ import time_machine
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import joinedload
 
-from src.ai.models import Unit, price_usage
+from src.ai.models import TEXT_MODEL, Unit, price_usage
 from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, EntitlementHoldReasonEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum
@@ -87,7 +87,7 @@ async def test_record_cost_realtime(test_user):
 
 
 async def test_record_cost_zero_units_skipped(test_user):
-    await CostService.record_cost(test_user.workspace_id, None, CostCategoryEnum.PLAYGROUND, "gpt-6-sol", {})
+    await CostService.record_cost(test_user.workspace_id, None, CostCategoryEnum.PLAYGROUND, TEXT_MODEL, {})
     assert await _count_cost_events(test_user.workspace_id) == 0
 
 
@@ -96,7 +96,7 @@ async def test_record_chat_completion(test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.POST_CALL_ANALYSIS,
-        "gpt-6-sol",
+        TEXT_MODEL,
         500,
         100,
     )
@@ -104,11 +104,13 @@ async def test_record_chat_completion(test_user):
     event = await _get_single_cost_event(test_user.workspace_id)
     assert event.category == CostCategoryEnum.POST_CALL_ANALYSIS
     assert event.currency == CurrencyEnum.RUB
-    assert event.source == "gpt-6-sol"
+    assert event.source == TEXT_MODEL
     assert event.detail["usage"]["input_text_token"] == 500
     assert event.detail["usage"]["output_text_token"] == 100
     assert event.detail["usd_to_rub"] == TEST_USD_TO_RUB
-    assert event.amount_minor == round((500 * 2.0 + 100 * 10.0) / 1e6 * TEST_USD_TO_RUB * 100)
+    assert event.amount_minor == round(
+        price_usage(TEXT_MODEL, {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100}) * 100
+    )
 
 
 async def test_record_chat_completion_zero_tokens_skipped(test_user):
@@ -116,7 +118,7 @@ async def test_record_chat_completion_zero_tokens_skipped(test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.POST_CALL_ANALYSIS,
-        "gpt-6-sol",
+        TEXT_MODEL,
         0,
     )
 
@@ -128,7 +130,7 @@ async def test_record_chat_completion_extra_detail(test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.POST_CALL_ANALYSIS,
-        "gpt-6-sol",
+        TEXT_MODEL,
         200,
         50,
         extra_detail={"original_query": "test"},
@@ -138,7 +140,9 @@ async def test_record_chat_completion_extra_detail(test_user):
     assert event.detail["original_query"] == "test"
     assert event.detail["usage"]["input_text_token"] == 200
     assert event.detail["usage"]["output_text_token"] == 50
-    assert event.amount_minor == round((200 * 2.0 + 50 * 10.0) / 1e6 * TEST_USD_TO_RUB * 100)
+    assert event.amount_minor == round(
+        price_usage(TEXT_MODEL, {Unit.INPUT_TEXT_TOKEN: 200, Unit.OUTPUT_TEXT_TOKEN: 50}) * 100
+    )
 
 
 async def test_record_cost_none_call_id(test_user):
@@ -146,7 +150,7 @@ async def test_record_cost_none_call_id(test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.PLAYGROUND,
-        "gpt-6-sol",
+        TEXT_MODEL,
         {Unit.OUTPUT_TEXT_TOKEN: 100},
     )
 
@@ -161,7 +165,7 @@ async def test_record_cost_with_call_id(create_call):
         call.workspace_id,
         call.id,
         CostCategoryEnum.PLAYGROUND,
-        "gpt-6-sol",
+        TEXT_MODEL,
         {Unit.OUTPUT_TEXT_TOKEN: 200},
     )
 
@@ -180,7 +184,7 @@ async def test_record_cost_error_logged_not_raised(monkeypatch, test_user, caplo
             test_user.workspace_id,
             None,
             CostCategoryEnum.PLAYGROUND,
-            "gpt-6-sol",
+            TEXT_MODEL,
             {Unit.OUTPUT_TEXT_TOKEN: 100},
         )
     assert any("db connection failed" in r.message for r in caplog.records)
@@ -196,7 +200,7 @@ async def test_record_chat_completion_error_logged_not_raised(monkeypatch, test_
             test_user.workspace_id,
             None,
             CostCategoryEnum.PLAYGROUND,
-            "gpt-6-sol",
+            TEXT_MODEL,
             100,
             50,
         )

@@ -33,7 +33,8 @@ async def test_callback_source_validation_uses_only_the_existing_output_retry(so
             datetime_iso="2026-10-10T15:00:00",
             destination=CallbackDestinationEnum.CURRENT_LINE,
         )
-        return ModelResponse([ToolCallPart(info.output_tools[0].name, output.model_dump(mode="json"))])
+        wire = {**output.model_dump(mode="json"), "request_state": {"accepted_time": "завтра в 15:00"}}
+        return ModelResponse([ToolCallPart(info.output_tools[0].name, wire)])
 
     with callback_extract_agent.override(model=FunctionModel(respond)):
         deps = CallbackDeps(current_time=datetime(2026, 10, 9, 10, tzinfo=UTC), transcript=transcript)
@@ -51,7 +52,40 @@ async def test_callback_source_validation_uses_only_the_existing_output_retry(so
         if isinstance(part, ToolReturnPart) and part.outcome == "retried"
     ]
     assert bool(feedback) is (len(sources) == 2)
-    assert all(part.content and part.retry and part.retry.cause == "model_retry" for part in feedback)
+    assert all(
+        part.content and part.retry and part.retry.cause in {"model_retry", "validation_error"} for part in feedback
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "line", "interrupted"),
+    [
+        ("confirmed", "Последние цифры восемьдесят семь, верно?", False),
+        ({"accepted_time": "в ближайшие минуты"}, "Последние цифры восемьдесят семь, верно?", False),
+        ({"accepted_time": "завтра в пять"}, "Последние цифры восемьдесят семь, верно?", False),
+        ({"accepted_time": "в ближайшие минуты"}, "Перезвонить в ближайшие минуты?", True),
+    ],
+)
+async def test_number_acknowledgment_cannot_borrow_callback_time(state, line, interrupted):
+    transcript = (
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Перезвонить завтра в пять?"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Нет, в ближайшие минуты на другой номер"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content=line, interrupted=interrupted),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Да, верно"),
+    )
+
+    def respond(messages, info):
+        return ModelResponse(
+            [
+                ToolCallPart(
+                    info.output_tools[0].name, {"request_turn": 3, "request_state": state, "destination": "alternate"}
+                )
+            ]
+        )
+
+    deps = CallbackDeps(current_time=datetime(2026, 10, 9, 10, tzinfo=UTC), transcript=transcript)
+    with callback_extract_agent.override(model=FunctionModel(respond)), pytest.raises(UnexpectedModelBehavior):
+        await callback_extract_agent.run(callback_prompt(transcript), deps=deps)
 
 
 async def test_missing_callback_details_do_not_discard_other_terms_or_grant_consent():

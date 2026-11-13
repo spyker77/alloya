@@ -292,19 +292,10 @@ async def test_hang_up_settles_callback_after_final_handover_transcript(
     snapshots = []
 
     async def extract_current_transcript(prompt, **kwargs):
-        snapshot = []
-        for block in orjson.loads(prompt):
-            if "turns" in block:
-                assert block["speaker"] == "caller"
-                assert block["content"] == "\n".join(part["content"] for part in block["turns"])
-                snapshot.extend({"speaker": block["speaker"], **part} for part in block["turns"])
-            else:
-                snapshot.append(block)
+        snapshot = orjson.loads(prompt)
         snapshots.append(snapshot)
-        assert [row["turn"] for row in snapshot] == [0, 1, 2, 3]
-        final_row = next(row for row in snapshot if row["turn"] == 3)
-        assert final_row["speaker"] == "caller"
-        text = final_row["content"]
+        assert [row["caller_turn"] for row in snapshot] == [0, 2, 3]
+        text = snapshot[-1]["caller"]
         assert text in (WITHDRAWAL, retained)
         output = WITHDRAWN if text == WITHDRAWAL else CONFIRMED.model_copy(update={"request_turn": 3})
         return SimpleNamespace(output=output, usage=None)
@@ -328,7 +319,13 @@ async def test_hang_up_settles_callback_after_final_handover_transcript(
         assert [row.content for row in rows] == [message.content for message in messages] + [final]
         assert rows[3].id == handover_row.id
     extract.assert_awaited_once()
-    assert snapshots == [[{"speaker": row.speaker, "turn": row.sequence, "content": row.content} for row in rows]]
+    assert snapshots == [
+        [
+            {"assistant": [], "caller_turn": 0, "caller": rows[0].content},
+            {"assistant": [rows[1].content], "caller_turn": 2, "caller": rows[2].content},
+            {"assistant": [], "caller_turn": 3, "caller": rows[3].content},
+        ]
+    ]
 
 
 @pytest.mark.parametrize("queued", [False, True], ids=["replacement-completed", "replacement-committing"])
@@ -515,8 +512,9 @@ async def test_speech_that_lands_during_the_hang_up_extraction_cannot_move_an_ol
 
     async def extract_while_the_last_words_land(prompt, **kwargs):
         captured = orjson.loads(prompt)
-        assert captured[16]["content"] == WITHDRAWAL
-        assert all(message["content"] not in late for message in captured)
+        caller_texts = {row["caller_turn"]: row["caller"] for row in captured}
+        assert caller_texts[16] == WITHDRAWAL
+        assert not set(late).intersection(caller_texts.values())
         h.state.messages.extend(MessageInput(speaker=SpeakerEnum.CALLER, content=text) for text in late)
         return SimpleNamespace(output=older_withdrawal, usage=None)
 
@@ -528,6 +526,7 @@ async def test_speech_that_lands_during_the_hang_up_extraction_cannot_move_an_ol
     await h._cp_settle_consented_callback()
 
     extract.assert_awaited_once()
+    assert [message.content for message in h.state.messages[-3:]] == late
     assert await callback_states(h.call) == [CallStatusEnum.SCHEDULED.value]
     assert cancellations(h) == []
 

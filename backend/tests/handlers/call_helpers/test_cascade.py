@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+from base64 import b64decode
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -62,7 +63,7 @@ from src.handlers.call_helpers.constants import (
 from src.handlers.call_helpers.conversation_context import ConversationParticipant
 from src.handlers.call_helpers.dtmf import DTMF_CONFIRM_STEER
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
-from src.handlers.call_helpers.pcm_audio import PcmResampler
+from src.handlers.call_helpers.pcm_audio import PcmResampler, lin2ulaw
 from src.handlers.call_helpers.provider import CONTEXT_PREFIX, provider_event, tool_outcome_command
 from src.handlers.call_helpers.readback import ReadbackEvidence
 from src.handlers.call_helpers.realtime_provider import CascadeProvider, get_voice_provider
@@ -3699,6 +3700,192 @@ async def test_native_carrier_recognition_after_provisional_expiry_delivers_one_
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    ("last_words", "audio_first"),
+    [
+        ("", True),
+        ("", False),
+        ("Нет, сколько стоит детская стрижка?", True),
+        ("Не перезванивайте.", True),
+        ("Есть ли скидка для новых клиентов?", True),
+    ],
+)
+async def test_accepted_question_replaces_held_answer_during_newer_input(
+    monkeypatch,
+    quiet_handler,
+    factory,
+    last_words,
+    audio_first,
+):
+    coffee = "Маш, ты будешь кофе?"
+    question = "Есть ли скидка для новых клиентов?"
+    discount = "Для новых клиентов скидка десять процентов на первое посещение."
+    revised = {
+        "Нет, сколько стоит детская стрижка?": "Детская стрижка стоит восемьсот рублей.",
+        "Не перезванивайте.": "Хорошо, перезванивать не будем.",
+        question: discount,
+    }
+    answers = ["Кофе не готовлю.", discount, revised.get(last_words, discount)]
+    finish_search = asyncio.Event()
+    if last_words == question:
+        finish_search.set()
+    searches = []
+    submitted = []
+    query = f"{coffee}\n{question}"
+
+    async def search(store, text):
+        searches.append(text)
+        if text == query:
+            await finish_search.wait()
+        return answers[0] if text == coffee else answers[1] if text == query else answers[2]
+
+    monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
+    _providers(monkeypatch, "response.completed", answers[0], None)
+    generating, finish_coffee = asyncio.Event(), asyncio.Event()
+
+    async def generate(**kwargs):
+        evidence = orjson.loads(kwargs["messages"][-1]["content"])
+        submitted.append(evidence["query"])
+        answer = evidence["result"].removeprefix("<tool_result>\n").removesuffix("\n</tool_result>")
+        if evidence["query"] == coffee:
+            generating.set()
+            await finish_coffee.wait()
+        return completion_response(_completion(answer, None, "tool_calls"), kwargs)
+
+    monkeypatch.setattr(
+        cascade,
+        "get_generation_client",
+        lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=generate))),
+    )
+
+    async def synthesize(fragments, voice, role, rate, timeout, usage):
+        async for text in fragments:
+            pcm = ((answers.index(text) + 1) * 2048).to_bytes(2, "little", signed=True) * 480
+            usage.submitted_characters += len(text)
+            usage.received_bytes += len(pcm)
+            yield pcm
+        usage.completed = True
+
+    monkeypatch.setattr(cascade, "stream_speech", synthesize)
+    owner = _owner(partial(factory, clock=DrivenClock()), quiet_handler)
+    owner._cp_tool_dispatcher.vector_store_id = "vs_cafe_discount"
+    prior_readback = MessageBuilder.assistant_message("Подтвердите время.", audio_offset_ms=0)
+    owner.state.messages[:] = [prior_readback]
+    owner.update_call_messages.side_effect = owner.state.messages.append
+    owner._cp_init_caller_turns()
+    session = _session(owner)
+    gates = [asyncio.Event() for _ in range(3)]
+    inputs = iter(zip([coffee, question, last_words], gates, strict=True))
+
+    class Recognizer:
+        def __init__(self):
+            self.text, self.ready = next(inputs)
+
+        async def send(self, pcm):
+            pass
+
+        async def finish(self):
+            pass
+
+        async def __aiter__(self):
+            if self.text:
+                yield TranscriptUpdate(self.text, False)
+            await self.ready.wait()
+            yield TranscriptUpdate(self.text, True)
+
+    _recognizer(monkeypatch, Recognizer)
+
+    async def begin():
+        await owner._cp_run_caller_intents(owner.caller_turn.voice_started())
+        for _ in range(70):
+            await owner._cp_run_caller_intents(owner.caller_turn.caller_audio(bytes(CASCADE_RATE // 25), CASCADE_RATE))
+            owner.clock.advance(0.02)
+        return session.input
+
+    async def commit():
+        (score,) = owner.caller_turn.silence_began()
+        owner.caller_turn.endpoint_scored(score.score_id, True, 1.0)
+        current = session.input
+        await owner._cp_run_caller_intents(owner.caller_turn.voice_ended())
+        await current.committed.wait()
+
+    pump = asyncio.create_task(owner._cp_pump_provider())
+    try:
+        async with asyncio.timeout(4):
+            await begin()
+            await commit()
+            gates[0].set()
+            await generating.wait()
+            earlier_reply = session.reply
+            await begin()
+            if audio_first:
+                finish_coffee.set()
+                while not owner.turn.held_deltas:
+                    await asyncio.sleep(0)
+            middle = session.input
+            await commit()
+            last = await begin()
+            assert middle is not last
+            prior_notice = ResponseOrigin(0, 1, owner._cp_tools, ResponsePurposeEnum.CONTROL)
+            prior_notice.completion_status = CompletionStatusEnum.COMPLETED
+            prior_notice.history = prior_readback
+            prior_notice.history_sequence = 0
+            owner._cp_response_origins["resp_previous_notice"] = prior_notice
+            owner._cp_note_audio_delivery(prior_notice, bytes(CASCADE_RATE * 2), CASCADE_RATE, "item_notice")
+            notice_delivery = owner._cp_readback_delivered_at(prior_notice.history_sequence)
+            assert notice_delivery is not None
+            gates[1].set()
+            await middle.task
+            finish_search.set()
+            assert searches.count(query) == 1 and submitted == [coffee]
+            while question not in [m.content for m in owner.state.messages]:
+                await asyncio.sleep(0)
+            finish_coffee.set()
+            while not earlier_reply.task.done():
+                await asyncio.sleep(0)
+            assert not owner._cp_response_origins[earlier_reply.identity].audio_admitted
+            assert prior_notice.playback.stopped_ms is None
+            assert owner._cp_readback_delivered_at(prior_notice.history_sequence) == notice_delivery
+            owner.clock.advance(1.0)
+            owner._cp_on_playback_position("item_notice", 1000, False)
+            await commit()
+            gates[2].set()
+            await last.task
+            while any(not t.done() for t in session.replies) or not session.events.empty():
+                await asyncio.sleep(0)
+            original = owner._cp_response_origins[earlier_reply.identity]
+            assert not original.audio_admitted, "stale reply reached transport"
+            final_query = f"{query}\n{last_words}" if last_words else query
+            assert submitted == [coffee, final_query]
+            assert searches.count(query) == 1 and searches.count(final_query) == 1
+            expected = ((answers.index(answers[2 if last_words else 1]) + 1) * 2048).to_bytes(2, "little") * 480
+            if factory is make_web_handler:
+                received = b"".join(
+                    b64decode(call.args[0]["audio"])
+                    for call in owner.send_to_browser.await_args_list
+                    if call.args[0].get("type") == "audio"
+                )
+            else:
+                expected = lin2ulaw(PcmResampler(CASCADE_RATE, 8000).push(expected))
+                received = b"".join(b64decode(call.args[1]) for call in owner.telephony.send_audio.await_args_list)
+            assert received == expected
+            assert [m.content for m in owner.state.messages if m.speaker is SpeakerEnum.CALLER] == [
+                coffee,
+                question,
+                *([last_words] if last_words else []),
+            ]
+            assert sum(x.audio_admitted for x in owner._cp_response_origins.values() if x is not prior_notice) == 1
+    finally:
+        finish_coffee.set()
+        for gate in gates:
+            gate.set()
+        await session.close()
+        pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
+        await owner._cp_drain_costs()
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("older_text", ["", "Хочу узнать цену"])
 @pytest.mark.parametrize("newer_committed", [False, True])
 @pytest.mark.parametrize("newer_text", ["Фамилия Лунёва", ""])
@@ -3717,6 +3904,13 @@ async def test_late_native_recognition_cannot_settle_a_newer_pending_input(
     releases = [asyncio.Event(), asyncio.Event()]
     entered = [asyncio.Event(), asyncio.Event()]
     recognizers = []
+    searches = []
+
+    async def search(store_id, query):
+        searches.append(query)
+        return f"Знания для запроса {query}"
+
+    monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
 
     class Recognizer:
         def __init__(self):
@@ -3730,12 +3924,15 @@ async def test_late_native_recognition_cannot_settle_a_newer_pending_input(
             pass
 
         async def __aiter__(self):
+            if self.index == 0 and older_text:
+                yield TranscriptUpdate(older_text, False)
             entered[self.index].set()
             await releases[self.index].wait()
             yield TranscriptUpdate(older_text if self.index == 0 else newer_text, True)
 
     _recognizer(monkeypatch, Recognizer)
     owner = _owner(partial(factory, clock=DrivenClock()), quiet_handler)
+    owner._cp_tool_dispatcher.vector_store_id = "vs_late_question"
     owner.state.messages.clear()
     owner.update_call_messages.side_effect = owner.state.messages.append
     owner._cp_init_caller_turns()
@@ -3771,6 +3968,10 @@ async def test_late_native_recognition_cannot_settle_a_newer_pending_input(
         async with asyncio.timeout(2):
             older = await speak(True)
             await entered[0].wait()
+            if older_text:
+                assert older.knowledge is not None
+                await older.knowledge.task
+                assert searches == [older_text]
             owner.clock.advance(MANUAL_PROVISIONAL_WAIT_MS / 1000 + 0.1)
             await owner._cp_tick_caller_turns()
             newer = await speak(newer_committed)
@@ -3826,6 +4027,14 @@ async def test_late_native_recognition_cannot_settle_a_newer_pending_input(
             *([newer_text] if newer_text else []),
         ]
         assert len(requests) == 1
+        query = "\n".join(filter(None, (older_text, newer_text)))
+        evidence = next(
+            orjson.loads(row["content"])
+            for row in requests[0]["messages"]
+            if row["role"] == "user" and "Результат поиска платформы" in row["content"]
+        )
+        assert evidence["query"] == query and evidence["result"] == fence_tool_result(f"Знания для запроса {query}")
+        assert searches.count(query) == 1
         assert "".join(synthesized) == answer
         assert owner._cp_response_origins[session.reply.identity].audio_admitted
     finally:
@@ -6415,7 +6624,9 @@ async def test_input_knowledge_retirement_cannot_cancel_another_inputs_search(
                         await waiting.wait()
                         second = session.input
                         assert second is not first and second.knowledge is not None
-                        assert session.take_input_knowledge(first.identity, prepared.origin, prepared.query) is None
+                        assert (
+                            session.take_input_knowledge(first.identity, prepared.origin, prepared.query, False) is None
+                        )
                         consumed.set()
                         await first.task
                         await asyncio.sleep(0)
@@ -6426,7 +6637,9 @@ async def test_input_knowledge_retirement_cannot_cancel_another_inputs_search(
                         release.set()
                         event, consumed = await session.events.get()
                         assert event["incomplete"]
-                        assert session.take_input_knowledge(first.identity, prepared.origin, prepared.query) is None
+                        assert (
+                            session.take_input_knowledge(first.identity, prepared.origin, prepared.query, False) is None
+                        )
                         consumed.set()
                         await first.task
                         await asyncio.sleep(0)

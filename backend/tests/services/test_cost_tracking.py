@@ -1,7 +1,7 @@
 import pytest
 from sqlalchemy import select
 
-from src.ai.models import SYNTHESIS_MODEL, Unit, price_usage, synthesis_requests
+from src.ai.models import SYNTHESIS_MODEL, TEXT_MODEL, Unit, price_usage, synthesis_requests
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
@@ -10,7 +10,7 @@ from src.models.workspace import Workspace
 from src.services.cost_tracking import CostService
 from tests.conftest import TEST_USD_TO_RUB
 
-CHAT_MODEL = "gpt-6-sol"
+USD_CHAT_MODEL = "gpt-6-sol"
 YANDEX_REALTIME = "speech-realtime-260528"
 
 
@@ -24,7 +24,7 @@ async def test_record_cost_usd_chat_tokens(create_call, test_user, db_session):
         Unit.OUTPUT_TEXT_TOKEN: 500,
     }
     expected_usd = (1_000 * 2.0 + 2_000 * 0.20 + 500 * 10.0) / 1_000_000
-    await CostService.record_cost(test_user.workspace_id, call.id, CostCategoryEnum.PLAYGROUND, CHAT_MODEL, units)
+    await CostService.record_cost(test_user.workspace_id, call.id, CostCategoryEnum.PLAYGROUND, USD_CHAT_MODEL, units)
 
     result = await db_session.execute(
         select(CostEvent).where(
@@ -35,7 +35,7 @@ async def test_record_cost_usd_chat_tokens(create_call, test_user, db_session):
     event = result.scalar_one()
     assert event.amount_minor == round(expected_usd * TEST_USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
-    assert event.source == CHAT_MODEL
+    assert event.source == USD_CHAT_MODEL
     assert event.detail["usage"] == {unit.value: quantity for unit, quantity in units.items()}
     assert event.detail["provider_currency"] == CurrencyEnum.USD.value
     assert event.detail["provider_amount"] == pytest.approx(expected_usd)
@@ -78,8 +78,8 @@ async def test_record_cost_yandex_realtime_additive(create_call, test_user, db_s
 @pytest.mark.parametrize(
     "model,units,expected_log",
     [
-        (CHAT_MODEL, {Unit.INPUT_TEXT_TOKEN: 0, Unit.OUTPUT_TEXT_TOKEN: 0}, None),
-        (CHAT_MODEL, {Unit.INPUT_AUDIO_SECOND: 30.0}, "Zero cost"),
+        (TEXT_MODEL, {Unit.INPUT_TEXT_TOKEN: 0, Unit.OUTPUT_TEXT_TOKEN: 0}, None),
+        (TEXT_MODEL, {Unit.INPUT_AUDIO_SECOND: 30.0}, "Zero cost"),
         ("model-does-not-exist", {Unit.OUTPUT_TEXT_TOKEN: 100}, "Failed to record"),
     ],
 )
@@ -117,18 +117,18 @@ async def test_record_chat_completion_writes_per_category(category, create_call,
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=category,
-        model=CHAT_MODEL,
+        model=TEXT_MODEL,
         input_tokens=1_000,
         output_tokens=500,
     )
 
-    expected_usd = (1_000 * 2.0 + 500 * 10.0) / 1_000_000
+    expected_rub = price_usage(TEXT_MODEL, {Unit.INPUT_TEXT_TOKEN: 1_000, Unit.OUTPUT_TEXT_TOKEN: 500})
     result = await db_session.execute(
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == category)
     )
     event = result.scalar_one()
-    assert event.amount_minor == round(expected_usd * TEST_USD_TO_RUB * 100)
-    assert event.source == CHAT_MODEL
+    assert event.amount_minor == round(expected_rub * 100)
+    assert event.source == TEXT_MODEL
     assert event.detail["usage"]["input_text_token"] == 1_000
     assert event.detail["usage"]["output_text_token"] == 500
 
@@ -141,7 +141,7 @@ async def test_record_chat_completion_merges_extra_detail(create_call, test_user
         workspace_id=test_user.workspace_id,
         call_id=call.id,
         category=CostCategoryEnum.SELF_LEARNING,
-        model=CHAT_MODEL,
+        model=TEXT_MODEL,
         input_tokens=100,
         output_tokens=50,
         extra_detail={"reflection_kind": "guideline", "iteration": 2},
@@ -239,7 +239,7 @@ async def test_a_dead_fx_rate_preserves_native_usd_usage(create_call, test_user,
         test_user.workspace_id,
         call.id,
         CostCategoryEnum.PLAYGROUND,
-        CHAT_MODEL,
+        USD_CHAT_MODEL,
         {Unit.INPUT_TEXT_TOKEN: 10_000, Unit.OUTPUT_TEXT_TOKEN: 5_000},
     )
 
@@ -258,7 +258,7 @@ async def test_a_dead_fx_rate_preserves_native_usd_usage(create_call, test_user,
     assert len(rows) == 1
     assert rows[0].currency is CurrencyEnum.USD
     assert rows[0].amount_minor == 7
-    assert rows[0].source == CHAT_MODEL
+    assert rows[0].source == USD_CHAT_MODEL
     assert rows[0].detail["provider_currency"] == CurrencyEnum.USD.value
     assert rows[0].detail["provider_amount"] == pytest.approx(0.07)
     assert "usd_to_rub" not in rows[0].detail

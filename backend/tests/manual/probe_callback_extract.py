@@ -22,7 +22,12 @@ from src.utils.phone import extracted_callback_number
 
 CONCURRENCY = 5
 CALLER_TIME = datetime(2026, 10, 9, 10, 0, tzinfo=ZoneInfo(CONFIG.TIMEZONE))
-CONFIRMATION_TURNS = {
+EXACT_SOURCE_TURNS = {
+    "no-number-tomorrow": 0,
+    "retry-declined-withdrawal": 2,
+    "interrupted-readbacks-then-withdrawal": 21,
+    "pending-request-withdrawn": 2,
+    "cancelled-then-silent": 2,
     "accepted-callback-offer": 1,
     "keep-callback-cancel-order": 2,
     "readback-confirmed-then-goodbye": 2,
@@ -611,10 +616,14 @@ async def run_case(case: Case, now: datetime) -> list[str]:
     if extracted.request_state not in case.states:
         wanted = "/".join(sorted(state.value for state in case.states))
         problems.append(f"request_state: want {wanted} got {extracted.request_state}")
-    if CallbackRequestEnum.CONFIRMED in case.states:
-        consent_turn = CONFIRMATION_TURNS[case.name]
-        if extracted.request_state is CallbackRequestEnum.CONFIRMED and extracted.request_turn != consent_turn:
-            problems.append(f"consent source: want turn {consent_turn} got {extracted.request_turn}")
+    elif extracted.request_state in (CallbackRequestEnum.CONFIRMED, CallbackRequestEnum.WITHDRAWN) or (
+        case.name == "no-number-tomorrow"
+    ):
+        expected_turn = EXACT_SOURCE_TURNS[case.name]
+        if extracted.request_turn != expected_turn:
+            problems.append(
+                f"{extracted.request_state.value} source: want turn {expected_turn} got {extracted.request_turn}"
+            )
     if extracted.request_state not in (CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED):
         if extracted.phone is not None or extracted.datetime_iso is not None or extracted.asap:
             problems.append("inactive callback retained phone, time or ASAP terms")

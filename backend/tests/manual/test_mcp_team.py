@@ -33,7 +33,8 @@ async def test_mcp_probe_requires_a_successful_scoped_receipt(monkeypatch, tmp_p
         {},
         "specialist",
         "mcp_server_search",
-        "Назвать метод создания сделки",
+        "Спроси про создание сделки",
+        probe.BITRIX_GOAL,
         "case",
         tmp_path,
         {},
@@ -42,4 +43,6 @@ async def test_mcp_probe_requires_a_successful_scoped_receipt(monkeypatch, tmp_p
     successful = same_owner and outcome in {"read", "accepted"}
     assert all(checks.values()) is successful
     assert judge.await_count == int(successful)
+    if successful:
+        judge.assert_awaited_once_with(probe.BITRIX_GOAL, run.conv.dialogue)
     assert (tmp_path / "case" / "run.json").exists()

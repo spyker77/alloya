@@ -733,7 +733,7 @@ def main() -> None:
         description="Bridge a synthetic QA caller to the real local /web-call assistant (manual)."
     )
     p.add_argument("--suite", choices=["turn-taking", "behavior", "fidelity", "all"], default="turn-taking")
-    p.add_argument("--caller-model", type=CallerModel, choices=list(CallerModel), default=CallerModel.REALTIME)
+    p.add_argument("--caller-model", type=CallerModel, choices=list(CallerModel), required=True)
     p.add_argument("--coach", type=CallerCoach, choices=list(CallerCoach), default=CallerCoach.OFF)
     p.add_argument("--output", type=Path, help="Retain each completed attempt's audio and events in a new directory")
     p.add_argument(

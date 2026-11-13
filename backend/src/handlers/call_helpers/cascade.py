@@ -106,6 +106,7 @@ class KnowledgePrefetch:
     store_id: str
     query: str
     task: asyncio.Task[str]
+    caller_source: tuple[str, int] | None = None
 
     def matches(self, session: object, origin: ReplyRequestOrigin, store_id: str | None, query: str) -> bool:
         return (
@@ -470,17 +471,28 @@ class CascadeSession:
             elif not current.incomplete:
                 current.frames.put_nowait(None)
 
-    def take_input_knowledge(self, identity: str, origin: ReplyRequestOrigin, query: str) -> KnowledgePrefetch | None:
+    def take_input_knowledge(
+        self,
+        identity: str,
+        origin: ReplyRequestOrigin,
+        query: str,
+        superseded: bool,
+    ) -> KnowledgePrefetch | None:
         current = next((item for item in self.inputs.values() if item.identity == identity), None)
         if current is None:
             return None
         prepared = current.knowledge
+        if prepared is None:
+            return None
+        if superseded:
+            if prepared.origin.generation != origin.generation:
+                return None
+            origin = prepared.origin
+        elif self.input is not None or self.recognized is not current.task:
+            return None
         if (
-            prepared is None
-            or not current.committed.is_set()
+            not current.committed.is_set()
             or current.incomplete
-            or self.input is not None
-            or self.recognized is not current.task
             or self.state is not ConversationStateEnum.OPEN
             or self.host.provider_ws is not self
             or self.host._cp_reply_request_origin().generation != origin.generation
