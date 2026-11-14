@@ -2,53 +2,55 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
-from sqlalchemy.orm import joinedload
+from sqlalchemy import select, update
 
-from src.config import CONFIG
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import (
     DEFAULT_TELEPHONY_PROVIDER,
     CallStatusEnum,
     EndCallReasonEnum,
-    PhoneNumberSourceEnum,
-    TelephonyProviderEnum,
 )
-from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
+from src.handlers.call_helpers.telephony.livekit_control import DialAcknowledgementLost, LiveKitControlClient
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
-from src.infrastructure.db import db_context
+from src.infrastructure.db import db_context, lock_and_refresh
 from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
 from src.models.call import Call
 from src.models.campaign import Campaign
-from src.models.phone_number import PhoneNumber
 from src.services.billing import can_workspace_make_calls
-from src.services.call import CALL_SETUP_FAILED, CallSetupError
+from src.services.call import CALL_SETUP_FAILED
 from src.services.call_session import CallSessionService
 from src.services.call_state import claim_call_for_dialing
-from src.services.do_not_call import DO_NOT_CALL_DETAIL, number_opted_out
-from src.services.phone_number import is_platform_number
 from src.taskiq import broker
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-BYOC_TRUNK_MISSING_ERROR = "У BYOC-номера нет исходящего SIP-транка — переподключите номер и повторите звонок"
 TOKEN_WAIT_SECONDS = 30.0
 
 
-@broker.task
+@broker.task(retry_on_error=True, max_retries=3)
 async def process_call_task(call_id: str) -> dict[str, Any]:
     job_id = UUID(call_id)
     logger.info(f"Processing call task {job_id}")
 
     async with db_context() as db:
-        result = await db.execute(select(Call).options(joinedload(Call.phone_number)).where(Call.id == job_id))
+        result = await lock_and_refresh(db, select(Call).where(Call.id == job_id))
         call = result.scalar_one_or_none()
 
         if not call:
             logger.error(f"Call {job_id} not found in database")
             return {"status": CallStatusEnum.ERROR, "message": "Звонок не найден"}
 
-        if call.campaign_id is not None:
+        if (
+            call.status not in (CallStatusEnum.PROCESSING, CallStatusEnum.QUEUED)
+            or call.dial_claimed_at
+            or call.call_sid
+            or call.started_at
+        ):
+            return {"status": call.status, "call_sid": call.call_sid}
+
+        campaign_id = call.campaign_id
+        if campaign_id is not None:
             campaign_status = (
                 await db.execute(select(Campaign.status).where(Campaign.id == call.campaign_id))
             ).scalar_one_or_none()
@@ -63,111 +65,81 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
                 logger.info(f"Call {job_id} requeued — campaign {call.campaign_id} paused")
                 return {"status": CallStatusEnum.QUEUED, "message": "Кампания приостановлена"}
 
-        if not await claim_call_for_dialing(db, job_id):
-            logger.info(f"Call {job_id} not dialled — no longer claimable (status={call.status})")
-            return {"status": CallStatusEnum.CANCELLED, "message": "Звонок отменён"}
-
-        if call.phone_number_id is None and not is_platform_number(call.outgoing_number):
-            phone = (
-                await db.execute(
-                    select(PhoneNumber).where(
-                        PhoneNumber.workspace_id == call.workspace_id,
-                        PhoneNumber.phone_number == call.outgoing_number,
-                    )
-                )
-            ).scalar_one_or_none()
-            if phone is None:
-                call.status = CallStatusEnum.ERROR
-                call.error = "Исходящий номер больше не принадлежит рабочему пространству"
-                await db.commit()
-                return {"status": CallStatusEnum.ERROR, "message": call.error}
-            call.phone_number_id = phone.id
-            call.phone_number = phone
-            await db.commit()
-
-        called_number = call.called_number
         outgoing_number = call.outgoing_number
-        provider = call.phone_number.provider if call.phone_number else DEFAULT_TELEPHONY_PROVIDER
-        phone_source = call.phone_number.source if call.phone_number else None
-        phone_trunk_id = call.phone_number.sip_provider_resource_id if call.phone_number else None
         workspace_id = call.workspace_id
+
+        if not await claim_call_for_dialing(db, job_id):
+            await db.refresh(call)
+            return {"status": call.status, "call_sid": call.call_sid}
 
     async with db_context() as db:
         allowed, billing_reason = await can_workspace_make_calls(db, workspace_id)
-    if allowed and await number_opted_out(workspace_id, called_number):
-        allowed, billing_reason = False, DO_NOT_CALL_DETAIL
-    if not allowed:
-        logger.warning(f"Call {job_id} not placed — billing not allowed: {billing_reason}")
-        async with db_context() as db:
-            blocked = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one_or_none()
-            if blocked:
-                blocked.status = CallStatusEnum.CANCELLED
-                blocked.error = billing_reason
-                await db.commit()
+        if not allowed:
+            blocked = (await lock_and_refresh(db, select(Call).where(Call.id == job_id))).scalar_one_or_none()
+            if blocked is None:
+                return {"status": CallStatusEnum.ERROR, "message": "Звонок не найден"}
+            if blocked.status != CallStatusEnum.PROCESSING or blocked.dial_claimed_at or blocked.call_sid:
+                return {"status": blocked.status, "call_sid": blocked.call_sid}
+            blocked.status = CallStatusEnum.CANCELLED
+            blocked.error = billing_reason
             await CallSessionService(db).end_session(job_id)
-        return {"status": CallStatusEnum.CANCELLED, "message": billing_reason}
+            await db.commit()
+            return {"status": CallStatusEnum.CANCELLED, "message": billing_reason}
 
-    logger.info(f"Starting call for job {job_id} via {provider} / {CONFIG.DOMAIN}")
+    rl_key, rl_rate, rl_capacity = RateLimitConfig.get_telephony_rate_limit(DEFAULT_TELEPHONY_PROVIDER)
+    try:
+        await RateLimiter.wait_for_token(
+            key=rl_key,
+            rate=rl_rate,
+            capacity=rl_capacity,
+            timeout=TOKEN_WAIT_SECONDS,
+            reserved_tokens=1 if campaign_id is not None else 0,
+        )
+    except TimeoutError:
+        return await _requeue_rate_limited(job_id)
+
+    async with db_context() as db:
+        route = await CallSessionService(db).claim_outbound_dial(job_id, workspace_id, campaign_id, outgoing_number)
+        if route is None:
+            return {"status": await db.scalar(select(Call.status).where(Call.id == job_id))}
 
     try:
-        rl_key, rl_rate, rl_capacity = RateLimitConfig.get_telephony_rate_limit(provider)
-        try:
-            await RateLimiter.wait_for_token(key=rl_key, rate=rl_rate, capacity=rl_capacity, timeout=TOKEN_WAIT_SECONDS)
-        except TimeoutError:
-            return await _requeue_rate_limited(job_id)
-
+        call_sid = await _initiate_livekit_call(job_id, route.called_number, route.outgoing_number, route.trunk_id)
+    except DialAcknowledgementLost:
+        logger.warning(f"No origination acknowledgement for {job_id}; awaiting carrier or session cleanup")
         async with db_context() as db:
-            active_call = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one()
-            await CallSessionService(db).acquire_slot(
-                call_id=job_id,
-                phone_number_id=active_call.phone_number_id,
-                workspace_id=active_call.workspace_id,
-            )
-
-        trunk_id: str | None = None
-        if phone_source == PhoneNumberSourceEnum.BYOC_SIP:
-            if not phone_trunk_id:
-                raise CallSetupError(BYOC_TRUNK_MISSING_ERROR)
-            trunk_id = phone_trunk_id
-
-        match provider:
-            case TelephonyProviderEnum.LIVEKIT:
-                call_sid = await _initiate_livekit_call(job_id, called_number, outgoing_number, trunk_id)
-            case _:
-                raise ValueError(f"No outbound origination wired for telephony provider {provider}")
-
-        async with db_context() as db:
-            result = await db.execute(select(Call).where(Call.id == job_id))
-            call = result.scalar_one_or_none()
-            if call:
-                call.call_sid = call_sid
-                await db.commit()
-
-        logger.info(f"{provider.capitalize()} call initiated with SID: {call_sid}")
-
-        return {"status": CallStatusEnum.PROCESSING, "call_sid": call_sid}
+            return {"status": await db.scalar(select(Call.status).where(Call.id == job_id))}
 
     except Exception as e:
         logger.exception(f"Error processing call {job_id}")
 
         try:
             async with db_context() as db:
-                result = await db.execute(select(Call).where(Call.id == job_id))
-                call = result.scalar_one_or_none()
-                if call:
+                call = (await lock_and_refresh(db, select(Call).where(Call.id == job_id))).scalar_one_or_none()
+                if call and call.status == CallStatusEnum.PROCESSING and call.started_at is None and not call.call_sid:
                     call.status = CallStatusEnum.ERROR
-                    call.error = str(e) if isinstance(e, CallSetupError) else CALL_SETUP_FAILED
-                    await db.commit()
+                    call.error = CALL_SETUP_FAILED
+                    call.ended_at = utcnow()
                     await CallSessionService(db).end_session(job_id, EndCallReasonEnum.ERROR, failed=True)
+                    await db.commit()
+                if call:
+                    return {"status": call.status, "message": call.error}
         except Exception:
             logger.exception("Failed to update call status")
 
         return {"status": CallStatusEnum.ERROR, "message": str(e)}
 
+    async with db_context() as db:
+        await db.execute(update(Call).where(Call.id == job_id, Call.call_sid.is_(None)).values(call_sid=call_sid))
+        await db.commit()
+        return {"status": await db.scalar(select(Call.status).where(Call.id == job_id)), "call_sid": call_sid}
+
 
 async def _requeue_rate_limited(job_id: UUID) -> dict[str, Any]:
     async with db_context() as db:
-        call = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one_or_none()
+        call = (await lock_and_refresh(db, select(Call).where(Call.id == job_id))).scalar_one_or_none()
+        if call is not None and call.dial_claimed_at:
+            return {"status": call.status, "call_sid": call.call_sid}
         if call is None or call.status != CallStatusEnum.PROCESSING:
             return {"status": CallStatusEnum.CANCELLED, "message": "call no longer processing"}
         if call.campaign_id is not None:

@@ -6,8 +6,10 @@ from sqlalchemy import delete, select
 
 import src.security.jwt as jwt_module
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.identity import WorkspaceMembershipEventTypeEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
@@ -291,6 +293,7 @@ async def test_delete_co_owner_retains_workspace(db_session, create_test_user, m
 async def test_delete_multi_workspace_user_deletes_owned_workspace_and_keeps_joined_workspace(
     db_session,
     create_test_user,
+    create_phone_number,
 ):
     user_service = UserService(db_session)
     workspace_service = WorkspaceService(db_session)
@@ -301,6 +304,20 @@ async def test_delete_multi_workspace_user_deletes_owned_workspace_and_keeps_joi
     await workspace_service.add_member(joined_workspace_id, user.user.id, WorkspaceRoleEnum.MEMBER)
     await db_session.commit()
 
+    owned_phone = await create_phone_number(
+        owner=user,
+        phone_number="+74951000051",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        sip_inbound_trunk_id="IT_owned",
+        sip_dispatch_rule_id="DR_owned",
+    )
+    await create_phone_number(
+        owner=joined_owner,
+        phone_number="+74951000052",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        sip_inbound_trunk_id="IT_joined",
+    )
+
     result = await user_service.delete_user(user.user.id)
 
     assert result is not None
@@ -308,6 +325,15 @@ async def test_delete_multi_workspace_user_deletes_owned_workspace_and_keeps_joi
     assert await user_service.get_user_by_id(user.user.id) is None
     assert await workspace_service.get_workspace_by_id(owned_workspace_id) is None
     assert await workspace_service.get_workspace_by_id(joined_workspace_id) is not None
+    pending = (await db_session.scalars(select(PendingExternalDeletion))).all()
+    assert {(row.kind, row.reference, row.workspace_id) for row in pending} == {
+        (ExternalObjectKindEnum.SIP_TRUNK, f"{owned_phone.id}/+74951000051/in/IT_owned", owned_workspace_id),
+        (
+            ExternalObjectKindEnum.SIP_DISPATCH_RULE,
+            f"{owned_phone.id}/+74951000051/IT_owned/",
+            owned_workspace_id,
+        ),
+    }
     events = (
         await db_session.execute(
             select(WorkspaceMembershipEvent).where(

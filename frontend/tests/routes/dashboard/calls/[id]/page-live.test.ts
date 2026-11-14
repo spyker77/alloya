@@ -125,7 +125,8 @@ async function show(call: CallResponse) {
 		expect(
 			target.querySelector('[aria-label="' + m.whisper_inputlabel() + '"]') ||
 				target.querySelector('[aria-label="' + m.audioplayer_playerlabel() + '"]') ||
-				target.textContent?.includes(m.calls_details_nomessages())
+				target.textContent?.includes(m.calls_details_nomessages()) ||
+				target.textContent?.includes(m.calls_details_contact())
 		).toBeTruthy()
 	);
 	flushSync();
@@ -190,6 +191,30 @@ it('offers workspace choice only for multi-membership call-load failures without
 	}
 	await show(fixture({ status: 'completed', error: 'Ошибка во время звонка' }));
 	expect(target.textContent).not.toContain('Выбрать рабочее пространство');
+});
+
+it.each([
+	['dial_rejected', 'Вызов отклонён', m.calls_details_dial_rejected_hint()],
+	['sip_trunk_failure', 'Сбой SIP-соединения', m.calls_details_sip_trunk_failure_hint()],
+	['busy', 'Занято', null],
+	['no_answer', 'Нет ответа', null]
+] as const)('shows %s once with only the relevant next step', async (end_call_reason, label, hint) => {
+	await show(fixture({ status: 'completed', started_at: null, end_call_reason, outcome: 'no_connection' }));
+	expect(target.textContent?.split(label)).toHaveLength(2);
+	expect(target.textContent).not.toContain(m.calls_details_conversation());
+	expect(target.textContent).not.toContain(m.calls_status_completed());
+	for (const text of [m.calls_details_dial_rejected_hint(), m.calls_details_sip_trunk_failure_hint()]) {
+		expect(target.textContent?.includes(text)).toBe(text === hint);
+	}
+});
+
+it('keeps the refusal visible when the final call refresh fails', async () => {
+	await show(fixture({ started_at: null }));
+	vi.mocked(api.getCall).mockRejectedValueOnce(new Error('Offline'));
+	emit('call_ended', { data: { status: 'completed', outcome: 'no_connection', end_call_reason: 'dial_rejected' } });
+	expect(target.textContent).toContain('Вызов отклонён');
+	expect(target.textContent).not.toContain(m.calls_status_completed());
+	expect(target.textContent).not.toContain(m.calls_details_nomessages());
 });
 
 it('uses native back only for its own list origin and keeps fallback and modified-click links', async () => {
@@ -838,6 +863,8 @@ it('keeps the recording mood axis and handoff boundary through lazy load, playba
 				]
 			})
 		);
+		const legendLabels = Array.from(target.querySelectorAll('span'), (label) => label.textContent.trim());
+		expect(legendLabels.includes(m.calls_speaker_operator())).toBe(operator);
 		if (navigation === 'snapshot') component!.snapshot.restore({ callId: 'call', position: 24 });
 		const slider = target.querySelector<HTMLElement>('[role="slider"]')!;
 		const path = () => slider.querySelector('path[fill="none"]')?.getAttribute('d');

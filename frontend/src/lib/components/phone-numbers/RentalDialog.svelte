@@ -30,7 +30,7 @@
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { SearchSelect } from '#lib/components/ui/search-select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { Check, RefreshCw, Radio } from '@lucide/svelte';
+	import { Check, RefreshCw } from '@lucide/svelte';
 	import { formatMinorAsMajor } from './helpers';
 
 	interface Props {
@@ -258,11 +258,6 @@
 
 {#snippet body()}
 	<form onsubmit={handleSubmit} class="space-y-6">
-		<div class="bg-muted/40 flex items-start gap-3 rounded-lg p-3">
-			<Radio class="text-primary mt-0.5 h-5 w-5 shrink-0" strokeWidth={1.75} />
-			<p class="text-muted-foreground text-sm">{m.settings_phonerental_intro()}</p>
-		</div>
-
 		{#if isLoadingCatalog}
 			<div class="flex items-center justify-center py-8">
 				<Spinner size="sm" class="mr-2" />
@@ -376,7 +371,6 @@
 						...assistants.map((a) => ({ value: a.id, label: a.name }))
 					]}
 				/>
-				<p class="text-muted-foreground text-xs">{m.settings_inboundassistanthint()}</p>
 			</div>
 
 			<div class="space-y-2">

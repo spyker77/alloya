@@ -45,7 +45,7 @@
 		TableRow
 	} from '#lib/components/ui/table/index.js';
 	import { Dialog } from '#lib/components/ui/dialog/index.js';
-	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import { EmptyState } from '#lib/components/ui/empty-state/index.js';
 	import {
 		CircleCheck,
 		Hash,
@@ -74,7 +74,7 @@
 	import AddNumberWizard from './AddNumberWizard.svelte';
 	import ForwardingInstructionsDialog from './ForwardingInstructionsDialog.svelte';
 	import PhoneStatusBadge from './PhoneStatusBadge.svelte';
-	import { canRetest, diagnosticReason, isTransitioning, originatingRentedNumber, sourceLabel } from './helpers';
+	import { sipAction, diagnosticReason, isTransitioning, originatingRentedNumber, sourceLabel } from './helpers';
 
 	interface Props {
 		showAddWizard?: boolean;
@@ -87,7 +87,7 @@
 	let phoneNumbers = $state<PhoneNumber[]>([]);
 
 	const activeCount = $derived(phoneNumbers.filter((p) => p.status === PhoneNumberStatus.ACTIVE).length);
-	const unassignedCount = $derived(phoneNumbers.filter((p) => !p.assistant_id).length);
+	const unassignedCount = $derived(phoneNumbers.filter((p) => p.supports_inbound && !p.assistant_id).length);
 
 	const signatureNumber = $derived(originatingRentedNumber(phoneNumbers));
 	const showSignature = $derived(signatureNumber !== null);
@@ -215,7 +215,7 @@
 			if (!editingPhoneNumber) return;
 			const data: PhoneNumberUpdate = {
 				friendly_name: newPhoneFriendlyName || undefined,
-				assistant_id: newPhoneAssistantId || null
+				...(editingPhoneNumber.supports_inbound && { assistant_id: newPhoneAssistantId || null })
 			};
 			const updated = await updatePhoneNumber({
 				path: { phone_number_id: editingPhoneNumber.id },
@@ -265,7 +265,7 @@
 			phoneNumbers = phoneNumbers.map((p) => (p.id === phone.id ? fresh : p));
 
 			if (result.succeeded) {
-				toast.success(m.settings_phonebyoc_testsucceeded());
+				toast.success(result.reason ?? m.settings_phonebyoc_testsucceeded());
 			} else {
 				toast.error(m.settings_phonebyoc_testfailed({ reason: result.reason ?? '—' }));
 			}
@@ -347,12 +347,42 @@
 	}
 </script>
 
+{#snippet sipControls(phone: PhoneNumber)}
+	{@const action = sipAction(phone)}
+	{@const busy = retryingPhoneIds.has(phone.id) || testingPhoneIds.has(phone.id)}
+	{#if action && phone.status === PhoneNumberStatus.ACTIVE && phone.supports_outbound}
+		<Button variant="outline" size="sm" href={`/dashboard/calls?from=${encodeURIComponent(phone.id)}`}>
+			<Phone aria-hidden="true" />{m.settings_phonebyoc_trial_call()}
+		</Button>
+	{/if}
+	{#if action === 'reconnect'}
+		<Button size="sm" disabled={busy} onclick={() => handleRetry(phone)}>
+			{#if retryingPhoneIds.has(phone.id)}
+				<Spinner size="sm" class="mr-1.5" />{m.settings_phonebyoc_retrying()}
+			{:else}
+				<RotateCcw class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />{m.settings_phonebyoc_retry()}
+			{/if}
+		</Button>
+	{/if}
+{/snippet}
+
 {#snippet phoneActions(phone: PhoneNumber, className: string)}
 	<RowActions
 		class={className}
 		actions={[
+			...(sipAction(phone) && phone.status === PhoneNumberStatus.ACTIVE
+				? [
+						{
+							label: m.settings_phonebyoc_retest(),
+							icon: RefreshCw,
+							busy: testingPhoneIds.has(phone.id),
+							disabled: retryingPhoneIds.has(phone.id),
+							onclick: () => handleTest(phone)
+						}
+					]
+				: []),
 			{ label: m.common_edit(), icon: Pencil, onclick: () => openEditPhoneNumber(phone) },
-			...(phone.source === PhoneNumberSource.BYOC_SIP
+			...(phone.source === PhoneNumberSource.BYOC_SIP && phone.sip_uri
 				? [
 						{
 							label: m.settings_phonebyoc_rotate_password(),
@@ -411,7 +441,7 @@
 {:else if phonesLoad.error}
 	<LoadError onRetry={() => phonesLoad.run()} />
 {:else if phoneNumbers.length === 0}
-	<SectionEmpty icon={Phone} title={m.settings_nophonenumbers()} description={m.settings_nophonenumbersdescempty()} />
+	<EmptyState icon={Phone} title={m.settings_nophonenumbers()} description={m.settings_nophonenumbersdescempty()} />
 {:else}
 	<div class="grid grid-cols-1 gap-3 md:hidden">
 		{#each sortedPhoneNumbers as phone (phone.id)}
@@ -443,7 +473,7 @@
 									{sourceLabel(phone.source).full}
 								</span>
 							</div>
-							{#if phone.assistant_id}
+							{#if phone.supports_inbound && phone.assistant_id}
 								<div class="text-muted-foreground mt-1 text-xs">
 									{getAssistantName(phone.assistant_id)}
 								</div>
@@ -453,7 +483,7 @@
 					</div>
 					{@render rentalDetails(phone)}
 
-					{#if phone.status === PhoneNumberStatus.FAILED && reason}
+					{#if sipAction(phone) === 'reconnect' && reason}
 						<div
 							class="border-error/30 bg-error/5 mt-3 flex items-start gap-2 rounded-md border p-3 text-xs"
 							role="alert"
@@ -468,42 +498,7 @@
 					{/if}
 
 					<div class="mt-3 flex flex-wrap items-center gap-2 border-t pt-3" data-testid="phone-mobile-actions">
-						{#if canRetest(phone)}
-							<Button
-								variant="outline"
-								size="sm"
-								onclick={() => handleTest(phone)}
-								disabled={testingPhoneIds.has(phone.id) ||
-									retryingPhoneIds.has(phone.id) ||
-									isTransitioning(phone.status)}
-							>
-								{#if testingPhoneIds.has(phone.id)}
-									<Spinner size="sm" class="mr-1.5" />
-									{m.settings_phonebyoc_retesting()}
-								{:else}
-									<RefreshCw class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
-									{m.settings_phonebyoc_retest()}
-								{/if}
-							</Button>
-						{/if}
-						{#if phone.source === PhoneNumberSource.BYOC_SIP && phone.status === PhoneNumberStatus.FAILED}
-							<Button
-								variant="default"
-								size="sm"
-								onclick={() => handleRetry(phone)}
-								disabled={retryingPhoneIds.has(phone.id) ||
-									testingPhoneIds.has(phone.id) ||
-									isTransitioning(phone.status)}
-							>
-								{#if retryingPhoneIds.has(phone.id)}
-									<Spinner size="sm" class="mr-1.5" />
-									{m.settings_phonebyoc_retrying()}
-								{:else}
-									<RotateCcw class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
-									{m.settings_phonebyoc_retry()}
-								{/if}
-							</Button>
-						{/if}
+						{@render sipControls(phone)}
 						{#if phone.source === PhoneNumberSource.BYOC_FORWARDING}
 							<Button variant="outline" size="sm" onclick={() => (forwardingInstructionsFor = phone)}>
 								<PhoneForwarded class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
@@ -586,11 +581,11 @@
 									{sourceLabel(phone.source).full}
 								</span>
 							</TableCell>
-							<TableCell>{getAssistantName(phone.assistant_id)}</TableCell>
+							<TableCell>{phone.supports_inbound ? getAssistantName(phone.assistant_id) : '—'}</TableCell>
 							<TableCell>
 								<div class="space-y-1.5">
 									<PhoneStatusBadge status={phone.status} />
-									{#if phone.status === PhoneNumberStatus.FAILED && reason}
+									{#if sipAction(phone) === 'reconnect' && reason}
 										<div
 											class="border-error/30 bg-error/5 flex max-w-xs items-start gap-1.5 rounded-md border p-2 text-xs"
 											role="alert"
@@ -603,42 +598,7 @@
 							</TableCell>
 							<TableCell class="text-right">
 								<div class="flex justify-end gap-2">
-									{#if canRetest(phone)}
-										<Button
-											variant="outline"
-											size="sm"
-											onclick={() => handleTest(phone)}
-											disabled={testingPhoneIds.has(phone.id) ||
-												retryingPhoneIds.has(phone.id) ||
-												isTransitioning(phone.status)}
-										>
-											{#if testingPhoneIds.has(phone.id)}
-												<Spinner size="sm" class="mr-1.5" />
-												{m.settings_phonebyoc_retesting()}
-											{:else}
-												<RefreshCw class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
-												{m.settings_phonebyoc_retest()}
-											{/if}
-										</Button>
-									{/if}
-									{#if phone.source === PhoneNumberSource.BYOC_SIP && phone.status === PhoneNumberStatus.FAILED}
-										<Button
-											variant="default"
-											size="sm"
-											onclick={() => handleRetry(phone)}
-											disabled={retryingPhoneIds.has(phone.id) ||
-												testingPhoneIds.has(phone.id) ||
-												isTransitioning(phone.status)}
-										>
-											{#if retryingPhoneIds.has(phone.id)}
-												<Spinner size="sm" class="mr-1.5" />
-												{m.settings_phonebyoc_retrying()}
-											{:else}
-												<RotateCcw class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
-												{m.settings_phonebyoc_retry()}
-											{/if}
-										</Button>
-									{/if}
+									{@render sipControls(phone)}
 									{#if phone.source === PhoneNumberSource.BYOC_FORWARDING}
 										<Button variant="outline" size="sm" onclick={() => (forwardingInstructionsFor = phone)}>
 											<PhoneForwarded class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
@@ -690,13 +650,13 @@
 >
 	{#if editingPhoneNumber}
 		<form onsubmit={handleUpdatePhoneNumber} class="space-y-6">
-			<div class="space-y-1">
-				<Label class="text-muted-foreground text-xs tracking-wide uppercase">{m.settings_phonenumber()}</Label>
-				<div class="bg-muted border-border flex items-center justify-between gap-3 rounded-lg border p-3">
+			<dl class="space-y-1">
+				<dt class="text-muted-foreground text-xs font-medium tracking-wide uppercase">{m.settings_phonenumber()}</dt>
+				<dd class="bg-muted border-border flex items-center justify-between gap-3 rounded-lg border p-3">
 					<span class="min-w-0 truncate font-mono text-base font-medium">{editingPhoneNumber.phone_number}</span>
 					<CopyButton text={editingPhoneNumber.phone_number} title={m.settings_phone_copy_number()} class="shrink-0" />
-				</div>
-			</div>
+				</dd>
+			</dl>
 
 			<div class="space-y-4">
 				<div class="space-y-2">
@@ -708,20 +668,21 @@
 						disabled={updateAction.isLoading}
 					/>
 				</div>
-				<div class="space-y-2">
-					<Label for="editAssistantId">{m.settings_inboundassistant()}</Label>
-					<Select
-						id="editAssistantId"
-						bind:value={newPhoneAssistantId}
-						disabled={updateAction.isLoading}
-						placeholder={m.settings_noassistant()}
-						options={[
-							{ value: '', label: m.settings_noassistant() },
-							...assistants.map((a) => ({ value: a.id, label: a.name }))
-						]}
-					/>
-					<p class="text-muted-foreground text-xs">{m.settings_inboundassistanthint()}</p>
-				</div>
+				{#if editingPhoneNumber.supports_inbound}
+					<div class="space-y-2">
+						<Label for="editAssistantId">{m.settings_inboundassistant()}</Label>
+						<Select
+							id="editAssistantId"
+							bind:value={newPhoneAssistantId}
+							disabled={updateAction.isLoading}
+							placeholder={m.settings_noassistant()}
+							options={[
+								{ value: '', label: m.settings_noassistant() },
+								...assistants.map((a) => ({ value: a.id, label: a.name }))
+							]}
+						/>
+					</div>
+				{/if}
 			</div>
 
 			<ActionGroup layout="stack" class="border-t pt-4 sm:justify-end">
@@ -760,12 +721,10 @@
 >
 	{#if showRotatePasswordFor}
 		<form onsubmit={handleRotatePassword} class="space-y-4">
-			<div class="space-y-1">
-				<Label class="text-muted-foreground text-xs tracking-wide uppercase">
-					{m.settings_phonenumber()}
-				</Label>
-				<p class="font-mono text-sm">{showRotatePasswordFor.phone_number}</p>
-			</div>
+			<dl class="space-y-1">
+				<dt class="text-muted-foreground text-xs font-medium tracking-wide uppercase">{m.settings_phonenumber()}</dt>
+				<dd class="font-mono text-sm">{showRotatePasswordFor.phone_number}</dd>
+			</dl>
 
 			<div class="space-y-2">
 				<Label for="rotateSipPassword">{m.settings_phonebyoc_rotate_password_newvalue()}</Label>

@@ -1,28 +1,45 @@
 #!/bin/bash
-# Idempotent SIP provisioning — reconciles the catch-all inbound trunk, the outbound trunk, and the dispatch
-# rule from code (create-if-not-exists, matched by name via jq on --json output). Safe to re-run; deploy.sh
-# runs it after the stack is up. The backend resolves the outbound trunk by NAME, so its id may change freely.
-# A *config change* to an existing object (e.g. editing inbound-trunk.json) needs the old one deleted first —
-# `lk sip` has no update; create-if-not-exists won't replace it. Requires `jq` on the host (bootstrap.sh).
-set -e
+set -euo pipefail
 cd "$(dirname "$0")"
 
 LK="docker run --rm -i --network host --env-file ./.env.prod -e LIVEKIT_URL=ws://127.0.0.1:7880 livekit/livekit-cli:v2.16.7"
 
-echo "Waiting for livekit-server to accept SIP API calls..."
-for _ in $(seq 1 30); do $LK sip inbound list </dev/null >/dev/null 2>&1 && break; sleep 2; done
+list_trunks() {
+  $LK sip "$1" list --json </dev/null | jq -ces '
+    if length != 1 then error("Invalid LiveKit inventory") else .[0] end |
+    if . == {} then [] else .items end |
+    if type == "array" and all(.[]; (.sipTrunkId | type == "string" and length > 0))
+    then . else error("Invalid trunk list") end'
+}
 
-if ! $LK sip inbound list --json </dev/null 2>/dev/null | jq -e '.items[] | select(.name == "exolve-inbound")' >/dev/null; then
+echo "Waiting for the SIP listener and server API..."
+for attempt in $(seq 1 30); do
+  if ss -Hluen 'sport = :5060' | grep -Eq ' uid:31061( |$)' && $LK sip inbound list </dev/null >/dev/null 2>&1; then
+    break
+  fi
+  if [[ $attempt == 30 ]]; then
+    echo "SIP listener or server API unavailable" >&2
+    exit 1
+  fi
+  sleep 2
+done
+
+platform_trunk_count() {
+  list_trunks "$1" | jq -er --arg name "$2" '
+    map(select(.name == $name)) | length |
+    if . > 1 then error("Duplicate platform trunk: " + $name) else . end'
+}
+
+inbound_count=$(platform_trunk_count inbound exolve-inbound)
+outbound_count=$(platform_trunk_count outbound exolve-outbound)
+if [[ $inbound_count == 0 ]]; then
   echo "Creating inbound trunk (catch-all)..."
   $LK sip inbound create - <./inbound-trunk.json
 fi
 
-if ! $LK sip outbound list --json </dev/null 2>/dev/null | jq -e '.items[] | select(.name == "exolve-outbound")' >/dev/null; then
+if [[ $outbound_count == 0 ]]; then
   echo "Creating outbound trunk..."
   $LK sip outbound create --name exolve-outbound --address 80.75.130.99 --numbers "*" </dev/null
 fi
-
-# The individual dispatch rule (exolve-inbound-dispatch → alloya-call_…) is owned by the dispatcher: it reconciles
-# the rule against the current trunk id and prefix at every start, so nothing here binds by id.
 
 echo "Provisioning reconciled."

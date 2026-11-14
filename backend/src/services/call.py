@@ -6,7 +6,7 @@ from time import monotonic
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import Float, and_, case, func, literal, null, or_, select, text, true, tuple_, union_all, update
+from sqlalchemy import Float, and_, case, func, literal, null, or_, select, text, true, tuple_, union_all
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +19,7 @@ from src.enums.telephony import (
     CallDirectionEnum,
     CallOutcomeEnum,
     CallSearchFieldEnum,
+    CallSessionStatusEnum,
     CallStatusEnum,
     EndCallReasonEnum,
     InboundCallErrorEnum,
@@ -27,11 +28,13 @@ from src.enums.telephony import (
     SentimentEnum,
     SpeakerEnum,
 )
-from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_call_id
-from src.infrastructure.db import get_db
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_call_id, outbound_room_name
+from src.infrastructure.db import get_db, lock_and_refresh, lock_row_keys, lock_shared_rows
 from src.models.assistant import Assistant
 from src.models.call import Call
+from src.models.call_session import CallSession
 from src.models.message import Message
+from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.schemas.assistant import can_transfer_to_human
 from src.schemas.call import (
@@ -44,11 +47,15 @@ from src.schemas.call import (
     TeammateRef,
 )
 from src.schemas.dial import DialRequestIdentity
+from src.schemas.live_events import LiveCallEndedData, LiveCallEndedEvent
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
 from src.services.call_state import cancel_pending_call, terminalize_call
-from src.services.phone_number import PhoneNumberService
+from src.services.dial_errors import NoPhoneNumber
+from src.services.live import publish_workspace_event
+from src.services.phone_number import PhoneNumberService, outbound_phones
 from src.services.telephony_termination import terminate_call_leg
+from src.services.webhook import kick_webhook_dispatch
 from src.utils.db_utils import paginate
 from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import utcnow
@@ -183,14 +190,20 @@ class CallService:
         call_id = outbound_call_id(session_id)
         if call_id is None:
             return None
-        result = await self.db.execute(
-            select(Call).where(
-                Call.id == call_id,
-                Call.direction == CallDirectionEnum.OUTGOING,
-                Call.status == CallStatusEnum.PROCESSING,
+        call = (
+            await lock_and_refresh(
+                self.db,
+                select(Call).where(
+                    Call.id == call_id,
+                    Call.direction == CallDirectionEnum.OUTGOING,
+                    Call.status == CallStatusEnum.PROCESSING,
+                ),
             )
-        )
-        return result.scalar_one_or_none()
+        ).scalar_one_or_none()
+        if call is not None and not call.call_sid:
+            call.call_sid = outbound_room_name(call_id)
+        await self.db.commit()
+        return call
 
     async def hangup_call(self, call: Call) -> HangupResponse:
         terminated = await terminate_call_leg(call)
@@ -257,19 +270,55 @@ class CallService:
 
     @staticmethod
     async def finalize_unanswered_outbound(db: AsyncSession, call_id: UUID, end_reason: EndCallReasonEnum) -> bool:
-        result = await db.execute(
-            update(Call)
-            .where(Call.id == call_id, Call.status == CallStatusEnum.PROCESSING)
-            .values(
-                status=CallStatusEnum.COMPLETED,
-                end_call_reason=end_reason,
-                outcome=CallOutcomeEnum.NO_CONNECTION,
-                ended_at=utcnow(),
-                duration=0,
+        call = (
+            await lock_and_refresh(
+                db,
+                select(Call).where(
+                    Call.id == call_id,
+                    Call.direction == CallDirectionEnum.OUTGOING,
+                    Call.started_at.is_(None),
+                    or_(
+                        Call.status == CallStatusEnum.PROCESSING,
+                        and_(
+                            Call.status == CallStatusEnum.ERROR,
+                            Call.end_call_reason == EndCallReasonEnum.HEARTBEAT_TIMEOUT,
+                        ),
+                    ),
+                ),
             )
-        )
+        ).scalar_one_or_none()
+        if call is None or await db.scalar(
+            select(CallSession.id).where(
+                CallSession.call_id == call_id,
+                CallSession.status == CallSessionStatusEnum.ACTIVE,
+            )
+        ):
+            await db.commit()
+            return False
+        workspace_id = call.workspace_id
+        call.status = CallStatusEnum.COMPLETED
+        call.end_call_reason = end_reason
+        call.call_sid = call.call_sid or outbound_room_name(call_id)
+        call.error = None
+        call.outcome = CallOutcomeEnum.NO_CONNECTION
+        call.duration = 0
+        call.ended_at = call.ended_at or utcnow()
+        await CallSessionService(db).end_session(call_id, end_reason)
         await db.commit()
-        return result.rowcount == 1
+        await kick_webhook_dispatch()
+        await publish_workspace_event(
+            workspace_id,
+            LiveCallEndedEvent(
+                call_id=str(call_id),
+                data=LiveCallEndedData(
+                    status=CallStatusEnum.COMPLETED,
+                    end_call_reason=end_reason,
+                    duration=0,
+                    outcome=CallOutcomeEnum.NO_CONNECTION,
+                ),
+            ),
+        )
+        return True
 
     async def find_by_client_reference(self, workspace_id: UUID, client_reference: str) -> Call | None:
         result = await self.db.execute(
@@ -293,7 +342,17 @@ class CallService:
         client_reference: str | None = None,
         call_variables: dict | None = None,
     ) -> OutboundCallCreation:
-        billing_currency = (await self.db.get_one(Workspace, assistant_config.workspace_id)).billing_currency
+        workspace_id = assistant_config.workspace_id
+        billing_currency = (
+            await lock_row_keys(self.db, select(Workspace.billing_currency).where(Workspace.id == workspace_id))
+        ).scalar_one()
+        if phone_number_id is not None:
+            source = outbound_phones(workspace_id).where(
+                PhoneNumber.id == phone_number_id,
+                PhoneNumber.phone_number == outgoing_number,
+            )
+            if (await lock_shared_rows(self.db, source)).scalar_one_or_none() is None:
+                raise NoPhoneNumber()
 
         call = self.build_outbound_call(
             called_number=called_number,
@@ -330,9 +389,8 @@ class CallService:
                 .returning(Call)
             )
         ).scalar_one_or_none()
-        await self.db.commit()
-
         if inserted is None:
+            await self.db.commit()
             existing = await self.find_by_client_reference(assistant_config.workspace_id, client_reference)
             if existing is None:
                 raise CallSetupError()
@@ -344,6 +402,8 @@ class CallService:
                 phone_number_id=phone_number_id,
                 workspace_id=assistant_config.workspace_id,
             )
+        else:
+            await self.db.commit()
 
         logger.info(f"Created outbound call {call.id}" + (f", scheduled for {scheduled_at}" if scheduled_at else ""))
         return OutboundCallCreation(call, True)
@@ -394,34 +454,27 @@ class CallService:
         assistant_config: AssistantConfig,
         phone_number_id: UUID,
     ) -> Call:
-        existing = (await self.db.execute(select(Call).where(Call.call_sid == call_sid))).scalar_one_or_none()
-        if existing is not None:
-            logger.info(f"Inbound webhook replay for call_sid {call_sid}; reusing call {existing.id}")
-            return existing
-
         billing_currency = (await self.db.get_one(Workspace, assistant_config.workspace_id)).billing_currency
-
-        call = Call(
-            direction=CallDirectionEnum.INCOMING,
-            called_number=normalize_to_e164(called_number),
-            outgoing_number=normalize_to_e164(calling_number),
-            assistant_id=assistant_id,
-            team_id=assistant_config.team_id,
-            assistant_config=assistant_config.model_dump(mode="json"),
-            workspace_id=assistant_config.workspace_id,
-            phone_number_id=phone_number_id,
-            status=CallStatusEnum.PROCESSING,
-            call_sid=call_sid,
-            currency=billing_currency,
+        call = await self.db.scalar(
+            pg_insert(Call)
+            .values(
+                direction=CallDirectionEnum.INCOMING,
+                called_number=normalize_to_e164(called_number),
+                outgoing_number=normalize_to_e164(calling_number),
+                assistant_id=assistant_id,
+                team_id=assistant_config.team_id,
+                assistant_config=assistant_config.model_dump(mode="json"),
+                workspace_id=assistant_config.workspace_id,
+                phone_number_id=phone_number_id,
+                status=CallStatusEnum.PROCESSING,
+                call_sid=call_sid,
+                currency=billing_currency,
+            )
+            .on_conflict_do_nothing(index_elements=[Call.call_sid], index_where=Call.call_sid.is_not(None))
+            .returning(Call)
         )
-        self.db.add(call)
-        try:
-            await self.db.commit()
-        except IntegrityError:
-            await self.db.rollback()
-            existing = (await self.db.execute(select(Call).where(Call.call_sid == call_sid))).scalar_one()
-            logger.info(f"Inbound webhook race for call_sid {call_sid}; reusing call {existing.id}")
-            return existing
+        if call is None:
+            return (await self.db.scalars(select(Call).where(Call.call_sid == call_sid))).one()
 
         await self.session_service.acquire_slot(
             call_id=call.id,
@@ -432,10 +485,21 @@ class CallService:
         logger.info(f"Created incoming call {call.id}")
         return call
 
-    async def process_inbound_call(self, called_number: str, calling_number: str, call_sid: str) -> InboundCallResult:
-        phone_record = await self.phone_service.get_phone_number_by_number_any_status(called_number)
+    async def process_inbound_call(
+        self,
+        called_number: str,
+        calling_number: str,
+        call_sid: str,
+        trunk_id: str,
+        platform_ingress: bool,
+    ) -> InboundCallResult:
+        phone_record = await self.phone_service.get_inbound_phone(called_number)
 
-        if not phone_record:
+        if phone_record and (phone_record.sip_uri or phone_record.sip_inbound_trunk_id):
+            admitted = bool(trunk_id and trunk_id == phone_record.sip_inbound_trunk_id)
+        else:
+            admitted = bool(trunk_id and platform_ingress)
+        if not phone_record or not admitted:
             return InboundCallResult(
                 success=False,
                 error_code=InboundCallErrorEnum.UNKNOWN_NUMBER,

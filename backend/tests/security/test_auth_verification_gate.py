@@ -32,6 +32,7 @@ GATED_ROUTES = [
     ("POST", "/api/calls/test"),
     ("POST", "/api/phone-numbers/rental"),
     ("POST", "/api/phone-numbers/byoc/forwarding"),
+    ("POST", "/api/phone-numbers/byoc/sip"),
     ("POST", "/api/billing/subscribe"),
     ("POST", "/api/billing/topup"),
     ("POST", "/api/billing/topup/invoice"),
@@ -53,7 +54,6 @@ NEVER_GATED_ROUTES = [
     ("POST", "/api/billing/resume"),
     ("GET", "/api/billing/subscription"),
     ("GET", "/api/phone-numbers"),
-    ("POST", "/api/phone-numbers/byoc/external"),
 ]
 
 

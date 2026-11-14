@@ -6,6 +6,7 @@
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import HighlightedSnippet from '#lib/components/calls/highlighted-snippet.svelte';
 	import {
+		journalStatus,
 		callCostLabel,
 		callDirectionLabel,
 		callSentimentLabel,
@@ -14,10 +15,11 @@
 	import { onMount, untrack } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import type { Snapshot } from './$types';
-	import { page } from '$app/state';
-	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '#lib/api/generated/index.js';
+	import { navigating, page } from '$app/state';
+	import { cancelCall, hangupCall, listCalls, listPhoneNumbers, queueDialRequest } from '#lib/api/generated/index.js';
 	import type {
 		CallSummaryResponse as Call,
+		DialRequest,
 		CallStatusEnum,
 		CallDirectionEnum,
 		SentimentEnum
@@ -82,7 +84,7 @@
 		toggleSort,
 		type SortDirection
 	} from '#lib/utils/index.js';
-	import { STATUS_PRIORITY, CallStatus, CallDirection, Sentiment } from '#lib/constants.js';
+	import { STATUS_PRIORITY, CallStatus, CallDirection, Sentiment, PhoneNumberStatus } from '#lib/constants.js';
 	import { createResource } from '#lib/utils/resource.svelte.js';
 	import { createFilteredList } from '#lib/utils/filtered-list.svelte.js';
 	import { callDetailHref, isPlainCallNavigation } from '#lib/utils/call-deeplink.js';
@@ -92,7 +94,9 @@
 	const calls: Call[] = $derived(data.calls);
 	let assistants = $derived(data.assistants);
 	let summary = $derived(data.summary);
-	const hasCalls = $derived((summary?.total_calls ?? 0) > 0 || Boolean(data.callsError));
+	const showJournal = $derived(
+		(summary?.total_calls ?? 0) > 0 || Boolean(data.filters.assistant_id || data.callsError)
+	);
 	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
 	let showNewCallForm = $state(false);
 	let hangingUpCallId = $state<string | null>(null);
@@ -107,6 +111,7 @@
 	);
 
 	let searchQuery = $state(untrack(() => data.filters.search ?? ''));
+	let assistantFilter = $state(untrack(() => data.filters.assistant_id));
 	let statusFilter = $state<string>(untrack(() => data.filters.status ?? 'all'));
 	let directionFilter = $state<string>(untrack(() => data.filters.direction ?? 'all'));
 	let sentimentFilter = $state<string>(untrack(() => data.filters.sentiment ?? 'all'));
@@ -119,6 +124,7 @@
 			syncedFilters = filters;
 			if (filterNavigation?.url === page.url.href) return;
 			searchQuery = filters.search ?? '';
+			assistantFilter = filters.assistant_id;
 			statusFilter = filters.status ?? 'all';
 			directionFilter = filters.direction ?? 'all';
 			sentimentFilter = filters.sentiment ?? 'all';
@@ -157,14 +163,41 @@
 	}
 
 	let toNumber = $state('');
-	let selectedAssistantId = $derived(data.assistants[0]?.id ?? '');
+	const dialNumbers = createResource(async (signal) => {
+		const phones = await collectPaged((page, page_size) =>
+			listPhoneNumbers({ query: { page, page_size }, signal, throwOnError: true })
+		);
+		return phones.filter((phone) => phone.status === PhoneNumberStatus.ACTIVE && phone.supports_outbound);
+	});
+	let fromNumberId = $state('');
+	const selectedNumberId = $derived.by(() => {
+		const numbers = dialNumbers.data ?? [];
+		if (fromNumberId) return numbers.find((phone) => phone.id === fromNumberId)?.id ?? '';
+		return numbers.length === 1 ? numbers[0].id : '';
+	});
+	const missingNumber = $derived(Boolean(fromNumberId && !selectedNumberId));
+	let previousDial: DialRequest | undefined;
+	function setDialForm(open: boolean, numberId: string) {
+		previousDial = undefined;
+		fromNumberId = numberId;
+		showNewCallForm = open;
+		dialNumbers.reset();
+		if (open) void dialNumbers.run();
+	}
+
+	let dialAssistantId = $state('');
+	const selectedAssistantId = $derived(
+		dialAssistantId ? (assistantById.get(dialAssistantId)?.id ?? '') : (assistants[0]?.id ?? '')
+	);
 	let phoneError = $state('');
 
-	const hasSelectedFilters = $derived(statusFilter !== 'all' || directionFilter !== 'all' || sentimentFilter !== 'all');
+	const hasSelectedFilters = $derived(
+		Boolean(assistantFilter) || statusFilter !== 'all' || directionFilter !== 'all' || sentimentFilter !== 'all'
+	);
 
 	function buildFilterParams() {
 		return {
-			assistant_id: page.url.searchParams.get('assistant_id') || undefined,
+			assistant_id: assistantFilter,
 			search: searchQuery || undefined,
 			status: statusFilter === 'all' ? undefined : (statusFilter as CallStatusEnum),
 			direction: directionFilter === 'all' ? undefined : (directionFilter as CallDirectionEnum),
@@ -268,8 +301,9 @@
 
 	const exportAction = createResource(
 		async () => {
+			const filters = data.filters;
 			const allCalls = await collectPaged((p, ps) =>
-				listCalls({ query: { page: p, page_size: ps, ...buildFilterParams() }, throwOnError: true })
+				listCalls({ query: { page: p, page_size: ps, ...filters }, throwOnError: true })
 			);
 			if (allCalls.length === 0) return;
 
@@ -287,7 +321,7 @@
 				callDirectionLabel(call.direction),
 				call.called_number,
 				call.outgoing_number,
-				callStatusLabel(call.status),
+				callStatusLabel(journalStatus(call)),
 				call.sentiment ? callSentimentLabel(call.sentiment) : '',
 				formatDuration(call.duration ?? 0, 'short'),
 				typeof call.billed_cost === 'number' ? minorToMajor(call.billed_cost).toFixed(2) : '',
@@ -311,6 +345,7 @@
 	}
 
 	function clearFilters() {
+		assistantFilter = undefined;
 		searchQuery = '';
 		statusFilter = 'all';
 		directionFilter = 'all';
@@ -321,11 +356,21 @@
 	const goToPage = (targetPage: number) => list.goTo(targetPage);
 
 	const dialAction = createResource(
-		async () => {
-			const newCall = await queueDialRequest({
-				body: { called_number: toNumber, assistant_id: selectedAssistantId },
-				throwOnError: true
-			});
+		async (signal) => {
+			if (
+				previousDial?.called_number !== toNumber ||
+				previousDial.assistant_id !== selectedAssistantId ||
+				previousDial.phone_number_id !== selectedNumberId
+			) {
+				previousDial = {
+					called_number: toNumber,
+					assistant_id: selectedAssistantId,
+					phone_number_id: selectedNumberId,
+					client_reference: crypto.randomUUID()
+				};
+			}
+			const newCall = await queueDialRequest({ body: previousDial, signal, throwOnError: true });
+			if (signal.aborted || (navigating.to && navigating.to.url.pathname !== page.url.pathname)) return;
 			toast.success(m.toasts_callinitiated());
 			await navigateToCall({ id: newCall.call_id });
 		},
@@ -344,7 +389,7 @@
 			phoneError = blocked === 'country' ? m.calls_form_destinationcountry() : m.calls_form_destinationpremium();
 			return;
 		}
-		if (!selectedAssistantId) return;
+		if (!selectedAssistantId || !selectedNumberId || dialNumbers.isLoading || dialAction.isLoading) return;
 		await dialAction.run();
 	}
 
@@ -376,15 +421,36 @@
 		}
 	}
 
-	onMount(() => list.dispose);
+	onMount(() => {
+		const url = new URL(page.url.href);
+		const from = url.searchParams.get('from');
+		if (from) {
+			setDialForm(true, from);
+			url.searchParams.delete('from');
+			void goto(url, { replace: true, reset: false, state: page.state });
+		}
+		return () => {
+			list.dispose();
+			dialNumbers.reset();
+			dialAction.reset();
+		};
+	});
 </script>
 
 <DashboardPageMeta title={m.calls_title()} />
 
 <div class="space-y-6">
 	<PageHeader title={m.calls_title()}>
+		{#snippet descriptionExtra()}
+			{#if data.filters.assistant_id}
+				{@const name = assistantById.get(data.filters.assistant_id)?.name}
+				<p class="text-muted-foreground text-sm wrap-anywhere">
+					{name ? `${m.calls_table_assistant()}: ${name}` : m.calls_filters_assistant_calls()}
+				</p>
+			{/if}
+		{/snippet}
 		{#snippet actions()}
-			<Button onclick={() => (showNewCallForm = !showNewCallForm)}>
+			<Button onclick={() => setDialForm(!showNewCallForm, '')} disabled={dialAction.isLoading}>
 				{#if showNewCallForm}
 					{m.common_cancel()}
 				{:else}
@@ -424,17 +490,55 @@
 						</div>
 						<div class="space-y-2">
 							<Label for="assistant">{m.calls_table_assistant()} *</Label>
-							<Select
-								id="assistant"
-								bind:value={selectedAssistantId}
-								disabled={dialAction.isLoading}
-								options={assistants.map((a) => ({ value: a.id, label: a.name }))}
-							/>
+							{#if assistants.length}
+								<Select
+									id="assistant"
+									value={selectedAssistantId}
+									onchange={(id) => (dialAssistantId = id)}
+									disabled={dialAction.isLoading}
+									options={assistants.map((a) => ({ value: a.id, label: a.name }))}
+								/>
+							{:else}
+								<Button variant="outline" href="/dashboard/assistants/new">{m.assistants_hire()}</Button>
+							{/if}
 						</div>
 					</div>
 
+					{#if dialNumbers.error}
+						<LoadError
+							message={dialNumbers.error}
+							onRetry={() => void dialNumbers.run()}
+							retrying={dialNumbers.isLoading}
+						/>
+					{:else if dialNumbers.data?.length}
+						{#if dialNumbers.data.length > 1 || missingNumber}
+							<div class="space-y-2">
+								{#if missingNumber}
+									<p class="text-muted-foreground text-sm" role="status">{m.calls_form_from_unavailable()}</p>
+								{/if}
+								<Label for="fromNumber">{m.calls_form_fromnumber()}</Label>
+								<Select
+									id="fromNumber"
+									value={selectedNumberId}
+									onchange={(value) => (fromNumberId = value)}
+									placeholder={m.calls_form_fromnumber()}
+									disabled={dialAction.isLoading}
+									options={dialNumbers.data.map((phone) => ({ value: phone.id, label: phone.phone_number }))}
+								/>
+							</div>
+						{:else}
+							<p class="text-muted-foreground text-sm">
+								{m.calls_form_fromnumber()} · {dialNumbers.data[0].phone_number}
+							</p>
+						{/if}
+					{:else if dialNumbers.data}
+						<p class="text-muted-foreground text-sm">{m.calls_form_nooutbound()}</p>
+					{/if}
 					<ActionGroup layout="stack">
-						<Button type="submit" disabled={dialAction.isLoading || !selectedAssistantId || !toNumber.trim()}>
+						<Button
+							type="submit"
+							disabled={dialAction.isLoading || !selectedAssistantId || !selectedNumberId || !toNumber.trim()}
+						>
 							{#if dialAction.isLoading}
 								<Spinner />
 							{/if}
@@ -446,7 +550,7 @@
 		</Card>
 	{/if}
 
-	{#if hasCalls}
+	{#if summary && showJournal}
 		<div class="grid gap-4 @xl:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-5">
 			<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 				{#snippet value()}{summary?.total_calls ?? 0}{/snippet}
@@ -475,7 +579,7 @@
 		</div>
 	{/if}
 
-	{#if hasCalls}
+	{#if showJournal}
 		<FilterBar
 			bind:searchValue={searchQuery}
 			searchPlaceholder={m.calls_filters_searchplaceholder()}
@@ -542,7 +646,7 @@
 	<div aria-busy={list.isLoading}>
 		{#if data.callsError || list.error}
 			<LoadError message={data.callsError || list.error} onRetry={refreshCalls} retrying={list.isLoading} />
-		{:else if !hasCalls}
+		{:else if !showJournal}
 			<EmptyState icon={Phone} title={m.calls_nocalls()} description={m.calls_nocallsdescription()}>
 				{#snippet actions()}
 					{#if assistants.length === 0}
@@ -638,7 +742,7 @@
 													{/if}
 												</div>
 												<div class="flex flex-col items-end gap-1">
-													<StatusBadge kind="call" status={call.status} />
+													<StatusBadge kind="call" status={journalStatus(call)} />
 													{#if call.sentiment}
 														<Badge
 															variant={call.sentiment === Sentiment.POSITIVE
@@ -782,7 +886,7 @@
 											<TableLinkCell {...link}>{formatDuration(call.duration)}</TableLinkCell>
 											<TableLinkCell {...link}>{callCostLabel(call.billed_cost, call.currency)}</TableLinkCell>
 											<TableLinkCell {...link}>
-												<StatusBadge kind="call" status={call.status} />
+												<StatusBadge kind="call" status={journalStatus(call)} />
 											</TableLinkCell>
 											<TableLinkCell {...link}>
 												{#if call.sentiment}

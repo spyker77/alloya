@@ -27,6 +27,7 @@ from src.schemas.call import AssistantConfigSnapshot, CallSummaryResponse
 from src.services.assistant import AssistantService
 from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
+from src.services.call_session import CallSessionService
 from src.services.demo import DEMO_WORKSPACE_SLUG
 
 
@@ -446,6 +447,8 @@ async def test_process_inbound_call_success(create_assistant, create_phone_numbe
     await db_session.commit()
 
     result = await call_service.process_inbound_call(
+        trunk_id="ST_platform",
+        platform_ingress=True,
         called_number="+70005550200",
         calling_number="+70008887777",
         call_sid="CA_INBOUND_SLOT_TEST",
@@ -472,7 +475,13 @@ async def test_process_inbound_call_is_idempotent_on_webhook_replay(
     await create_phone_number(phone_number="+70005550210", assistant_id=assistant.id)
     await db_session.commit()
 
-    args = {"called_number": "+70005550210", "calling_number": "+70008887777", "call_sid": "CA_REPLAY_TEST"}
+    args = {
+        "called_number": "+70005550210",
+        "calling_number": "+70008887777",
+        "call_sid": "CA_REPLAY_TEST",
+        "trunk_id": "ST_platform",
+        "platform_ingress": True,
+    }
     first = await call_service.process_inbound_call(**args)
     second = await call_service.process_inbound_call(**args)
 
@@ -485,6 +494,8 @@ async def test_process_inbound_call_is_idempotent_on_webhook_replay(
 async def test_process_inbound_call_unknown_number(db_session):
     call_service = CallService(db_session)
     result = await call_service.process_inbound_call(
+        trunk_id="ST_platform",
+        platform_ingress=True,
         called_number="+70009999999",
         calling_number="+70008887777",
         call_sid="CA_UNKNOWN_NUMBER",
@@ -500,6 +511,8 @@ async def test_process_inbound_call_on_an_unclaimed_pool_number(create_phone_num
     await db_session.commit()
 
     result = await CallService(db_session).process_inbound_call(
+        trunk_id="ST_platform",
+        platform_ingress=True,
         called_number="+70005550001",
         calling_number="+70008887777",
         call_sid="CA_UNCLAIMED",
@@ -520,6 +533,8 @@ async def test_process_inbound_call_inactive_number(create_assistant, create_pho
     await db_session.commit()
 
     result = await call_service.process_inbound_call(
+        trunk_id="ST_platform",
+        platform_ingress=True,
         called_number="+70005550202",
         calling_number="+70008887777",
         call_sid="CA_INACTIVE_NUMBER",
@@ -535,6 +550,8 @@ async def test_process_inbound_call_no_assistant(create_phone_number, test_user,
     await db_session.commit()
 
     result = await call_service.process_inbound_call(
+        trunk_id="ST_platform",
+        platform_ingress=True,
         called_number="+70005550203",
         calling_number="+70008887777",
         call_sid="CA_NO_ASSISTANT",
@@ -552,6 +569,8 @@ async def test_process_inbound_call_billing_inactive(create_assistant, create_ph
 
     with patch("src.services.call.can_workspace_make_calls", AsyncMock(return_value=(False, "no active subscription"))):
         result = await call_service.process_inbound_call(
+            trunk_id="ST_platform",
+            platform_ingress=True,
             called_number="+70005550204",
             calling_number="+70008887777",
             call_sid="CA_BILLING_INACTIVE",
@@ -630,12 +649,38 @@ async def test_finalize_unanswered_skips_connected_call(db_session, test_user, t
     assert call.end_call_reason is None
 
 
-async def test_finalize_unanswered_records_busy_disposition(db_session, test_user, test_assistant):
+@pytest.mark.parametrize("activated_first", [False, True])
+async def test_media_claim_and_dial_rejection_have_one_owner(db_session, test_user, test_assistant, activated_first):
     call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
-    won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.BUSY)
-    assert won is True
+    sessions = CallSessionService(db_session)
+    await sessions.acquire_slot(call.id, None, call.workspace_id)
+    if activated_first:
+        assert await sessions.activate_session(call.id, {})
+    assert (
+        await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.DIAL_REJECTED)
+        is not activated_first
+    )
+    if not activated_first:
+        assert await sessions.activate_session(call.id, {}) is None
     await db_session.refresh(call)
-    assert call.end_call_reason == EndCallReasonEnum.BUSY
+    assert call.end_call_reason == (None if activated_first else EndCallReasonEnum.DIAL_REJECTED)
+
+
+@pytest.mark.parametrize("watchdog_first", [False, True])
+async def test_refused_dial_survives_watchdog_in_either_order(db_session, test_user, test_assistant, watchdog_first):
+    call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
+    sessions = CallSessionService(db_session)
+    if watchdog_first:
+        await sessions._terminalize_wedged_calls([call.id])
+    assert await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.DIAL_REJECTED)
+    if not watchdog_first:
+        await sessions._terminalize_wedged_calls([call.id])
+    await db_session.refresh(call)
+    assert (call.end_call_reason, call.duration, call.outcome) == (
+        EndCallReasonEnum.DIAL_REJECTED,
+        0,
+        CallOutcomeEnum.NO_CONNECTION,
+    )
 
 
 async def test_a_blocked_inbound_call_is_recorded_not_silently_dropped(
@@ -650,6 +695,8 @@ async def test_a_blocked_inbound_call_is_recorded_not_silently_dropped(
 
     with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(False, "Баланс исчерпан."))):
         result = await service.process_inbound_call(
+            trunk_id="ST_platform",
+            platform_ingress=True,
             called_number=phone.phone_number,
             calling_number="+70005550000",
             call_sid="CA_blocked_1",
@@ -671,6 +718,8 @@ async def test_a_blocked_call_is_recorded_once_per_sid(db_session, test_user, cr
     with patch("src.services.call.can_workspace_make_calls", new=AsyncMock(return_value=(False, "Баланс исчерпан."))):
         for _ in range(2):
             await service.process_inbound_call(
+                trunk_id="ST_platform",
+                platform_ingress=True,
                 called_number=phone.phone_number,
                 calling_number="+70005550000",
                 call_sid="CA_blocked_2",

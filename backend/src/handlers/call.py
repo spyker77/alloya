@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, assert_never
+from uuid import UUID
 
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
@@ -27,7 +28,7 @@ from src.ai.prompt_assembler import (
     callback_context_block,
 )
 from src.enums.billing import CostCategoryEnum
-from src.enums.campaign import ScheduleTypeEnum
+from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.conversion import ConversionGoalEnum
 from src.enums.live import WhisperDeliveryStatusEnum
@@ -89,13 +90,15 @@ from src.handlers.call_helpers.turn_engine import (
     TurnEngine,
     send_truncate,
 )
-from src.infrastructure.db import db_context, lock_rows
+from src.infrastructure.db import db_context, lock_row_keys, lock_rows, lock_shared_rows
 from src.infrastructure.storage import delete_file, get_file, recording_storage_key, save_file
 from src.infrastructure.transcription import TranscriptUpdate, get_speech_transcriber
 from src.models.call import Call
 from src.models.call_session import CallSession
+from src.models.campaign import Campaign
 from src.models.message import Message
 from src.models.pending_external_deletion import PendingExternalDeletion
+from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.schemas.assistant import can_transfer_to_human
 from src.schemas.call import ACTION_RESULT_UNAVAILABLE, AssistantConfig, public_action_outcome
@@ -122,6 +125,7 @@ from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
 from src.services.demo import DEMO_WORKSPACE_SLUG
 from src.services.live import LiveConnectionManager, publish_whisper_availability, publish_workspace_event
+from src.services.phone_number import is_platform_number, outbound_phones
 from src.services.telephony_cost import TransferLeg
 from src.services.webhook import kick_webhook_dispatch
 from src.taskiq.tasks.email import send_transcript_email_task
@@ -918,7 +922,41 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 variables["callback_notes"] = notes
             owner_id, owner_config = self._callback_owner()
             async with db_context() as db:
-                if rescheduling and await self._move_scheduled_callback(db, called_number, callback_dt, variables):
+                if (
+                    await lock_row_keys(db, select(Workspace.id).where(Workspace.id == call.workspace_id))
+                ).scalar_one_or_none() is None:
+                    return False
+                if call.campaign_id is not None:
+                    campaign = select(Campaign.status).where(
+                        Campaign.id == call.campaign_id,
+                        Campaign.workspace_id == call.workspace_id,
+                    )
+                    if (await lock_shared_rows(db, campaign)).scalar_one_or_none() in (
+                        None,
+                        CampaignStatusEnum.STOPPED,
+                    ):
+                        return False
+                phone_id = call.phone_number_id
+                if phone_id is not None or not is_platform_number(outgoing_number):
+                    candidates = (
+                        outbound_phones(call.workspace_id)
+                        .order_by(
+                            (PhoneNumber.phone_number == outgoing_number).desc(), PhoneNumber.created_at, PhoneNumber.id
+                        )
+                        .limit(1)
+                    )
+                    phone = (await lock_shared_rows(db, candidates)).scalar_one_or_none()
+                    if phone is None:
+                        return False
+                    phone_id, outgoing_number = phone.id, phone.phone_number
+                if rescheduling and await self._move_scheduled_callback(
+                    db,
+                    called_number,
+                    callback_dt,
+                    variables,
+                    phone_id,
+                    outgoing_number,
+                ):
                     logger.info(f"Call {self.call_id} - Callback moved to {callback_dt:%Y-%m-%d %H:%M}")
                     return True
                 db.add(
@@ -934,7 +972,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                         call_variables=variables,
                         parent_call_id=call.id,
                         retry_count=0,
-                        phone_number_id=call.phone_number_id,
+                        phone_number_id=phone_id,
                         schedule_type=ScheduleTypeEnum.SCHEDULED,
                         scheduled_at=callback_dt,
                         status=CallStatusEnum.SCHEDULED,
@@ -977,6 +1015,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
         called_number: str,
         callback_dt: datetime,
         variables: dict[str, Any],
+        phone_id: UUID | None,
+        outgoing_number: str,
     ) -> bool:
         pending = (
             await lock_rows(
@@ -992,6 +1032,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if pending is None:
             return False
         pending.scheduled_at = callback_dt
+        pending.phone_number_id = phone_id
+        pending.outgoing_number = outgoing_number
         pending.called_number = called_number
         pending.call_variables = {**(pending.call_variables or {}), **variables}
         await db.commit()
@@ -1656,6 +1698,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     call_id=str(self.call.id),
                     data=LiveCallEndedData(
                         status=self.call.status.value,
+                        end_call_reason=self.call.end_call_reason,
                         duration=self.call.duration,
                         billed_cost=self.call.billed_cost,
                         currency=self.call.currency,

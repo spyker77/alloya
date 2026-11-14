@@ -19,6 +19,7 @@
 <script lang="ts">
 	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { cn } from '#lib/utils/index.js';
+	import * as m from '#lib/i18n/messages-shared.js';
 
 	interface Props {
 		code: string;
@@ -56,7 +57,13 @@
 {/snippet}
 
 {#snippet copy()}
-	<CopyButton text={code} variant="ghost" size="icon" class="text-muted-foreground shrink-0" />
+	<CopyButton
+		text={code}
+		title={`${m.common_copy()}: ${label}`}
+		variant="ghost"
+		size="icon"
+		class="text-muted-foreground shrink-0"
+	/>
 {/snippet}
 
 <div

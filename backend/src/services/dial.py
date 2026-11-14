@@ -2,9 +2,11 @@ import logging
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE
+from src.enums.telephony import CallStatusEnum
 from src.models.call import Call
 from src.schemas.dial import DialRequestIdentity, validate_client_reference
 from src.security.destination_filter import looks_like_bad_destination
@@ -120,10 +122,24 @@ async def enqueue_call_or_discard(db: AsyncSession, call: Call) -> None:
     try:
         await process_call_task.kiq(str(call.id))
     except Exception:
-        await db.delete(call)
+        discarded = await db.scalar(
+            delete(Call)
+            .where(
+                Call.id == call.id,
+                Call.status == CallStatusEnum.QUEUED,
+                Call.dial_claimed_at.is_(None),
+                Call.call_sid.is_(None),
+                Call.started_at.is_(None),
+            )
+            .returning(Call.id)
+            .execution_options(synchronize_session=False)
+        )
         await db.commit()
-        logger.exception(f"Enqueue failed for call {call.id}; discarded so a retry can dial")
-        raise
+        if discarded is not None:
+            logger.exception(f"Enqueue failed for call {discarded}")
+            raise
+        await db.refresh(call)
+        logger.warning(f"Broker acknowledgement lost after worker admission for call {call.id}", exc_info=True)
 
 
 async def enqueue_paced_call(call_id: UUID) -> bool:

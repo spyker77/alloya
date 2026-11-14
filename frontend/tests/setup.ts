@@ -6,6 +6,7 @@ import type { PhoneNumberResponse, TrialSummaryResponse, UserResponse } from '#l
 vi.mock('$app/env', () => ({ browser: true }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('$app/env/public', () => ({
+	PUBLIC_SIP_UDP_ENDPOINT: '',
 	PUBLIC_EMAIL_DOMAIN: '',
 	PUBLIC_BASE_URL: '',
 	PUBLIC_BRAND_NAME_RU: '',
@@ -106,6 +107,8 @@ export function createMockPhoneNumber(overrides: Partial<PhoneNumberResponse> = 
 		last_test_result: null,
 		created_at: TIMESTAMP,
 		updated_at: TIMESTAMP,
+		supports_inbound: false,
+		supports_outbound: true,
 		sip_uri: 'sip:trunk.mts.ru:5060',
 		sip_username: 'u',
 		sip_transport: 'udp',

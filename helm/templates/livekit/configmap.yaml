@@ -14,8 +14,7 @@ data:
     port: {{ .Values.livekit.server.port }}
     rtc:
       tcp_port: 7881
-      port_range_start: 50000
-      port_range_end: 50100
+      udp_port: 50000
       use_external_ip: {{ .Values.livekit.server.useExternalIp }}
     {{- if $redis }}
     redis:

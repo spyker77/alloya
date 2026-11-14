@@ -204,12 +204,11 @@ directions are supported.
 
 | Source            | Legal subscriber           | Customer needs                  | Inbound | Outbound | Wallet fee |
 | ----------------- | -------------------------- | ------------------------------- | ------- | -------- | ---------- |
-| `byoc_sip`        | Customer's carrier         | SIP trunk creds                 | ✅      | ✅       | No         |
+| `byoc_sip`        | Customer                   | Outbound SIP trunk              | Legacy bindings only | ✅       | No         |
 | `byoc_forwarding` | Customer's carrier         | Existing number + carrier `*21` | ✅      | ❌       | Yes        |
 | `provider_rented` | Us (Exolve account holder) | Carrier DID — Exolve (RU)       | ✅      | ✅       | Yes        |
 
-Picking: PBX/SIP-capable → BYOC SIP. Just a regular carrier number, want AI
-receptionist → BYOC FWD. No telephony at all → Rental.
+For incoming calls to an existing business number, forward it to an assigned receiver. For outgoing calls showing the business number, connect its authorized carrier trunk. The two work independently. Rent a platform number when a new number is needed.
 
 **Lifecycle** (`PhoneNumberStatusEnum`): PROVISIONING → ACTIVE →
 [SUSPENDED → ] POOLED or RELEASED, or PROVISIONING → FAILED. SUSPENDED is

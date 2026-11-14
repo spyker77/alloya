@@ -628,8 +628,9 @@
 			</CardContent>
 		</Card>
 		<p class="text-muted-foreground text-sm">
-			Копирование подтверждается на самой кнопке — галочка на 2 секунды, без тоста. Тост остаётся только для ошибки.
-			Поведение живёт в createCopyFeedback: повторный клик перезапускает таймер, а не копит их.
+			Копирование подтверждается на самой кнопке — галочка на 2 секунды, без тоста. Ширина кнопки сохраняется при смене
+			подписи. Тост остаётся только для ошибки. Поведение живёт в createCopyFeedback: повторный клик перезапускает
+			таймер, а не копит их.
 		</p>
 	</section>
 
@@ -1280,7 +1281,7 @@
 						</Table.Row>
 						<Table.Row>
 							<Table.Cell>+7 999 765-43-21</Table.Cell>
-							<Table.Cell><StatusBadge kind="call" status="error" /></Table.Cell>
+							<Table.Cell><StatusBadge kind="call" status="dial_rejected" /></Table.Cell>
 							<Table.Cell class="tabular-nums">00:07</Table.Cell>
 						</Table.Row>
 						<Table.Row>

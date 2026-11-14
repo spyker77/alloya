@@ -56,10 +56,15 @@ async def _handle_inbound_via_adapter(
             stream_token=create_stream_token(outbound.id),
         )
 
+    if outbound_call_id(inbound.session_id) is not None:
+        return adapter.build_rejection_response("call_closed", "Звонок уже недоступен")
+
     result = await call_service.process_inbound_call(
         called_number=inbound.called,
         calling_number=inbound.caller,
         call_sid=inbound.session_id,
+        trunk_id=inbound.trunk_id,
+        platform_ingress=inbound.platform_ingress,
     )
 
     if not result.success:
@@ -91,7 +96,7 @@ async def handle_bridge_attach(request: Request, call_service: CallSvc) -> Respo
 
 @router.post("/call/disposition")
 async def handle_outbound_disposition(request: Request, call_service: CallSvc) -> Response:
-    """Служебный вебхук результата исходящего звонка: фиксирует итог «не ответил/занято» по недозвону."""
+    """Служебный вебхук результата исходящего звонка: сохраняет известную причину недозвона."""
     adapter = LiveKitWebhookAdapter()
     if not await adapter.verify_signature(request):
         logger.warning("Outbound-disposition webhook signature mismatch")

@@ -1,11 +1,17 @@
+import asyncio
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
-from sqlalchemy import select, update
+import pytest
+from sqlalchemy import event, func, select, text, update
 
-from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
-from src.enums.telephony import CallStatusEnum
+from src.enums.campaign import CallPurposeEnum, CampaignStatusEnum, ScheduleTypeEnum
+from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.infrastructure.db import db_context
 from src.models.call import Call
+from src.models.campaign import Campaign
+from src.models.phone_number import PhoneNumber
+from src.services.call_state import cancel_pending_call
 from src.services.campaign import CampaignService
 from src.services.do_not_call import record_do_not_call
 from src.services.phone_number import PhoneNumberService
@@ -44,6 +50,7 @@ async def test_process_campaign_calls_task_success(db_session, test_user, create
     await create_phone_number(phone_number="+74155552222")
 
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         call_list=[{"phone": "+75551111111"}, {"phone": "+75552222222"}],
     )
@@ -69,6 +76,7 @@ async def test_a_campaign_never_dials_a_number_that_revoked_consent(
 ):
     await create_phone_number(phone_number="+74155554444")
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         call_list=[{"phone": "+75551111111"}, {"phone": "+75552222222"}],
     )
@@ -128,6 +136,7 @@ async def test_process_campaign_calls_task_outside_calling_hours(
     await create_phone_number(phone_number="+74155553333")
 
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         call_list=[{"phone": "+75551111111"}],
         calling_hours={"start": "09:00", "end": "10:00", "days": [1, 2, 3, 4, 5]},
@@ -140,33 +149,94 @@ async def test_process_campaign_calls_task_outside_calling_hours(
     assert result["calls_created"] == 1
 
 
-async def test_process_campaign_pending_calls_promotes_all_ready(db_session, create_campaign, create_call):
-    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING)
-    for _ in range(3):
-        await create_call(
-            campaign_id=campaign.id,
-            assistant_id=campaign.assistant_id,
-            status=CallStatusEnum.QUEUED,
-            schedule_type=ScheduleTypeEnum.IMMEDIATE,
+async def test_pacer_leaves_the_next_wave_queued_and_cancellable(committed_billing_assistant, committed_billing_world):
+    async with db_context() as db:
+        campaign = Campaign(
+            workspace_id=committed_billing_world.workspace_id,
+            assistant_id=committed_billing_assistant.id,
+            name="Обзвон",
+            status=CampaignStatusEnum.RUNNING,
         )
-    await db_session.commit()
+        db.add(campaign)
+        await db.flush()
+        calls = [
+            Call(
+                campaign_id=campaign.id,
+                workspace_id=campaign.workspace_id,
+                called_number="+70001234567",
+                outgoing_number="+70007654321",
+                status=CallStatusEnum.QUEUED,
+            )
+            for _ in range(7)
+        ]
+        db.add_all(calls)
+        await db.flush()
+        callback = Call(
+            workspace_id=campaign.workspace_id,
+            called_number="+70001234567",
+            outgoing_number="+70007654321",
+            parent_call_id=calls[0].id,
+            schedule_type=ScheduleTypeEnum.SCHEDULED,
+            scheduled_at=utcnow() - timedelta(minutes=1),
+            status=CallStatusEnum.QUEUED,
+        )
+        db.add(callback)
+        await db.commit()
 
-    with patch("src.services.dial.process_call_task") as mock_call_task:
-        mock_call_task.kiq = AsyncMock()
+    publications = []
+    waves = []
+
+    async def observe_wave(seconds):
+        assert seconds == 1
+        waves.append(len(publications))
+        if len(waves) == 1:
+            assert (await process_campaign_pending_calls_task())["queued"] == 0
+            async with db_context() as db:
+                assert await cancel_pending_call(db, calls[-1].id)
+                promoted = set(
+                    await db.scalars(
+                        select(Call.id).where(
+                            Call.campaign_id == campaign.id,
+                            Call.status == CallStatusEnum.PROCESSING,
+                        )
+                    )
+                )
+                assert promoted == {call.id for call in calls[:2]}
+
+    with (
+        patch("src.services.dial.process_call_task.kiq", side_effect=publications.append),
+        patch("src.taskiq.tasks.campaign.sleep", side_effect=observe_wave),
+    ):
         result = await process_campaign_pending_calls_task()
 
-    assert result["queued"] == 3
-    assert mock_call_task.kiq.await_count == 3
-    promoted = (
-        (
-            await db_session.execute(
-                select(Call).where(Call.campaign_id == campaign.id, Call.status == CallStatusEnum.PROCESSING)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert len(promoted) == 3
+    assert waves == [3, 6]
+    assert result == {"queued": 7, "campaigns_checked": 1}
+    assert publications == [str(callback.id), *(str(c.id) for c in calls[:6])]
+
+
+async def test_pacer_does_not_promote_a_wave_after_a_stalled_scan(db_session, create_campaign, create_call):
+    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING)
+    call = await create_call(status=CallStatusEnum.QUEUED, campaign_id=campaign.id)
+    await db_session.commit()
+    clock = Mock()
+    clock.time.return_value = 0
+    original = db_session.execute
+
+    async def slow_select(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        clock.time.return_value = 11
+        return result
+
+    with (
+        patch("src.taskiq.tasks.campaign.get_running_loop", return_value=clock),
+        patch.object(db_session, "execute", side_effect=slow_select),
+        patch("src.services.dial.process_call_task.kiq", new_callable=AsyncMock) as publish,
+    ):
+        result = await process_campaign_pending_calls_task()
+    assert result["queued"] == 0
+    publish.assert_not_awaited()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.QUEUED
 
 
 async def test_process_campaign_pending_calls_promotes_recurring_campaign(db_session, create_campaign, create_call):
@@ -401,13 +471,19 @@ async def test_process_campaign_pending_calls_task_queues_calls(db_session, crea
     assert result["campaigns_checked"] >= 1
 
 
-async def test_process_campaign_pending_calls_task_respects_calling_hours(db_session, create_campaign, create_call):
+@pytest.mark.parametrize("schedule_type", [ScheduleTypeEnum.IMMEDIATE, ScheduleTypeEnum.SCHEDULED])
+async def test_process_campaign_pending_calls_task_respects_calling_hours(
+    db_session,
+    create_campaign,
+    create_call,
+    schedule_type,
+):
     campaign = await create_campaign(
         status=CampaignStatusEnum.RUNNING,
         calling_hours={"start": "09:00", "end": "10:00", "days": [1, 2, 3, 4, 5]},
     )
 
-    await create_call(campaign_id=campaign.id, assistant_id=campaign.assistant_id, status=CallStatusEnum.QUEUED)
+    await create_call(campaign_id=campaign.id, schedule_type=schedule_type, status=CallStatusEnum.QUEUED)
 
     await db_session.commit()
 
@@ -425,7 +501,11 @@ async def test_process_campaign_pending_calls_task_respects_calling_hours(db_ses
 
 async def test_process_campaign_calls_task_no_available_phone(db_session, test_user, create_campaign):
     phone_number_service = PhoneNumberService(db_session)
-    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING, call_list=[{"phone": "+75551111111"}])
+    campaign = await create_campaign(
+        attested=True,
+        status=CampaignStatusEnum.RUNNING,
+        call_list=[{"phone": "+75551111111"}],
+    )
     await db_session.commit()
 
     with patch.object(
@@ -453,6 +533,7 @@ async def test_process_campaign_calls_task_skip_missing_phone_field(
     await create_phone_number(phone_number="+74155554444")
 
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         call_list=[
             {"phone": "+75551111111"},
@@ -483,6 +564,7 @@ async def test_process_campaign_calls_task_dedupes_in_list_duplicates(
     await create_phone_number(phone_number="+74155554446")
 
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         call_list=[
             {"phone": "+75551111111"},
@@ -513,6 +595,7 @@ async def test_process_campaign_calls_task_skip_blocked_destination(
     await create_phone_number(phone_number="+74155554445")
 
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         call_list=[
             {"phone": "+75551111111"},
@@ -544,6 +627,7 @@ async def test_process_campaign_calls_task_skip_duplicate_calls(
     await create_phone_number(phone_number="+74155555555")
 
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         call_list=[{"phone": "+75551111111"}, {"phone": "+75552222222"}],
     )
@@ -574,6 +658,7 @@ async def test_process_campaign_calls_task_outside_calling_hours_scheduled(
     await create_phone_number(phone_number="+74155556666")
 
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         call_list=[{"phone": "+75551111111"}],
         calling_hours={"start": "09:00", "end": "17:00", "days": [1, 2, 3, 4, 5]},
@@ -853,6 +938,7 @@ async def test_process_campaign_calls_task_scheduled_type(db_session, test_user,
 
     scheduled_at = utcnow() + timedelta(hours=2)
     campaign = await create_campaign(
+        attested=True,
         status=CampaignStatusEnum.RUNNING,
         schedule_type=ScheduleTypeEnum.SCHEDULED,
         scheduled_at=scheduled_at,
@@ -877,3 +963,97 @@ async def test_process_campaign_calls_task_scheduled_type(db_session, test_user,
         assert call.status == CallStatusEnum.SCHEDULED
         assert call.scheduled_at is not None
         assert abs((call.scheduled_at - scheduled_at).total_seconds()) < 2
+
+
+async def test_delayed_population_rechecks_attested_contacts(db_session, create_campaign, create_phone_number):
+    await create_phone_number()
+    campaign = await create_campaign(
+        attested=True,
+        status=CampaignStatusEnum.SCHEDULED,
+        call_list=[{"phone": "+74951000001"}],
+    )
+    campaign.call_list = [{"phone": "+74951000002"}]
+    await db_session.commit()
+    result = await process_campaign_calls_task(str(campaign.id))
+    assert result["status"] == "skipped"
+    assert not await db_session.scalar(select(Call.id).where(Call.campaign_id == campaign.id))
+
+
+@pytest.mark.parametrize("recurring", [False, True])
+async def test_population_redelivery_creates_each_contact_once(
+    committed_billing_database,
+    committed_billing_world,
+    committed_billing_assistant,
+    recurring,
+):
+    numbers = [f"+7495100{i:04}" for i in range(100)]
+    async with db_context() as db:
+        campaign = Campaign(
+            workspace_id=committed_billing_world.workspace_id,
+            assistant_id=committed_billing_assistant.id,
+            name="Обзвон",
+            call_list=[{"phone": number} for number in numbers],
+            status=CampaignStatusEnum.RUNNING,
+            schedule_type=ScheduleTypeEnum.RECURRING if recurring else ScheduleTypeEnum.IMMEDIATE,
+            cron_expression="* * * * *",
+        )
+        db.add(campaign)
+        db.add(
+            PhoneNumber(
+                phone_number="+74951230001",
+                workspace_id=campaign.workspace_id,
+                source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+                status=PhoneNumberStatusEnum.ACTIVE,
+            )
+        )
+        await db.flush()
+        await CampaignService(db).record_attestation(
+            campaign,
+            committed_billing_world.user_id,
+            CallPurposeEnum.SERVICE,
+            None,
+        )
+
+    reads = []
+
+    def observe(conn, cursor, statement, parameters, context, executemany):
+        if "FROM do_not_call_numbers" in statement:
+            reads.append(statement)
+
+    engine = committed_billing_database.sync_engine
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+        async with db_context() as holder, db_context() as observer:
+            await holder.execute(select(Campaign.id).where(Campaign.id == campaign.id).with_for_update())
+            pid = await holder.scalar(select(func.pg_backend_pid()))
+            async with asyncio.TaskGroup() as jobs:
+                for _ in range(2):
+                    jobs.create_task(
+                        process_recurring_campaigns_task()
+                        if recurring
+                        else process_campaign_calls_task(str(campaign.id))
+                    )
+                try:
+                    async with asyncio.timeout(5):
+                        while (
+                            await observer.scalar(
+                                text(
+                                    "WITH RECURSIVE waiters(pid) AS ("
+                                    "SELECT CAST(:holder AS integer) UNION "
+                                    "SELECT lock.pid FROM waiters, pg_locks AS lock "
+                                    "WHERE waiters.pid = ANY(pg_blocking_pids(lock.pid))) "
+                                    "SELECT count(*) - 1 FROM waiters"
+                                ),
+                                {"holder": pid},
+                            )
+                            < 2
+                        ):
+                            await asyncio.sleep(0.01)
+                finally:
+                    await holder.commit()
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+    async with db_context() as db:
+        persisted = list(await db.scalars(select(Call.called_number).where(Call.campaign_id == campaign.id)))
+    assert sorted(persisted) == numbers
+    assert len(reads) <= 2

@@ -181,11 +181,12 @@ canary-kb:  ## Nightly-able KB grounding canary: qualifier family over real voic
 
 
 E2E_LIVE_FILE = $(if $(E2E_LIVE),-f compose.e2e-live.yml,)
+e2e-telephony e2e-core e2e-all: E2E_CARRIER_FILE = -f compose.e2e-carrier.yml
 E2E_BUILD ?= --build
-E2E_UP = E2E_STACK=$(e2e_project) HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e up $(E2E_BUILD) \
+E2E_UP = E2E_STACK=$(e2e_project) HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) $(E2E_CARRIER_FILE) --profile e2e up $(E2E_BUILD) \
 	--attach-dependencies --abort-on-container-exit --exit-code-from e2e-runner e2e-runner
 define e2e-run
-trap 'status=$$?; $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v >/dev/null 2>&1; rm -rf backend/output/e2e/$(e2e_project); [ $$status -eq 0 ] && rm -f $(e2e_log); exit $$status' EXIT; \
+trap 'status=$$?; $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) $(E2E_CARRIER_FILE) --profile e2e down -v >/dev/null 2>&1; rm -rf backend/output/e2e/$(e2e_project); [ $$status -eq 0 ] && rm -f $(e2e_log); exit $$status' EXIT; \
 trap 'exit 130' INT; trap 'exit 143' TERM; \
 started=$$(date +%s); \
 if [ -n "$(E2E_QUIET)" ]; then $(E2E_UP) > $(e2e_log) 2>&1; else $(E2E_UP) 2>&1 | tee $(e2e_log); fi; \
@@ -316,7 +317,7 @@ e2e-carrier-monologue:  ## Carrier-leg monologue and directed-clip journeys on o
 
 e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the teardown trap).
 	@for p in $$($(dc) ls -aq | grep -E '^alloya-(e2e|test)-' || true); do \
-		echo "removing $$p"; $(dc) -p $$p -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v --remove-orphans; done
+		echo "removing $$p"; $(dc) -p $$p -f compose.test.yml $(E2E_LIVE_FILE) $(E2E_CARRIER_FILE) --profile e2e down -v --remove-orphans; done
 	@rm -rf backend/output/e2e
 	@echo "no orphaned alloya test stacks remain"
 
@@ -509,6 +510,7 @@ helm_args_local = \
 	--set secrets.secretKey=I_5vIfJVOGv-I23Vac74aW2vDovIkOZ5OBpUjTIdWic \
 	--set secrets.internalApiKey=-ybvc0tb7wEHP9Hsa-Pw_7uB-Me1Hxhs4tBNS1m37ZM \
 	--set secrets.integrationEncryptionKeyV1=Jl74bhX_ifwF34V36T-8TC6FkohV44pOq5S1-vOOSis \
+	--set secrets.selectelApiKey=local-placeholder \
 	--set secrets.yandexApiKey=local-placeholder \
 	--set secrets.yandexFolderId=local-placeholder
 
@@ -530,7 +532,7 @@ k8s-load: k8s-build  ## Push host-built images into the k8s control-plane contai
 
 k8s-up: k8s-load  ## Deploy/upgrade the chart into local k8s
 	helm upgrade --install $(helm_release) ./helm $(helm_args_local) \
-		-n $(helm_ns) --create-namespace --wait --timeout 5m
+		-n $(helm_ns) --create-namespace --wait=watcher --wait-for-jobs --timeout 5m
 	@echo ""
 	@echo "Chart is up. Open http://alloya.local/ in your browser."
 	@echo "(If you see ``DNS_PROBE_FINISHED_NXDOMAIN``, run ``make k8s-prereqs`` first.)"

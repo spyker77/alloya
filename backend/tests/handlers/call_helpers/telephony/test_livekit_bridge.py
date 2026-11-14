@@ -50,15 +50,21 @@ def test_decode_media_round_trips_and_ignores_non_media():
 
 def test_build_inbound_request_signs_timestamp_and_body(monkeypatch):
     monkeypatch.setattr(_SECRET_PATH, "s3cr3t")
-    body, headers = lb.build_inbound_request("+79991234567", "+74951234567", "room-9")
-    assert orjson.loads(body) == {"caller": "+79991234567", "called": "+74951234567", "session_id": "room-9"}
+    body, headers = lb.build_inbound_request("+79991234567", "+74951234567", "room-9", "ST_inbound", False)
+    assert orjson.loads(body) == {
+        "caller": "+79991234567",
+        "called": "+74951234567",
+        "session_id": "room-9",
+        "trunk_id": "ST_inbound",
+        "platform_ingress": False,
+    }
     ts = headers[TIMESTAMP_HEADER]
     assert headers[SIGNATURE_HEADER] == compute_signature("s3cr3t", ts, body)
 
 
 def test_build_inbound_request_unsigned_when_secret_unset(monkeypatch):
     monkeypatch.setattr(_SECRET_PATH, "")
-    _, headers = lb.build_inbound_request("+7999", "+7495", "r")
+    _, headers = lb.build_inbound_request("+7999", "+7495", "r", "ST_inbound", False)
     assert SIGNATURE_HEADER not in headers
     assert TIMESTAMP_HEADER not in headers
 

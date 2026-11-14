@@ -3,12 +3,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
+from aiohttp import ClientConnectionError, ClientPayloadError
+from google.protobuf.message import DecodeError
 from livekit import api
 from livekit.api.twirp_client import TwirpError
 
 from src.config import CONFIG
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import unique_named
 from src.infrastructure.livekit import livekit_api
 from src.security.destination_filter import looks_like_bad_destination
+from src.services.numbers import SipRouteChangedError
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +22,10 @@ ROOM_ALREADY_GONE = "not_found"
 
 
 class OutboundTrunkError(RuntimeError):
+    pass
+
+
+class DialAcknowledgementLost(Exception):
     pass
 
 
@@ -60,7 +68,10 @@ class LiveKitControlClient:
             trunks = await self._list_outbound_trunks()
         except Exception as e:
             raise OutboundTrunkError(f"LiveKit is unreachable while listing outbound trunks: {e}") from e
-        match = next((t for t in trunks if t.name == name), None)
+        try:
+            match = unique_named(trunks, name)
+        except SipRouteChangedError as exc:
+            raise OutboundTrunkError(str(exc)) from exc
         if match is None:
             available = ", ".join(sorted(t.name for t in trunks)) or "none"
             raise OutboundTrunkError(f"LiveKit has no trunk named {name!r} (available: {available})")
@@ -95,6 +106,11 @@ class LiveKitControlClient:
                 await lk.sip.create_sip_participant(participant)
             logger.info(f"LiveKit {action}: {identity} joined room {room_name} (to {to_number})")
             return True
+        except (TimeoutError, ClientConnectionError, ClientPayloadError, DecodeError, TwirpError) as e:
+            if not wait_for_answer and (not isinstance(e, TwirpError) or e.status >= 500):
+                raise DialAcknowledgementLost() from e
+            logger.warning(f"LiveKit {action} failed in room {room_name}: {e}")
+            return False
         except Exception:
             logger.exception(f"Error during LiveKit {action} to {to_number} in room {room_name}")
             return False

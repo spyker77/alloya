@@ -4,7 +4,8 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.ai.models import SYNTHESIS_MODEL, VOICE_ANSWER_MODEL
+from src.ai.models import SYNTHESIS_MODEL
+from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.infrastructure.db import engine
 from src.infrastructure.storage import get_file
@@ -56,4 +57,4 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
     assert not any(speaker is SpeakerEnum.CALLER for speaker, _ in messages)
     sources = {cost.source for cost in costs if (cost.detail or {}).get("cost_known") is True}
     assert SYNTHESIS_MODEL in sources
-    assert not any(cost.source == VOICE_ANSWER_MODEL for cost in costs)
+    assert not any(cost.category == CostCategoryEnum.REALTIME_TOKENS for cost in costs)

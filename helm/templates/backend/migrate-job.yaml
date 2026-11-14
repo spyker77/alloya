@@ -1,43 +1,23 @@
-{{/*
-Alembic migration as a Helm hook, not a per-pod init container. Fires
-on every install/upgrade and runs exactly once per deploy — eliminating
-the N-replicas-race-on-advisory-lock pattern and cutting per-pod startup
-time because the backend no longer needs to run ``alembic upgrade head``.
-
-Hook points:
-  * ``pre-upgrade``: migration runs BEFORE new replicas roll in, so new
-    pods only ever see a schema they expect.
-  * ``post-install``: on first install the hook runs AFTER main chart
-    resources exist (postgres Service is reachable). This gives us
-    correct behaviour in both ``postgres.enabled=true`` (in-cluster, local)
-    and ``postgres.enabled=false`` (managed) modes without branching.
-
-On first install the backend pods will briefly CrashLoop until this Job
-finishes — the readinessProbe keeps them out of the Service, so external
-traffic never hits a pod talking to an unmigrated DB.
-
-``hook-delete-policy: before-hook-creation,hook-succeeded``:
-  * before-hook-creation — wipes a previous Job with the same name (Jobs
-    are immutable otherwise)
-  * hook-succeeded — cleans up successful Jobs but leaves failed ones so
-    logs can be inspected with ``kubectl logs job/...``
-*/}}
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ .Release.Name }}-backend-migrate
+  name: {{ .Release.Name }}-{{ ternary "install-migrate" "backend-migrate" .Release.IsInstall }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "alloya.labels" . | nindent 4 }}
     app.kubernetes.io/component: backend-migrate
+  {{- if .Release.IsUpgrade }}
   annotations:
-    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook": pre-upgrade
     "helm.sh/hook-weight": "-5"
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+  {{- end }}
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: 1200
+  {{- if .Release.IsUpgrade }}
   ttlSecondsAfterFinished: 300
+  {{- end }}
   template:
     metadata:
       labels:

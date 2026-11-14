@@ -1,6 +1,7 @@
 import { defineEnvVars } from '@sveltejs/kit/env';
 
 export const variables = defineEnvVars({
+	PUBLIC_SIP_UDP_ENDPOINT: { public: true, schema: (input) => input ?? '' },
 	PUBLIC_EMAIL_DOMAIN: { public: true, schema: (input) => input ?? '' },
 	PUBLIC_BASE_URL: { public: true, schema: (input) => input ?? '' },
 	PUBLIC_BRAND_NAME_RU: { public: true, schema: (input) => input ?? '' },

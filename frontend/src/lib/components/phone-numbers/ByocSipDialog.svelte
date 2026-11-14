@@ -5,7 +5,6 @@
 	const m = { ...mShared, ...mDashboard };
 	import { attachByocSip } from '#lib/api/generated/index.js';
 	import type {
-		AssistantResponse as Assistant,
 		ByocSipCreate,
 		PhoneNumberResponse as PhoneNumber,
 		SipTransportEnum
@@ -19,25 +18,25 @@
 	import { Select } from '#lib/components/ui/select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { DisclosureButton } from '#lib/components/ui/disclosure-button/index.js';
+	import { PUBLIC_SIP_UDP_ENDPOINT } from '$app/env/public';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { Cable, ShieldCheck } from '@lucide/svelte';
-	import { canSubmitByocForm, validateE164, validateSipUri } from './helpers';
+	import { validateE164, validateSipUri } from './helpers';
 
 	interface Props {
 		open: boolean;
-		assistants: Assistant[];
 		onAttached: (phone: PhoneNumber) => void;
 		onClose: () => void;
 		embedded?: boolean;
 		busy?: boolean;
 	}
 
-	let { open, assistants, onAttached, onClose, embedded = false, busy = $bindable(false) }: Props = $props();
+	let { open, onAttached, onClose, embedded = false, busy = $bindable(false) }: Props = $props();
 
 	let phoneNumber = $state('');
 	let friendlyName = $state('');
-	let assistantId = $state('');
 	let sipUri = $state('');
-	let sipTransport = $state<SipTransportEnum>('udp');
+	let preferredTransport = $state<SipTransportEnum>('udp');
 	let sipUsername = $state('');
 	let sipPassword = $state('');
 	let outboundProxy = $state('');
@@ -58,24 +57,22 @@
 		wasOpen = open;
 	});
 
-	const phoneError = $derived(touched.phoneNumber ? validateE164(phoneNumber) : null);
-	const sipUriError = $derived(touched.sipUri ? validateSipUri(sipUri) : null);
-
-	const canSubmit = $derived(
-		canSubmitByocForm({
-			phoneNumber,
-			sipUri,
-			username: sipUsername,
-			password: sipPassword
-		})
+	const requiresTls = $derived(
+		sipUri.trim().toLowerCase().startsWith('sips:') || outboundProxy.trim().toLowerCase().startsWith('sips:')
 	);
+	const sipTransport = $derived(requiresTls ? 'tls' : preferredTransport);
+	const signalingAddress = $derived(
+		sipTransport === 'udp' ? PUBLIC_SIP_UDP_ENDPOINT : PUBLIC_SIP_UDP_ENDPOINT.split(':')[0]
+	);
+	const phoneError = $derived(validateE164(phoneNumber));
+	const sipUriError = $derived(validateSipUri(sipUri));
+	const canSubmit = $derived(phoneError === null && sipUriError === null);
 
 	function reset() {
 		phoneNumber = '';
 		friendlyName = '';
-		assistantId = '';
 		sipUri = '';
-		sipTransport = 'udp';
+		preferredTransport = 'udp';
 		sipUsername = '';
 		sipPassword = '';
 		outboundProxy = '';
@@ -103,9 +100,7 @@
 				sip_username: sipUsername.trim() || undefined,
 				sip_password: sipPassword || undefined,
 				sip_outbound_proxy: outboundProxy.trim() || undefined,
-				friendly_name: friendlyName.trim() || undefined,
-				assistant_id: assistantId || undefined,
-				capabilities: { voice: true, sms: false }
+				friendly_name: friendlyName.trim() || undefined
 			};
 
 			const created = await attachByocSip({ body, throwOnError: true });
@@ -129,9 +124,9 @@
 		</div>
 
 		<div class="space-y-4">
-			<Label class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
+			<h3 class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
 				{m.settings_phonebyoc_sectionidentity()}
-			</Label>
+			</h3>
 
 			<div class="space-y-2">
 				<Label for="byocPhoneNumber">{m.settings_phonebyoc_phonenumber()} *</Label>
@@ -145,15 +140,15 @@
 					placeholder="+74951234567"
 					disabled={isSubmitting}
 					required
-					aria-invalid={phoneError !== null}
+					aria-invalid={touched.phoneNumber && phoneError !== null}
 					aria-describedby="byocPhoneNumberHint"
 				/>
-				{#if phoneError}
-					<p class="text-error-700 text-xs" role="alert">{m.settings_phonebyoc_validation_e164()}</p>
-				{:else}
-					<p id="byocPhoneNumberHint" class="text-muted-foreground text-xs">
-						{m.settings_phonebyoc_phonenumberhint()}
+				{#if touched.phoneNumber && phoneError}
+					<p id="byocPhoneNumberHint" class="text-error-700 text-xs" role="alert">
+						{m.settings_phonebyoc_validation_e164()}
 					</p>
+				{:else}
+					<p id="byocPhoneNumberHint" class="text-muted-foreground text-xs">{m.settings_phonebyoc_phonenumberhint()}</p>
 				{/if}
 			</div>
 
@@ -171,11 +166,13 @@
 					disabled={isSubmitting}
 					required
 					class="font-mono"
-					aria-invalid={sipUriError !== null}
+					aria-invalid={touched.sipUri && sipUriError !== null}
 					aria-describedby="byocSipUriHint"
 				/>
-				{#if sipUriError}
-					<p class="text-error-700 text-xs" role="alert">{m.settings_phonebyoc_validation_sipuri()}</p>
+				{#if touched.sipUri && sipUriError}
+					<p id="byocSipUriHint" class="text-error-700 text-xs" role="alert">
+						{m.settings_phonebyoc_validation_sipuri()}
+					</p>
 				{:else}
 					<p id="byocSipUriHint" class="text-muted-foreground text-xs">{m.settings_phonebyoc_sipurihint()}</p>
 				{/if}
@@ -185,25 +182,22 @@
 				<Label for="byocSipTransport">{m.settings_phonebyoc_transport()}</Label>
 				<Select
 					id="byocSipTransport"
-					bind:value={sipTransport}
-					disabled={isSubmitting}
+					bind:value={() => sipTransport, (value: SipTransportEnum) => (preferredTransport = value)}
+					disabled={isSubmitting || requiresTls}
 					options={[
 						{ value: 'udp', label: 'UDP' },
 						{ value: 'tcp', label: 'TCP' },
 						{ value: 'tls', label: 'TLS' }
 					]}
 				/>
-				<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_transporthint()}</p>
 			</div>
 		</div>
 
 		<div class="space-y-4 border-t pt-5">
-			<div class="flex items-center gap-2">
-				<ShieldCheck class="text-muted-foreground h-4 w-4" strokeWidth={1.75} />
-				<Label class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-					{m.settings_phonebyoc_sectionauth()}
-				</Label>
-			</div>
+			<h3 class="text-muted-foreground flex items-center gap-2 text-xs font-semibold tracking-wide uppercase">
+				<ShieldCheck class="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+				{m.settings_phonebyoc_sectionauth()}
+			</h3>
 
 			<div class="grid gap-3 @xl:grid-cols-2">
 				<div class="space-y-2">
@@ -232,37 +226,35 @@
 				</div>
 			</div>
 			<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_authhint()}</p>
+			{#if signalingAddress}
+				<div class="bg-muted/40 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-2">
+					<div class="min-w-0">
+						<p class="text-sm font-medium">{m.settings_phonebyoc_carrier_address()}</p>
+						<p class="text-muted-foreground text-xs">
+							{sipTransport === 'udp' ? m.settings_phonebyoc_udp_source() : m.settings_phonebyoc_dynamic_source()}
+						</p>
+					</div>
+					<div class="flex items-center gap-2">
+						<code class="font-mono text-sm tabular-nums">{signalingAddress}</code>
+						<CopyButton
+							text={signalingAddress}
+							title={m.settings_phonebyoc_copy_address()}
+							variant="ghost"
+							size="icon"
+						/>
+					</div>
+				</div>
+			{/if}
 		</div>
 
-		<div class="space-y-4 border-t pt-5">
-			<Label class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-				{m.settings_phonebyoc_sectionprefs()}
-			</Label>
-
-			<div class="space-y-2">
-				<Label for="byocAssistantId">{m.settings_inboundassistant()}</Label>
-				<Select
-					id="byocAssistantId"
-					bind:value={assistantId}
-					disabled={isSubmitting}
-					placeholder={m.settings_noassistant()}
-					options={[
-						{ value: '', label: m.settings_noassistant() },
-						...assistants.map((a) => ({ value: a.id, label: a.name }))
-					]}
-				/>
-				<p class="text-muted-foreground text-xs">{m.settings_inboundassistanthint()}</p>
-			</div>
-
-			<div class="space-y-2">
-				<Label for="byocFriendlyName">{m.settings_friendlyname()}</Label>
-				<Input
-					id="byocFriendlyName"
-					bind:value={friendlyName}
-					placeholder={m.settings_friendlynameplaceholder()}
-					disabled={isSubmitting}
-				/>
-			</div>
+		<div class="space-y-2 border-t pt-5">
+			<Label for="byocFriendlyName">{m.settings_friendlyname()}</Label>
+			<Input
+				id="byocFriendlyName"
+				bind:value={friendlyName}
+				placeholder={m.settings_friendlynameplaceholder()}
+				disabled={isSubmitting}
+			/>
 		</div>
 
 		<div class="border-t pt-5">
@@ -274,22 +266,20 @@
 			/>
 
 			{#if showAdvanced}
-				<div class="mt-4 space-y-4">
-					<div class="space-y-2">
-						<Label for="byocOutboundProxy">{m.settings_phonebyoc_outboundproxy()}</Label>
-						<Input
-							id="byocOutboundProxy"
-							type="text"
-							autocomplete="off"
-							autocapitalize="off"
-							spellcheck={false}
-							bind:value={outboundProxy}
-							placeholder={m.settings_phonebyoc_outboundproxyplaceholder()}
-							disabled={isSubmitting}
-							class="font-mono"
-						/>
-						<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_outboundproxyhint()}</p>
-					</div>
+				<div class="mt-1.5 space-y-2 pointer-coarse:mt-0.5">
+					<Label for="byocOutboundProxy">{m.settings_phonebyoc_outboundproxy()}</Label>
+					<Input
+						id="byocOutboundProxy"
+						type="text"
+						autocomplete="off"
+						autocapitalize="off"
+						spellcheck={false}
+						bind:value={outboundProxy}
+						placeholder={m.settings_phonebyoc_outboundproxyplaceholder()}
+						disabled={isSubmitting}
+						class="font-mono"
+					/>
+					<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_outboundproxyhint()}</p>
 				</div>
 			{/if}
 		</div>

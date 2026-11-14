@@ -1,5 +1,18 @@
+import re
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+
+from src.enums.telephony import PhoneNumberSourceEnum, SipTransportEnum
+
+SECURE_SIP_SCHEME = re.compile(r"^[\s\x1c-\x1f]*[sS][iI][pP][sS]:")
+
+
+def sip_transport_conflicts(uri: str | None, proxy: str | None, transport: SipTransportEnum | None) -> bool:
+    return transport != SipTransportEnum.TLS and any(SECURE_SIP_SCHEME.match(value or "") for value in (uri, proxy))
+
+
+def supports_inbound_calls(source: PhoneNumberSourceEnum, sip_uri: str | None, inbound_trunk_id: str | None) -> bool:
+    return source != PhoneNumberSourceEnum.BYOC_SIP or not sip_uri or bool(inbound_trunk_id)
 
 
 class NumberManagementError(Exception):
@@ -20,6 +33,14 @@ class NumberRequestError(Exception):
     pass
 
 
+class PhoneNumberAlreadyRegistered(NumberRequestError):
+    pass
+
+
+class InboundAssignmentUnavailable(NumberRequestError):
+    pass
+
+
 class UnsupportedCountryError(NumberRequestError):
     pass
 
@@ -33,6 +54,14 @@ class RentalRegionNotFoundError(NumberRequestError):
 
 
 class PlatformNumberProtectedError(Exception):
+    pass
+
+
+class SipInventoryUnavailable(Exception):
+    pass
+
+
+class SipRouteChangedError(Exception):
     pass
 
 

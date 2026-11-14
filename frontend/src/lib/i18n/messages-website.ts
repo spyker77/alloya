@@ -348,11 +348,13 @@ export const website_platform_security_imagealt = (): string =>
 export const website_platform_numbers_label = (): string => 'Номера';
 export const website_platform_numbers_title = (): string => 'Свой номер или наш — на выбор.';
 export const website_platform_numbers_description = (): string =>
-	'Арендуйте новый номер или оставьте свой: через переадресацию либо SIP-транк. Назначьте ассистента, который будет принимать звонки.';
+	'Ассистент может принимать звонки и звонить клиентам с номера вашей компании.';
 export const website_platform_numbers_feature1 = (): string =>
-	'Переадресация по коду — номер остаётся у вашего оператора';
-export const website_platform_numbers_feature2 = (): string => 'Свой SIP-транк для тех, у кого уже есть телефония';
-export const website_platform_numbers_feature3 = (): string => 'Номеров сколько угодно, у каждого — свой ассистент';
+	'Для входящих — арендуйте номер аллои или переадресуйте на него звонки со своего';
+export const website_platform_numbers_feature2 = (): string =>
+	'Для исходящих со своего номера — подключите SIP-транк оператора';
+export const website_platform_numbers_feature3 = (): string =>
+	'Вы сами выбираете, кто из ассистентов ответит на входящий звонок';
 export const website_platform_numbers_imagealt = (): string =>
 	'Страница номеров: подключённые номера с привязанными ассистентами';
 export const website_platform_security_label = (): string => 'Безопасность';
@@ -1224,6 +1226,7 @@ export const website_mcp_aistudio_key_note = (): string =>
 	'В форме AI Studio замените <ваш ключ> на созданный API-ключ. Здесь ключ вводится напрямую, а не через переменную окружения.';
 
 export const website_mcp_journey_title = (): string => 'Первый звонок.';
+export const website_mcp_copy_request = (): string => 'Скопировать пример запроса';
 export const website_mcp_journey_request = (): string =>
 	'Подготовь звонок клиенту на <номер>: уточнить время доставки. Покажи номер и выбранного ассистента — я подтвержу.';
 export const website_mcp_aistudio_step_add = (): string =>

@@ -5733,7 +5733,7 @@
           "phone-numbers"
         ],
         "summary": "Attach Byoc Sip",
-        "description": "Подключает SIP-транк клиента: его существующий номер начинает звонить\nв нашего ассистента без переноса. На время регистрации номер в статусе\n``provisioning``; при отказе провайдера переходит в ``failed`` с\nдиагностическим сообщением в ``last_test_result.reason``.",
+        "description": "Подключает номер клиента для исходящих звонков через его оператора.\nНа время настройки номер в статусе\n``provisioning``; при отказе провайдера переходит в ``failed`` с\nдиагностическим сообщением в ``last_test_result.reason``.",
         "operationId": "attach_byoc_sip",
         "requestBody": {
           "content": {
@@ -5777,63 +5777,13 @@
         ]
       }
     },
-    "/api/phone-numbers/byoc/external": {
-      "post": {
-        "tags": [
-          "phone-numbers"
-        ],
-        "summary": "Register External Number",
-        "description": "Регистрирует уже подключённый внешний номер для обработки входящих звонков ассистентом (без аренды).",
-        "operationId": "register_external_number",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExternalNumberCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PhoneNumberResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
     "/api/phone-numbers/{phone_number_id}/retry": {
       "post": {
         "tags": [
           "phone-numbers"
         ],
         "summary": "Retry Byoc Sip",
-        "description": "Перезапускает подключение SIP-транка с уже сохранёнными параметрами:\nклиент исправил настройки на своей стороне (пароль, межсетевой экран)\nи хочет повторить попытку без повторного ввода всей формы. Старая\nрегистрация автоматически снимается до новой попытки. Результат —\nобновлённая запись со статусом ``active`` или ``failed``.",
+        "description": "Перезапускает подключение SIP-транка с уже сохранёнными параметрами:\nклиент исправил настройки на своей стороне (пароль, межсетевой экран)\nи хочет повторить попытку без повторного ввода всей формы. Недостающий\nисходящий транк создаётся заново. Входящий маршрут не создаётся. Результат —\nобновлённая запись со статусом ``active`` или ``failed``.",
         "operationId": "retry_byoc_sip",
         "security": [
           {
@@ -8710,6 +8660,10 @@
             "type": "integer",
             "title": "Total Calls"
           },
+          "answered_calls": {
+            "type": "integer",
+            "title": "Answered Calls"
+          },
           "completed_calls": {
             "type": "integer",
             "title": "Completed Calls"
@@ -8748,6 +8702,7 @@
         "type": "object",
         "required": [
           "total_calls",
+          "answered_calls",
           "completed_calls",
           "error_calls",
           "success_rate",
@@ -10298,20 +10253,19 @@
             "minLength": 8,
             "pattern": "^\\+[1-9]\\d{6,14}$",
             "title": "Phone Number",
-            "description": "The customer's marketed E.164 number reachable via this trunk"
+            "description": "Business caller ID authorized by the customer’s carrier for outgoing calls"
           },
           "sip_uri": {
             "type": "string",
             "maxLength": 255,
             "minLength": 5,
-            "pattern": "^sips?:[A-Za-z0-9._\\-]+(:\\d{1,5})?$",
+            "pattern": "^[sS][iI][pP][sS]?:[A-Za-z0-9._\\-]+(:\\d{1,5})?$",
             "title": "Sip Uri",
             "description": "SIP server URI, e.g. \"sip:trunk.mts.ru:5060\""
           },
           "sip_transport": {
             "$ref": "#/components/schemas/SipTransportEnum",
-            "description": "SIP transport. Most carriers use UDP; TLS for security-conscious deployments.",
-            "default": "udp"
+            "description": "Signaling transport. Defaults to TLS for sips: endpoints and UDP otherwise."
           },
           "sip_username": {
             "anyOf": [
@@ -10350,7 +10304,7 @@
               }
             ],
             "title": "Sip Outbound Proxy",
-            "description": "Optional outbound proxy host:port (rare — some carriers behind NAT need this)."
+            "description": "Optional address override. Outbound calls use this host instead of the primary SIP server."
           },
           "friendly_name": {
             "anyOf": [
@@ -10364,19 +10318,6 @@
             ],
             "title": "Friendly Name",
             "description": "Human-readable label"
-          },
-          "assistant_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Assistant Id",
-            "description": "Default assistant for inbound calls"
           },
           "capabilities": {
             "$ref": "#/components/schemas/PhoneCapabilities",
@@ -12252,6 +12193,9 @@
           "error",
           "no_answer",
           "busy",
+          "dial_rejected",
+          "dial_unavailable",
+          "sip_trunk_failure",
           "assistant_request",
           "heartbeat_timeout",
           "media_lost",
@@ -12473,53 +12417,6 @@
           "calls"
         ],
         "title": "ExportResponse"
-      },
-      "ExternalNumberCreate": {
-        "properties": {
-          "phone_number": {
-            "type": "string",
-            "maxLength": 16,
-            "minLength": 8,
-            "pattern": "^\\+[1-9]\\d{6,14}$",
-            "title": "Phone Number",
-            "description": "External E.164 number registered for inbound routing to an assistant (no rental)"
-          },
-          "friendly_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 255
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Friendly Name",
-            "description": "Human-readable label"
-          },
-          "assistant_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Assistant Id",
-            "description": "Default assistant for inbound calls"
-          },
-          "capabilities": {
-            "$ref": "#/components/schemas/PhoneCapabilities",
-            "description": "Number capabilities"
-          }
-        },
-        "type": "object",
-        "required": [
-          "phone_number"
-        ],
-        "title": "ExternalNumberCreate"
       },
       "FirstMessageModeEnum": {
         "type": "string",
@@ -15395,6 +15292,16 @@
             ],
             "title": "Sip Outbound Proxy"
           },
+          "supports_inbound": {
+            "type": "boolean",
+            "title": "Supports Inbound",
+            "readOnly": true
+          },
+          "supports_outbound": {
+            "type": "boolean",
+            "title": "Supports Outbound",
+            "readOnly": true
+          },
           "is_active": {
             "type": "boolean",
             "title": "Is Active",
@@ -15426,6 +15333,8 @@
           "sip_username",
           "sip_transport",
           "sip_outbound_proxy",
+          "supports_inbound",
+          "supports_outbound",
           "is_active"
         ],
         "title": "PhoneNumberResponse"
@@ -18336,6 +18245,17 @@
           "status": {
             "$ref": "#/components/schemas/CallStatusEnum"
           },
+          "end_call_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EndCallReasonEnum"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "duration": {
             "anyOf": [
               {
@@ -18487,6 +18407,7 @@
         },
         "required": [
           "status",
+          "end_call_reason",
           "duration",
           "billed_cost",
           "currency",

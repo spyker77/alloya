@@ -11,7 +11,7 @@ from src.enums.common import CurrencyEnum
 from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
-from src.infrastructure.db import db_context, lock_and_refresh
+from src.infrastructure.db import db_context, lock_and_refresh, lock_rows_skipping_locked
 from src.infrastructure.numbers.factory import rental_cost_source_for
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import (
@@ -438,21 +438,30 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                 continue
             await service._compensate_provisional_attach(phone.id, phone.workspace_id, cost_source)
             compensated += 1
-        sip_failed = 0
         sip_stuck = (
-            await db.execute(
-                select(PhoneNumber).where(
-                    PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
-                    PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
-                    PhoneNumber.updated_at <= cutoff,
+            (
+                await lock_rows_skipping_locked(
+                    db,
+                    select(PhoneNumber).where(
+                        PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
+                        PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
+                        PhoneNumber.updated_at <= cutoff,
+                    ),
                 )
             )
-        ).scalars()
+            .scalars()
+            .all()
+        )
+        reason = "Настройка номера не завершилась. Повторите подключение"
         for phone in sip_stuck:
-            set_phone_status(phone, PhoneNumberStatusEnum.FAILED, "провайдер отклонил номер")
-            sip_failed += 1
+            set_phone_status(phone, PhoneNumberStatusEnum.FAILED, reason)
+            phone.last_test_at = utcnow()
+            phone.last_test_result = {"succeeded": False, "reason": reason}
+        sip_failed = len(sip_stuck)
         if sip_failed:
             await db.commit()
+            for phone in sip_stuck:
+                await publish_phone_status_changed(phone.workspace_id, phone.id, phone.status)
     if compensated > 0 or pooled > 0 or sip_failed > 0:
         logger.info(
             f"Compensated {compensated} and pooled {pooled} stuck PROVISIONING phones; "
@@ -478,6 +487,7 @@ async def reconcile_byoc_dispatch_rules_task() -> dict[str, Any]:
                     select(PhoneNumber.id).where(
                         PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
                         PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
+                        PhoneNumber.sip_inbound_trunk_id.is_not(None),
                     )
                 )
             ).scalars()

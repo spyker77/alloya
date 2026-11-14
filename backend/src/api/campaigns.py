@@ -26,6 +26,7 @@ from src.schemas.campaign import (
     CampaignUpdate,
 )
 from src.security.destination_filter import allowed_country_codes_phrase, looks_like_bad_destination
+from src.services.campaign import CampaignCallsPreventDeletion, CampaignStatusPreventsDeletion
 from src.taskiq.tasks.campaign import process_campaign_calls_task
 
 logger = logging.getLogger(__name__)
@@ -131,21 +132,18 @@ async def delete_campaign(campaign_id: UUID, ws: WorkspaceAdmin, campaign_servic
     Удаляет кампанию. Допустимо только если кампания не запущена. Звонки из
     кампании сохраняются как исторические записи.
     """
-    campaign = await campaign_service.get_campaign_by_id(campaign_id, ws.workspace_id)
-    if not campaign:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Кампания не найдена")
-
-    if campaign.status not in [
-        CampaignStatusEnum.DRAFT,
-        CampaignStatusEnum.COMPLETED,
-        CampaignStatusEnum.STOPPED,
-    ]:
+    try:
+        deleted = await campaign_service.delete_campaign(campaign_id, ws.workspace_id)
+    except CampaignStatusPreventsDeletion as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Кампанию в текущем статусе нельзя удалить",
-        )
-
-    deleted = await campaign_service.delete_campaign(campaign_id, ws.workspace_id)
+        ) from exc
+    except CampaignCallsPreventDeletion as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Дождитесь завершения звонков и повторите удаление кампании",
+        ) from exc
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Кампания не найдена")
 

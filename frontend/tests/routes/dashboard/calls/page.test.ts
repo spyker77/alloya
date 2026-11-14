@@ -3,21 +3,28 @@ import { flushSync, mount, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import { goto, invalidate } from '$app/navigation';
 import { page } from '$app/state';
+import { ApiValidationError } from '#lib/api/client.js';
 import * as api from '#lib/api/generated/index.js';
+import { downloadCsv } from '#lib/utils/csv.js';
 import type { CallSummaryResponse } from '#lib/api/generated/index.js';
 import * as m from '#lib/i18n/messages-shared.js';
+import { createMockPhoneNumber } from '../../../setup';
 import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 import Calls from '../../../../src/routes/dashboard/calls/+page.svelte';
 import { load } from '../../../../src/routes/dashboard/calls/+page';
 import { load as loadMetadata } from '../../../../src/routes/dashboard/calls/+layout';
 
 const mockPage = vi.hoisted(() => ({ url: new URL('http://localhost/dashboard/calls'), state: {} }));
-vi.mock('$app/state', () => ({ page: mockPage }));
+const mockNavigating = vi.hoisted(() => ({ to: null as { url: URL } | null }));
+vi.mock('#lib/utils/csv.js', () => ({ downloadCsv: vi.fn() }));
+vi.mock('$app/state', () => ({ page: mockPage, navigating: mockNavigating }));
 vi.mock('$app/navigation', () => ({ goto: vi.fn(), invalidate: vi.fn() }));
 vi.mock('#lib/api/generated/index.js', async (original) => ({
 	...(await original<typeof api>()),
 	listCalls: vi.fn(),
 	listAssistants: vi.fn(),
+	listPhoneNumbers: vi.fn(),
+	queueDialRequest: vi.fn(),
 	getAnalyticsSummary: vi.fn(),
 	cancelCall: vi.fn(),
 	hangupCall: vi.fn()
@@ -67,7 +74,7 @@ async function loaded(url: typeof page.url) {
 	};
 }
 async function loadedMetadata(id: '/dashboard/calls' | '/dashboard/calls/[id]') {
-	return await loadMetadata({ route: { id }, depends } as Parameters<typeof loadMetadata>[0]);
+	return await loadMetadata({ route: { id }, url: page.url, depends } as Parameters<typeof loadMetadata>[0]);
 }
 async function show() {
 	metadata = await loadedMetadata('/dashboard/calls');
@@ -92,6 +99,7 @@ beforeEach(() => {
 		'http://localhost/dashboard/calls?sentiment=negative&page=2&page_size=50&assistant_id=assistant'
 	);
 	mockPage.state = {};
+	mockNavigating.to = null;
 	target = document.createElement('div');
 	document.body.append(target);
 	vi.mocked(api.listCalls).mockImplementation(async (options) => ({
@@ -167,6 +175,10 @@ it('loads every assistant page only for the list layout, skipping direct detail 
 	await expect(loadedMetadata('/dashboard/calls')).rejects.toThrow('metadata unavailable');
 	expect((await loadedMetadata('/dashboard/calls')).summary?.total_calls).toBe(120);
 	expect(api.getAnalyticsSummary).toHaveBeenCalledTimes(3);
+	vi.mocked(api.getAnalyticsSummary).mockRejectedValueOnce(
+		new ApiValidationError('invalid UUID', { assistant_id: 'invalid UUID' })
+	);
+	expect((await loadedMetadata('/dashboard/calls')).summary).toBeNull();
 });
 
 it('loads sentiment and validates pagination, then preserves the same filters and size on the next page', async () => {
@@ -264,7 +276,53 @@ it('refreshes metadata on a failed row-request retry without charging the failed
 	expect(invalidate).toHaveBeenCalledExactlyOnceWith('alloya:calls-metadata');
 });
 
+it('keeps an empty assistant journal scoped and its reset reachable', async () => {
+	mockPage.url.search = '?assistant_id=assistant';
+	vi.mocked(api.getAnalyticsSummary).mockImplementation(
+		async (options) =>
+			({
+				total_calls: options?.query?.assistant_id === 'assistant' ? 0 : 97
+			}) as api.GetAnalyticsSummaryResponse
+	);
+	vi.mocked(api.listCalls).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 });
+	await show();
+	expect(api.getAnalyticsSummary).toHaveBeenCalledWith(
+		expect.objectContaining({ query: { assistant_id: 'assistant' } })
+	);
+	expect(target.textContent).not.toContain(mDashboard.calls_nocalls());
+	const clear = [...target.querySelectorAll('button')].find(
+		(button) => button.textContent?.trim() === m.common_clearfilters()
+	);
+	expect(clear).toBeDefined();
+	clear!.click();
+	await vi.waitFor(() => expect(page.url.searchParams.has('assistant_id')).toBe(false));
+	expect((await loadedMetadata('/dashboard/calls')).summary?.total_calls).toBe(97);
+});
+
+it('exports the original assistant’s calls when the journal is reset during pagination', async () => {
+	await show();
+	const firstPage = Promise.withResolvers<void>();
+	vi.mocked(api.listCalls).mockImplementation(async (options) => {
+		const { assistant_id, page, page_size } = options!.query!;
+		if (page_size === 100 && page === 1) await firstPage.promise;
+		const item = { ...call, called_number: assistant_id ? '+74950000001' : '+74950000002' };
+		return { items: Array(page === 1 ? 100 : 1).fill(item), total: 101, page: page!, page_size: page_size! };
+	});
+	const button = (label: string) =>
+		[...target.querySelectorAll('button')].find((btn) => btn.textContent?.trim() === label)!;
+	button(mDashboard.calls_exportcsv()).click();
+	await vi.waitFor(() => expect(vi.mocked(api.listCalls).mock.lastCall?.[0]?.query?.page_size).toBe(100));
+	button(m.common_clearfilters()).click();
+	await vi.waitFor(() => expect(page.url.searchParams.has('assistant_id')).toBe(false));
+	firstPage.resolve();
+	await vi.waitFor(() => expect(downloadCsv).toHaveBeenCalledOnce());
+	const rows = vi.mocked(downloadCsv).mock.lastCall![2];
+	expect(rows).toHaveLength(101);
+	expect(new Set(rows.map((row) => row[1]))).toEqual(new Set(['+74950000001']));
+});
+
 it('shows the first call after leaving an empty list and re-entering from detail', async () => {
+	mockPage.url.search = '';
 	vi.mocked(api.getAnalyticsSummary).mockResolvedValueOnce({ total_calls: 0 } as api.GetAnalyticsSummaryResponse);
 	vi.mocked(api.listCalls).mockResolvedValueOnce({ items: [], total: 0, page: 1, page_size: 20 });
 	await show();
@@ -406,4 +464,103 @@ it('does not erase a newer search draft when an earlier native filter navigation
 	expect(input.value).toBe('newer');
 	await vi.waitFor(() => expect(page.url.searchParams.get('search')).toBe('newer'));
 	expect(input.value).toBe('newer');
+});
+
+it.each([true, false])('keeps a trial dial bound to the chosen number (eligible: %s)', async (eligible) => {
+	const chosen = createMockPhoneNumber({ phone_number: '+74951234501', supports_outbound: eligible });
+	const other = createMockPhoneNumber({ phone_number: '+74951234502' });
+	mockPage.url.searchParams.set('from', chosen.id);
+	vi.mocked(api.listPhoneNumbers).mockResolvedValue({ items: [other, chosen], total: 2, page: 1, page_size: 100 });
+	vi.mocked(api.listAssistants).mockResolvedValue({
+		items: [
+			{ id: 'first', name: 'Борис' },
+			{ id: 'assistant', name: 'Марина' }
+		] as api.AssistantResponse[],
+		total: 2,
+		page: 1,
+		page_size: 100
+	});
+	const finalAck = Promise.withResolvers<api.QueueDialRequestResponse>();
+	vi.mocked(api.queueDialRequest).mockImplementation(() => finalAck.promise);
+	if (eligible) {
+		vi.mocked(api.queueDialRequest)
+			.mockRejectedValueOnce(new TypeError('Lost response'))
+			.mockRejectedValueOnce(new TypeError('Second lost response'));
+	}
+	await show();
+	await vi.waitFor(() =>
+		expect(target.querySelector('#fromNumber')?.textContent).toContain(
+			eligible ? chosen.phone_number : mDashboard.calls_form_fromnumber()
+		)
+	);
+	expect(api.queueDialRequest).not.toHaveBeenCalled();
+	if (eligible) {
+		target
+			.querySelector('#assistant')!
+			.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+		const chosenAssistant = () =>
+			[...document.querySelectorAll('[role="option"]')].find((option) => option.textContent?.trim() === 'Марина');
+		await vi.waitFor(() => expect(chosenAssistant()).toBeDefined());
+		chosenAssistant()!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+		await invalidate('alloya:calls-metadata');
+	}
+	const recipient = target.querySelector<HTMLInputElement>('#toNumber')!;
+	recipient.value = '+79991234560';
+	recipient.dispatchEvent(new Event('input', { bubbles: true }));
+	flushSync();
+	const form = recipient.closest('form')!;
+	expect(form.querySelector<HTMLButtonElement>('[type=submit]')!.disabled).toBe(!eligible);
+	form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+	if (eligible) {
+		const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
+		await vi.waitFor(() => {
+			flushSync();
+			expect(submit.disabled).toBe(false);
+		});
+		form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+		await vi.waitFor(() => expect(api.queueDialRequest).toHaveBeenCalledTimes(2));
+		const [first, retry] = vi.mocked(api.queueDialRequest).mock.calls.map(([request]) => request.body);
+		expect(first).toEqual({
+			phone_number_id: chosen.id,
+			assistant_id: 'assistant',
+			called_number: '+79991234560',
+			client_reference: expect.any(String)
+		});
+		expect(retry).toEqual(first);
+		await vi.waitFor(() => {
+			flushSync();
+			expect(submit.disabled).toBe(false);
+		});
+		recipient.value = '+79991234561';
+		recipient.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+		await vi.waitFor(() => expect(api.queueDialRequest).toHaveBeenCalledTimes(3));
+		const lastRequest = vi.mocked(api.queueDialRequest).mock.lastCall![0];
+		expect(lastRequest.body.client_reference).not.toBe(first.client_reference);
+		await unmount(component!);
+		component = undefined;
+		expect(lastRequest.signal?.aborted).toBe(true);
+	} else {
+		expect(target.textContent).toContain(mDashboard.calls_form_from_unavailable());
+		expect(api.queueDialRequest).not.toHaveBeenCalled();
+		target
+			.querySelector('#fromNumber')!
+			.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+		await vi.waitFor(() =>
+			expect(document.querySelector('[role="option"]')?.textContent).toContain(other.phone_number)
+		);
+		document.querySelector('[role="option"]')!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+		flushSync();
+		expect(target.textContent).not.toContain(mDashboard.calls_form_from_unavailable());
+		form.querySelector<HTMLButtonElement>('[type=submit]')!.click();
+		await vi.waitFor(() => expect(api.queueDialRequest).toHaveBeenCalledTimes(1));
+		expect(vi.mocked(api.queueDialRequest).mock.lastCall![0].body.phone_number_id).toBe(other.id);
+		mockNavigating.to = { url: new URL('/dashboard/assistants', page.url.href) };
+	}
+	finalAck.resolve({ call_id: 'new-call' } as api.QueueDialRequestResponse);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(vi.mocked(goto).mock.calls.map(([destination]) => String(destination))).not.toContain(
+		'/dashboard/calls/new-call'
+	);
 });

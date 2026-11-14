@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import socket
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,7 +20,11 @@ from src.enums.assistant import YandexVoiceEnum
 from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import TOOL_RESULT_PREVIEW_LIMIT
-from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, LiveKitSipTrunkManager
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import (
+    PLATFORM_INBOUND_TRUNK_NAME,
+    SIP_ROOM_PREFIX,
+    LiveKitSipTrunkManager,
+)
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.infrastructure.db import engine
 from src.infrastructure.generation import get_selectel_client
@@ -509,12 +514,24 @@ async def livekit_ready():
 
 
 @pytest.fixture(scope="session")
-async def loopback_trunk(livekit_ready):
+async def platform_inbound_trunk(livekit_ready):
     mgr = LiveKitSipTrunkManager()
-    inbound = await mgr.create_inbound_trunk("e2e-inbound", [CALLED], None, None)
-    await mgr.create_dispatch_rule("e2e-dispatch", inbound)
+    source = socket.gethostbyname("livekit-sip")
+    inbound = await mgr.create_inbound_trunk(PLATFORM_INBOUND_TRUNK_NAME, [], None, None, [source])
+    assert await mgr.reconcile_platform_dispatch_rule()
+    return inbound
+
+
+@pytest.fixture(scope="session")
+async def loopback_trunk(platform_inbound_trunk):
+    mgr = LiveKitSipTrunkManager()
     return await mgr.create_outbound_trunk(
-        "e2e-loopback", LOOPBACK_SIP_ADDRESS, SipTransportEnum.UDP, [CALLED], None, None
+        "e2e-loopback",
+        LOOPBACK_SIP_ADDRESS,
+        SipTransportEnum.UDP,
+        [CALLED],
+        None,
+        None,
     )
 
 

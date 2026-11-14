@@ -3,7 +3,7 @@
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
-	import { callCostLabel, callEndReasonLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { journalStatus, callCostLabel, callEndReasonLabel } from '#lib/i18n/lookups-dashboard.js';
 	import { callCounterparty, callOwnNumber } from '#lib/utils/conversation.js';
 	import { page } from '$app/state';
 	import { tick, untrack } from 'svelte';
@@ -23,6 +23,7 @@
 	import { authRoute } from '#lib/utils/auth-navigation.js';
 	import { createResource } from '#lib/utils/resource.svelte.js';
 	import WhisperComposer from '#lib/components/calls/whisper-composer.svelte';
+	import TranscriptLegend from '#lib/components/calls/transcript-legend.svelte';
 	import ActionOutcomeRow from '#lib/components/calls/action-outcome.svelte';
 	import AssistantConfigSnapshot from '#lib/components/calls/assistant-config-snapshot.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -64,6 +65,7 @@
 	import {
 		CallDirection,
 		CallStatus,
+		EndCallReason,
 		CALL_TERMINAL_STATUS,
 		LIVE_TIMER_INTERVAL_MS,
 		MessageKind,
@@ -95,6 +97,9 @@
 	let error = $state('');
 	let downloadError = $state('');
 	let isLive = $state(false);
+	const noConversation = $derived.by(
+		() => call?.outcome === 'no_connection' && !call.started_at && !call.messages?.length && !call.recording_duration
+	);
 	let liveDurationSeconds = $state<number | null>(null);
 	let liveCost = $state<number | null>(null);
 
@@ -339,6 +344,7 @@
 					call = {
 						...call,
 						status: (e.data.status || CallStatus.COMPLETED) as CallStatusType,
+						end_call_reason: e.data.end_call_reason ?? call.end_call_reason,
 						duration: e.data.duration ?? call.duration,
 						billed_cost: e.data.billed_cost ?? call.billed_cost,
 						summary: e.data.summary ?? call.summary,
@@ -352,7 +358,8 @@
 					isLive = false;
 					stopLiveTimer();
 					liveCost = null;
-					toast.success(m.calls_details_callended(), { id: `call-ended:${callId}` });
+					if (e.data.outcome !== 'no_connection')
+						toast.success(m.calls_details_callended(), { id: `call-ended:${callId}` });
 
 					const refresh = getCall({ path: { call_id: callId }, throwOnError: true });
 					endRefresh = refresh;
@@ -906,7 +913,7 @@
 			</Card>
 		</div>
 	{:else if call}
-		<div class="grid grid-cols-1 gap-6 @4xl:grid-cols-2">
+		<div class={noConversation ? 'mx-auto w-full max-w-2xl' : 'grid grid-cols-1 gap-6 @4xl:grid-cols-2'}>
 			<div bind:this={leftColumnEl} class="min-w-0 self-start">
 				<Card>
 					<CardHeader class="pb-4">
@@ -925,7 +932,7 @@
 									{/if}
 								</div>
 								<div>
-									<CardTitle class="text-lg"
+									<CardTitle
 										>{call.direction === CallDirection.OUTGOING
 											? m.calls_direction_outgoingcall()
 											: m.calls_direction_incomingcall()}</CardTitle
@@ -933,10 +940,17 @@
 									<CardDescription>{getRelativeTime(call.created_at)}</CardDescription>
 								</div>
 							</div>
-							<StatusBadge kind="call" status={call.status} />
+							<StatusBadge kind="call" status={journalStatus(call)} />
 						</div>
 					</CardHeader>
 					<CardContent class="space-y-5">
+						{#if call.end_call_reason === EndCallReason.DIAL_REJECTED || call.end_call_reason === EndCallReason.SIP_TRUNK_FAILURE}
+							<p class="text-muted-foreground text-sm">
+								{call.end_call_reason === EndCallReason.DIAL_REJECTED
+									? m.calls_details_dial_rejected_hint()
+									: m.calls_details_sip_trunk_failure_hint()}
+							</p>
+						{/if}
 						<div class="bg-muted/50 rounded-xl p-4">
 							<div class="mb-3 flex items-center gap-2">
 								<Phone class="text-muted-foreground h-4 w-4" />
@@ -1038,27 +1052,28 @@
 							</div>
 						{/if}
 
-						<div class="grid grid-cols-1 gap-3 @xl:grid-cols-3 @xl:gap-4">
-							<div class="bg-muted/30 rounded-xl p-3 text-center">
-								<div class="text-foreground text-2xl font-bold tabular-nums">{displayDuration}</div>
-								<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_duration()}</div>
-							</div>
-							<div class="bg-muted/30 rounded-xl p-3 text-center">
-								<div class="text-foreground text-2xl font-bold tabular-nums">{displayCost}</div>
-								<div class="text-muted-foreground mt-0.5 text-xs">{displayCostLabel}</div>
-							</div>
-							<div class="bg-muted/30 rounded-xl p-3 text-center">
-								<div class="text-foreground text-2xl font-bold tabular-nums">
-									{#if call.latency}
-										{formatLatency(call.latency.median_ms)}
-									{:else}
-										—
-									{/if}
+						{#if !noConversation || typeof call.billed_cost === 'number'}
+							<div class="grid grid-cols-1 gap-3 @xl:grid-cols-3 @xl:gap-4">
+								<div class="bg-muted/30 rounded-xl p-3 text-center">
+									<div class="text-foreground text-2xl font-bold tabular-nums">{displayDuration}</div>
+									<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_duration()}</div>
 								</div>
-								<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_latency()}</div>
+								<div class="bg-muted/30 rounded-xl p-3 text-center">
+									<div class="text-foreground text-2xl font-bold tabular-nums">{displayCost}</div>
+									<div class="text-muted-foreground mt-0.5 text-xs">{displayCostLabel}</div>
+								</div>
+								<div class="bg-muted/30 rounded-xl p-3 text-center">
+									<div class="text-foreground text-2xl font-bold tabular-nums">
+										{#if call.latency}
+											{formatLatency(call.latency.median_ms)}
+										{:else}
+											—
+										{/if}
+									</div>
+									<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_latency()}</div>
+								</div>
 							</div>
-						</div>
-
+						{/if}
 						<div class="space-y-3">
 							<div class="flex items-center gap-2">
 								<Clock class="text-muted-foreground h-4 w-4" />
@@ -1086,17 +1101,19 @@
 							{#if call.ended_at}
 								<div class="flex items-center gap-3 text-sm">
 									<div
-										class="flex h-2 w-2 rounded-full {call.status === CallStatus.COMPLETED
-											? 'bg-success'
-											: call.status === CallStatus.ERROR
-												? 'bg-destructive'
-												: 'bg-warning'}"
+										class="flex h-2 w-2 rounded-full {noConversation
+											? 'bg-muted-foreground'
+											: call.status === CallStatus.COMPLETED
+												? 'bg-success'
+												: call.status === CallStatus.ERROR
+													? 'bg-destructive'
+													: 'bg-warning'}"
 									></div>
 									<span class="text-muted-foreground">{m.calls_details_ended()}</span>
 									<span class="ml-auto font-medium">{formatDate(call.ended_at, 'long')}</span>
 								</div>
 							{/if}
-							{#if call.end_call_reason}
+							{#if call.end_call_reason && journalStatus(call) !== call.end_call_reason}
 								<div class="flex items-center gap-3 text-sm">
 									<div class="bg-muted flex h-2 w-2 rounded-full"></div>
 									<span class="text-muted-foreground">{m.calls_details_endreason()}</span>
@@ -1123,7 +1140,7 @@
 							/>
 						{/if}
 
-						{#if call.status === CallStatus.COMPLETED}
+						{#if call.status === CallStatus.COMPLETED && !noConversation}
 							<RecordingSection
 								bind:this={audioPlayerRef}
 								bind:currentTime={audioCurrentTime}
@@ -1152,102 +1169,89 @@
 				</Card>
 			</div>
 
-			<div
-				bind:this={rightColumnEl}
-				class="order-first flex h-[70dvh] min-h-80 min-w-0 flex-col overflow-hidden @4xl:order-last @4xl:h-auto"
-			>
-				<Card class="flex h-full flex-col overflow-hidden">
-					<CardHeader>
-						<div class="flex flex-wrap items-center justify-between gap-2">
-							<CardTitle class="text-lg">{m.calls_details_conversation()}</CardTitle>
+			{#if !noConversation}
+				<div
+					bind:this={rightColumnEl}
+					class="order-first flex h-[70dvh] min-h-80 min-w-0 flex-col overflow-hidden @4xl:order-last @4xl:h-auto"
+				>
+					<Card class="flex h-full flex-col overflow-hidden">
+						<CardHeader>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<CardTitle>{m.calls_details_conversation()}</CardTitle>
 
+								{#if convMessages.length}
+									<TranscriptLegend hasHumanTurns={hasOperatorTurns} />
+								{/if}
+							</div>
+						</CardHeader>
+						<CardContent class="flex min-h-0 flex-1 flex-col overflow-hidden">
 							{#if call.messages && Array.isArray(call.messages) && call.messages.length > 0}
-								<div class="text-muted-foreground flex items-center gap-3 text-xs">
-									<div class="flex items-center gap-1.5">
-										<div class="bg-primary h-3 w-3 rounded-full"></div>
-										<span>{m.calls_details_customer()}</span>
-									</div>
-									<div class="flex items-center gap-1.5">
-										<div class="bg-muted border-border h-3 w-3 rounded-full border"></div>
-										<span>{m.calls_details_aiassistant()}</span>
-									</div>
-									{#if hasOperatorTurns}
-										<div class="flex items-center gap-1.5">
-											<div class="bg-accent ring-border/60 h-3 w-3 rounded-full ring-1"></div>
-											<span>{m.calls_speaker_operator()}</span>
-										</div>
-									{/if}
-								</div>
-							{/if}
-						</div>
-					</CardHeader>
-					<CardContent class="flex min-h-0 flex-1 flex-col overflow-hidden">
-						{#if call.messages && Array.isArray(call.messages) && call.messages.length > 0}
-							<MessageList bind:this={messageListRef} messages={displayMessages} class="flex-1">
-								<div class="space-y-2 px-2 py-1">
-									{#each messageRows as row (row.key)}
-										{#if row.kind === MessageKind.WHISPER}
-											<div
-												class="border-muted/50 text-muted-foreground flex min-w-0 flex-wrap items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs wrap-anywhere"
-											>
-												<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
-												<span>{row.whisperText}</span>
-											</div>
-										{:else if row.kind === MessageKind.ACTION}
-											<div
-												id={`call-action-${call.id}-${row.key}`}
-												tabindex="-1"
-												class="focus-visible:ring-ring rounded-lg outline-none focus-visible:ring-2"
-											>
-												<ActionOutcomeRow outcome={row.outcome} />
-											</div>
-										{:else if row.kind === MessageKind.HANDOVER}
-											{@const handoverAt =
-												isAudioSyncEnabled && typeof transcriptEndsAtSeconds === 'number'
-													? transcriptEndsAtSeconds
-													: null}
-											<HandoverDivider
-												variant={row.variant}
-												target={row.target}
-												note={row.variant === 'failed'
-													? m.calls_handover_failed_note()
-													: row.variant === 'teammate'
-														? m.calls_handover_teammate_note()
-														: m.calls_handover_transcribed()}
-												onseek={handoverAt !== null && row.variant === 'human'
-													? () => audioPlayerRef?.seekTo(handoverAt)
-													: undefined}
-											/>
-										{:else}
-											<div data-message-index={row.convIndex}>
-												<ChatBubble
-													content={row.content}
-													interrupted={row.interrupted}
-													role={speakerRole(row.speaker)}
-													isFirstInGroup={row.isFirstInGroup}
-													isLastInGroup={row.isLastInGroup}
-													timestamp={formatMessageTime(row.createdAt)}
-													active={isSyncEnabled && activeMessageIndex === row.convIndex}
-													onclick={isSyncEnabled ? () => handleMessageClick(row.convIndex) : undefined}
-													class={row.isFirstInGroup && row.index !== 0 ? 'mt-4' : ''}
+								<MessageList bind:this={messageListRef} messages={displayMessages} class="flex-1">
+									<div class="space-y-2 px-2 py-1">
+										{#each messageRows as row (row.key)}
+											{#if row.kind === MessageKind.WHISPER}
+												<div
+													class="border-muted/50 text-muted-foreground flex min-w-0 flex-wrap items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs wrap-anywhere"
+												>
+													<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
+													<span>{row.whisperText}</span>
+												</div>
+											{:else if row.kind === MessageKind.ACTION}
+												<div
+													id={`call-action-${call.id}-${row.key}`}
+													tabindex="-1"
+													class="focus-visible:ring-ring rounded-lg outline-none focus-visible:ring-2"
+												>
+													<ActionOutcomeRow outcome={row.outcome} />
+												</div>
+											{:else if row.kind === MessageKind.HANDOVER}
+												{@const handoverAt =
+													isAudioSyncEnabled && typeof transcriptEndsAtSeconds === 'number'
+														? transcriptEndsAtSeconds
+														: null}
+												<HandoverDivider
+													variant={row.variant}
+													target={row.target}
+													note={row.variant === 'failed'
+														? m.calls_handover_failed_note()
+														: row.variant === 'teammate'
+															? m.calls_handover_teammate_note()
+															: m.calls_handover_transcribed()}
+													onseek={handoverAt !== null && row.variant === 'human'
+														? () => audioPlayerRef?.seekTo(handoverAt)
+														: undefined}
 												/>
-											</div>
-										{/if}
-									{/each}
-								</div>
-							</MessageList>
-						{:else}
-							<SectionEmpty
-								icon={MessageSquare}
-								title={call.status === CallStatus.PROCESSING ? m.live_nomessages() : m.calls_details_nomessages()}
-							/>
-						{/if}
-						{#if isLive}
-							<WhisperComposer callId={call?.id ?? null} />
-						{/if}
-					</CardContent>
-				</Card>
-			</div>
+											{:else}
+												<div data-message-index={row.convIndex}>
+													<ChatBubble
+														content={row.content}
+														interrupted={row.interrupted}
+														role={speakerRole(row.speaker)}
+														isFirstInGroup={row.isFirstInGroup}
+														isLastInGroup={row.isLastInGroup}
+														timestamp={formatMessageTime(row.createdAt)}
+														active={isSyncEnabled && activeMessageIndex === row.convIndex}
+														onclick={isSyncEnabled ? () => handleMessageClick(row.convIndex) : undefined}
+														class={row.isFirstInGroup && row.index !== 0 ? 'mt-4' : ''}
+													/>
+												</div>
+											{/if}
+										{/each}
+									</div>
+								</MessageList>
+							{:else}
+								<SectionEmpty
+									icon={MessageSquare}
+									title={call.status === CallStatus.PROCESSING ? m.live_nomessages() : m.calls_details_nomessages()}
+								/>
+							{/if}
+							{#if isLive}
+								<WhisperComposer callId={call?.id ?? null} />
+							{/if}
+						</CardContent>
+					</Card>
+				</div>
+			{/if}
 		</div>
 	{/if}
 </div>

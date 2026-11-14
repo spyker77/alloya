@@ -2,8 +2,10 @@ import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import func, select
 
+from src.config import CONFIG
 from src.enums.campaign import CampaignStatusEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
 from src.infrastructure.db import async_session_maker
@@ -12,6 +14,7 @@ from src.models.call_session import CallSession
 from src.models.workspace import Workspace
 from src.services.call_session import HANDLER_ID, STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.campaign import CampaignService
+from src.services.compliance import ActiveCallsPreventDeletion, lock_workspaces_for_deletion
 from src.utils.time_utils import utcnow
 from tests.conftest import active_session_for
 from tests.handlers._factories import make_call_row
@@ -543,3 +546,36 @@ async def test_count_active_separates_the_platform_from_one_workspace(
     assert await session_service.count_active() == 3
     assert await session_service.count_active(test_user.workspace_id) == 2
     assert await session_service.count_active(other_workspace) == 1
+
+
+async def test_first_dial_slot_waits_for_workspace_deletion_without_holding_the_call(
+    committed_billing_world,
+    monkeypatch,
+):
+    monkeypatch.setattr(CONFIG, "PLATFORM_CALLER_ID", "+70007654321")
+    workspace_id = committed_billing_world.workspace_id
+    async with async_session_maker() as db:
+        call = make_call_row(workspace_id=workspace_id, assistant_id=None, status=CallStatusEnum.PROCESSING)
+        db.add(call)
+        await db.commit()
+
+    async with async_session_maker() as eraser, async_session_maker() as dialer, async_session_maker() as observer:
+        await eraser.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
+        eraser_pid = await eraser.scalar(select(func.pg_backend_pid()))
+        dialer_pid = await dialer.scalar(select(func.pg_backend_pid()))
+        async with asyncio.TaskGroup() as tasks:
+            claim = tasks.create_task(
+                CallSessionService(dialer).claim_outbound_dial(call.id, workspace_id, None, call.outgoing_number)
+            )
+            async with asyncio.timeout(5):
+                while eraser_pid not in await observer.scalar(select(func.pg_blocking_pids(dialer_pid))):
+                    await asyncio.sleep(0.01)
+            try:
+                with pytest.raises(ActiveCallsPreventDeletion):
+                    await lock_workspaces_for_deletion(eraser, [workspace_id])
+            finally:
+                await eraser.rollback()
+        assert claim.result()
+        assert await observer.scalar(select(CallSession.id).where(CallSession.call_id == call.id))
+        with pytest.raises(ActiveCallsPreventDeletion):
+            await lock_workspaces_for_deletion(eraser, [workspace_id])

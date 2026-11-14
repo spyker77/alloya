@@ -25,7 +25,7 @@ async def test_get_phone_number_by_id(db_session, create_phone_number, test_user
     "method, args_fn, expected",
     [
         ("get_phone_number_by_id", lambda ws_id: (uuid4(), ws_id), None),
-        ("get_phone_number_by_number_any_status", lambda ws_id: ("+14155559998",), None),
+        ("get_inbound_phone", lambda ws_id: ("+14155559998",), None),
         ("update_phone_number", lambda ws_id: (uuid4(), PhoneNumberUpdate(friendly_name="Ghost"), ws_id), None),
         ("delete_phone_number", lambda ws_id: (uuid4(), ws_id), False),
     ],
@@ -49,16 +49,16 @@ async def test_get_phone_number_by_id_wrong_workspace(db_session, create_phone_n
     assert result is None
 
 
-async def test_get_phone_number_by_number_any_status(db_session, create_phone_number):
+async def test_get_inbound_phone(db_session, create_phone_number):
     phone_number_service = PhoneNumberService(db_session)
     active_phone = await create_phone_number(phone_number="+14155551004")
     inactive_phone = await create_phone_number(phone_number="+14155551005", status=PhoneNumberStatusEnum.RELEASED)
 
-    result = await phone_number_service.get_phone_number_by_number_any_status("+14155551004")
+    result = await phone_number_service.get_inbound_phone("+14155551004")
     assert result is not None
     assert result.id == active_phone.id
 
-    result = await phone_number_service.get_phone_number_by_number_any_status("+14155551005")
+    result = await phone_number_service.get_inbound_phone("+14155551005")
     assert result is not None
     assert result.id == inactive_phone.id
 
@@ -289,17 +289,6 @@ async def test_list_phone_numbers_excludes_released_tombstones(db_session, creat
 
     assert total == 1
     assert phones[0].phone_number == "+14155558100"
-
-
-async def test_check_phone_number_exists(db_session, create_phone_number):
-    phone_number_service = PhoneNumberService(db_session)
-    await create_phone_number(phone_number="+14155558000")
-
-    exists = await phone_number_service.check_phone_number_exists("+14155558000")
-    assert exists is True
-
-    exists = await phone_number_service.check_phone_number_exists("+14155559999")
-    assert exists is False
 
 
 async def test_get_available_phone_for_workspace(db_session, create_phone_number, test_user):

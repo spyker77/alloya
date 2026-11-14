@@ -3,7 +3,7 @@ from hashlib import sha256
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.campaign import (
@@ -12,9 +12,10 @@ from src.enums.campaign import (
     CampaignStatusEnum,
     ScheduleTypeEnum,
 )
-from src.enums.telephony import CallStatusEnum
+from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum
 from src.infrastructure.db import get_db, lock_rows
 from src.models.call import Call
+from src.models.call_session import CallSession
 from src.models.campaign import Campaign
 from src.models.campaign_attestation import CampaignAttestation
 from src.models.workspace import Workspace
@@ -27,6 +28,14 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 CONSENT_ATTESTATION_VERSION = "2026-08"
+
+
+class CampaignStatusPreventsDeletion(Exception):
+    pass
+
+
+class CampaignCallsPreventDeletion(Exception):
+    pass
 
 
 def contact_digest(call_list: list[dict] | None) -> str:
@@ -104,11 +113,23 @@ class CampaignService:
         return campaign
 
     async def delete_campaign(self, campaign_id: UUID, workspace_id: UUID) -> bool:
-        campaign = await self.get_campaign_by_id(campaign_id, workspace_id)
-        if not campaign:
+        target = (Campaign.id == campaign_id, Campaign.workspace_id == workspace_id)
+        status = (await lock_rows(self.db, select(Campaign.status).where(*target))).scalar_one_or_none()
+        if status is None:
             return False
+        if status not in (CampaignStatusEnum.DRAFT, CampaignStatusEnum.COMPLETED, CampaignStatusEnum.STOPPED):
+            raise CampaignStatusPreventsDeletion()
 
-        await self.db.delete(campaign)
+        processing = select(Call.id).where(Call.campaign_id == campaign_id, Call.status == CallStatusEnum.PROCESSING)
+        serving = (
+            select(CallSession.id)
+            .join(Call, Call.id == CallSession.call_id)
+            .where(Call.campaign_id == campaign_id, CallSession.status == CallSessionStatusEnum.ACTIVE)
+        )
+        if await self.db.scalar(select(processing.exists() | serving.exists())):
+            raise CampaignCallsPreventDeletion()
+
+        await self.db.execute(delete(Campaign).where(*target))
         await self.db.commit()
 
         logger.info(f"Deleted campaign {campaign_id}")
@@ -227,7 +248,13 @@ class CampaignService:
             update(Call)
             .where(
                 Call.campaign_id == campaign_id,
-                Call.status.in_((CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED)),
+                or_(
+                    Call.status.in_((CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED)),
+                    (Call.status == CallStatusEnum.PROCESSING)
+                    & Call.dial_claimed_at.is_(None)
+                    & Call.started_at.is_(None)
+                    & Call.call_sid.is_(None),
+                ),
             )
             .values(status=CallStatusEnum.CANCELLED)
         )

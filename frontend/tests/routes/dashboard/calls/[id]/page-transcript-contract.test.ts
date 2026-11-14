@@ -31,10 +31,4 @@ describe('routes/dashboard/calls/[id]/+page.svelte transcript contract', () => {
 		expect(source).toContain('speakerLabel(message.speaker)');
 		expect(source).not.toMatch(/speaker === Speaker\.CALLER \?/);
 	});
-
-	it('shows the operator in the legend exactly when the call has operator turns', () => {
-		expect(source).toContain('{#if hasOperatorTurns}');
-		expect(source).toContain('m.calls_speaker_operator()');
-		expect(source).toMatch(/hasOperatorTurns = \$derived\(\s*convMessages\.some/);
-	});
 });

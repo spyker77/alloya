@@ -50,7 +50,9 @@ it('offers an inbound call and copies the same number without collecting or send
 	await tick();
 	await tick();
 	expect(writeText.mock.calls).toEqual([[CONTACTS.DEMO_PHONE], [CONTACTS.DEMO_PHONE]]);
-	expect(copy.getAttribute('aria-label')).toBe(shared.common_copied());
+	expect(copy.getAttribute('aria-label')).toBe(copyLabel);
+	expect(copy.textContent?.trim()).toBe('+7 901 129-71-61');
+	expect(copy.querySelector('svg')).not.toBeNull();
 	expect(document.querySelector('[role="status"]')?.textContent).toBe(shared.common_copied());
 	expect(request).not.toHaveBeenCalled();
 	expect(ym).not.toHaveBeenCalled();

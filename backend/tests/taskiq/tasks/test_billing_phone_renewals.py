@@ -717,6 +717,8 @@ async def test_reconcile_provisioning_never_deletes_byoc_sip(db_session, test_us
     assert result["sip_failed"] == 1
     await db_session.refresh(stuck_sip)
     assert stuck_sip.status == PhoneNumberStatusEnum.FAILED
+    assert stuck_sip.last_test_result["succeeded"] is False
+    assert "повторите" in stuck_sip.last_test_result["reason"].lower()
 
 
 async def test_reconcile_provisioning_leaves_fresh_byoc_sip_alone(db_session, test_user, create_phone_number):
@@ -742,11 +744,18 @@ async def test_byoc_dispatch_reconciliation_isolates_each_phone_session(
 ):
     await create_phone_number(
         phone_number="+74951230101",
+        sip_inbound_trunk_id="IT_01",
         source=PhoneNumberSourceEnum.BYOC_SIP,
         status=PhoneNumberStatusEnum.ACTIVE,
     )
     await create_phone_number(
         phone_number="+74951230102",
+        sip_inbound_trunk_id="IT_02",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+    )
+    await create_phone_number(
+        phone_number="+74951230103",
         source=PhoneNumberSourceEnum.BYOC_SIP,
         status=PhoneNumberStatusEnum.ACTIVE,
     )

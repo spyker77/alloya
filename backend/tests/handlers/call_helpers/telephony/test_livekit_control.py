@@ -209,14 +209,17 @@ async def test_dial_outbound_resolves_per_dial(monkeypatch):
     assert lk.sip.list_outbound_trunk.await_count == 2
 
 
-async def test_dial_outbound_no_trunk_matching_name(monkeypatch):
+@pytest.mark.parametrize("matches", [[], ["ST_one", "ST_two"]])
+async def test_dial_outbound_requires_one_named_trunk(monkeypatch, matches):
     monkeypatch.setattr(_TRUNK_NAME, "exolve-outbound")
     lk = _fake_lk()
-    lk.sip.list_outbound_trunk = AsyncMock(return_value=MagicMock(items=[_trunk("other", "ST_x")]))
+    lk.sip.list_outbound_trunk = AsyncMock(
+        return_value=MagicMock(items=[_trunk("other", "ST_x"), *[_trunk("exolve-outbound", sid) for sid in matches]])
+    )
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
-    with pytest.raises(OutboundTrunkError, match="no trunk named"):
+    with pytest.raises(OutboundTrunkError):
         await client.dial_outbound("room-1", "+74951234567", "+74950001100", trunk_id=None)
     lk.sip.create_sip_participant.assert_not_awaited()
 

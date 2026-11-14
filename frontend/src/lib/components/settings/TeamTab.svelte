@@ -20,6 +20,7 @@
 	} from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { CopyButton } from '#lib/components/ui/copy-button/index.js';
 	import { EmailInput } from '#lib/components/ui/email-input/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Label } from '#lib/components/ui/label/index.js';
@@ -276,8 +277,8 @@
 
 	const copyFeedback = createCopyFeedback();
 
-	async function copyInviteLink(code: string) {
-		await copyFeedback.copy(`${window.location.origin}/join?invite=${code}`, code);
+	function inviteLink(code: string) {
+		return `${window.location.origin}/join?invite=${code}`;
 	}
 
 	function getRoleBadgeVariant(role: string): 'default' | 'secondary' | 'outline' | 'destructive' {
@@ -516,7 +517,7 @@
 														label: m.common_copylink(),
 														feedback: copyFeedback.isCopied(invite.code) ? m.common_copied() : undefined,
 														icon: copyFeedback.isCopied(invite.code) ? Check : Copy,
-														onclick: () => copyInviteLink(invite.code)
+														onclick: () => copyFeedback.copy(inviteLink(invite.code), invite.code)
 													},
 													{
 														label: m.common_delete(),
@@ -545,6 +546,7 @@
 			}}
 		>
 			{#if lastCreatedInviteCode}
+				{@const link = inviteLink(lastCreatedInviteCode)}
 				<div class="text-center">
 					<div class="bg-success/10 mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
 						<Check class="text-success-700 h-6 w-6" />
@@ -555,9 +557,7 @@
 						<p class="text-muted-foreground mb-1 text-xs tracking-wide uppercase">
 							{m.settings_invitelink()}
 						</p>
-						<code class="text-foreground text-sm break-all"
-							>{window.location.origin}/join?invite={lastCreatedInviteCode}</code
-						>
+						<code class="text-foreground text-sm break-all">{link}</code>
 					</div>
 
 					<div class="flex gap-2">
@@ -571,20 +571,7 @@
 						>
 							{m.common_done()}
 						</Button>
-						<Button
-							class="flex-1"
-							onclick={() => {
-								if (lastCreatedInviteCode) copyInviteLink(lastCreatedInviteCode);
-							}}
-						>
-							{#if lastCreatedInviteCode && copyFeedback.isCopied(lastCreatedInviteCode)}
-								<Check class="mr-2 h-4 w-4" />
-								{m.common_copied()}
-							{:else}
-								<Copy class="mr-2 h-4 w-4" />
-								{m.common_copylink()}
-							{/if}
-						</Button>
+						<CopyButton text={link} label={m.common_copylink()} variant="default" size="default" class="flex-1" />
 					</div>
 				</div>
 			{:else}

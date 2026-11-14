@@ -20,19 +20,16 @@ from src.utils.webhook_signing import (
 
 logger = logging.getLogger(__name__)
 
-DISCONNECT_NO_ANSWER = frozenset({rtc.DisconnectReason.USER_UNAVAILABLE, rtc.DisconnectReason.CONNECTION_TIMEOUT})
-DISCONNECT_BUSY = frozenset({rtc.DisconnectReason.USER_REJECTED})
-DISCONNECT_FAILED = frozenset({rtc.DisconnectReason.SIP_TRUNK_FAILURE})
+OUTBOUND_DISPOSITIONS = {
+    rtc.DisconnectReason.USER_UNAVAILABLE: EndCallReasonEnum.DIAL_UNAVAILABLE,
+    rtc.DisconnectReason.CONNECTION_TIMEOUT: EndCallReasonEnum.NO_ANSWER,
+    rtc.DisconnectReason.USER_REJECTED: EndCallReasonEnum.DIAL_REJECTED,
+    rtc.DisconnectReason.SIP_TRUNK_FAILURE: EndCallReasonEnum.SIP_TRUNK_FAILURE,
+}
 
 
 def disconnect_reason_to_end_reason(reason: int | None) -> EndCallReasonEnum | None:
-    if reason in DISCONNECT_NO_ANSWER:
-        return EndCallReasonEnum.NO_ANSWER
-    if reason in DISCONNECT_BUSY:
-        return EndCallReasonEnum.BUSY
-    if reason in DISCONNECT_FAILED:
-        return EndCallReasonEnum.ERROR
-    return None
+    return OUTBOUND_DISPOSITIONS.get(reason)
 
 
 def _to_e164(value: str) -> str:
@@ -40,8 +37,10 @@ def _to_e164(value: str) -> str:
 
 
 class LiveKitInboundRequest(BaseModel):
+    platform_ingress: bool = False
+    trunk_id: str = Field(default="", description="LiveKit-selected SIP trunk ID supplied by the bridge")
     caller: str = Field(..., description="E.164 ANI — from the SIP participant's sip.phoneNumber")
-    called: str = Field(..., description="E.164 DID — from sip.trunkPhoneNumber")
+    called: str = Field(..., description="Called DID from sip.trunkPhoneNumber")
     session_id: str = Field(min_length=1, description="LiveKit room name (the bridge echoes it in the WS 'start')")
 
     @field_validator("caller", "called")
@@ -104,7 +103,13 @@ class LiveKitWebhookAdapter:
         except ValidationError as e:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=e.errors()) from e
 
-        return InboundCallWebhook(called=parsed.called, caller=parsed.caller, session_id=parsed.session_id)
+        return InboundCallWebhook(
+            platform_ingress=parsed.platform_ingress,
+            trunk_id=parsed.trunk_id,
+            called=parsed.called,
+            caller=parsed.caller,
+            session_id=parsed.session_id,
+        )
 
     def build_success_response(self, call_id: str, ws_url: str, stream_token: str) -> Response:
         body = LiveKitInboundResponse(call_id=call_id, ws_url=ws_url, stream_token=stream_token)

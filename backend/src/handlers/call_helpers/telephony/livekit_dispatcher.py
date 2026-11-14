@@ -3,6 +3,7 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 
+import httpx2
 from fastapi import FastAPI, Request, Response, status
 from livekit import api
 
@@ -15,6 +16,7 @@ from src.handlers.call_helpers.telephony.livekit_sip_trunks import (
     is_call_room,
     outbound_call_id,
 )
+from src.handlers.call_helpers.telephony.livekit_webhook import disconnect_reason_to_end_reason
 from src.handlers.drain_token import issue_drain_token, presents_drain_token
 from src.logging_config import route_uvicorn_to_root, setup_logging
 
@@ -65,18 +67,19 @@ class BridgeDispatcher:
             self.start_bridge(room)
         elif event.event == "room_finished":
             self.stop_bridge(room)
-        elif event.event == "participant_connection_aborted":
+        elif event.event in ("participant_connection_aborted", "participant_left") and is_call_room(room):
             await self._maybe_report_disposition(event)
 
     async def _maybe_report_disposition(self, event) -> None:
         p = getattr(event, "participant", None)
-        if p is None or not getattr(p, "identity", "").startswith("caller-"):
+        if p is None or p.kind != api.ParticipantInfo.SIP or not p.identity.startswith("caller-"):
             return
         call_id = outbound_call_id(event.room.name)
         if call_id is None:
             logger.info(f"No outbound call id in room {event.room.name!r} — nothing to report")
             return
-        await report_disposition(str(call_id), getattr(p, "disconnect_reason", 0))
+        if disconnect_reason_to_end_reason(p.disconnect_reason) is not None:
+            await report_disposition(str(call_id), p.disconnect_reason)
 
     @property
     def accepting(self) -> bool:
@@ -168,6 +171,9 @@ def build_app(dispatcher: BridgeDispatcher) -> FastAPI:
             return Response(status_code=503)
         try:
             await dispatcher.handle_webhook(await request.body(), request.headers.get("Authorization", ""))
+        except httpx2.HTTPError:
+            logger.exception("outbound disposition delivery failed")
+            return Response(status_code=503)
         except Exception:
             logger.exception("rejected LiveKit webhook")
             return Response(status_code=401)

@@ -2,7 +2,7 @@
 	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import * as mShared from '#lib/i18n/messages-shared.js';
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
-	import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { journalStatus, callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { untrack } from 'svelte';
@@ -573,7 +573,7 @@
 												{formatDate(call.created_at)}
 											</p>
 										</div>
-										<StatusBadge kind="call" status={call.status} />
+										<StatusBadge kind="call" status={journalStatus(call)} />
 									</div>
 								</CardContent>
 							</Card>
@@ -639,7 +639,7 @@
 									<TableCell>{formatDuration(call.duration)}</TableCell>
 									<TableCell>{callCostLabel(call.billed_cost, call.currency)}</TableCell>
 									<TableCell>
-										<StatusBadge kind="call" status={call.status} />
+										<StatusBadge kind="call" status={journalStatus(call)} />
 									</TableCell>
 									<TableCell>
 										<span class="text-muted-foreground text-sm">

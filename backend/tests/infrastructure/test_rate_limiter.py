@@ -90,11 +90,22 @@ async def test_acquire_returns_correct_retry_after(clean_rate_limit_key):
     assert 0.5 < retry_after <= 1.0
 
 
+async def test_campaign_reserve_leaves_one_shared_dial_token(clean_rate_limit_key):
+    key = clean_rate_limit_key("test:rate_limit:campaign_reserve")
+    for _ in range(4):
+        await RateLimiter.wait_for_token(key, rate=0.001, capacity=5, timeout=0, reserved_tokens=1)
+    with pytest.raises(TimeoutError):
+        await RateLimiter.wait_for_token(key, rate=0.001, capacity=5, timeout=0, reserved_tokens=1)
+    await RateLimiter.wait_for_token(key, rate=0.001, capacity=5, timeout=0, reserved_tokens=0)
+    with pytest.raises(TimeoutError):
+        await RateLimiter.wait_for_token(key, rate=0.001, capacity=5, timeout=0, reserved_tokens=0)
+
+
 async def test_wait_for_token_returns_immediately_when_available(clean_rate_limit_key):
     key = clean_rate_limit_key("test:rate_limit:wait_immediate")
 
     start = time.time()
-    await RateLimiter.wait_for_token(key, rate=1.0, capacity=1, timeout=5.0)
+    await RateLimiter.wait_for_token(key, rate=1.0, capacity=1, timeout=5.0, reserved_tokens=0)
     elapsed = time.time() - start
 
     assert elapsed < 0.5
@@ -106,7 +117,7 @@ async def test_wait_for_token_waits_for_refill(clean_rate_limit_key):
     await RateLimiter.acquire(key, rate=1.0, capacity=1)
 
     start = time.time()
-    await RateLimiter.wait_for_token(key, rate=1.0, capacity=1, timeout=5.0)
+    await RateLimiter.wait_for_token(key, rate=1.0, capacity=1, timeout=5.0, reserved_tokens=0)
     elapsed = time.time() - start
 
     assert 0.9 < elapsed < 2.0
@@ -179,7 +190,7 @@ async def test_waiters_eventually_succeed(clean_rate_limit_key):
     await RateLimiter.acquire(key, rate=2.0, capacity=1)
 
     start = time.time()
-    await RateLimiter.wait_for_token(key, rate=2.0, capacity=1, timeout=5.0)
+    await RateLimiter.wait_for_token(key, rate=2.0, capacity=1, timeout=5.0, reserved_tokens=0)
     elapsed = time.time() - start
 
     assert elapsed >= 0.4
@@ -215,7 +226,7 @@ async def test_concurrent_wait_for_token_serializes_properly(clean_rate_limit_ke
     await RateLimiter.acquire(key, rate=2.0, capacity=1)
 
     start = time.time()
-    tasks = [RateLimiter.wait_for_token(key, rate=2.0, capacity=1, timeout=5.0) for _ in range(3)]
+    tasks = [RateLimiter.wait_for_token(key, rate=2.0, capacity=1, timeout=5.0, reserved_tokens=0) for _ in range(3)]
     await asyncio.gather(*tasks)
     elapsed = time.time() - start
 

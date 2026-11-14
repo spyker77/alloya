@@ -560,7 +560,7 @@
 									accept={KNOWLEDGE_ACCEPTED_FILES}
 									multiple
 									filled
-									label={m.knowledge_dropfileshere()}
+									label={m.knowledge_selectfiles()}
 									hint={m.knowledge_supportedformats()}
 									rejectedText={m.common_unsupported_file_type()}
 									maxFiles={KNOWLEDGE_MAX_UPLOAD_FILES}

@@ -1,0 +1,80 @@
+services:
+  carrier-valkey:
+    extends:
+      file: compose.test.yml
+      service: valkey-test
+
+  carrier-server:
+    image: livekit/livekit-server:v1.13.7
+    depends_on:
+      carrier-valkey:
+        condition: service_healthy
+    environment:
+      LIVEKIT_CONFIG: |
+        keys: {devkey: e2e_secret_e2e_secret_e2e_secret0}
+        redis: {address: "carrier-valkey:6379"}
+        rtc: {use_external_ip: false, stun_servers: []}
+        logging: {level: warn}
+
+  carrier-sip:
+    image: livekit/sip:v1.17.0
+    depends_on: [carrier-server]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=carrier-sip \
+          -addext subjectAltName=DNS:carrier-sip -keyout /tmp/carrier.key -out /test-ca/carrier.pem
+        exec livekit-sip
+    healthcheck:
+      test: ["CMD", "test", "-s", "/test-ca/carrier.pem"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+    volumes:
+      - carrier-ca:/test-ca
+    environment:
+      LIVEKIT_WS_URL: ws://carrier-server:7880
+      LIVEKIT_API_KEY: devkey
+      LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0
+      SIP_CONFIG_BODY: |
+        sip_port: 5060
+        sip_hostname: carrier-sip
+        tls:
+          port: 5061
+          certs: [{cert_file: /test-ca/carrier.pem, key_file: /tmp/carrier.key}]
+        rtp_port: "20000-20050"
+        use_external_ip: false
+        redis: {address: "carrier-valkey:6379"}
+        logging: {level: warn}
+
+  livekit-sip:
+    depends_on:
+      carrier-sip:
+        condition: service_healthy
+    volumes:
+      - carrier-ca:/test-ca:ro
+    environment:
+      SSL_CERT_FILE: /test-ca/carrier.pem
+
+  dial-worker:
+    extends:
+      file: compose.test.yml
+      service: app
+    command: ["taskiq", "worker", "src.taskiq:broker", "--workers", "1"]
+    healthcheck:
+      disable: true
+
+  e2e-runner:
+    depends_on:
+      carrier-sip:
+        condition: service_started
+      dial-worker:
+        condition: service_started
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  carrier-ca:

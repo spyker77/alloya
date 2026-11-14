@@ -19,7 +19,6 @@ from src.schemas.phone_number import (
     ByocForwardingCreate,
     ByocSipCreate,
     CallSignatureResponse,
-    ExternalNumberCreate,
     PhoneNumberListResponse,
     PhoneNumberRentalRequest,
     PhoneNumberResponse,
@@ -33,11 +32,8 @@ from src.schemas.phone_number import (
 from src.services.assistant import AssistantService
 from src.services.billing import compute_balance_runway
 from src.services.call_signature import get_platform_call_signature
-from src.services.numbers import (
-    NumberManagementError,
-    PhoneNumberProvisioningError,
-    PlatformNumberProtectedError,
-)
+from src.services.compliance import ActiveCallsPreventDeletion
+from src.services.numbers import InboundAssignmentUnavailable, NumberManagementError, PlatformNumberProtectedError
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/phone-numbers", tags=["phone-numbers"])
@@ -237,43 +233,16 @@ async def attach_byoc_forwarding(
 @router.post("/byoc/sip", status_code=status.HTTP_201_CREATED)
 async def attach_byoc_sip(
     data: ByocSipCreate,
-    ws: WorkspaceMember,
+    ws: VerifiedMember,
     phone_service: PhoneNumberSvc,
-    assistant_service: AssistantSvc,
 ) -> PhoneNumberResponse:
     """
-    Подключает SIP-транк клиента: его существующий номер начинает звонить
-    в нашего ассистента без переноса. На время регистрации номер в статусе
+    Подключает номер клиента для исходящих звонков через его оператора.
+    На время настройки номер в статусе
     ``provisioning``; при отказе провайдера переходит в ``failed`` с
     диагностическим сообщением в ``last_test_result.reason``.
     """
-    if await phone_service.check_phone_number_exists(data.phone_number):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Номер телефона {data.phone_number} уже зарегистрирован",
-        )
-
-    await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
-    phone = await phone_service.attach_byoc_sip(data, ws.workspace_id)
-    return phone
-
-
-@router.post("/byoc/external", status_code=status.HTTP_201_CREATED)
-async def register_external_number(
-    data: ExternalNumberCreate,
-    ws: WorkspaceMember,
-    phone_service: PhoneNumberSvc,
-    assistant_service: AssistantSvc,
-) -> PhoneNumberResponse:
-    """Регистрирует уже подключённый внешний номер для обработки входящих звонков ассистентом (без аренды)."""
-    if await phone_service.check_phone_number_exists(data.phone_number):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Номер телефона {data.phone_number} уже зарегистрирован",
-        )
-
-    await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
-    return await phone_service.register_external_number(data, ws.workspace_id)
+    return await phone_service.attach_byoc_sip(data, ws.workspace_id)
 
 
 @router.post("/{phone_number_id}/retry")
@@ -285,8 +254,8 @@ async def retry_byoc_sip(
     """
     Перезапускает подключение SIP-транка с уже сохранёнными параметрами:
     клиент исправил настройки на своей стороне (пароль, межсетевой экран)
-    и хочет повторить попытку без повторного ввода всей формы. Старая
-    регистрация автоматически снимается до новой попытки. Результат —
+    и хочет повторить попытку без повторного ввода всей формы. Недостающий
+    исходящий транк создаётся заново. Входящий маршрут не создаётся. Результат —
     обновлённая запись со статусом ``active`` или ``failed``.
     """
     phone = await phone_service.retry_attach_byoc_sip(phone_number_id, ws.workspace_id)
@@ -374,7 +343,13 @@ async def update_phone_number(
     Сам номер не редактируется (создайте новый); жизненный цикл (active/released)
     управляется через ``DELETE`` и ``POST /test``."""
     await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
-    phone = await phone_service.update_phone_number(phone_number_id, data, ws.workspace_id)
+    try:
+        phone = await phone_service.update_phone_number(phone_number_id, data, ws.workspace_id)
+    except InboundAssignmentUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Этот номер работает только на исходящие звонки. Выберите ассистента при звонке",
+        ) from exc
     if not phone:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Номер телефона не найден")
     return phone
@@ -390,15 +365,15 @@ async def delete_phone_number(
     Приём входящих звонков прекращается немедленно; исторические звонки сохраняются."""
     try:
         deleted = await phone_service.delete_phone_number(phone_number_id, ws.workspace_id)
+    except ActiveCallsPreventDeletion as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Дождитесь завершения звонка и повторите удаление номера",
+        ) from exc
     except PlatformNumberProtectedError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Этот номер зарезервирован платформой и не может быть удалён",
-        ) from exc
-    except PhoneNumberProvisioningError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Номер ещё подключается — подождите минуту и попробуйте снова",
         ) from exc
     except NumberManagementError as exc:
         logger.warning(f"Failed to release phone number {phone_number_id}", exc_info=True)

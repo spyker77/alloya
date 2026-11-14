@@ -42,7 +42,7 @@
 	import { MobileSortSelector } from '#lib/components/ui/mobile-sort-selector/index.js';
 	import { FileDropZone } from '#lib/components/ui/file-drop-zone/index.js';
 	import { KNOWLEDGE_ACCEPTED_FILES, KNOWLEDGE_MAX_FILE_SIZE, KNOWLEDGE_MAX_UPLOAD_FILES } from '#lib/constants.js';
-	import { BookOpen, FileText, Trash2, Download } from '@lucide/svelte';
+	import { FileText, Trash2, Download } from '@lucide/svelte';
 	import { KnowledgeDocumentStatus } from '#lib/constants.js';
 	import { liveWebSocket } from '#lib/stores/websocket.svelte.js';
 
@@ -106,6 +106,7 @@
 		onError: (err) => getErrorMessage(err, m.errors_failedtoloaddata())
 	});
 
+	const showEmpty = $derived(!docsList.isLoading && !docsList.error && knowledgeDocs.length === 0);
 	const currentPage = $derived(docsList.page);
 	const totalPages = $derived(docsList.totalPages);
 
@@ -232,15 +233,16 @@
 
 	<Card>
 		<CardHeader>
-			<CardTitle>{m.knowledge_documentstitle()}</CardTitle>
-			<CardDescription>{m.knowledge_documentsdescription()}</CardDescription>
+			<CardTitle>{showEmpty ? m.knowledge_nodocuments() : m.knowledge_documentstitle()}</CardTitle>
+			<CardDescription>{showEmpty ? m.knowledge_nodocumentshint() : m.knowledge_documentsdescription()}</CardDescription
+			>
 		</CardHeader>
 		<CardContent>
 			<FileDropZone
 				accept={KNOWLEDGE_ACCEPTED_FILES}
 				multiple
 				size="lg"
-				label={m.knowledge_dropfileshere()}
+				label={m.knowledge_selectfiles()}
 				hint={m.knowledge_supportedformats()}
 				rejectedText={m.common_unsupported_file_type()}
 				maxFiles={KNOWLEDGE_MAX_UPLOAD_FILES}
@@ -258,15 +260,7 @@
 		<LoadError message={docsList.error} onRetry={loadDocuments} retrying={docsList.isLoading} />
 	{:else if docsList.isLoading && knowledgeDocs.length === 0}
 		<SkeletonRows />
-	{:else if knowledgeDocs.length === 0}
-		<div class="py-8 text-center">
-			<div class="bg-primary/15 mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-2xl">
-				<BookOpen class="text-primary h-10 w-10" strokeWidth={1.5} />
-			</div>
-			<h3 class="text-foreground text-xl font-semibold">{m.knowledge_nodocuments()}</h3>
-			<p class="text-muted-foreground mt-2">{m.knowledge_nodocumentshint()}</p>
-		</div>
-	{:else}
+	{:else if knowledgeDocs.length > 0}
 		<div class="md:hidden">
 			<MobileSortSelector
 				options={[
@@ -299,10 +293,10 @@
 				{#each sortedDocs as doc (doc.id)}
 					<Card>
 						<CardContent class="p-4">
-							<div class="flex items-start justify-between">
-								<div class="flex items-center gap-2">
-									<FileText class="text-muted-foreground h-5 w-5" />
-									<span class="font-medium">{doc.original_filename}</span>
+							<div class="flex items-start justify-between gap-3">
+								<div class="flex min-w-0 items-start gap-2">
+									<FileText class="text-muted-foreground h-5 w-5 shrink-0" />
+									<span class="font-medium wrap-anywhere">{doc.original_filename}</span>
 								</div>
 								<RowActions
 									actions={[
@@ -371,8 +365,8 @@
 							<TableRow>
 								<TableCell class="font-medium">
 									<div class="flex items-center gap-2">
-										<FileText class="text-muted-foreground h-4 w-4" />
-										{doc.original_filename}
+										<FileText class="text-muted-foreground h-4 w-4 shrink-0" />
+										<span class="wrap-anywhere">{doc.original_filename}</span>
 									</div>
 								</TableCell>
 								<TableCell>{formatFileSize(doc.file_size)}</TableCell>

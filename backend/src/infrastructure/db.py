@@ -40,6 +40,14 @@ async def lock_rows(db: AsyncSession, stmt: Select, of: type | None = None) -> R
     return await db.execute(stmt.with_for_update(of=of))
 
 
+async def lock_shared_rows(db: AsyncSession, stmt: Select) -> Result:
+    return await db.execute(stmt.with_for_update(read=True).execution_options(populate_existing=True))
+
+
+async def lock_row_keys(db: AsyncSession, stmt: Select) -> Result:
+    return await db.execute(stmt.with_for_update(read=True, key_share=True))
+
+
 async def lock_rows_skipping_locked(db: AsyncSession, stmt: Select, of: type | None = None) -> Result:
     return await db.execute(stmt.with_for_update(of=of, skip_locked=True))
 

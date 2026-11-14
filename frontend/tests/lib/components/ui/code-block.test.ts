@@ -40,7 +40,7 @@ it('preserves every published configuration and command byte-for-byte through hi
 		const target = render(code, language, 'block');
 		expect(target.querySelector('code')?.textContent).toBe(code);
 		const button = target.querySelector('button')!;
-		expect(button.getAttribute('aria-label')).toBe(m.common_copy());
+		expect(button.getAttribute('aria-label')).toBe(`${m.common_copy()}: Example`);
 		expect(button.textContent?.trim()).toBe('');
 		button.click();
 		await vi.waitFor(() => expect(button.dataset.copied).toBe('true'));
@@ -142,7 +142,7 @@ it('reports a rejected clipboard write without showing success', async () => {
 	button.click();
 	await vi.waitFor(() => expect(error).toHaveBeenCalledWith(m.errors_copy_failed()));
 	expect(button.dataset.copied).toBe('false');
-	expect(button.getAttribute('aria-label')).toBe(m.common_copy());
+	expect(button.getAttribute('aria-label')).toBe(`${m.common_copy()}: Example`);
 });
 
 it('does not attach optional-copy visibility rules to standalone copy actions', () => {
@@ -151,5 +151,6 @@ it('does not attach optional-copy visibility rules to standalone copy actions', 
 	const button = document.querySelector('button')!;
 	expect(button.closest('.code-block')).toBeNull();
 	expect(button.closest('.copy-reveal')).toBeNull();
-	expect(button.textContent?.trim()).toBe(m.common_copy());
+	expect(button.textContent).toContain(m.common_copy());
+	expect(button.getAttribute('aria-label')).toBe(m.common_copy());
 });

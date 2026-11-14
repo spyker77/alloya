@@ -6,7 +6,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.enums.common import CurrencyEnum
 from src.enums.live import LiveMessageTypeEnum, WhisperDeliveryStatusEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import (
+    CallDirectionEnum,
+    CallStatusEnum,
+    EndCallReasonEnum,
+    MessageKindEnum,
+    SentimentEnum,
+    SpeakerEnum,
+)
 from src.schemas.call import ActionOutcome, CallResponse, LiveCallData, MoodPointResponse
 from src.utils.time_utils import utcnow_iso
 
@@ -42,6 +49,7 @@ class LiveCallEndedData(BaseModel):
     model_config = WIRE_PAYLOAD_CONFIG
 
     status: CallStatusEnum
+    end_call_reason: EndCallReasonEnum | None = None
     duration: int | None = None
     billed_cost: int | None = None
     currency: CurrencyEnum | None = None

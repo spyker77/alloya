@@ -1,7 +1,9 @@
 import {
 	CallStatus,
 	CampaignStatus,
+	EndCallReason,
 	KnowledgeDocumentStatus,
+	IntegrationStatus,
 	PaymentStatus,
 	SubscriptionStatus
 } from '#lib/constants.js';
@@ -11,22 +13,29 @@ import * as m from '#lib/i18n/messages-dashboard.js';
 import {
 	callStatusLabel,
 	campaignStatusLabel,
+	integrationStatusLabel,
+	type journalStatus,
 	paymentStatusLabel,
 	subscriptionStatusLabel
 } from '#lib/i18n/lookups-dashboard.js';
 
 export type StatusVariant = 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'error';
 
-export type StatusKind = 'call' | 'campaign' | 'subscription' | 'payment' | 'document';
+export type StatusKind = 'call' | 'campaign' | 'subscription' | 'payment' | 'document' | 'integration';
 
-const CALL: Record<string, StatusVariant> = {
+const CALL: Record<ReturnType<typeof journalStatus>, StatusVariant> = {
 	[CallStatus.SCHEDULED]: 'secondary',
 	[CallStatus.QUEUED]: 'warning',
 	[CallStatus.PROCESSING]: 'warning',
 	[CallStatus.COMPLETED]: 'success',
 	[CallStatus.CANCELLED]: 'outline',
 	[CallStatus.REJECTED]: 'error',
-	[CallStatus.ERROR]: 'error'
+	[CallStatus.ERROR]: 'error',
+	[EndCallReason.BUSY]: 'secondary',
+	[EndCallReason.NO_ANSWER]: 'secondary',
+	[EndCallReason.DIAL_UNAVAILABLE]: 'secondary',
+	[EndCallReason.DIAL_REJECTED]: 'warning',
+	[EndCallReason.SIP_TRUNK_FAILURE]: 'warning'
 };
 
 const CAMPAIGN: Record<string, StatusVariant> = {
@@ -51,6 +60,13 @@ const PAYMENT: Record<string, StatusVariant> = {
 	[PaymentStatus.FAILED]: 'error'
 };
 
+const INTEGRATION: Record<IntegrationStatus, StatusVariant> = {
+	[IntegrationStatus.ACTIVE]: 'success',
+	[IntegrationStatus.DISABLED]: 'secondary',
+	[IntegrationStatus.NEEDS_REAUTH]: 'warning',
+	[IntegrationStatus.ERROR]: 'error'
+};
+
 const DOCUMENT: Record<string, StatusVariant> = {
 	[KnowledgeDocumentStatus.PROCESSING]: 'warning',
 	[KnowledgeDocumentStatus.READY]: 'success',
@@ -62,7 +78,8 @@ export const STATUS_VARIANTS: Record<StatusKind, Record<string, StatusVariant>> 
 	campaign: CAMPAIGN,
 	subscription: SUBSCRIPTION,
 	payment: PAYMENT,
-	document: DOCUMENT
+	document: DOCUMENT,
+	integration: INTEGRATION
 };
 
 function documentStatusLabel(status: string): string {
@@ -77,7 +94,8 @@ const LABELS: Record<StatusKind, (status: string) => string> = {
 	campaign: campaignStatusLabel,
 	subscription: subscriptionStatusLabel,
 	payment: paymentStatusLabel,
-	document: documentStatusLabel
+	document: documentStatusLabel,
+	integration: integrationStatusLabel
 };
 
 export const VARIANT_ICONS: Record<StatusVariant, IconComponent> = {

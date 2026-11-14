@@ -37,6 +37,6 @@ export const load = (async ({ url, depends }) => {
 		currentPage: callsResponse?.page ?? page,
 		pageSize: callsResponse?.page_size ?? page_size,
 		callsError,
-		filters: { search, status, direction, sentiment }
+		filters: { search, status, direction, sentiment, assistant_id }
 	};
 }) satisfies PageLoad;

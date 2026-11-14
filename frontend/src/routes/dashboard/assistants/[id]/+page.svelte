@@ -2,7 +2,7 @@
 	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import * as mShared from '#lib/i18n/messages-shared.js';
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
-	import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { journalStatus, callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '#lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
@@ -23,6 +23,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
 	import { Card, CardContent, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
 	import { StatCard, StatCardSkeleton } from '#lib/components/ui/stat-card/index.js';
@@ -632,8 +633,7 @@
 					<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 						{#snippet value()}{summary.total_calls}{/snippet}
 						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-								{summary.completed_calls}
-								{m.assistants_analytics_completed()}
+								{m.dashboard_completed_count({ count: summary.completed_calls })}
 							</p>{/snippet}
 					</StatCard>
 					<StatCard title={m.dashboard_completed_share()} icon={CircleCheck}>
@@ -641,8 +641,7 @@
 								>{summary.total_calls === 0 ? '-' : `${formatNumber(summary.success_rate, 1)}%`}</span
 							>{/snippet}
 						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-								{summary.error_calls}
-								{m.assistants_analytics_errors()}
+								{m.dashboard_error_count({ count: summary.error_calls })}
 							</p>{/snippet}
 					</StatCard>
 					<StatCard title={m.dashboard_totalduration()} icon={Clock}>
@@ -654,7 +653,7 @@
 					<StatCard title={m.assistants_analytics_sentiment()} icon={Smile}>
 						{#snippet value()}{getSentimentLabel(summary.sentiment)}{/snippet}
 						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-								{m.assistants_analytics_analyzed({ count: summary.sentiment.total })}
+								{m.dashboard_sentimentanalyzed({ count: summary.sentiment.total })}
 							</p>{/snippet}
 					</StatCard>
 				</div>
@@ -702,16 +701,14 @@
 							<CardTitle>{m.assistants_analytics_recentcalls()}</CardTitle>
 						</div>
 						{#if assistantCallsTotal > assistantCallsPageSize}
-							<Button variant="outline" size="sm" href="/dashboard/calls">
+							<Button variant="outline" size="sm" href={`/dashboard/calls?assistant_id=${page.params.id}`}>
 								{m.common_viewall()}
 							</Button>
 						{/if}
 					</CardHeader>
 					<CardContent>
 						{#if assistantCalls.length === 0}
-							<div class="text-muted-foreground py-8 text-center text-sm">
-								{m.assistants_analytics_recentcallsempty()}
-							</div>
+							<SectionEmpty icon={Phone} title={m.assistants_analytics_recentcallsempty()} />
 						{:else}
 							<div class="md:hidden">
 								<div class="grid grid-cols-1 gap-3">
@@ -739,7 +736,7 @@
 														</p>
 													</div>
 													<div class="flex flex-col items-end gap-2">
-														<StatusBadge kind="call" status={call.status} />
+														<StatusBadge kind="call" status={journalStatus(call)} />
 														<Button variant="outline" size="sm" href={`/dashboard/calls/${call.id}`} class="gap-1.5">
 															<Eye class="h-3.5 w-3.5" />
 															{m.common_view()}
@@ -827,7 +824,7 @@
 													<TableCell>{formatDuration(call.duration)}</TableCell>
 													<TableCell>{callCostLabel(call.billed_cost, call.currency)}</TableCell>
 													<TableCell>
-														<StatusBadge kind="call" status={call.status} />
+														<StatusBadge kind="call" status={journalStatus(call)} />
 													</TableCell>
 													<TableCell>
 														<span class="text-muted-foreground text-sm">{formatDate(call.created_at)}</span>

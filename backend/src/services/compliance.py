@@ -19,8 +19,10 @@ from src.enums.telephony import (
     CallDirectionEnum,
     CallSessionStatusEnum,
     CallStatusEnum,
+    PhoneNumberSourceEnum,
     PhoneNumberStatusEnum,
 )
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
 from src.infrastructure.db import get_db, lock_and_refresh, lock_rows
 from src.infrastructure.storage import RECORDING_PREFIX, delete_file, recording_storage_key
 from src.models.assistant import Assistant
@@ -38,6 +40,7 @@ from src.services.assistant_learning import erase_call_guidelines
 from src.services.campaign import CampaignService
 from src.services.email import send_stuck_external_deletions_email
 from src.services.knowledge_backends import get_knowledge_backend
+from src.services.numbers import SipRouteChangedError
 from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import utcnow
 
@@ -377,7 +380,10 @@ async def lock_workspaces_for_deletion(db: AsyncSession, workspace_ids: list[UUI
             select(
                 exists().where(
                     PhoneNumber.workspace_id.in_(ordered_ids),
-                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+                    or_(
+                        PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+                        PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
+                    ),
                     PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
                 )
             )
@@ -472,6 +478,55 @@ async def defer_external_deletion(
     )
 
 
+async def stage_sip_revocations(
+    db: AsyncSession,
+    workspace_id: UUID,
+    phone_id: UUID,
+    number: str,
+    outbound: str | None,
+    inbound: str | None,
+    rule: str | None,
+    rule_trunk: str | None,
+) -> list[tuple[ExternalObjectKindEnum, str]]:
+    resources = []
+    if rule or inbound:
+        rule_reference = "" if inbound else rule
+        resources.append(
+            (ExternalObjectKindEnum.SIP_DISPATCH_RULE, f"{phone_id}/{number}/{rule_trunk or ''}/{rule_reference}")
+        )
+    for direction, trunk in (("in", inbound), ("out", outbound)):
+        if trunk:
+            resources.append((ExternalObjectKindEnum.SIP_TRUNK, f"{phone_id}/{number}/{direction}/{trunk}"))
+    for kind, reference in resources:
+        await defer_external_deletion(db, kind, reference, workspace_id, RuntimeError("SIP revocation pending"))
+    return resources
+
+
+async def revoke_sip_object(manager: LiveKitSipTrunkManager, kind: ExternalObjectKindEnum, reference: str) -> bool:
+    if kind == ExternalObjectKindEnum.SIP_DISPATCH_RULE:
+        phone_id, number, inbound_id, rule_id = reference.split("/")
+        if rule_id:
+            rule = await manager.get_individual_dispatch_rule(rule_id)
+        else:
+            rule = await manager.find_dispatch_rule(f"byoc-dispatch-{phone_id}", inbound_id)
+        if rule is None:
+            return True
+        if rule.name != f"byoc-dispatch-{phone_id}" or list(rule.trunk_ids) != [inbound_id]:
+            raise SipRouteChangedError()
+        inbound = await manager.get_inbound_trunk(inbound_id)
+        if inbound and (inbound.name != f"byoc-in-{phone_id}" or list(inbound.numbers) != [number]):
+            raise SipRouteChangedError()
+        return await manager.delete_dispatch_rule(rule.sip_dispatch_rule_id)
+    phone_id, number, direction, trunk_id = reference.split("/")
+    get_trunk = {"in": manager.get_inbound_trunk, "out": manager.get_outbound_trunk}[direction]
+    trunk = await get_trunk(trunk_id)
+    if trunk is None:
+        return True
+    if trunk.name != f"byoc-{direction}-{phone_id}" or list(trunk.numbers) != [number]:
+        raise SipRouteChangedError()
+    return await manager.delete_trunk(trunk_id)
+
+
 async def delete_external_object(kind: ExternalObjectKindEnum, reference: str) -> None:
     match kind:
         case ExternalObjectKindEnum.STORAGE_OBJECT:
@@ -480,6 +535,15 @@ async def delete_external_object(kind: ExternalObjectKindEnum, reference: str) -
             await get_knowledge_backend().delete_store(reference)
         case ExternalObjectKindEnum.YANDEX_FILE:
             await get_knowledge_backend().delete_file(reference)
+        case ExternalObjectKindEnum.SIP_TRUNK | ExternalObjectKindEnum.SIP_DISPATCH_RULE:
+            if not await revoke_sip_object(LiveKitSipTrunkManager(), kind, reference):
+                raise RuntimeError("SIP revocation pending")
+        case ExternalObjectKindEnum.SIP_OUTBOUND_ROUTE:
+            phone_id, number = reference.split("/", 1)
+            manager = LiveKitSipTrunkManager()
+            trunk = await manager.find_outbound_trunk(UUID(phone_id), number)
+            if trunk and not await manager.delete_trunk(trunk.sip_trunk_id):
+                raise RuntimeError("SIP trunk revocation pending")
         case _:
             raise ValueError(f"Unsupported external object kind: {kind}")
 
@@ -527,6 +591,33 @@ async def purge_workspace_external_data(
             counts.deferred += 1
             return False
 
+    routes = await lock_rows(
+        db,
+        select(
+            PhoneNumber.id,
+            PhoneNumber.phone_number,
+            PhoneNumber.status,
+            PhoneNumber.sip_uri,
+            PhoneNumber.sip_dispatch_rule_id,
+            PhoneNumber.sip_inbound_trunk_id,
+            PhoneNumber.sip_provider_resource_id,
+        )
+        .where(PhoneNumber.workspace_id == workspace_id, PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP)
+        .order_by(PhoneNumber.id),
+        PhoneNumber,
+    )
+    for phone_id, number, status, sip_uri, rule, inbound, outbound in routes:
+        if status == PhoneNumberStatusEnum.PROVISIONING:
+            raise RentalInFlightPreventsDeletion()
+        if sip_uri and not outbound:
+            await defer_external_deletion(
+                db,
+                ExternalObjectKindEnum.SIP_OUTBOUND_ROUTE,
+                f"{phone_id}/{number}",
+                workspace_id,
+                RuntimeError("SIP trunk revocation pending"),
+            )
+        await stage_sip_revocations(db, workspace_id, phone_id, number, outbound, inbound, rule, inbound)
     for vsid in vector_store_ids or []:
         if await attempt(ExternalObjectKindEnum.VECTOR_STORE, vsid):
             counts.vectors_dropped = True

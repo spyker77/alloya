@@ -33,7 +33,7 @@ fi
 
 echo "Shipping config (no build — upstream images)..."
 ssh "${SSH_ARGS[@]}" "${REMOTE_HOST}" "mkdir -p ${REMOTE_PATH}"
-scp "${SCP_ARGS[@]}" compose.yml livekit.yaml sip.yaml nftables.conf sshd-hardening.conf provision.sh trunks/inbound-trunk.json "${REMOTE_HOST}:${REMOTE_PATH}/"
+scp "${SCP_ARGS[@]}" compose.yml livekit.yaml sip.yaml nftables.conf docker-nftables.conf sshd-hardening.conf provision.sh trunks/inbound-trunk.json "${REMOTE_HOST}:${REMOTE_PATH}/"
 
 echo "Enforcing key-only SSH, applying the persistent firewall, and (re)starting..."
 ssh "${SSH_ARGS[@]}" "${REMOTE_HOST}" "\
@@ -42,9 +42,13 @@ ssh "${SSH_ARGS[@]}" "${REMOTE_HOST}" "\
   sshd -T | grep -qx 'passwordauthentication no' && \
   sshd -T | grep -qx 'kbdinteractiveauthentication no' && \
   sshd -T | grep -Eq '^permitrootlogin (prohibit-password|without-password)' && \
+  nft -c -f ${REMOTE_PATH}/nftables.conf && \
   install -m 600 ${REMOTE_PATH}/nftables.conf /etc/nftables.conf && \
-  systemctl enable nftables && systemctl restart nftables && \
-  cd ${REMOTE_PATH} && docker compose pull && docker compose up -d --remove-orphans && \
+  systemctl enable nftables && systemctl reload-or-restart nftables && \
+  install -Dm644 ${REMOTE_PATH}/docker-nftables.conf /etc/systemd/system/docker.service.d/20-alloya-firewall.conf && \
+  systemctl daemon-reload && \
+  cd ${REMOTE_PATH} && docker compose pull && \
+  docker compose up -d --remove-orphans --force-recreate livekit-server livekit-sip && \
   bash provision.sh"
 
-echo "Done. Re-run this script for an idempotent health check."
+echo "Media rollout complete."

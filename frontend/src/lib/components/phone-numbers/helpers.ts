@@ -12,7 +12,7 @@ import { VARIANT_ICONS } from '#lib/components/ui/status-badge/index.js';
 import { isValidE164, formatNumber } from '#lib/utils/index.js';
 import * as m from '#lib/i18n/messages-dashboard.js';
 
-const SIP_URI_PATTERN = /^sips?:[A-Za-z0-9._-]+(:\d{1,5})?$/;
+const SIP_URI_PATTERN = /^sips?:[A-Za-z0-9._-]+(:\d{1,5})?$/i;
 
 export interface StatusPresentation {
 	variant: BadgeVariant;
@@ -45,9 +45,11 @@ export function isTransitioning(status: PhoneNumberStatusEnum): boolean {
 	return status === PhoneNumberStatus.PROVISIONING;
 }
 
-export function canRetest(phone: PhoneNumberResponse): boolean {
-	if (phone.source !== PhoneNumberSource.BYOC_SIP) return false;
-	return phone.status === PhoneNumberStatus.ACTIVE || phone.status === PhoneNumberStatus.FAILED;
+export function sipAction(phone: PhoneNumberResponse): 'test' | 'reconnect' | null {
+	if (phone.source !== PhoneNumberSource.BYOC_SIP || !phone.sip_uri) return null;
+	if (phone.status === PhoneNumberStatus.FAILED) return 'reconnect';
+	if (phone.status !== PhoneNumberStatus.ACTIVE) return null;
+	return phone.last_test_result?.succeeded === false ? 'reconnect' : 'test';
 }
 
 export function diagnosticReason(phone: PhoneNumberResponse): string | null {
@@ -88,19 +90,6 @@ export function validateE164(value: string): 'empty' | 'malformed' | null {
 	if (!trimmed) return 'empty';
 	if (!isValidE164(trimmed)) return 'malformed';
 	return null;
-}
-
-export interface ByocFormSnapshot {
-	phoneNumber: string;
-	sipUri: string;
-	username: string;
-	password: string;
-}
-
-export function canSubmitByocForm(snapshot: ByocFormSnapshot): boolean {
-	if (validateE164(snapshot.phoneNumber) !== null) return false;
-	if (validateSipUri(snapshot.sipUri) !== null) return false;
-	return true;
 }
 
 export function formatMinorAsMajor(kopecks: number): string {

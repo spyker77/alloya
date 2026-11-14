@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 import src.services.dial as dial_module
 from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE
@@ -18,6 +18,7 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.phone_number import PhoneNumber
 from src.services.call import CallService
+from src.services.call_session import CallSessionService
 from src.services.dial import (
     AssistantNotFound,
     BillingNotAllowed,
@@ -27,6 +28,8 @@ from src.services.dial import (
     ScheduledInPast,
     place_outbound_call,
 )
+from src.services.phone_number import PhoneNumberService
+from src.taskiq.tasks.call import process_call_task
 from src.utils.time_utils import utcnow
 
 
@@ -267,6 +270,87 @@ async def test_reference_replay_binds_briefing_source_and_schedule(
     assert replay.id == call.id
     assert replay.phone_number_id == phone.id
     assert replay.scheduled_at == scheduled_at
+
+
+@pytest.mark.parametrize("delete_first", [True, False])
+async def test_immediate_admission_and_first_slot_survive_number_deletion(
+    committed_billing_assistant,
+    monkeypatch,
+    delete_first,
+):
+    assistant = committed_billing_assistant
+    async with async_session_maker() as seed:
+        phone = PhoneNumber(
+            workspace_id=assistant.workspace_id,
+            phone_number="+70001110005",
+            source=PhoneNumberSourceEnum.BYOC_SIP,
+            status=PhoneNumberStatusEnum.ACTIVE,
+            sip_provider_resource_id="ST_fixture",
+        )
+        seed.add(phone)
+        await seed.commit()
+    queued = AsyncMock()
+    monkeypatch.setattr("src.services.dial.process_call_task.kiq", queued)
+    original = CallSessionService.acquire_slot
+    entering_slot, resume = asyncio.Event(), asyncio.Event()
+
+    async def at_slot(owner, **kwargs):
+        entering_slot.set()
+        await resume.wait()
+        return await original(owner, **kwargs)
+
+    monkeypatch.setattr(CallSessionService, "acquire_slot", at_slot)
+    async with async_session_maker() as db, async_session_maker() as eraser, async_session_maker() as observer:
+        reference = "first-slot:delete"
+
+        async def admit():
+            return await place_outbound_call(
+                db,
+                assistant.workspace_id,
+                "+70005556677",
+                assistant.id,
+                phone_number_id=phone.id,
+                client_reference=reference,
+            )
+
+        async def remove():
+            service = PhoneNumberService(eraser)
+            monkeypatch.setattr(service._sip_trunk_manager, "get_outbound_trunk", AsyncMock(return_value=None))
+            return await service.delete_phone_number(phone.id, assistant.workspace_id)
+
+        db_pid = await db.scalar(select(func.pg_backend_pid()))
+        eraser_pid = await eraser.scalar(select(func.pg_backend_pid()))
+        by_reference = select(Call).where(Call.client_reference == reference)
+        async with asyncio.timeout(8), asyncio.TaskGroup() as tasks:
+            if delete_first:
+                await eraser.execute(select(PhoneNumber.id).where(PhoneNumber.id == phone.id).with_for_update())
+
+                async def rejected():
+                    with pytest.raises(NoPhoneNumber):
+                        await admit()
+
+                tasks.create_task(rejected())
+                while eraser_pid not in await observer.scalar(select(func.pg_blocking_pids(db_pid))):
+                    await asyncio.sleep(0.01)
+                assert await remove()
+            else:
+                dial = tasks.create_task(admit())
+                await entering_slot.wait()
+                try:
+                    assert await observer.scalar(by_reference) is None
+                    deletion = tasks.create_task(remove())
+                    while db_pid not in await observer.scalar(select(func.pg_blocking_pids(eraser_pid))):
+                        await asyncio.sleep(0.01)
+                finally:
+                    resume.set()
+        if delete_first:
+            assert await observer.scalar(by_reference) is None
+            queued.assert_not_awaited()
+        else:
+            assert deletion.result()
+            queued.assert_awaited_once_with(str(dial.result().id))
+            assert (await admit()).id == dial.result().id
+            queued.assert_awaited_once()
 
 
 @pytest.mark.parametrize("contexts", [("Заказ готов", "Заказ готов"), ("Готов", "Отменён"), ("Отменён", "Готов")])
@@ -510,6 +594,46 @@ async def test_a_call_that_cannot_be_enqueued_is_not_left_behind_as_queued(
 
     remaining = (await db_session.execute(select(Call).where(Call.workspace_id == test_user.workspace_id))).scalars()
     assert list(remaining) == []
+
+
+async def test_lost_publish_ack_preserves_worker_claim_and_client_reference(
+    committed_billing_world,
+    committed_billing_assistant,
+):
+    workspace_id = committed_billing_world.workspace_id
+    assistant_id = committed_billing_assistant.id
+    async with async_session_maker() as db:
+        phone = PhoneNumber(
+            workspace_id=workspace_id,
+            phone_number="+70000000049",
+            source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+            status=PhoneNumberStatusEnum.ACTIVE,
+        )
+        db.add(phone)
+        await db.commit()
+
+        async def accept_then_lose_ack(call_id):
+            await process_call_task(call_id)
+            raise TimeoutError()
+
+        with (
+            patch("src.services.dial.process_call_task.kiq", side_effect=accept_then_lose_ack),
+            patch("src.taskiq.tasks.call.RateLimiter.wait_for_token", new_callable=AsyncMock),
+            patch(
+                "src.taskiq.tasks.call._initiate_livekit_call", new_callable=AsyncMock, return_value="room"
+            ) as carrier,
+        ):
+            call = await place_outbound_call(db, workspace_id, "+70000000050", assistant_id, client_reference="crm-one")
+            replay = await place_outbound_call(
+                db,
+                workspace_id,
+                "+70000000050",
+                assistant_id,
+                client_reference="crm-one",
+            )
+            assert replay.id == call.id and call.dial_claimed_at is not None
+            assert await db.scalar(select(CallSession.id).where(CallSession.call_id == call.id))
+            carrier.assert_awaited_once()
 
 
 async def test_a_retry_after_a_failed_enqueue_really_dials(db_session, test_user, test_assistant, create_phone_number):

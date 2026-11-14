@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
-from src.enums.telephony import CallSignatureStatusEnum, CallSignatureTypeEnum
+from src.enums.telephony import CallSignatureStatusEnum, CallSignatureTypeEnum, PhoneNumberSourceEnum
 from src.infrastructure.numbers.exolve_branded_call import CallSignature
 
 
@@ -239,32 +239,26 @@ async def test_list_phone_numbers_unauthenticated(test_client):
     assert response.status_code == 401
 
 
-async def test_register_external_number_creates_active_number(test_client, auth_headers, test_assistant):
-    response = await test_client.post(
-        "/phone-numbers/byoc/external",
-        headers=auth_headers,
-        json={"phone_number": "+74951234567", "assistant_id": str(test_assistant.id), "friendly_name": "Exolve test"},
-    )
-    assert response.status_code == 201
-    data = response.json()
-    assert data["provider"] == "livekit"
-    assert data["status"] == "active"
-    assert data["assistant_id"] == str(test_assistant.id)
-
-
-async def test_register_external_number_rejects_duplicate(
+async def test_legacy_inbound_number_remains_available_without_new_registration(
     test_client,
     auth_headers,
     test_assistant,
     create_phone_number,
 ):
-    existing = await create_phone_number(assistant_id=test_assistant.id)
-    response = await test_client.post(
+    registration = await test_client.post(
         "/phone-numbers/byoc/external",
         headers=auth_headers,
-        json={"phone_number": existing.phone_number, "assistant_id": str(test_assistant.id)},
+        json={"phone_number": "+74951234567", "assistant_id": str(test_assistant.id)},
     )
-    assert response.status_code == 409
+    assert registration.status_code == 404
+    phone = await create_phone_number(source=PhoneNumberSourceEnum.BYOC_SIP, assistant_id=test_assistant.id)
+    url = f"/phone-numbers/{phone.id}"
+    assert (await test_client.post(f"{url}/test", headers=auth_headers)).status_code == 404
+    saved = (await test_client.get(url, headers=auth_headers)).json()
+    assert saved["assistant_id"] == str(test_assistant.id)
+    assert saved["supports_inbound"] and not saved["supports_outbound"]
+    assert saved["status"] == "active"
+    assert saved["last_test_at"] is None and saved["last_test_result"] is None
 
 
 async def test_call_signature_route_serves_the_platform_signature(test_client, auth_headers):

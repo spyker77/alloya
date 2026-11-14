@@ -13,6 +13,7 @@ vi.mock('#lib/api/generated/index.js', async (original) => ({
 	rentalNumbers: vi.fn(),
 	rentPhoneNumber: vi.fn(),
 	attachByocForwarding: vi.fn(),
+	attachByocSip: vi.fn(),
 	balanceRunway: vi.fn()
 }));
 
@@ -32,7 +33,7 @@ function purchaseButton(): HTMLButtonElement | undefined {
 	);
 }
 
-function openWizard(initialStep: 'rental' | 'forwarding', onClose = vi.fn()) {
+function openWizard(initialStep: 'rental' | 'forwarding' | 'sip', onClose = vi.fn()) {
 	const target = document.createElement('div');
 	document.body.append(target);
 	mounted.push(
@@ -160,4 +161,41 @@ it('retries a failed forwarding region lookup in place and uses the original mar
 			})
 		})
 	);
+});
+
+it('connects an outbound trunk with the carrier details alone', () => {
+	vi.mocked(api.attachByocSip).mockReturnValue(new Promise(() => {}));
+	openWizard('sip');
+	const form = dialog()!.querySelector('form')!;
+	const submit = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+	expect(form.querySelector('#byocAssistantId')).toBeNull();
+	expect(submit.disabled).toBe(true);
+	for (const [id, value] of [
+		['byocPhoneNumber', '+74951234567'],
+		['byocSipUri', 'sip:trunk.example.org']
+	]) {
+		const field = form.querySelector<HTMLInputElement>(`#${id}`)!;
+		field.value = value;
+		field.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		expect(submit.disabled).toBe(id === 'byocPhoneNumber');
+	}
+	const uri = form.querySelector<HTMLInputElement>('#byocSipUri')!;
+	const transport = form.querySelector<HTMLButtonElement>('#byocSipTransport')!;
+	for (const [scheme, label, locked] of [
+		['sips', 'TLS', true],
+		['sip', 'UDP', false],
+		['sips', 'TLS', true]
+	] as const) {
+		uri.value = scheme + ':trunk.example.org';
+		uri.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		expect(transport.textContent?.trim()).toBe(label);
+		expect(transport.disabled).toBe(locked);
+	}
+	form.requestSubmit();
+	expect(api.attachByocSip).toHaveBeenCalledWith({
+		body: { phone_number: '+74951234567', sip_uri: 'sips:trunk.example.org', sip_transport: 'tls' },
+		throwOnError: true
+	});
 });

@@ -31,6 +31,7 @@ class SentimentBreakdown(BaseModel):
 
 class AnalyticsSummary(BaseModel):
     total_calls: int
+    answered_calls: int
     completed_calls: int
     error_calls: int
     success_rate: float

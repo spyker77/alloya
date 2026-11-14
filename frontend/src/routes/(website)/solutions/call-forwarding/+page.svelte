@@ -1,12 +1,11 @@
 <script lang="ts">
 	import * as m from '#lib/i18n/messages-website.js';
-	import * as mShared from '#lib/i18n/messages-shared.js';
 	import { faqItems } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
 	import { buildFaqJsonLd, buildHowToJsonLd } from '#lib/seo.js';
-	import { createCopyFeedback } from '#lib/utils/copy-feedback.svelte.js';
-	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Clock3, AudioLines } from '@lucide/svelte';
+	import ForwardingCodes from '#lib/components/website/ForwardingCodes.svelte';
+	import { Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Clock3, AudioLines } from '@lucide/svelte';
 	import PageMeta from '#lib/components/website/PageMeta.svelte';
 	import JsonLd from '#lib/components/website/JsonLd.svelte';
 	import Section from '#lib/components/website/Section.svelte';
@@ -21,11 +20,7 @@
 	import OperatorGrid from '#lib/components/website/OperatorGrid.svelte';
 	import LiveDemoCall from '#lib/components/website/LiveDemoCall.svelte';
 	import VoiceOrb from '#lib/components/ui/voice-orb/VoiceOrb.svelte';
-	import { FORWARDING_CODES, FORWARDING_OPERATORS } from '#lib/data/forwarding-operators.js';
-
-	const copyFeedback = createCopyFeedback();
-
-	const copyCode = (code: string) => copyFeedback.copy(code);
+	import { FORWARDING_OPERATORS } from '#lib/data/forwarding-operators.js';
 
 	const FAQ_KEYS = ['keepnumber', 'forwardingclient', 'forwardingcost', 'trial'] as const;
 
@@ -112,74 +107,7 @@
 		</SectionHeading>
 
 		<div class="surface-frosted border-surface-border shadow-soft mx-auto max-w-2xl rounded-2xl border p-6">
-			<div class="flex flex-col gap-4 sm:hidden">
-				{#each FORWARDING_CODES as row (row.mode)}
-					<div class="border-border/50 not-first:border-t not-first:pt-4">
-						<p class="text-foreground text-sm font-semibold">{row.mode}</p>
-						<div class="mt-2 flex flex-col gap-1">
-							{#each [[m.website_forwarding_codes_col_activate(), row.activate], [m.website_forwarding_codes_col_check(), row.check], [m.website_forwarding_codes_col_deactivate(), row.deactivate]] as [label, code] (label)}
-								<button
-									type="button"
-									onclick={() => copyCode(code)}
-									data-pressable
-									aria-label={mShared.common_copy()}
-									title={mShared.common_copy()}
-									class="hover:bg-muted focus-visible:ring-ring flex min-h-11 w-full items-center justify-between gap-3 rounded-full px-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
-								>
-									<span class="text-muted-foreground shrink-0 text-xs">{label}</span>
-									<span class="flex items-center gap-2 font-mono text-sm">
-										{code}
-										{#if copyFeedback.isCopied(code)}
-											<Check class="text-success-700 h-4 w-4 shrink-0" aria-hidden="true" />
-										{:else}
-											<Copy class="text-muted-foreground h-4 w-4 shrink-0" aria-hidden="true" />
-										{/if}
-									</span>
-								</button>
-							{/each}
-						</div>
-					</div>
-				{/each}
-			</div>
-
-			<div class="hidden overflow-x-auto sm:block">
-				<table class="w-full text-sm">
-					<thead>
-						<tr class="text-muted-foreground text-left">
-							<th class="pr-4 pb-3 font-medium">{m.website_forwarding_codes_col_mode()}</th>
-							<th class="pr-4 pb-3 font-medium">{m.website_forwarding_codes_col_activate()}</th>
-							<th class="pr-4 pb-3 font-medium">{m.website_forwarding_codes_col_check()}</th>
-							<th class="pb-3 font-medium">{m.website_forwarding_codes_col_deactivate()}</th>
-						</tr>
-					</thead>
-					<tbody class="text-foreground">
-						{#each FORWARDING_CODES as row (row.mode)}
-							<tr class="border-border/50 border-t">
-								<td class="py-3 pr-4">{row.mode}</td>
-								{#each [row.activate, row.check, row.deactivate] as code, i (i)}
-									<td class={i === 2 ? 'py-3' : 'py-3 pr-4'}>
-										<button
-											type="button"
-											onclick={() => copyCode(code)}
-											data-pressable
-											aria-label={mShared.common_copy()}
-											title={mShared.common_copy()}
-											class="hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-1.5 font-mono text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none sm:text-sm"
-										>
-											{code}
-											{#if copyFeedback.isCopied(code)}
-												<Check class="text-success-700 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-											{:else}
-												<Copy class="text-muted-foreground h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-											{/if}
-										</button>
-									</td>
-								{/each}
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
+			<ForwardingCodes />
 			<p class="text-muted-foreground mt-4 text-sm leading-relaxed">{m.website_forwarding_timer_note()}</p>
 			<p class="text-muted-foreground mt-2 text-sm leading-relaxed">{m.website_forwarding_masteroff_note()}</p>
 		</div>

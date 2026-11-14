@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-	canRetest,
-	canSubmitByocForm,
+	sipAction,
 	diagnosticReason,
 	isTransitioning,
 	formatMinorAsMajor,
@@ -49,23 +48,16 @@ describe('isTransitioning', () => {
 	});
 });
 
-// -- canRetest ----------------------------------------------------------- //
-
-describe('canRetest', () => {
-	it('allows re-test for active BYOC numbers', () => {
-		expect(canRetest(phoneFixture({ status: 'active', source: 'byoc_sip' }))).toBe(true);
-	});
-
-	it('allows re-test for failed BYOC numbers (so the customer can re-validate after fix)', () => {
-		expect(canRetest(phoneFixture({ status: 'failed', source: 'byoc_sip' }))).toBe(true);
-	});
-
-	it('blocks re-test while transitions are in flight', () => {
-		expect(canRetest(phoneFixture({ status: 'provisioning' }))).toBe(false);
-	});
-
-	it('blocks re-test for non-BYOC numbers — there is no trunk to test', () => {
-		expect(canRetest(phoneFixture({ source: 'provider_rented' }))).toBe(false);
+describe('sipAction', () => {
+	it('offers diagnosis or recovery according to the last check and connection state', () => {
+		const active = phoneFixture({ status: 'active', source: 'byoc_sip' });
+		expect(sipAction(active)).toBe('test');
+		expect(sipAction({ ...active, last_test_result: { succeeded: true } })).toBe('test');
+		expect(sipAction({ ...active, last_test_result: { succeeded: false } })).toBe('reconnect');
+		expect(sipAction({ ...active, status: 'failed' })).toBe('reconnect');
+		expect(sipAction({ ...active, status: 'provisioning' })).toBeNull();
+		expect(sipAction({ ...active, sip_uri: null })).toBeNull();
+		expect(sipAction({ ...active, source: 'provider_rented' })).toBeNull();
 	});
 });
 
@@ -164,49 +156,6 @@ describe('validateSipUri', () => {
 
 	it('accepts whitespace around input (trims)', () => {
 		expect(validateSipUri('  sip:trunk.mts.ru  ')).toBeNull();
-	});
-});
-
-// -- canSubmitByocForm --------------------------------------------------- //
-
-describe('canSubmitByocForm', () => {
-	const valid = {
-		phoneNumber: '+74951234567',
-		sipUri: 'sip:trunk.mts.ru:5060',
-		username: '',
-		password: ''
-	};
-
-	it('accepts the minimum-valid IP-ACL form', () => {
-		expect(canSubmitByocForm(valid)).toBe(true);
-	});
-
-	it('accepts authenticated form when both username and password are set', () => {
-		expect(canSubmitByocForm({ ...valid, username: 'u', password: 'p' })).toBe(true);
-	});
-
-	it('accepts when only username provided (username/password are optional)', () => {
-		expect(canSubmitByocForm({ ...valid, username: 'u', password: '' })).toBe(true);
-	});
-
-	it('accepts when only password provided (username/password are optional)', () => {
-		expect(canSubmitByocForm({ ...valid, username: '', password: 'p' })).toBe(true);
-	});
-
-	it('rejects when phone number is missing', () => {
-		expect(canSubmitByocForm({ ...valid, phoneNumber: '' })).toBe(false);
-	});
-
-	it('rejects when phone number is malformed', () => {
-		expect(canSubmitByocForm({ ...valid, phoneNumber: 'not-a-number' })).toBe(false);
-	});
-
-	it('rejects when SIP URI is missing', () => {
-		expect(canSubmitByocForm({ ...valid, sipUri: '' })).toBe(false);
-	});
-
-	it('rejects when SIP URI is malformed', () => {
-		expect(canSubmitByocForm({ ...valid, sipUri: 'http://wrong' })).toBe(false);
 	});
 });
 

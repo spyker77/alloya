@@ -138,7 +138,7 @@ conftest import; pytest aborting against a retired path cannot satisfy the guard
 | `make e2e-replyecho` | Reply-echo e2e: native LiveTTS replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo. |
 | `make e2e-barge` | Recorded caller PCM interrupts a streaming native answer after receiver audio starts; persisted history records the interruption before the caller's turn, without claiming the full answer was heard |
 | `make e2e-chain` | Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor |
-| `make e2e-concurrency` | Load probe: `CALL_CONCURRENCY` simultaneous inbound calls; requires distinct calls with recognized input and the grounded price recognized from each receiver's post-question audio. Repeated messages cannot cover missing calls. The local LiveKit RTC range has 101 ports, matching the production configuration's range size; SIP RTP remains a separate range. Real Yandex on a local SIP rig, not physical PSTN or production-capacity certification |
+| `make e2e-concurrency` | Load probe: `CALL_CONCURRENCY` simultaneous inbound calls; requires distinct calls with recognized input and the grounded price recognized from each receiver's post-question audio. Repeated messages cannot cover missing calls. LiveKit uses one private multiplexed RTC UDP port. The carrier-facing SIP RTP pool has 201 ports, matching the media VM. Real Yandex on a local SIP rig, not physical PSTN or production-capacity certification |
 | `make e2e-echo` | Carrier-echo e2e: the caller's line mirrors our check-in back at 6 dB loss and the provider hears our own words; the clip must play through and we must never answer ourselves. |
 | `make e2e-echotalk` | Carrier talk-over e2e: a caller speaks over our check-in on the echoing line; the clip keeps playing on sound alone, is cut only once their turn is confirmed, and what they said is answered. |
 | `make e2e-escalate` | Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded |
@@ -155,7 +155,7 @@ conftest import; pytest aborting against a retired path cannot satisfy the guard
 | `make e2e-recording` | Recording e2e on its OWN stack: full ~31s call → mp3 → S3 → billed duration |
 | `make e2e-reroute` | Two-turn caller tape: routes once, then a waiting caller must NOT be routed again |
 | `make e2e-stall` | Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends |
-| `make e2e-telephony` | Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve) |
+| `make e2e-telephony` | A synthetic carrier receives a queued customer-trunk call and checks the calling number and assistant audio. Inbound calls exercise rented, forwarding and existing dedicated routes on isolated lines. |
 | `make e2e-benchmark` | Turn-taking benchmark against real Yandex: the telephony noise bank per native arm, 20 calls per condition on concurrent stacks, one comparison report (`tests/manual/noise_bank/README.md`) |
 | `make e2e-transfer` | Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? |
 | `make e2e-webstall` | Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing |
@@ -262,11 +262,11 @@ runtime; original caller seeds remain native outcome checks, not proof that Max 
 
 ## Layers 1–2 — signalling and transcript (`test_inbound_transcript.py`)
 
-Provisions the inbound trunk + trunk-bound `--individual alloya-call` dispatch + a loopback outbound trunk (all via the
-prod `LiveKitSipTrunkManager` SDK, no `lk` CLI), dials a real INVITE that re-enters as inbound, and asserts a
-fresh `alloya-call_<number>_*` dispatch room was created within ten seconds after dialing.
-A stale/wrong trunk binding or room prefix creates zero fresh owned rooms and fails;
-an existing room cannot satisfy this call. The same call then proves the transcript boundary.
+The silent inbound test checks platform dispatch, the greeting, the idle check-in and the final call journal.
+`test_sip_carrier.py` exercises the authenticated SIP enrollment and dial endpoints with a Taskiq worker.
+The separate carrier refuses an incorrect password, then accepts a fresh dial after rotation and checks the received calling number and two-way audio. Compare both journal records with answered-call analytics and the refused call’s billing fields.
+For inbound delivery, the harness seeds already-assigned rented and forwarding receiver DIDs and an existing
+dedicated customer binding. It checks two-way audio, the assigned assistant and rejection on the wrong trunk.
 
 The full answer chain: `INVITE → dispatch room → room_started webhook → real dispatcher → bridge →
 /api/webhook/call/attach → real process_inbound_call → media-stream WS → native generation and synthesis → Message row in

@@ -56,6 +56,7 @@ class AnalyticsService:
     ) -> AnalyticsSummary:
         query = select(
             func.count(Call.id).label("total_calls"),
+            func.count(Call.started_at).label("answered_calls"),
             func.sum(case((Call.status == CallStatusEnum.COMPLETED, 1), else_=0)).label("completed_calls"),
             func.sum(case((Call.status == CallStatusEnum.ERROR, 1), else_=0)).label("error_calls"),
             func.coalesce(func.sum(Call.duration), 0).label("total_duration"),
@@ -84,6 +85,7 @@ class AnalyticsService:
 
         return AnalyticsSummary(
             total_calls=total_calls,
+            answered_calls=row.answered_calls,
             completed_calls=completed_calls,
             error_calls=int(row.error_calls or 0),
             success_rate=round((completed_calls / total_calls * 100), 1) if total_calls > 0 else 0.0,

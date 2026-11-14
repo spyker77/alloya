@@ -20,8 +20,12 @@ from src.services.call import CallSearchTimeout
 from src.services.knowledge import KnowledgeDeletionError
 from src.services.numbers import (
     InsufficientBalanceError,
+    PhoneNumberAlreadyRegistered,
+    PhoneNumberProvisioningError,
     RentalCategoryUnavailableError,
     RentalRegionNotFoundError,
+    SipInventoryUnavailable,
+    SipRouteChangedError,
     UnsupportedCountryError,
 )
 from src.services.payment_errors import PaymentRequestError
@@ -123,6 +127,28 @@ def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(WorkspaceNotFound)
     async def workspace_not_found_handler(request: Request, exc: WorkspaceNotFound) -> JSONResponse:
         return error_response(status.HTTP_404_NOT_FOUND, "Рабочее пространство не найдено")
+
+    @app.exception_handler(PhoneNumberAlreadyRegistered)
+    async def phone_number_registered_handler(request: Request, exc: PhoneNumberAlreadyRegistered) -> JSONResponse:
+        return error_response(status.HTTP_409_CONFLICT, f"Номер телефона {exc} уже зарегистрирован")
+
+    @app.exception_handler(PhoneNumberProvisioningError)
+    async def phone_provisioning_handler(request: Request, exc: PhoneNumberProvisioningError) -> JSONResponse:
+        return error_response(status.HTTP_409_CONFLICT, "Номер ещё подключается — подождите минуту и попробуйте снова")
+
+    @app.exception_handler(SipInventoryUnavailable)
+    async def sip_inventory_unavailable_handler(request: Request, exc: SipInventoryUnavailable) -> JSONResponse:
+        return error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Не удалось проверить настройки SIP-транка. Попробуйте позже",
+        )
+
+    @app.exception_handler(SipRouteChangedError)
+    async def sip_route_changed_handler(request: Request, exc: SipRouteChangedError) -> JSONResponse:
+        return error_response(
+            status.HTTP_409_CONFLICT,
+            "Настройки SIP-транка отличаются от сохранённых. Проверьте их перед переподключением номера",
+        )
 
     @app.exception_handler(UnsupportedCountryError)
     async def unsupported_country_handler(request: Request, exc: UnsupportedCountryError) -> JSONResponse:

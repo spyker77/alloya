@@ -111,6 +111,7 @@ async def test_byoc_forwarding_not_excluded_when_other_active_phone_exists(db_se
         source=PhoneNumberSourceEnum.BYOC_FORWARDING,
         marketed_number="+74951234501",
     )
+    external = await create_phone_number(source=PhoneNumberSourceEnum.BYOC_SIP)
     rented = await create_phone_number(
         phone_number="+74958887704",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -122,6 +123,10 @@ async def test_byoc_forwarding_not_excluded_when_other_active_phone_exists(db_se
     assert phone is not None
     assert phone.id == rented.id
     assert reason is None
+    assert await service.get_available_phone_for_workspace(test_user.workspace_id, external.id) == (
+        None,
+        PhoneUnavailableReasonEnum.NO_PHONES_CONFIGURED,
+    )
 
 
 async def test_release_workspace_rented_phones_includes_byoc_forwarding(db_session, test_user, create_phone_number):

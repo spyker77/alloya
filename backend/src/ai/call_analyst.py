@@ -101,6 +101,9 @@ def _get_conversation_messages(messages: list[MessageInput]) -> list[MessageInpu
 
 
 OUTCOME_BY_END_REASON: dict[EndCallReasonEnum, tuple[CallOutcomeEnum, str]] = {
+    EndCallReasonEnum.DIAL_REJECTED: (CallOutcomeEnum.NO_CONNECTION, "Вызов отклонён"),
+    EndCallReasonEnum.DIAL_UNAVAILABLE: (CallOutcomeEnum.NO_CONNECTION, "Не удалось дозвониться"),
+    EndCallReasonEnum.SIP_TRUNK_FAILURE: (CallOutcomeEnum.NO_CONNECTION, "Сбой SIP-соединения"),
     EndCallReasonEnum.BUSY: (CallOutcomeEnum.NO_CONNECTION, "Занято"),
     EndCallReasonEnum.NO_ANSWER: (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"),
     EndCallReasonEnum.SILENCE_TIMEOUT: (CallOutcomeEnum.ERROR, "Звонок прерван по таймауту"),

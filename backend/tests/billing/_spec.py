@@ -343,6 +343,10 @@ def conflict_status_update_sites() -> list[Site]:
 
 def phone_status_mutation_sites() -> list[Site]:
     def not_a_phone(node: ast.AST) -> bool:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "values":
+            owner = node.func.value
+            if isinstance(owner, ast.Call) and isinstance(owner.func, ast.Name) and owner.func.id == "insert":
+                return True
         return not _scoped_to(node, ("phone",), PHONE_STATUS_ENUM, PHONE_MODEL)
 
     return _deduped(_writes_to(STATUS_FIELD, skip=not_a_phone))

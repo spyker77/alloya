@@ -10,6 +10,7 @@
 	import ListenButton from '#lib/components/calls/listen-button.svelte';
 	import { toast } from 'svelte-sonner';
 	import WhisperComposer from '#lib/components/calls/whisper-composer.svelte';
+	import TranscriptLegend from '#lib/components/calls/transcript-legend.svelte';
 	import ActionOutcomeRow from '#lib/components/calls/action-outcome.svelte';
 	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '#lib/components/ui/card/index.js';
 	import { PageHeader } from '#lib/components/ui/page-header/index.js';
@@ -18,7 +19,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { MessageList } from '#lib/components/ui/message-list/index.js';
 	import { ChatBubble } from '#lib/components/ui/chat-bubble/index.js';
-	import { SectionEmpty } from '#lib/components/ui/empty-state/index.js';
+	import { EmptyState, SectionEmpty } from '#lib/components/ui/empty-state/index.js';
 	import { HandoverDivider } from '#lib/components/ui/handover-divider/index.js';
 	import {
 		formatDuration,
@@ -27,9 +28,9 @@
 		buildTranscriptRows,
 		speakerRole
 	} from '#lib/utils/index.js';
-	import { CallStatus, CallDirection } from '#lib/constants.js';
+	import { CallStatus, CallDirection, Speaker } from '#lib/constants.js';
 	import { Alert } from '#lib/components/ui/alert/index.js';
-	import { ArrowRight, Phone, Send, Inbox, MessageSquare } from '@lucide/svelte';
+	import { ArrowRight, CircleCheck, CircleX, Phone, Send, Inbox, MessageSquare } from '@lucide/svelte';
 
 	let selectedCallId = $state<string | null>(null);
 	let now = $state(Date.now());
@@ -44,6 +45,7 @@
 		return selectedCall.messages.filter(isDisplayableMessage);
 	});
 
+	const conversationTurns = $derived(displayMessages.filter(isConversationTurn));
 	const messageRows = $derived(buildTranscriptRows(displayMessages));
 
 	function getLastConversationMessage(messages: LiveCall['messages']): LiveCall['messages'][number] | undefined {
@@ -98,15 +100,10 @@
 					<Spinner size="sm" />
 					<span class="text-muted-foreground text-sm">{m.live_connecting()}</span>
 				{:else if liveWebSocket.status === 'connected'}
-					<span class="relative flex h-3 w-3">
-						<span class="bg-success absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"></span>
-						<span class="bg-success relative inline-flex h-3 w-3 rounded-full"></span>
-					</span>
+					<CircleCheck class="text-success-700 size-4" aria-hidden="true" />
 					<span class="text-success-700 text-sm">{m.live_connected()}</span>
 				{:else}
-					<span class="relative flex h-3 w-3">
-						<span class="bg-destructive relative inline-flex h-3 w-3 rounded-full"></span>
-					</span>
+					<CircleX class="text-error-700 size-4" aria-hidden="true" />
 					<span class="text-error-700 text-sm">{m.live_disconnected()}</span>
 				{/if}
 			</div>
@@ -123,27 +120,26 @@
 		<Alert variant="error">{liveWebSocket.error}</Alert>
 	{/if}
 
-	<div class="grid grid-cols-1 gap-6 @4xl:grid-cols-3">
-		<Card class={selectedCall ? '@4xl:col-span-1' : '@4xl:col-span-3'}>
-			<CardHeader>
-				<CardTitle class="text-lg">{m.live_callslist()}</CardTitle>
-			</CardHeader>
-			<CardContent class="p-0">
-				{#if sortedCalls.length === 0}
-					<div class="flex flex-col items-center justify-center py-12 text-center">
-						<div class="bg-primary/15 mb-4 flex h-16 w-16 items-center justify-center rounded-2xl">
-							<Phone class="text-primary h-8 w-8" strokeWidth={1.5} />
-						</div>
-						<p class="text-foreground font-medium">{m.live_noactivecalls()}</p>
-						<p class="text-muted-foreground mt-1 text-sm">{m.live_waitingforcalls()}</p>
-					</div>
-				{:else}
+	<div class="grid grid-cols-1 items-start gap-6 @4xl:grid-cols-3">
+		{#if sortedCalls.length === 0}
+			<EmptyState
+				class="@4xl:col-span-3"
+				icon={Phone}
+				title={liveWebSocket.status === 'connected' ? m.live_noactivecalls() : m.calls_title()}
+				description={m.live_waitingforcalls()}
+			/>
+		{:else}
+			<Card>
+				<CardHeader>
+					<CardTitle>{m.calls_title()}</CardTitle>
+				</CardHeader>
+				<CardContent class="p-0">
 					<div class="divide-border divide-y">
 						{#each sortedCalls as call (call.id)}
 							{@const lastMsg = getLastConversationMessage(call.messages)}
 							<button
 								type="button"
-								class="hover:bg-muted/50 w-full cursor-pointer p-4 text-left transition-colors {selectedCallId ===
+								class="hover:bg-muted/50 focus-visible:ring-ring duration-fast w-full cursor-pointer p-4 text-left transition-colors last:rounded-b-xl focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset {selectedCallId ===
 								call.id
 									? 'bg-muted/50'
 									: ''}"
@@ -154,8 +150,8 @@
 									<div
 										class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full {call.direction ===
 										CallDirection.OUTGOING
-											? 'bg-success/10'
-											: 'bg-info/10'}"
+											? 'bg-success-muted'
+											: 'bg-info-muted'}"
 									>
 										{#if call.direction === CallDirection.OUTGOING}
 											<Send class="text-success-700 h-5 w-5" />
@@ -166,7 +162,7 @@
 									<div class="min-w-0 flex-1">
 										<p class="truncate font-medium">{call.calledNumber}</p>
 										<div class="mt-0.5 flex items-center gap-2">
-											<span class="text-muted-foreground text-xs">{getElapsedDuration(call)}</span>
+											<span class="text-muted-foreground text-xs tabular-nums">{getElapsedDuration(call)}</span>
 											{#if call.status === CallStatus.PROCESSING}
 												<span class="relative flex h-2 w-2">
 													<span
@@ -192,18 +188,18 @@
 							</button>
 						{/each}
 					</div>
-				{/if}
-			</CardContent>
-		</Card>
+				</CardContent>
+			</Card>
+		{/if}
 
 		{#if selectedCall}
 			<Card class="@4xl:col-span-2">
 				<CardHeader>
 					<div class="flex flex-wrap items-start justify-between gap-3">
 						<div class="min-w-0 space-y-1.5">
-							<CardTitle class="text-lg">{m.live_transcriptiontitle()}</CardTitle>
+							<CardTitle>{m.live_transcriptiontitle()}</CardTitle>
 							<CardDescription>
-								{selectedCall.calledNumber} • {callDirectionLabel(selectedCall.direction)}
+								{selectedCall.calledNumber} · {callDirectionLabel(selectedCall.direction)}
 							</CardDescription>
 						</div>
 						<div class="flex flex-wrap items-center gap-2">
@@ -211,8 +207,9 @@
 								{#key selectedCall.id}
 									<ListenButton callId={selectedCall.id} variant="ghost" size="sm" />
 								{/key}
+							{:else}
+								<StatusBadge kind="call" status={selectedCall.status} />
 							{/if}
-							<StatusBadge kind="call" status={selectedCall.status} />
 							<Button
 								href="/dashboard/calls/{selectedCall.id}"
 								variant="ghost"
@@ -224,17 +221,8 @@
 							</Button>
 						</div>
 					</div>
-					{#if displayMessages.some(isConversationTurn)}
-						<div class="text-muted-foreground mt-3 flex items-center gap-3 text-xs">
-							<div class="flex items-center gap-1.5">
-								<div class="bg-primary h-3 w-3 rounded-full"></div>
-								<span>{m.calls_details_customer()}</span>
-							</div>
-							<div class="flex items-center gap-1.5">
-								<div class="bg-muted border-border h-3 w-3 rounded-full border"></div>
-								<span>{m.calls_details_aiassistant()}</span>
-							</div>
-						</div>
+					{#if conversationTurns.length}
+						<TranscriptLegend hasHumanTurns={conversationTurns.some((turn) => turn.speaker === Speaker.OPERATOR)} />
 					{/if}
 				</CardHeader>
 				<CardContent>
@@ -283,7 +271,6 @@
 					{#if selectedCall.status === CallStatus.PROCESSING}
 						<WhisperComposer callId={selectedCall.id} />
 					{:else}
-						{@const conversationMessageCount = selectedCall.messages?.filter(isConversationTurn).length || 0}
 						<div class="mt-4 grid grid-cols-1 gap-3 @xl:grid-cols-3 @xl:gap-4">
 							<div class="bg-muted/30 rounded-xl p-3 text-center">
 								<div class="text-foreground text-2xl font-bold">
@@ -298,7 +285,7 @@
 								<div class="text-muted-foreground mt-0.5 text-xs">{m.calls_details_cost()}</div>
 							</div>
 							<div class="bg-muted/30 rounded-xl p-3 text-center">
-								<div class="text-foreground text-2xl font-bold">{conversationMessageCount}</div>
+								<div class="text-foreground text-2xl font-bold">{conversationTurns.length}</div>
 								<div class="text-muted-foreground mt-0.5 text-xs">
 									{m.live_speech_turns()}
 								</div>

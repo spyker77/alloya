@@ -104,7 +104,45 @@ async function auditSidebarMotion(page) {
 	});
 }
 
-async function auditPage(page, path, viewport, profile) {
+async function auditMonitor(context, viewport, profile, colorScheme) {
+	const page = await context.browser().newPage({
+		...profile,
+		viewport,
+		colorScheme,
+		storageState: await context.storageState(),
+		serviceWorkers: 'block'
+	});
+	try {
+		const id = crypto.randomUUID();
+		const caller = '+70000000001';
+		let socket;
+		await page.routeWebSocket('**/live/ws', (route) => {
+			route.connectToServer();
+			socket = route;
+		});
+		await page.route(`**/api/calls/${id}/whisper`, (route) => route.fulfill({ json: { available: false } }));
+		return await auditPage(page, '/dashboard/live', viewport, profile, async (idle) => {
+			const timestamp = new Date().toISOString();
+			socket.send(
+				JSON.stringify({
+					type: 'call_started',
+					call_id: id,
+					timestamp,
+					data: { direction: 'incoming', outgoing_number: caller, called_number: '+70000000002', started_at: timestamp }
+				})
+			);
+			const main = page.locator('main');
+			await main.getByRole('button', { name: caller, pressed: true }).waitFor();
+			await main.locator(`a[href="/dashboard/calls/${id}"]`).waitFor();
+			await idle.waitFor({ state: 'detached' });
+			console.log(`Idle monitor displayed and selected the incoming call at ${viewport.width}px`);
+		});
+	} finally {
+		await page.close();
+	}
+}
+
+async function auditPage(page, path, viewport, profile, verifyIncomingCall) {
 	const errors = [];
 	const onConsole = (m) => m.type() === 'error' && errors.push(m.text().slice(0, 120));
 	const onPageError = (e) => errors.push(String(e).slice(0, 120));
@@ -125,7 +163,14 @@ async function auditPage(page, path, viewport, profile) {
 		if (selected !== expected) throw new Error(`Expected settings tab ${expected}, opened ${selected}`);
 	}
 
-	const found = await page.evaluate(() => {
+	const emptyTitle = verifyIncomingCall
+		? 'Нет активных звонков'
+		: path === '/dashboard/numbers'
+			? 'Номеров пока нет'
+			: null;
+	const empty = emptyTitle && page.locator('main').getByRole('heading', { name: emptyTitle, exact: true });
+	const [emptyHeading] = empty ? await empty.elementHandles() : [];
+	const found = await page.evaluate((emptyHeading) => {
 		const visible = (el) => {
 			if (el.closest('[inert]')) return false;
 			const r = el.getBoundingClientRect();
@@ -153,6 +198,7 @@ async function auditPage(page, path, viewport, profile) {
 			.filter(Boolean);
 		const deadEnds = [...document.querySelectorAll('.border-dashed')]
 			.filter(visible)
+			.filter((card) => card !== emptyHeading?.closest('.border-dashed'))
 			.filter((card) => (card.textContent || '').trim().length > 30)
 			.filter((card) => !card.closest('button, a[href], [role="button"]'))
 			.filter((card) => card.querySelectorAll('button, a[href], input[type="file"], [role="button"]').length === 0)
@@ -199,7 +245,21 @@ async function auditPage(page, path, viewport, profile) {
 				main ? main.scrollWidth - main.clientWidth : 0
 			)
 		};
-	});
+	}, emptyHeading ?? null);
+
+	if (emptyHeading) {
+		if (verifyIncomingCall) {
+			await verifyIncomingCall(empty);
+		} else {
+			const add = page.locator('main [data-page-header]').getByRole('button', { name: 'Добавить номер', exact: true });
+			if (profile.hasTouch) await add.tap();
+			else await add.click();
+			const wizard = page.getByRole('dialog', { name: 'У вас уже есть рабочий номер?', exact: true });
+			await wizard.getByRole('button', { name: 'Да, у меня есть', exact: true }).waitFor();
+			await page.keyboard.press('Escape');
+			await wizard.waitFor({ state: 'hidden' });
+		}
+	}
 
 	page.off('console', onConsole);
 	page.off('pageerror', onPageError);
@@ -239,7 +299,11 @@ async function auditProfile(browser, name, profile, colorScheme) {
 		const bad = [];
 		const review = [];
 		for (const path of PAGES) {
-			const initial = await auditPage(page, path, profile.viewport, profile);
+			const inspect = (viewport) =>
+				path === '/dashboard/live'
+					? auditMonitor(context, viewport, profile, colorScheme)
+					: auditPage(page, path, viewport, profile);
+			const initial = await inspect(profile.viewport);
 			const variants = [['initial', initial]];
 			if (path === '/dashboard' && profile.viewport.width >= 1024) {
 				if (!(await page.locator('aside').isVisible())) throw new Error(`${name}: desktop sidebar is hidden`);
@@ -257,7 +321,7 @@ async function auditProfile(browser, name, profile, colorScheme) {
 						bad.push(`sidebar ${direction}: ${JSON.stringify(result)}`);
 				}
 			}
-			const mobile = await auditPage(page, path, { width: 390, height: 844 }, profile);
+			const mobile = await inspect({ width: 390, height: 844 });
 			variants.push(['narrow', mobile]);
 			const issues = [];
 			for (const [label, result] of variants) {
@@ -272,12 +336,12 @@ async function auditProfile(browser, name, profile, colorScheme) {
 				if (result.sidebarLayout?.clippedControls.length)
 					issues.push(`${label}: sidebar clips ${result.sidebarLayout.clippedControls.join(', ')}`);
 				if (result.errors.length) issues.push(`${label}: console: ${[...new Set(result.errors)].join(' | ')}`);
+				if (result.deadEnds.length) issues.push(`${label}: empty state with no action: ${result.deadEnds.join(' | ')}`);
 			}
 			if (initial.identifiers.length) issues.push(`identifier on screen: ${initial.identifiers.join(' | ')}`);
 			if (initial.latin.length) issues.push(`latin in russian copy: ${initial.latin.join(' | ')}`);
 			if (initial.duplicateControls.length)
 				issues.push(`duplicate control in a row: ${initial.duplicateControls.join(' | ')}`);
-			if (initial.deadEnds.length) issues.push(`empty state with no action: ${initial.deadEnds.join(' | ')}`);
 			if (issues.length) bad.push(`${path}\n    ${issues.join('\n    ')}`);
 			if (mobile.clipped.length) review.push(`${path}: truncated at 390px — ${mobile.clipped.slice(0, 3).join(' | ')}`);
 		}

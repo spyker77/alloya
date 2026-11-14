@@ -44,9 +44,13 @@
 >
 	{#if copied}
 		<Check strokeWidth={2} aria-hidden="true" />
-		{#if doneLabel}{doneLabel}{/if}
 	{:else}
 		<Copy strokeWidth={2} aria-hidden="true" />
-		{#if idleLabel}{idleLabel}{/if}
+	{/if}
+	{#if idleLabel || doneLabel}
+		<span class="grid" aria-hidden="true">
+			<span class="col-start-1 row-start-1" class:invisible={copied}>{idleLabel ?? ''}</span>
+			<span class="col-start-1 row-start-1" class:invisible={!copied}>{doneLabel ?? ''}</span>
+		</span>
 	{/if}
 </Button>

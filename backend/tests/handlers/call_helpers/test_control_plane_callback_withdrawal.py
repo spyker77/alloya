@@ -16,6 +16,8 @@ from src.enums.telephony import (
     CallerIntentEnum,
     CallStatusEnum,
     ControlAction,
+    PhoneNumberSourceEnum,
+    PhoneNumberStatusEnum,
     SideActionEnum,
     SpeakerEnum,
 )
@@ -30,6 +32,7 @@ from src.infrastructure.db import db_context
 from src.infrastructure.transcription import TranscriptUpdate
 from src.models.call import Call
 from src.models.message import Message
+from src.models.phone_number import PhoneNumber
 from tests.handlers._factories import DrivenClock, native_response_created
 from tests.handlers._parity import TEAM_LEGS
 
@@ -56,7 +59,16 @@ async def consenting_handler(assistant):
     h._cp_play_reengagement = AsyncMock(return_value=True)
     h._cp_compensate = Mock(wraps=h._cp_compensate)
     async with db_context() as db:
+        phone = PhoneNumber(
+            workspace_id=assistant.workspace_id,
+            phone_number="+70000000002",
+            source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+            status=PhoneNumberStatusEnum.ACTIVE,
+        )
+        db.add(phone)
+        await db.flush()
         h.call = Call(
+            phone_number_id=phone.id,
             workspace_id=assistant.workspace_id,
             assistant_id=assistant.id,
             called_number="+70000000001",

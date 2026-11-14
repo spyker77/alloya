@@ -2,6 +2,8 @@ import type { CallStatusEnum, EndCallReasonEnum } from '#lib/api/generated/index
 import * as m from '#lib/i18n/messages-dashboard.js';
 import { formatCostMinor } from '#lib/utils/index.js';
 import {
+	CallStatus,
+	EndCallReason,
 	PaymentStatus,
 	type PaymentStatusType,
 	SubscriptionStatus,
@@ -31,8 +33,22 @@ const CALL_STATUS = {
 	scheduled: m.calls_status_scheduled
 } as const satisfies Record<CallStatusEnum, () => string>;
 
+export function journalStatus(call: { status: CallStatusEnum; end_call_reason?: EndCallReasonEnum | null }) {
+	const reason = call.end_call_reason;
+	if (
+		call.status === CallStatus.COMPLETED &&
+		(reason === EndCallReason.BUSY ||
+			reason === EndCallReason.NO_ANSWER ||
+			reason === EndCallReason.DIAL_REJECTED ||
+			reason === EndCallReason.DIAL_UNAVAILABLE ||
+			reason === EndCallReason.SIP_TRUNK_FAILURE)
+	)
+		return reason;
+	return call.status;
+}
+
 export function callStatusLabel(status: string) {
-	return CALL_STATUS[status as keyof typeof CALL_STATUS]?.() ?? status;
+	return CALL_STATUS[status as keyof typeof CALL_STATUS]?.() ?? callEndReasonLabel(status);
 }
 
 const CALL_DIRECTION = {
@@ -59,6 +75,9 @@ export function callSentimentLabel(sentiment: string) {
 const CALL_END_REASON = {
 	assistant_hangup: m.calls_endreason_assistant_hangup,
 	assistant_request: m.calls_endreason_assistant_request,
+	dial_rejected: m.calls_endreason_dial_rejected,
+	dial_unavailable: m.calls_endreason_dial_unavailable,
+	sip_trunk_failure: m.calls_endreason_sip_trunk_failure,
 	error: m.calls_endreason_error,
 	heartbeat_timeout: m.calls_endreason_heartbeat_timeout,
 	max_duration_reached: m.calls_endreason_max_duration_reached,

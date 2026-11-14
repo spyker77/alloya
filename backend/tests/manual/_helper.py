@@ -461,13 +461,13 @@ def assign_phone_to_assistant(base_url: str, auth_headers: dict, assistant_id: s
         print(f"❌ Failed to list phone numbers: {response.status_code} - {response.text}")
         sys.exit(1)
 
-    active = [p for p in response.json().get("items", []) if p.get("status") == "active"]
+    active = [p for p in response.json().get("items", []) if p.get("status") == "active" and p["supports_inbound"]]
     if not active:
         print(
-            "❌ No ACTIVE phone numbers in workspace.\n"
+            "❌ No active inbound phone numbers in workspace.\n"
             "💡 Provision one first:\n"
             "   • Rent:  POST /api/phone-numbers/rental {country_code, category_name, region_id}\n"
-            "   • BYOC:  POST /api/phone-numbers/byoc/sip {phone_number, sip_uri, ...}"
+            "   • Forward calls to a receiver assigned to this workspace"
         )
         sys.exit(1)
 

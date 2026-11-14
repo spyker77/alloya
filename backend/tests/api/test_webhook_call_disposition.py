@@ -29,10 +29,10 @@ def _livekit_signed(secret: str, body: bytes) -> dict[str, str]:
 @pytest.mark.parametrize(
     "reason, expected",
     [
-        (rtc.DisconnectReason.USER_UNAVAILABLE, EndCallReasonEnum.NO_ANSWER),
+        (rtc.DisconnectReason.USER_UNAVAILABLE, EndCallReasonEnum.DIAL_UNAVAILABLE),
         (rtc.DisconnectReason.CONNECTION_TIMEOUT, EndCallReasonEnum.NO_ANSWER),
-        (rtc.DisconnectReason.USER_REJECTED, EndCallReasonEnum.BUSY),
-        (rtc.DisconnectReason.SIP_TRUNK_FAILURE, EndCallReasonEnum.ERROR),
+        (rtc.DisconnectReason.USER_REJECTED, EndCallReasonEnum.DIAL_REJECTED),
+        (rtc.DisconnectReason.SIP_TRUNK_FAILURE, EndCallReasonEnum.SIP_TRUNK_FAILURE),
         (rtc.DisconnectReason.CLIENT_INITIATED, None),
         (rtc.DisconnectReason.UNKNOWN_REASON, None),
         (None, None),
@@ -53,7 +53,7 @@ async def test_disposition_endpoint_finalizes_no_answer(test_client, monkeypatch
     assert resp.status_code == 200
     mock_fin.assert_awaited_once()
     assert mock_fin.await_args.args[1] == call_id
-    assert mock_fin.await_args.args[2] == EndCallReasonEnum.NO_ANSWER
+    assert mock_fin.await_args.args[2] == EndCallReasonEnum.DIAL_UNAVAILABLE
 
 
 async def test_disposition_endpoint_skips_answered(test_client, monkeypatch):
@@ -117,6 +117,7 @@ async def test_disposition_pipeline_end_to_end(test_client, db_session, test_use
 
     ev = api.WebhookEvent(event="participant_connection_aborted")
     ev.room.name = outbound_room_name(call.id)
+    ev.participant.kind = api.ParticipantInfo.SIP
     ev.participant.identity = "caller-+79991234567"
     ev.participant.disconnect_reason = rtc.DisconnectReason.USER_UNAVAILABLE
 
@@ -133,7 +134,7 @@ async def test_disposition_pipeline_end_to_end(test_client, db_session, test_use
 
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.COMPLETED
-    assert call.end_call_reason == EndCallReasonEnum.NO_ANSWER
+    assert call.end_call_reason == EndCallReasonEnum.DIAL_UNAVAILABLE
     assert call.outcome == CallOutcomeEnum.NO_CONNECTION
 
 

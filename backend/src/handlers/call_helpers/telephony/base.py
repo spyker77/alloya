@@ -32,6 +32,8 @@ class TelephonyControlClient(Protocol):
 
 @dataclass(frozen=True)
 class InboundCallWebhook:
+    platform_ingress: bool
+    trunk_id: str
     called: str
     caller: str
     session_id: str

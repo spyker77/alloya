@@ -12,15 +12,18 @@ from src.enums.billing import (
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
-from src.enums.common import CurrencyEnum
-from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
+from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum
 from src.infrastructure.db import async_session_maker
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import Payment, Subscription
+from src.models.call import Call
 from src.models.financial_archive import FinancialArchive
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.phone_number import PhoneNumber
 from src.models.usage_cycle import SubscriptionUsageCycle
 from src.models.workspace import Workspace
+from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.phone_number import ByocForwardingCreate, PhoneNumberRentalRequest
 from src.services.compliance import RentalInFlightPreventsDeletion
 from src.services.cost_tracking import record_rental_cost
@@ -39,7 +42,7 @@ from src.taskiq.tasks.billing import (
     release_unreleased_cancelled_phones_task,
 )
 from src.utils.time_utils import utcnow
-from tests.conftest import FakeRentalManager
+from tests.conftest import FakeRentalManager, FakeSipTrunkManager
 
 
 async def _wait_for_database_waiter(holder_pid):
@@ -52,6 +55,27 @@ async def _wait_for_database_waiter(holder_pid):
                 {"holder": holder_pid},
             ):
                 await asyncio.sleep(0.01)
+
+
+async def test_stale_sip_recovery_skips_a_line_being_activated(committed_billing_world):
+    async with async_session_maker() as writer:
+        phone = PhoneNumber(
+            workspace_id=committed_billing_world.workspace_id,
+            phone_number="+74951230099",
+            source=PhoneNumberSourceEnum.BYOC_SIP,
+            status=PhoneNumberStatusEnum.PROVISIONING,
+            updated_at=utcnow() - timedelta(minutes=20),
+        )
+        writer.add(phone)
+        await writer.commit()
+        phone.status = PhoneNumberStatusEnum.ACTIVE
+        await writer.flush()
+        async with asyncio.timeout(5):
+            result = await reconcile_provisioning_phones_task()
+        assert result["sip_failed"] == 0
+        await writer.commit()
+        await writer.refresh(phone)
+        assert phone.status == PhoneNumberStatusEnum.ACTIVE and phone.last_test_result is None
 
 
 async def _phone_phase(phase, workspace_id, phone_id, manager):
@@ -693,3 +717,119 @@ async def test_missing_rental_reservation_evidence_never_invents_a_refund(commit
         )
         assert refunds == []
     assert any(str(phone_id) in record.message and "review" in record.message for record in caplog.records)
+
+
+@pytest.mark.parametrize("delete_account", [False, True], ids=["number", "workspace"])
+@pytest.mark.parametrize("provision_first", [False, True], ids=["deleted-first", "provisioned-first"])
+async def test_sip_deletion_serializes_with_route_commit(committed_billing_world, delete_account, provision_first):
+    world = committed_billing_world
+    manager = FakeSipTrunkManager()
+    async with async_session_maker() as session:
+        phone = PhoneNumber(
+            phone_number="+70000000471",
+            workspace_id=world.workspace_id,
+            source=PhoneNumberSourceEnum.BYOC_SIP,
+            status=PhoneNumberStatusEnum.ACTIVE,
+            sip_uri="sip:carrier.test",
+        )
+        session.add(phone)
+        await session.commit()
+        phone_id = phone.id
+
+    async def remove():
+        async with async_session_maker() as session:
+            if delete_account:
+                await UserService(session).delete_user(world.user_id)
+            else:
+                await PhoneNumberService(session, sip_trunk_manager=manager).delete_phone_number(
+                    phone_id,
+                    world.workspace_id,
+                )
+
+    if provision_first:
+        async with async_session_maker() as provisioner:
+            saved = await provisioner.scalar(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
+            saved.sip_provider_resource_id = "OT_final"
+            pid = await provisioner.scalar(text("SELECT pg_backend_pid()"))
+            task = asyncio.create_task(remove())
+            try:
+                await _wait_for_database_waiter(pid)
+            finally:
+                await provisioner.commit()
+                await asyncio.wait_for(task, 10)
+    else:
+        await remove()
+        async with async_session_maker() as provisioner:
+            assert (
+                await provisioner.scalar(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
+                is None
+            )
+    async with async_session_maker() as db:
+        assert await db.get(PhoneNumber, phone_id) is None
+        references = set(await db.scalars(select(PendingExternalDeletion.reference)))
+    if provision_first:
+        assert references == ({f"{phone_id}/+70000000471/out/OT_final"} if delete_account else set())
+    else:
+        assert references == {f"{phone_id}/+70000000471"}
+
+
+async def test_reconnect_waits_for_multiworkspace_account_deletion(committed_billing_world, monkeypatch):
+    world = committed_billing_world
+    extra = Workspace(name="Second", slug=f"second-{uuid4()}")
+    manager = FakeSipTrunkManager()
+    async with async_session_maker() as db:
+        db.add(extra)
+        await db.flush()
+        db.add(
+            WorkspaceMembership(
+                workspace_id=extra.id,
+                user_id=world.user_id,
+                role=WorkspaceRoleEnum.OWNER,
+                joined_at=utcnow(),
+            )
+        )
+        first, second = sorted((world.workspace_id, extra.id))
+        call = Call(
+            workspace_id=first,
+            outgoing_number="+70000000461",
+            called_number="+70000000462",
+            status=CallStatusEnum.COMPLETED,
+            recording_key="recordings/deletion-test.mp3",
+        )
+        phone = PhoneNumber(
+            workspace_id=second,
+            phone_number="+70000000463",
+            source=PhoneNumberSourceEnum.BYOC_SIP,
+            status=PhoneNumberStatusEnum.FAILED,
+            sip_uri="sip:carrier.test",
+            sip_transport=SipTransportEnum.UDP,
+        )
+        db.add_all([call, phone])
+        await db.commit()
+
+    deleting_recording = asyncio.Event()
+    finish_delete = asyncio.Event()
+
+    async def delete_recording(key):
+        assert key == call.recording_key
+        deleting_recording.set()
+        await finish_delete.wait()
+
+    monkeypatch.setattr("src.services.compliance.delete_file", delete_recording)
+    async with async_session_maker() as eraser, async_session_maker() as caller, asyncio.TaskGroup() as tasks:
+        holder = await eraser.scalar(text("SELECT pg_backend_pid()"))
+        deletion = tasks.create_task(UserService(eraser).delete_user(world.user_id))
+        async with asyncio.timeout(10):
+            await deleting_recording.wait()
+            reconnect = tasks.create_task(
+                PhoneNumberService(caller, sip_trunk_manager=manager).retry_attach_byoc_sip(phone.id, second)
+            )
+            try:
+                await _wait_for_database_waiter(holder)
+            finally:
+                finish_delete.set()
+    assert deletion.result().workspace_deleted and reconnect.result() is None
+    assert not manager.outbound_calls
+    async with async_session_maker() as db:
+        assert not list(await db.scalars(select(Workspace.id).where(Workspace.id.in_([first, second]))))
+        assert await db.get(Call, call.id) is None

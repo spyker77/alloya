@@ -25,6 +25,7 @@ from aiohttp.test_utils import TestServer
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 from httpx2 import ASGITransport, AsyncClient
+from livekit import api as livekit_api_types
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletion
 from pydantic_ai.models.test import TestModel
@@ -101,6 +102,7 @@ from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import EventDispatcher
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.state import CallState, HangupState
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import TRANSPORT_MAP, unique_named
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.infrastructure.db import CONNECT_ARGS, async_session_maker, db_context, engine, get_db
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
@@ -176,6 +178,7 @@ from src.services.numbers import (
     RentalCategoryUnavailableError,
     RentalQuote,
     RentalRegion,
+    SipRouteChangedError,
 )
 from src.services.payment import PaymentService
 from src.services.plan_catalog import reconcile_plan_catalog
@@ -1732,9 +1735,12 @@ class FakeSipTrunkManager:
         self.inbound_calls: list[dict] = []
         self.dispatch_calls: list[dict] = []
         self.dispatch_update_calls: list[dict] = []
+        self.dispatch_rules = {}
         self.deleted_ids: list[str] = []
         self.existing_ids: set[str] = set()
         self.mismatched_dispatch_ids: set[str] = set()
+        self.inbound_trunks = {}
+        self.outbound_trunks = {}
 
     async def create_outbound_trunk(self, name, address, transport, numbers, username, password) -> str:
         self.outbound_calls.append(
@@ -1750,21 +1756,39 @@ class FakeSipTrunkManager:
         if self._create_error is not None:
             raise self._create_error
         trunk_id = f"OT_{len(self.outbound_calls)}"
+        self.outbound_trunks[trunk_id] = livekit_api_types.SIPOutboundTrunkInfo(
+            sip_trunk_id=trunk_id,
+            name=name,
+            address=address,
+            transport=TRANSPORT_MAP[transport],
+            numbers=numbers,
+            auth_username=username or "",
+            auth_password=password or "",
+        )
         self.existing_ids.add(trunk_id)
         return trunk_id
 
-    async def create_inbound_trunk(self, name, numbers, auth_username, auth_password) -> str:
+    async def create_inbound_trunk(self, name, numbers, auth_username, auth_password, allowed_addresses) -> str:
         self.inbound_calls.append(
             {
                 "name": name,
                 "numbers": numbers,
                 "auth_username": auth_username,
                 "auth_password": auth_password,
+                "allowed_addresses": allowed_addresses,
             }
         )
         if self._create_error is not None:
             raise self._create_error
         trunk_id = f"IT_{len(self.inbound_calls)}"
+        self.inbound_trunks[trunk_id] = livekit_api_types.SIPInboundTrunkInfo(
+            sip_trunk_id=trunk_id,
+            name=name,
+            numbers=numbers,
+            allowed_addresses=allowed_addresses,
+            auth_username=auth_username or "",
+            auth_password=auth_password or "",
+        )
         self.existing_ids.add(trunk_id)
         return trunk_id
 
@@ -1773,6 +1797,14 @@ class FakeSipTrunkManager:
         if self._dispatch_error is not None:
             raise self._dispatch_error
         rule_id = f"DR_{len(self.dispatch_calls)}"
+        self.dispatch_rules[rule_id] = livekit_api_types.SIPDispatchRuleInfo(
+            sip_dispatch_rule_id=rule_id,
+            name=name,
+            trunk_ids=[inbound_trunk_id],
+            rule=livekit_api_types.SIPDispatchRule(
+                dispatch_rule_individual=livekit_api_types.SIPDispatchRuleIndividual(room_prefix="alloya-call")
+            ),
+        )
         self.existing_ids.add(rule_id)
         return rule_id
 
@@ -1795,8 +1827,41 @@ class FakeSipTrunkManager:
         self.existing_ids.discard(trunk_id)
         return True
 
-    async def inbound_trunk_exists(self, trunk_id) -> bool:
-        return trunk_id in self.existing_ids
+    async def get_individual_dispatch_rule(self, rule_id):
+        return self.dispatch_rules.get(rule_id) if rule_id in self.existing_ids else None
+
+    async def get_inbound_trunk(self, trunk_id):
+        return self.inbound_trunks.get(trunk_id) if trunk_id in self.existing_ids else None
+
+    async def find_outbound_trunk(self, phone_id, number):
+        return next(
+            (
+                trunk
+                for key, trunk in self.outbound_trunks.items()
+                if key in self.existing_ids and trunk.name == f"byoc-out-{phone_id}" and list(trunk.numbers) == [number]
+            ),
+            None,
+        )
+
+    async def get_outbound_trunk(self, trunk_id):
+        return self.outbound_trunks.get(trunk_id) if trunk_id in self.existing_ids else None
+
+    async def update_outbound_credentials(self, expected, password):
+        self.outbound_trunks[expected.sip_trunk_id].auth_password = password
+
+    async def update_inbound_credentials(self, expected, password):
+        self.inbound_trunks[expected.sip_trunk_id].auth_password = password
+
+    async def find_dispatch_rule(self, name, inbound_trunk_id):
+        matches = [
+            rule
+            for key, rule in self.dispatch_rules.items()
+            if key in self.existing_ids and inbound_trunk_id in rule.trunk_ids
+        ]
+        rule = unique_named(matches, name)
+        if rule and (list(rule.trunk_ids) != [inbound_trunk_id] or not rule.rule.HasField("dispatch_rule_individual")):
+            raise SipRouteChangedError()
+        return rule
 
     async def dispatch_rule_exists(self, rule_id) -> bool:
         return rule_id in self.existing_ids
@@ -2735,7 +2800,7 @@ def no_idle_echo_tail(monkeypatch):
 
 
 @pytest.fixture
-async def lifecycle_leg(create_call, db_session, monkeypatch):
+async def lifecycle_leg(create_call, create_phone_number, db_session, monkeypatch):
     handlers = []
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", AsyncMock())
     session_maker = db_mod.async_session_maker
@@ -2760,7 +2825,8 @@ async def lifecycle_leg(create_call, db_session, monkeypatch):
         h._cp_spawn_control_tail = Mock()
         h._cp_spawn_tool_call = AsyncMock()
         if leg.name == "telephony":
-            h.call = await create_call()
+            phone = await create_phone_number()
+            h.call = await create_call(phone_number_id=phone.id, outgoing_number=phone.phone_number)
             db_session.expunge(h.call)
             h.update_call_messages = CallWebSocketHandler.update_call_messages.__get__(h)
             h._persist_reserved_call_message = CallWebSocketHandler._persist_reserved_call_message.__get__(h)

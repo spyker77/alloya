@@ -27,7 +27,7 @@ services:
     image: livekit/livekit-server:v1.13.7
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
-    network_mode: host # bind the NIC directly (7880/7881 + the RTC UDP range 50000-50100)
+    network_mode: host
     command: ["--config", "/etc/livekit.yaml"]
     env_file: .env.prod
     depends_on:
@@ -41,6 +41,9 @@ services:
   livekit-sip:
     container_name: livekit-sip
     image: livekit/sip:v1.17.0
+    user: "31061:31061"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     network_mode: host # bind the public IP for SIP 5060 + the RTP range

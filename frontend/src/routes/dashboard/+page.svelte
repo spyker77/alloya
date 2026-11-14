@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import * as mShared from '#lib/i18n/messages-shared.js';
 	import * as mDashboard from '#lib/i18n/messages-dashboard.js';
-	import { callCostLabel } from '#lib/i18n/lookups-dashboard.js';
+	import { journalStatus, callCostLabel } from '#lib/i18n/lookups-dashboard.js';
 	const m = { ...mShared, ...mDashboard };
 	import { getAnalyticsSummary, getBillingOverview, getCallsAnalytics } from '#lib/api/generated/index.js';
 	import type { PhoneNumberResponse, PhoneNumberStatusEnum } from '#lib/api/generated/index.js';
@@ -118,11 +118,14 @@
 
 	const summaryLine = $derived.by(() => {
 		if (showFirstStep) return totalAssistants === 0 ? m.dashboard_summary_firsthire() : m.dashboard_summary_firsttest();
-		const answered = summary?.completed_calls ?? 0;
+		const answered = summary?.answered_calls ?? 0;
 		if (answered <= 0) return m.dashboard_summary_empty();
 		const calls = `${formatNumber(answered)} ${plural(answered, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонков' })}`;
-		const minutes = Math.max(1, Math.round((summary?.total_duration ?? 0) / 60)); // whole minutes — seconds are noise in a headline
-		return m.dashboard_summary_active({ calls, duration: formatDurationLong(minutes * 60) });
+		const seconds = summary?.total_duration ?? 0;
+		return m.dashboard_summary_active({
+			calls,
+			duration: formatDurationLong(seconds < 60 ? seconds : Math.round(seconds / 60) * 60)
+		});
 	});
 
 	const flourish = new TitleFlourish();
@@ -137,10 +140,10 @@
 			const today = new Date().toDateString();
 			isReturningToday = localStorage.getItem('alloya:dash:lastVisit') === today;
 			localStorage.setItem('alloya:dash:lastVisit', today);
-			if ((summary?.total_calls ?? 0) === 1) {
+			if ((summary?.answered_calls ?? 0) === 1) {
 				celebrateFirstCall = localStorage.getItem('alloya:dash:firstCall') !== '1';
 			}
-			if ((summary?.total_calls ?? 0) > 0) localStorage.setItem('alloya:dash:firstCall', '1');
+			if ((summary?.answered_calls ?? 0) > 0) localStorage.setItem('alloya:dash:firstCall', '1');
 			flourishSeen = sessionStorage.getItem('alloya:dash:flourished') === '1';
 			sessionStorage.setItem('alloya:dash:flourished', '1');
 		} catch {}
@@ -387,7 +390,7 @@
 								</div>
 							</div>
 							<div class="shrink-0">
-								<StatusBadge kind="call" status={call.status} />
+								<StatusBadge kind="call" status={journalStatus(call)} />
 							</div>
 						</a>
 					{/each}

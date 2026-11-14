@@ -1,14 +1,10 @@
 import { plural } from './plural';
 import { common_calls_count } from './messages-shared';
 
-export const assistants_analytics_analyzed = (p: { count: number }): string =>
-	`${p.count} ${plural(p.count, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонков' })} проанализировано`;
 export const assistants_analytics_avgcostpercall = (): string => 'Средняя стоимость звонка';
 export const assistants_analytics_avgduration = (): string => 'Среднее время звонка';
 export const assistants_analytics_callvolume = (): string => 'Количество звонков';
-export const assistants_analytics_completed = (): string => 'завершено';
 export const assistants_analytics_costsummary = (): string => 'Расходы';
-export const assistants_analytics_errors = (): string => 'ошибок';
 export const assistants_analytics_mixed = (): string => 'Смешанное';
 export const assistants_analytics_mostlypositive = (): string => 'В основном позитивное';
 export const assistants_analytics_needsattention = (): string => 'Требует внимания';
@@ -97,7 +93,7 @@ export const verify_banner_sending = (): string => 'Отправляем…';
 export const verify_banner_sent = (): string => 'Письмо отправлено — проверьте почту.';
 export const verify_banner_failed = (): string => 'Не удалось отправить письмо. Попробуйте ещё раз через минуту.';
 export const calls_handover_transcribed = (): string => 'Дальше — разговор с человеком';
-export const calls_speaker_operator = (): string => 'Сотрудник';
+export const calls_speaker_operator = (): string => 'Человек';
 export const calls_detail_calderror = (p: { error: string }): string => `Звонок завершился с ошибкой: ${p.error}`;
 export const assistants_form_promptplaceholderwarning = (): string =>
 	'Заполните поля «ЗАПОЛНИТЕ перед запуском», чтобы ассистент мог ответить на вопросы о вашем бизнесе.';
@@ -418,6 +414,13 @@ export const calls_direction_outgoing = (): string => 'Исходящий';
 export const calls_direction_outgoingcall = (): string => 'Исходящий звонок';
 export const calls_endreason_assistant_hangup = (): string => 'Ассистент завершил';
 export const calls_endreason_assistant_request = (): string => 'Ассистент завершил звонок';
+export const calls_endreason_dial_rejected = (): string => 'Вызов отклонён';
+export const calls_endreason_dial_unavailable = (): string => 'Не удалось дозвониться';
+export const calls_endreason_sip_trunk_failure = (): string => 'Сбой SIP-соединения';
+export const calls_details_dial_rejected_hint = (): string =>
+	'Проверьте номер получателя. Если звоните через свой SIP-транк, уточните у оператора, разрешены ли исходящие.';
+export const calls_details_sip_trunk_failure_hint = (): string =>
+	'Повторите звонок позже. Если сбой повторится, укажите в обращении время звонка и исходящий номер.';
 export const calls_endreason_error = (): string => 'Ошибка';
 export const calls_endreason_heartbeat_timeout = (): string => 'Потеря соединения';
 export const calls_endreason_max_duration_reached = (): string => 'Достигнута макс. длительность';
@@ -430,8 +433,12 @@ export const calls_endreason_busy = (): string => 'Занято';
 export const calls_exportcsv = (): string => 'Экспорт CSV';
 export const calls_filters_all = (): string => 'Все';
 export const calls_filters_completed = (): string => 'Завершённые';
+export const calls_filters_assistant_calls = (): string => 'Звонки выбранного ассистента';
 export const calls_filters_searchplaceholder = (): string => 'Поиск среди звонков...';
 export const calls_action_result_unavailable = (): string => 'Результат действия недоступен';
+export const calls_form_from_unavailable = (): string => 'Выбранный номер больше недоступен для звонков.';
+export const calls_form_fromnumber = (): string => 'С какого номера';
+export const calls_form_nooutbound = (): string => 'Подключите номер для исходящих звонков в разделе «Номера»';
 export const calls_form_phonenumber = (): string => 'Номер телефона';
 export const calls_form_phonenumberhelp = (): string => 'Введите номер телефона для звонка.';
 export const calls_form_phonenumberinvalid = (): string =>
@@ -660,7 +667,7 @@ export const dashboard_greeting_returning_named = (p: { name: string }): string 
 export const dashboard_greeting_returning_plain = (): string => 'С возвращением 👋';
 export const dashboard_summary_active = (p: { calls: string; duration: string }): string =>
 	`Ваши ассистенты приняли ${p.calls} и провели ${p.duration} на телефоне вместо вас.`;
-export const dashboard_summary_empty = (): string => 'За выбранный период завершённых звонков нет.';
+export const dashboard_summary_empty = (): string => 'За выбранный период разговоров ещё не было.';
 export const dashboard_summary_firsthire = (): string => 'Какие звонки вы хотите поручить ассистенту?';
 export const dashboard_summary_firsttest = (): string => 'В профиле можно поговорить с ассистентом в браузере.';
 export const dashboard_completed_share = (): string => 'Доля завершённых';
@@ -815,20 +822,20 @@ export const knowledge_documentsdescription = (): string =>
 	'Загрузите документ, затем выберите его в профиле ассистента.';
 export const knowledge_documentstitle = (): string => 'Документы';
 export const knowledge_download = (): string => 'Скачать';
-export const knowledge_dropfileshere = (): string => 'Перетащите файлы сюда';
+export const knowledge_selectfiles = (): string => 'Выбрать файлы';
 export const knowledge_nodocuments = (): string => 'Документов пока нет';
-export const knowledge_nodocumentshint = (): string => 'Для начала подойдёт прайс или список услуг.';
+export const knowledge_nodocumentshint = (): string =>
+	'Загрузите прайс или список услуг, затем выберите документ в профиле ассистента.';
 export const knowledge_statusfailed = (): string => 'Ошибка';
 export const knowledge_statusprocessing = (): string => 'Обработка';
 export const knowledge_statusready = (): string => 'Готов';
-export const knowledge_supportedformats = (): string => 'PDF, DOCX, XLSX, TXT и Markdown файлы до 20 МБ';
+export const knowledge_supportedformats = (): string => 'PDF, DOCX, XLSX, TXT и Markdown, до 20 МБ на файл';
 export const knowledge_title = (): string => 'Знания';
 export const knowledge_uploading = (): string => 'Загрузка...';
 export const live_callcompleted = (p: { duration: string | number }): string => `Звонок завершён (${p.duration})`;
 export const live_callendedwitherror = (p: { error: string | number }): string =>
 	`Звонок завершился с ошибкой: ${p.error}`;
 export const live_speech_turns = (): string => 'Реплики';
-export const live_callslist = (): string => 'Активные звонки';
 export const live_connected = (): string => 'Подключено';
 export const live_connecting = (): string => 'Подключение...';
 export const live_disconnected = (): string => 'Отключено';
@@ -838,7 +845,7 @@ export const live_reconnect = (): string => 'Переподключиться';
 export const live_title = (): string => 'Мониторинг';
 export const live_transcriptiontitle = (): string => 'Расшифровка';
 export const live_viewdetails = (): string => 'О звонке';
-export const live_waitingforcalls = (): string => 'Во время звонка здесь можно слушать разговор и читать расшифровку.';
+export const live_waitingforcalls = (): string => 'Слушайте разговор и читайте расшифровку.';
 export const notifications_channel_email_description = (): string => 'Получайте уведомления на адрес вашего аккаунта.';
 export const notifications_channel_email_name = (): string => 'Почта';
 export const notifications_channel_max_description = (): string =>
@@ -1044,9 +1051,7 @@ export const settings_editphonenumber = (): string => 'Редактироват�
 export const settings_emailupdated = (): string => 'Электронная почта обновлена';
 export const settings_friendlyname = (): string => 'Название';
 export const settings_friendlynameplaceholder = (): string => 'напр., Основной номер поддержки';
-export const settings_inboundassistant = (): string => 'Входящий ассистент';
-export const settings_inboundassistanthint = (): string =>
-	'Входящие звонки на этот номер будут обработаны выбранным ассистентом.';
+export const settings_inboundassistant = (): string => 'Кто отвечает на звонки';
 export const settings_includedminutes = (): string => 'Включённые минуты';
 export const settings_invitecode = (): string => 'Код';
 export const settings_invitecreated = (): string => 'Ссылка-приглашение создана';
@@ -1158,15 +1163,14 @@ export const settings_newpassword = (): string => 'Новый пароль';
 export const settings_noapikeys = (): string => 'API-ключей пока нет';
 export const settings_noapikeysdesc = (): string =>
 	'Создайте API-ключ для программного доступа к рабочему пространству.';
-export const settings_noassistant = (): string => 'Без ассистента — звонки останутся без ответа';
+export const settings_noassistant = (): string => 'Пока никто';
 export const settings_noexpiry = (): string => 'Без срока действия';
 export const settings_noinvites = (): string => 'Нет активных приглашений';
 export const settings_noinvitesdesc = (): string => 'Создайте ссылку-приглашение для добавления участников команды.';
 export const settings_nomembers = (): string => 'Участников команды пока нет';
 export const settings_nopayments = (): string => 'Платежей пока нет';
-export const settings_nophonenumbers = (): string => 'Номеров телефонов пока нет';
-export const settings_nophonenumbersdescempty = (): string =>
-	'Добавьте номер телефона для входящих и исходящих звонков. Номера можно привязать к конкретным ассистентам для автоматической маршрутизации.';
+export const settings_nophonenumbers = (): string => 'Номеров пока нет';
+export const settings_nophonenumbersdescempty = (): string => 'Подключите свой номер или арендуйте новый.';
 export const settings_nosubscription = (): string => 'Нет активной подписки';
 export const settings_nosubscriptiondesc = (): string =>
 	'Выберите тариф, чтобы начать использовать голосового ассистента.';
@@ -1236,48 +1240,47 @@ export const settings_resumesubscription = (): string => 'Возобновить
 export const settings_resumesubscription_success = (): string => 'Подписка возобновлена';
 export const settings_phonebyoc_advanced = (): string => 'Дополнительно';
 export const settings_phonebyoc_authhint = (): string =>
-	'Заполните оба поля или оставьте пустыми (для авторизации по IP).';
+	'Введите данные от оператора. При авторизации по IP оставьте поля пустыми.';
+export const settings_phonebyoc_carrier_address = (): string => 'Адрес аллои для оператора';
+export const settings_phonebyoc_udp_source = (): string => 'Исходящий IP и порт UDP';
+export const settings_phonebyoc_dynamic_source = (): string => 'Исходящий IP. Порт меняется.';
+export const settings_phonebyoc_copy_address = (): string => 'Скопировать адрес аллои';
 export const settings_phonebyoc_connect = (): string => 'Подключить SIP-транк';
 export const settings_phonebyoc_connecting = (): string => 'Подключение…';
-export const settings_phonebyoc_descshort = (): string =>
-	'Используйте существующий номер у любого оператора — подключим ваш SIP-транк напрямую, без переноса номера.';
+export const settings_phonebyoc_descshort = (): string => 'Звоните с номера компании через своего оператора.';
 export const settings_phonebyoc_intro = (): string =>
-	'Подключите SIP-транк своего оператора (МТС, Билайн, Мегафон, Ростелеком, корпоративная АТС) — звонки на ваш существующий номер будут поступать ассистенту без смены номера.';
+	'Введите данные для исходящих звонков. Номер и подпись для получателя подтверждает ваш оператор.';
 export const settings_phonebyoc_lasttested = (p: { value: string | number }): string =>
 	`Последняя проверка: ${p.value}`;
 export const settings_phonebyoc_never_tested = (): string => 'Проверка не выполнялась';
 export const settings_phonebyoc_outboundproxy = (): string => 'Исходящий прокси';
 export const settings_phonebyoc_outboundproxyhint = (): string =>
-	'Заполните, только если оператор требует отдельный proxy-сервер (редко).';
+	'Если оператор указал этот адрес, исходящие звонки пойдут через него вместо основного SIP-сервера.';
 export const settings_phonebyoc_outboundproxyplaceholder = (): string => 'proxy.example.com:5060';
 export const settings_phonebyoc_password = (): string => 'Пароль SIP';
 export const settings_phonebyoc_passwordplaceholder = (): string => '••••••••';
 export const settings_phonebyoc_phonenumber = (): string => 'Ваш существующий номер';
-export const settings_phonebyoc_phonenumberhint = (): string =>
-	'Тот же номер, который вы используете в рекламе и на сайте — мы свяжем его с ассистентом через SIP.';
-export const settings_phonebyoc_retest = (): string => 'Проверить';
-export const settings_phonebyoc_retesting = (): string => 'Проверка…';
-export const settings_phonebyoc_retry = (): string => 'Повторить';
+export const settings_phonebyoc_phonenumberhint = (): string => 'Номер, с которого оператор разрешает вам звонить.';
+export const settings_phonebyoc_retest = (): string => 'Проверить настройки';
+export const settings_phonebyoc_trial_call = (): string => 'Пробный звонок';
+export const settings_phonebyoc_retry = (): string => 'Переподключить';
 export const settings_phonebyoc_retrying = (): string => 'Повторное подключение…';
 export const settings_phonebyoc_rotate_password = (): string => 'Обновить SIP-пароль';
 export const settings_phonebyoc_rotate_password_hint = (): string =>
 	'Новый пароль будет зашифрован, транк автоматически переподключится с новыми данными.';
 export const settings_phonebyoc_rotate_password_newvalue = (): string => 'Новый SIP-пароль';
 export const settings_phonebyoc_rotating_password = (): string => 'Обновление…';
-export const settings_phonebyoc_sectionauth = (): string => 'Учётные данные SIP';
+export const settings_phonebyoc_sectionauth = (): string => 'Авторизация у оператора';
 export const settings_phonebyoc_sectionidentity = (): string => 'Номер и SIP-сервер';
-export const settings_phonebyoc_sectionprefs = (): string => 'Настройки маршрутизации';
 export const settings_phonebyoc_sipuri = (): string => 'SIP URI оператора';
 export const settings_phonebyoc_sipurihint = (): string =>
 	'Адрес SIP-сервера в формате sip:host:port. У вашего оператора это указано в документации SIP-транка.';
 export const settings_phonebyoc_sipuriplaceholder = (): string => 'sip:trunk.mts.ru:5060';
 export const settings_phonebyoc_testfailed = (p: { reason: string | number }): string =>
 	`Проверка настроек не прошла: ${p.reason}`;
-export const settings_phonebyoc_testsucceeded = (): string => 'SIP-транк настроен';
+export const settings_phonebyoc_testsucceeded = (): string => 'Настройки SIP-транка проверены';
 export const settings_phonebyoc_title = (): string => 'Подключить свой номер';
-export const settings_phonebyoc_transport = (): string => 'Транспорт';
-export const settings_phonebyoc_transporthint = (): string =>
-	'UDP подходит большинству операторов. TLS — для требовательных к безопасности конфигураций.';
+export const settings_phonebyoc_transport = (): string => 'Транспорт исходящих звонков';
 export const settings_phonebyoc_username = (): string => 'Логин SIP';
 export const settings_phonebyoc_usernameplaceholder = (): string => 'логин в учётной записи у оператора';
 export const settings_phonebyoc_validation_e164 = (): string => 'Номер должен быть в формате E.164 (начинаться с +).';
@@ -1291,8 +1294,6 @@ export const settings_phonerental_confirm = (p: { amount: string | number }): st
 export const settings_phonerental_confirm_short = (): string => 'Подключить';
 export const settings_phonerental_costlabel = (): string => 'Ежемесячная плата';
 export const settings_phonerental_costvalue = (p: { monthly: string | number }): string => `${p.monthly} ₽/мес`;
-export const settings_phonerental_intro = (): string =>
-	'Подключим новый российский номер — он будет отвечать на звонки сразу же. Подходит, если у вас ещё нет номера или вам нужен дополнительный.';
 export const settings_phonerental_loading = (): string => 'Загружаем…';
 export const settings_phonerental_catalog_unavailable = (): string =>
 	'Каталог номеров временно недоступен. Попробуйте ещё раз через минуту — или напишите в поддержку, поможем подключить номер вручную.';
@@ -1522,8 +1523,8 @@ export const toasts_documentsuploaded = (p: { count: string | number; label: str
 export const toasts_phonenumberrented = (): string => 'Номер подключён и активен';
 export const toasts_phonenumberdeleted = (): string => 'Номер телефона удалён';
 export const toasts_phonenumberupdated = (): string => 'Номер телефона обновлён';
-export const toasts_sipattached = (): string => 'SIP-транк подключён, номер активирован';
-export const toasts_sipattached_pending = (): string => 'Запрос на подключение принят — проверяем регистрацию';
+export const toasts_sipattached = (): string => 'Настройки SIP-транка сохранены';
+export const toasts_sipattached_pending = (): string => 'Подключаем SIP-транк';
 export const toasts_sipattachfailed_title = (): string => 'Подключение не удалось';
 export const toasts_sippasswordrotated = (): string => 'SIP-пароль обновлён, транк переподключён';
 export const toasts_sipretried_active = (): string => 'Транк переподключён';

@@ -360,6 +360,8 @@ kubectl create namespace alloya-prod
 
 ## Deploying
 
+On first install, Helm creates the Alembic Job alongside its database and configuration and waits for both migration completion and workload readiness. On upgrade, the pre-upgrade Job completes before Helm updates workloads. The first successful upgrade removes the completed install Job.
+
 ### Manual (laptop, prod)
 
 ```bash
@@ -367,7 +369,8 @@ helm upgrade --install alloya ./helm \
   -n alloya-prod --create-namespace \
   -f helm/values.yaml \
   -f helm/values-prod.yaml \
-  -f helm/secrets-prod.yaml
+  -f helm/secrets-prod.yaml \
+  --wait=watcher --wait-for-jobs --timeout 10m
 ```
 
 ### CI (GitHub Actions)
@@ -480,12 +483,13 @@ Helm-level rollback (rolls chart values too):
 
 ```bash
 helm history alloya -n alloya-prod                # list revisions
-helm rollback alloya 12 -n alloya-prod --wait     # roll to revision 12
+helm rollback alloya 12 -n alloya-prod --wait=watcher --wait-for-jobs
 ```
 
-> Rollback restores chart + image, **not the DB schema** — the pre-upgrade migrate
-> Job only runs `alembic upgrade head` forward. Additive DDL alone does not prove
-> behavioral compatibility or make an old-code rollback safe.
+> Rollback restores the chart and image against the current database schema.
+> Rolling back to the initial revision also recreates its ordinary install Job,
+> which runs that image's `alembic upgrade head`. Verify the image recognizes
+> the deployed Alembic revision and can serve the current data before rollback.
 
 > ⚠️ Past a database migration this is unsafe — rolling back to a pre-`alembic upgrade` image runs old code against the new schema. Roll *forward* with a fix instead.
 

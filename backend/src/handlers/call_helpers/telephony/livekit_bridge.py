@@ -21,6 +21,7 @@ from src.handlers.call_helpers.speech_gate import SpeechGate, speech_gate_model
 from src.handlers.call_helpers.telephony.caller_presence import CallerPresence
 from src.handlers.call_helpers.telephony.livekit_backend import livekit_backend_url
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import PLATFORM_TRUNK_ATTRIBUTE, outbound_call_id
 from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ def bridge_close_code(clean_end: bool) -> int:
 
 
 ATTR_CALLER = "sip.phoneNumber"
+ATTR_TRUNK_ID = "sip.trunkID"
 ATTR_CALLED = "sip.trunkPhoneNumber"
 ATTR_CALL_ID = "sip.callID"
 
@@ -113,8 +115,22 @@ def decode_media_from_ws(msg: dict) -> bytes | None:
     return ulaw2lin(base64.b64decode(media["payload"]))
 
 
-def build_inbound_request(caller: str, called: str, session_id: str) -> tuple[bytes, dict[str, str]]:
-    body = orjson.dumps({"caller": caller, "called": called, "session_id": session_id})
+def build_inbound_request(
+    caller: str,
+    called: str,
+    session_id: str,
+    trunk_id: str,
+    platform_ingress: bool,
+) -> tuple[bytes, dict[str, str]]:
+    body = orjson.dumps(
+        {
+            "caller": caller,
+            "called": called,
+            "session_id": session_id,
+            "trunk_id": trunk_id,
+            "platform_ingress": platform_ingress,
+        }
+    )
     headers = {"Content-Type": "application/json"}
     if CONFIG.LIVEKIT_WEBHOOK_SECRET:
         ts = str(int(time.time()))
@@ -123,8 +139,14 @@ def build_inbound_request(caller: str, called: str, session_id: str) -> tuple[by
     return body, headers
 
 
-async def fetch_media_stream(caller: str, called: str, session_id: str) -> tuple[str, MediaStream]:
-    body, headers = build_inbound_request(caller, called, session_id)
+async def fetch_media_stream(
+    caller: str,
+    called: str,
+    session_id: str,
+    trunk_id: str,
+    platform_ingress: bool,
+) -> tuple[str, MediaStream]:
+    body, headers = build_inbound_request(caller, called, session_id, trunk_id, platform_ingress)
     async with httpx2.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
             livekit_backend_url(CONFIG.LIVEKIT_BACKEND_BASE_URL, "/api/webhook/call/attach"),
@@ -143,17 +165,14 @@ async def report_disposition(call_id: str, disconnect_reason: int) -> None:
         ts = str(int(time.time()))
         headers[TIMESTAMP_HEADER] = ts
         headers[SIGNATURE_HEADER] = compute_signature(CONFIG.LIVEKIT_WEBHOOK_SECRET, ts, body)
-    try:
-        async with httpx2.AsyncClient(timeout=10.0) as client:
-            (
-                await client.post(
-                    livekit_backend_url(CONFIG.LIVEKIT_BACKEND_BASE_URL, "/api/webhook/call/disposition"),
-                    content=body,
-                    headers=headers,
-                )
-            ).raise_for_status()
-    except Exception:
-        logger.warning(f"failed to report disposition for call '{call_id}'")
+    async with httpx2.AsyncClient(timeout=10.0) as client:
+        (
+            await client.post(
+                livekit_backend_url(CONFIG.LIVEKIT_BACKEND_BASE_URL, "/api/webhook/call/disposition"),
+                content=body,
+                headers=headers,
+            )
+        ).raise_for_status()
 
 
 async def run_bridge(
@@ -178,6 +197,7 @@ async def run_bridge(
     operator_track: asyncio.Future[rtc.RemoteAudioTrack] = loop.create_future()
     sip_joined: asyncio.Future = loop.create_future()
     conversation_over = asyncio.Event()
+    outbound_ready = asyncio.Event()
     clean_end = False
     sip_identity: str | None = None
     dtmf: asyncio.Queue[str] = asyncio.Queue()
@@ -196,6 +216,11 @@ async def run_bridge(
         if _is_sip_participant(participant) and not sip_joined.done():
             sip_joined.set_result(participant)
 
+    @room.on("participant_attributes_changed")
+    def _on_attributes(changes, participant):
+        if participant.identity == sip_identity and changes.get("sip.callStatus") == "active":
+            outbound_ready.set()
+
     @room.on("participant_disconnected")
     def _on_disconnect(participant):
         nonlocal clean_end
@@ -212,11 +237,13 @@ async def run_bridge(
         if _is_sip_participant(participant):
             clean_end = True
             conversation_over.set()
+            outbound_ready.set()
 
     @room.on("disconnected")
     def _on_room_disconnected(reason):
         logger.info(f"bridge left room '{room_name}' ({rtc.DisconnectReason.Name(reason)})")
         conversation_over.set()
+        outbound_ready.set()
 
     @room.on("sip_dtmf_received")
     def _on_dtmf(d):
@@ -254,6 +281,10 @@ async def run_bridge(
                 logger.warning(f"no SIP caller joined '{room_name}' within {SIP_WAIT_TIMEOUT}s; tearing down")
                 return
         sip_identity = sip.identity
+        if outbound_call_id(room_name) is not None and sip.attributes.get("sip.callStatus") != "active":
+            await outbound_ready.wait()
+            if conversation_over.is_set():
+                return
         caller = sip.attributes.get(ATTR_CALLER, "")
         called = sip.attributes.get(ATTR_CALLED, "")
         logger.info(f"SIP call {sip.attributes.get(ATTR_CALL_ID, '')} caller={caller} called={called} - creating call")
@@ -263,6 +294,9 @@ async def run_bridge(
                 call_id, media_stream = await fetch_media_stream(
                     caller=caller,
                     called=called,
+                    trunk_id=sip.attributes.get(ATTR_TRUNK_ID, ""),
+                    platform_ingress=bool(sip.attributes.get(ATTR_TRUNK_ID))
+                    and sip.attributes.get(PLATFORM_TRUNK_ATTRIBUTE) == sip.attributes.get(ATTR_TRUNK_ID),
                     session_id=room_name,
                 )
             except httpx2.HTTPStatusError as e:

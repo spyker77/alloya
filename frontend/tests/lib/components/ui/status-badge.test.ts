@@ -9,6 +9,7 @@ import {
 import {
 	CallStatus,
 	CampaignStatus,
+	IntegrationStatus,
 	KnowledgeDocumentStatus,
 	PaymentStatus,
 	SubscriptionStatus
@@ -19,7 +20,8 @@ const ENUMS: Record<StatusKind, Record<string, string>> = {
 	campaign: CampaignStatus,
 	subscription: SubscriptionStatus,
 	payment: PaymentStatus,
-	document: KnowledgeDocumentStatus
+	document: KnowledgeDocumentStatus,
+	integration: IntegrationStatus
 };
 
 describe('status badge registry', () => {

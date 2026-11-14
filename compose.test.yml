@@ -202,6 +202,7 @@ services:
       SPEECHKIT_STT_ENDPOINT: fake-speechkit:9103 # post-transfer transcription → same fake server
       SPEECHKIT_TLS: "false"
       LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: e2e-loopback
+      LIVEKIT_SIP_STATIC_IP: livekit-sip
       LIVEKIT_API_URL: http://livekit-server:7880
       LIVEKIT_API_KEY: devkey
       LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0

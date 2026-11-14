@@ -21,6 +21,7 @@ local rate = tonumber(ARGV[1])
 local capacity = tonumber(ARGV[2])
 local now = tonumber(ARGV[3])
 local ttl = tonumber(ARGV[4])
+local required = 1 + tonumber(ARGV[5])
 
 local last_tokens = tonumber(redis.call("get", tokens_key))
 if last_tokens == nil then
@@ -38,11 +39,11 @@ local tokens = math.min(capacity, last_tokens + delta * rate)
 local allowed = 0
 local retry_after = 0
 
-if tokens >= 1 then
+if tokens >= required then
     allowed = 1
     tokens = tokens - 1
 else
-    retry_after = (1 - tokens) / rate
+    retry_after = (required - tokens) / rate
 end
 
 redis.call("setex", tokens_key, ttl, tokens)
@@ -55,6 +56,10 @@ return { allowed, tostring(retry_after) }
 class RateLimiter:
     @staticmethod
     async def acquire(key: str, rate: float, capacity: int) -> tuple[bool, float]:
+        return await RateLimiter._acquire(key, rate, capacity, 0)
+
+    @staticmethod
+    async def _acquire(key: str, rate: float, capacity: int, reserved_tokens: int) -> tuple[bool, float]:
         number_of_keys = 2
         tokens_key = f"{key}:tokens"
         last_update_key = f"{key}:last_update"
@@ -71,6 +76,7 @@ class RateLimiter:
                     capacity,
                     now,
                     BUCKET_TTL_SECONDS,
+                    reserved_tokens,
                 )
                 return (bool(result[0]), float(result[1]))
         except RedisError:
@@ -78,10 +84,10 @@ class RateLimiter:
             return (False, RATE_LIMITER_ERROR_RETRY_SECONDS)
 
     @staticmethod
-    async def wait_for_token(key: str, rate: float, capacity: int, timeout: float) -> None:
+    async def wait_for_token(key: str, rate: float, capacity: int, timeout: float, reserved_tokens: int) -> None:
         deadline = time.monotonic() + timeout
         while True:
-            allowed, retry_after = await RateLimiter.acquire(key, rate, capacity)
+            allowed, retry_after = await RateLimiter._acquire(key, rate, capacity, reserved_tokens)
             if allowed:
                 return
 

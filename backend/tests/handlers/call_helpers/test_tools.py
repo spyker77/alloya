@@ -1,14 +1,17 @@
 from datetime import timedelta
 from unittest.mock import ANY, AsyncMock, MagicMock
 
+import pytest
 from sqlalchemy import select
 
-from src.enums.campaign import ScheduleTypeEnum
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
+from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, PhoneNumberSourceEnum, SpeakerEnum
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.readback import ReadbackEvidence
 from src.integrations.base import IntegrationOutcome
 from src.models.call import Call as CallModel
+from src.services.call_session import CallSessionService
+from src.services.campaign import CampaignService
 from src.utils.time_utils import utcnow
 from tests.handlers._factories import make_call_handler
 
@@ -109,8 +112,14 @@ async def test_integration_tool_logs_result_and_sends_response(call_tools_execut
     handler.provider_ws.send.assert_called()
 
 
-async def test_cp_create_callback_creates_scheduled_call(db_session, create_call, test_user):
-    parent_call = await create_call(owner=test_user, direction=CallDirectionEnum.OUTGOING)
+async def test_cp_create_callback_creates_scheduled_call(db_session, create_call, create_phone_number, test_user):
+    phone = await create_phone_number(phone_number="+70000000001")
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        outgoing_number=phone.phone_number,
+        phone_number_id=phone.id,
+    )
     await db_session.commit()
 
     handler = make_call_handler()
@@ -130,9 +139,16 @@ async def test_cp_create_callback_creates_scheduled_call(db_session, create_call
     assert (callback.call_variables or {}).get("callback_notes") == "follow up on pricing"
 
 
-async def test_cp_create_callback_swaps_numbers_for_inbound_parent(db_session, create_call, test_user):
+async def test_cp_create_callback_swaps_numbers_for_inbound_parent(
+    db_session,
+    create_call,
+    create_phone_number,
+    test_user,
+):
+    phone = await create_phone_number(phone_number="+70000000001")
     parent_call = await create_call(
         owner=test_user,
+        phone_number_id=phone.id,
         direction=CallDirectionEnum.INCOMING,
         called_number="+70000000001",
         outgoing_number="+70000000002",
@@ -156,9 +172,83 @@ async def test_cp_create_callback_swaps_numbers_for_inbound_parent(db_session, c
     assert callback.outgoing_number == "+70000000001"
 
 
-async def test_cp_create_callback_dials_the_dictated_number(db_session, create_call, test_user):
+@pytest.mark.parametrize("attach_before_stop", [True, False])
+async def test_stopped_campaign_cannot_leave_a_callable_callback(
+    db_session,
+    create_call,
+    create_campaign,
+    create_phone_number,
+    test_client,
+    auth_headers,
+    attach_before_stop,
+):
+    campaign = await create_campaign(status=CampaignStatusEnum.RUNNING)
+    phone = await create_phone_number()
+    parent = await create_call(
+        campaign_id=campaign.id,
+        phone_number_id=phone.id,
+        outgoing_number=phone.phone_number,
+        direction=CallDirectionEnum.OUTGOING,
+        status=CallStatusEnum.PROCESSING,
+    )
+    sessions = CallSessionService(db_session)
+    assert await sessions.claim_outbound_dial(parent.id, campaign.workspace_id, campaign.id, phone.phone_number)
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent, str(parent.id)
+    when = utcnow() + timedelta(hours=2)
+    if attach_before_stop:
+        assert await sessions.activate_session(parent.id, parent.assistant_config)
+        assert await handler._cp_create_callback(when, None, None, False)
+    campaigns = CampaignService(db_session)
+    await campaigns.stop_campaign(campaign.id, campaign.workspace_id)
+    url = f"/campaigns/{campaign.id}"
+    assert (await test_client.delete(url, headers=auth_headers)).status_code == 409
+    await db_session.refresh(parent)
+    assert parent.campaign_id == campaign.id
+    if not attach_before_stop:
+        assert await sessions.activate_session(parent.id, parent.assistant_config)
+    assert not await handler._cp_create_callback(when, None, None, False)
+    parent.status = CallStatusEnum.COMPLETED
+    parent.ended_at = utcnow()
+    await db_session.commit()
+    assert (await test_client.delete(url, headers=auth_headers)).status_code == 409
+    assert await sessions.end_session(parent.id)
+    assert (await test_client.delete(url, headers=auth_headers)).status_code == 204
+    await db_session.refresh(parent)
+    assert parent.campaign_id is None
+    statuses = (await db_session.scalars(select(CallModel.status).where(CallModel.parent_call_id == parent.id))).all()
+    assert statuses == ([CallStatusEnum.CANCELLED] if attach_before_stop else [])
+
+
+async def test_forwarding_callback_requires_an_eligible_outbound_line(db_session, create_call, create_phone_number):
+    receiver = await create_phone_number(source=PhoneNumberSourceEnum.BYOC_FORWARDING)
+    parent = await create_call(
+        direction=CallDirectionEnum.INCOMING,
+        called_number=receiver.phone_number,
+        phone_number_id=receiver.id,
+    )
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent, str(parent.id)
+    when = utcnow() + timedelta(hours=2)
+    pending = select(CallModel).where(CallModel.parent_call_id == parent.id)
+    assert not await handler._cp_create_callback(when, None, None, False)
+    assert await db_session.scalar(pending) is None
+
+    outbound = await create_phone_number(source=PhoneNumberSourceEnum.BYOC_SIP, sip_provider_resource_id="ST_business")
+    assert await handler._cp_create_callback(when, None, None, False)
+    booked = (await db_session.scalars(pending)).one()
+    assert (booked.phone_number_id, booked.outgoing_number, booked.called_number) == (
+        outbound.id,
+        outbound.phone_number,
+        parent.outgoing_number,
+    )
+
+
+async def test_cp_create_callback_dials_the_dictated_number(db_session, create_call, create_phone_number, test_user):
+    phone = await create_phone_number(phone_number="+70000000001")
     parent_call = await create_call(
         owner=test_user,
+        phone_number_id=phone.id,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+70000000002",
         outgoing_number="+70000000001",
@@ -185,10 +275,13 @@ async def test_cp_create_callback_dials_the_dictated_number(db_session, create_c
 async def test_a_corrected_time_moves_the_scheduled_callback_instead_of_booking_a_second(
     db_session,
     create_call,
+    create_phone_number,
     test_user,
 ):
+    phone = await create_phone_number(phone_number="+70000000001")
     parent_call = await create_call(
         owner=test_user,
+        phone_number_id=phone.id,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+70000000002",
         outgoing_number="+70000000001",
@@ -209,9 +302,16 @@ async def test_a_corrected_time_moves_the_scheduled_callback_instead_of_booking_
     assert (callback.call_variables or {}).get("callback_notes") == "ждёт в пять"
 
 
-async def test_a_time_only_correction_keeps_the_note_from_the_first_booking(db_session, create_call, test_user):
+async def test_a_time_only_correction_keeps_the_note_from_the_first_booking(
+    db_session,
+    create_call,
+    create_phone_number,
+    test_user,
+):
+    phone = await create_phone_number(phone_number="+70000000001")
     parent_call = await create_call(
         owner=test_user,
+        phone_number_id=phone.id,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+70000000002",
         outgoing_number="+70000000001",
@@ -233,9 +333,11 @@ async def test_a_time_only_correction_keeps_the_note_from_the_first_booking(db_s
     assert callback.call_variables["callback_notes"] == "спросить Ивана"
 
 
-async def test_a_corrected_number_moves_the_same_row(db_session, create_call, test_user):
+async def test_a_corrected_number_moves_the_same_row(db_session, create_call, create_phone_number, test_user):
+    phone = await create_phone_number(phone_number="+70000000001")
     parent_call = await create_call(
         owner=test_user,
+        phone_number_id=phone.id,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+70000000002",
         outgoing_number="+70000000001",
@@ -260,13 +362,16 @@ async def test_a_corrected_number_moves_the_same_row(db_session, create_call, te
 async def test_a_callback_agreed_after_a_handoff_belongs_to_the_specialist_who_agreed(
     db_session,
     create_call,
+    create_phone_number,
     create_assistant,
     test_user,
 ):
     specialist = await create_assistant(name="Ирина")
     specialist_id = specialist.id
+    phone = await create_phone_number(phone_number="+70000000001")
     parent_call = await create_call(
         owner=test_user,
+        phone_number_id=phone.id,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+70000000002",
         outgoing_number="+70000000001",
@@ -295,9 +400,16 @@ async def test_a_callback_agreed_after_a_handoff_belongs_to_the_specialist_who_a
     assert callback.assistant_config["name"] == "Ирина"
 
 
-async def test_cancelling_a_callback_marks_the_scheduled_row_cancelled(db_session, create_call, test_user):
+async def test_cancelling_a_callback_marks_the_scheduled_row_cancelled(
+    db_session,
+    create_call,
+    create_phone_number,
+    test_user,
+):
+    phone = await create_phone_number(phone_number="+70000000001")
     parent_call = await create_call(
         owner=test_user,
+        phone_number_id=phone.id,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+70000000002",
         outgoing_number="+70000000001",
@@ -340,10 +452,13 @@ async def test_cancelling_when_no_callback_is_scheduled_reports_failure(db_sessi
 async def test_a_callback_that_already_left_the_schedule_is_not_moved_but_booked_afresh(
     db_session,
     create_call,
+    create_phone_number,
     test_user,
 ):
+    phone = await create_phone_number(phone_number="+70000000001")
     parent_call = await create_call(
         owner=test_user,
+        phone_number_id=phone.id,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+70000000002",
         outgoing_number="+70000000001",

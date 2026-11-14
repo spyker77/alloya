@@ -1,7 +1,8 @@
 from datetime import datetime
+from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, model_validator
 
 from src.enums.telephony import (
     CallSignatureStatusEnum,
@@ -12,8 +13,9 @@ from src.enums.telephony import (
     TelephonyProviderEnum,
 )
 from src.security.phone import E164_PATTERN
+from src.services.numbers import sip_transport_conflicts, supports_inbound_calls
 
-SIP_URI_PATTERN = r"^sips?:[A-Za-z0-9._\-]+(:\d{1,5})?$"
+SIP_HOST_PORT = r"[A-Za-z0-9._\-]+(:\d{1,5})?"
 
 
 class PhoneCapabilities(BaseModel):
@@ -27,18 +29,18 @@ class ByocSipCreate(BaseModel):
         min_length=8,
         max_length=16,
         pattern=E164_PATTERN,
-        description="The customer's marketed E.164 number reachable via this trunk",
+        description="Business caller ID authorized by the customer’s carrier for outgoing calls",
     )
-    sip_uri: str = Field(
+    sip_uri: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(
         ...,
         min_length=5,
         max_length=255,
-        pattern=SIP_URI_PATTERN,
+        pattern=rf"^[sS][iI][pP][sS]?:{SIP_HOST_PORT}$",
         description='SIP server URI, e.g. "sip:trunk.mts.ru:5060"',
     )
     sip_transport: SipTransportEnum = Field(
-        SipTransportEnum.UDP,
-        description="SIP transport. Most carriers use UDP; TLS for security-conscious deployments.",
+        default_factory=lambda: SipTransportEnum.UDP,
+        description="Signaling transport. Defaults to TLS for sips: endpoints and UDP otherwise.",
     )
     sip_username: str | None = Field(
         None,
@@ -53,24 +55,22 @@ class ByocSipCreate(BaseModel):
     sip_outbound_proxy: str | None = Field(
         None,
         max_length=255,
-        description="Optional outbound proxy host:port (rare — some carriers behind NAT need this).",
+        description="Optional address override. Outbound calls use this host instead of the primary SIP server.",
     )
     friendly_name: str | None = Field(None, max_length=255, description="Human-readable label")
-    assistant_id: UUID | None = Field(None, description="Default assistant for inbound calls")
     capabilities: PhoneCapabilities = Field(default_factory=PhoneCapabilities, description="Number capabilities")
 
-
-class ExternalNumberCreate(BaseModel):
-    phone_number: str = Field(
-        ...,
-        min_length=8,
-        max_length=16,
-        pattern=E164_PATTERN,
-        description="External E.164 number registered for inbound routing to an assistant (no rental)",
-    )
-    friendly_name: str | None = Field(None, max_length=255, description="Human-readable label")
-    assistant_id: UUID | None = Field(None, description="Default assistant for inbound calls")
-    capabilities: PhoneCapabilities = Field(default_factory=PhoneCapabilities, description="Number capabilities")
+    @model_validator(mode="after")
+    def resolve_sip_transport(self) -> Self:
+        proxy = (self.sip_outbound_proxy or "").strip()
+        if proxy.lower() in ("sip:", "sips:"):
+            raise ValueError("Укажите адрес сервера исходящих звонков")
+        self.sip_outbound_proxy = proxy or None
+        if sip_transport_conflicts(self.sip_uri, proxy, self.sip_transport):
+            if "sip_transport" in self.model_fields_set:
+                raise ValueError("Для адреса sips: требуется транспорт TLS")
+            self.sip_transport = SipTransportEnum.TLS
+        return self
 
 
 class PhoneNumberUpdate(BaseModel):
@@ -187,6 +187,25 @@ class PhoneNumberResponse(BaseModel):
     sip_username: str | None
     sip_transport: SipTransportEnum | None
     sip_outbound_proxy: str | None
+
+    sip_inbound_trunk_id: str | None = Field(default=None, exclude=True)
+    sip_provider_resource_id: str | None = Field(default=None, exclude=True)
+
+    @computed_field
+    @property
+    def supports_inbound(self) -> bool:
+        return supports_inbound_calls(self.source, self.sip_uri, self.sip_inbound_trunk_id)
+
+    @computed_field
+    @property
+    def supports_outbound(self) -> bool:
+        return self.source != PhoneNumberSourceEnum.BYOC_FORWARDING and (
+            self.source != PhoneNumberSourceEnum.BYOC_SIP
+            or (
+                bool(self.sip_provider_resource_id)
+                and not sip_transport_conflicts(self.sip_uri, self.sip_outbound_proxy, self.sip_transport)
+            )
+        )
 
     @computed_field
     @property

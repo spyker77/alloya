@@ -24,6 +24,7 @@ from src.handlers.call_helpers.telephony.livekit_sip_trunks import (
     outbound_room_name,
 )
 from src.handlers.drain_token import DRAIN_TOKEN_HEADER, issue_drain_token
+from src.services.numbers import SipRouteChangedError
 
 
 def _drain_headers(client) -> dict[str, str]:
@@ -193,6 +194,7 @@ async def test_route_reports_disposition_for_aborted_outbound_callee(monkeypatch
     call_id = uuid4()
     ev = api.WebhookEvent(event="participant_connection_aborted")
     ev.room.name = outbound_room_name(call_id)
+    ev.participant.kind = api.ParticipantInfo.SIP
     ev.participant.identity = "caller-+79991234567"
     ev.participant.disconnect_reason = rtc.DisconnectReason.USER_UNAVAILABLE
     mock = AsyncMock()
@@ -361,11 +363,16 @@ def _lk(sip):
 
 
 def _rule(trunk_id, prefix, rule_id="rule-1"):
-    return SimpleNamespace(
+    return api.SIPDispatchRuleInfo(
         sip_dispatch_rule_id=rule_id,
+        inbound_numbers=["+70000000001"],
+        hide_phone_number=True,
         name=PLATFORM_DISPATCH_RULE_NAME,
+        attributes={"alloya.platformTrunk": trunk_id, "other": "kept"},
         trunk_ids=[trunk_id],
-        rule=SimpleNamespace(dispatch_rule_individual=SimpleNamespace(room_prefix=prefix)),
+        rule=api.SIPDispatchRule(
+            dispatch_rule_individual=api.SIPDispatchRuleIndividual(room_prefix=prefix, pin="1234")
+        ),
     )
 
 
@@ -391,8 +398,42 @@ async def test_a_rule_pinned_to_a_stale_trunk_or_prefix_is_updated_in_place(monk
     assert sip.created == []
     ((rule_id, replacement),) = sip.updated
     assert rule_id == "rule-1"
+    assert replacement.hide_phone_number and list(replacement.inbound_numbers) == ["+70000000001"]
+    assert replacement.rule.dispatch_rule_individual.pin == "1234"
+    assert dict(replacement.attributes) == {"alloya.platformTrunk": "trunk-9", "other": "kept"}
     assert list(replacement.trunk_ids) == ["trunk-9"]
     assert replacement.rule.dispatch_rule_individual.room_prefix == SIP_ROOM_PREFIX
+
+
+@pytest.mark.parametrize("duplicate", ["trunk", "rule"])
+async def test_ambiguous_platform_inventory_preserves_all_bindings(monkeypatch, duplicate):
+    trunks = [SimpleNamespace(name=PLATFORM_INBOUND_TRUNK_NAME, sip_trunk_id="ST_platform")]
+    rules = [_rule("ST_old", "old")]
+    if duplicate == "trunk":
+        trunks.append(SimpleNamespace(name=PLATFORM_INBOUND_TRUNK_NAME, sip_trunk_id="ST_other"))
+    else:
+        rules.append(_rule("ST_other", SIP_ROOM_PREFIX, rule_id="SDR_other"))
+    sip = _SipApi(trunks, rules)
+    monkeypatch.setattr(LiveKitSipTrunkManager, "_api", lambda self: _lk(sip))
+    with pytest.raises(SipRouteChangedError):
+        await LiveKitSipTrunkManager().reconcile_platform_dispatch_rule()
+    assert not sip.created and not sip.updated
+
+
+@pytest.mark.parametrize("custom", ["shared", "direct"])
+async def test_reconciliation_preserves_a_custom_dispatch_rule(monkeypatch, custom):
+    rule = _rule("trunk-old", "call")
+    if custom == "shared":
+        rule.trunk_ids.append("other")
+    else:
+        rule.rule.dispatch_rule_direct.CopyFrom(api.SIPDispatchRuleDirect(room_name="custom", pin="1234"))
+    sip = _SipApi([SimpleNamespace(name=PLATFORM_INBOUND_TRUNK_NAME, sip_trunk_id="trunk-9")], [rule])
+    monkeypatch.setattr(LiveKitSipTrunkManager, "_api", lambda self: _lk(sip))
+    before = rule.SerializeToString()
+    with pytest.raises(SipRouteChangedError):
+        await LiveKitSipTrunkManager().reconcile_platform_dispatch_rule()
+    assert not sip.created and not sip.updated
+    assert rule.SerializeToString() == before
 
 
 async def test_a_matching_rule_is_left_alone_and_no_trunk_means_no_rule(monkeypatch):

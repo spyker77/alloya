@@ -126,14 +126,7 @@
 			bind:busy
 		/>
 	{:else if step === 'sip'}
-		<ByocSipDialog
-			embedded
-			open={true}
-			{assistants}
-			onAttached={handleAttached}
-			onClose={() => onClose?.()}
-			bind:busy
-		/>
+		<ByocSipDialog embedded open={true} onAttached={handleAttached} onClose={() => onClose?.()} bind:busy />
 	{/if}
 {/snippet}
 

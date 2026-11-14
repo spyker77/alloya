@@ -19,6 +19,7 @@
 				</blockquote>
 				<CopyButton
 					text={m.website_mcp_journey_request()}
+					title={m.website_mcp_copy_request()}
 					variant="ghost"
 					size="icon"
 					class="text-muted-foreground shrink-0"

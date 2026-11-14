@@ -67,10 +67,12 @@
 			</Alert>
 
 			<div class="space-y-3">
-				<p class="text-sm font-medium">{m.settings_phonefwd_instructions_step1()}</p>
-				<p class="text-muted-foreground text-sm">
-					{m.settings_phonefwd_instructions_step1_detail({ marketed: phone.marketed_number ?? '' })}
-				</p>
+				<div class="space-y-2">
+					<h3 class="text-sm font-medium">{m.settings_phonefwd_instructions_step1()}</h3>
+					<p class="text-muted-foreground text-sm">
+						{m.settings_phonefwd_instructions_step1_detail({ marketed: phone.marketed_number ?? '' })}
+					</p>
+				</div>
 
 				<ul class="space-y-2">
 					{#each options as option (option.mode)}
@@ -120,7 +122,7 @@
 			</div>
 
 			<div class="space-y-2 border-t pt-4">
-				<p class="text-sm font-medium">{m.settings_phonefwd_instructions_step2()}</p>
+				<h3 class="text-sm font-medium">{m.settings_phonefwd_instructions_step2()}</h3>
 				<p class="text-muted-foreground text-sm">
 					{m.settings_phonefwd_instructions_step2_detail({ marketed: phone.marketed_number ?? '' })}
 				</p>

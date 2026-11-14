@@ -8,6 +8,9 @@ metadata:
     app.kubernetes.io/component: frontend
 data:
   PUBLIC_BASE_URL: {{ .Values.config.publicBaseUrl | quote }}
+  {{- if and .Values.livekit.enabled (not .Values.livekit.server.inCluster) .Values.livekit.sipStaticIp }}
+  PUBLIC_SIP_UDP_ENDPOINT: {{ printf "%s:%d" .Values.livekit.sipStaticIp (int .Values.livekit.sip.sipPort) | quote }}
+  {{- end }}
   PUBLIC_EMAIL_DOMAIN: {{ .Values.config.emailDomain | quote }}
   PUBLIC_REGION: {{ .Values.config.region | quote }}
   PUBLIC_DEFAULT_CURRENCY: {{ .Values.config.defaultCurrency | quote }}

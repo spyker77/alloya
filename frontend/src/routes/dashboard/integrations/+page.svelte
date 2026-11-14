@@ -2,19 +2,19 @@
 	import { ActionGroup } from '#lib/components/ui/action-group/index.js';
 	import * as m from '#lib/i18n/messages-dashboard.js';
 	import { IntegrationAuthFieldKind, IntegrationAuthType } from '#lib/constants.js';
-	import { integrationStatusLabel, translateKey } from '#lib/i18n/lookups-dashboard.js';
+	import { translateKey } from '#lib/i18n/lookups-dashboard.js';
 	import { createConnection, deleteConnection, listConnections } from '#lib/api/generated/index.js';
 	import type {
 		IntegrationConnectionResponse as IntegrationConnection,
-		IntegrationProviderSchema as IntegrationProviderInfo,
-		IntegrationStatusEnum as IntegrationStatus
+		IntegrationProviderSchema as IntegrationProviderInfo
 	} from '#lib/api/generated/index.js';
 	import { toast } from 'svelte-sonner';
 	import { LoadError } from '#lib/components/ui/load-error/index.js';
 	import { McpServers } from '#lib/components/mcp-servers/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { PageHeader } from '#lib/components/ui/page-header/index.js';
-	import { Badge, type BadgeVariant } from '#lib/components/ui/badge/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { StatusBadge } from '#lib/components/ui/status-badge/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '#lib/components/ui/card/index.js';
 	import { Dialog } from '#lib/components/ui/dialog/index.js';
@@ -117,19 +117,6 @@
 	async function confirmDelete() {
 		await deleteAction.run();
 	}
-
-	function statusVariant(status: IntegrationStatus): BadgeVariant {
-		switch (status) {
-			case 'active':
-				return 'success';
-			case 'needs_reauth':
-				return 'warning';
-			case 'error':
-				return 'destructive';
-			default:
-				return 'secondary';
-		}
-	}
 </script>
 
 <DashboardPageMeta title={m.integrations_title()} />
@@ -156,16 +143,13 @@
 			<CardDescription>{m.integrations_catalog_desc()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
+			<div class="grid items-start gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 				{#each providers as provider (provider.provider)}
 					{@const providerConnections = connections.filter((c) => c.provider === provider.provider)}
 					{@const comingSoon = !provider.ready}
 					{@const isMarketplace = provider.auth_method.type === IntegrationAuthType.MARKETPLACE_INSTALL}
 					{@const providerLabel = translateKey(provider.name_i18n_key)}
-					<Card
-						class={comingSoon ? 'flex flex-col opacity-60' : 'flex flex-col'}
-						aria-disabled={comingSoon || undefined}
-					>
+					<Card>
 						<CardHeader>
 							<div class="flex items-start gap-3">
 								<img
@@ -176,18 +160,16 @@
 										: 'h-10 w-10 shrink-0 rounded-lg object-contain'}
 								/>
 								<div class="min-w-0 flex-1">
-									<CardTitle>{translateKey(provider.name_i18n_key)}</CardTitle>
+									<CardTitle level={3}>{providerLabel}</CardTitle>
 									<CardDescription class="mt-1">
 										{translateKey(provider.description_i18n_key)}
 									</CardDescription>
 								</div>
 							</div>
 						</CardHeader>
-						<CardContent class="mt-auto flex flex-col gap-3 pt-0">
+						<CardContent class="flex flex-col gap-3 pt-0">
 							{#if comingSoon}
-								<Button variant="outline" size="sm" disabled aria-disabled="true">
-									{m.integrations_comingsoon()}
-								</Button>
+								<Badge variant="secondary" class="self-start">{m.integrations_comingsoon()}</Badge>
 							{:else}
 								{#if providerConnections.length > 0}
 									<ul class="space-y-2">
@@ -196,9 +178,7 @@
 												<div class="min-w-0 flex-1">
 													<div class="flex flex-wrap items-center gap-2">
 														<span class="truncate text-sm font-medium">{connection.display_name}</span>
-														<Badge variant={statusVariant(connection.status)}>
-															{integrationStatusLabel(connection.status)}
-														</Badge>
+														<StatusBadge kind="integration" status={connection.status} />
 													</div>
 													{#if connection.last_error}
 														<p class="text-error-700 mt-1 text-xs">{connection.last_error}</p>

@@ -1221,11 +1221,16 @@ def _timed_callback(monkeypatch, hour: int, state: CallbackRequestEnum, request_
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_public_demo_callback_admission(make_leg, create_call, db_session, monkeypatch):
+async def test_public_demo_callback_admission(make_leg, create_call, create_phone_number, db_session, monkeypatch):
+    phone = await create_phone_number()
     monkeypatch.setattr(control_plane, "can_workspace_make_calls", can_workspace_make_calls)
     for public_demo in (False, True):
         for entry in ("schedule", "reschedule", "cancel-recovered", "hangup"):
-            call = await create_call(status=CallStatusEnum.PROCESSING)
+            call = await create_call(
+                status=CallStatusEnum.PROCESSING,
+                phone_number_id=phone.id,
+                outgoing_number=phone.phone_number,
+            )
             if public_demo:
                 await db_session.execute(
                     update(Workspace).where(Workspace.id == call.workspace_id).values(slug=DEMO_WORKSPACE_SLUG)

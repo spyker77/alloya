@@ -1558,6 +1558,7 @@ async def test_native_callback_recovers_a_pre_readback_citation_without_repeatin
     silent_line_synthesis,
     proposal,
     create_call,
+    create_phone_number,
     create_subscription,
     test_user,
     db_session,
@@ -1568,7 +1569,11 @@ async def test_native_callback_recovers_a_pre_readback_citation_without_repeatin
     owner.state.waiting_for_initial_greeting = False
     owner.assistant_config.workspace_id = test_user.workspace_id
     if factory is make_call_handler:
-        owner.call = await create_call()
+        phone = await create_phone_number()
+        owner.call = await create_call(
+            phone_number_id=phone.id,
+            outgoing_number=phone.phone_number,
+        )
         owner.call_id = str(owner.call.id)
     terms = callback_terms("2099-01-02T12:00:00+00:00|")
     line = "Перезвонить 2 января в 15:00 на текущий номер, всё верно?"
@@ -2514,6 +2519,7 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
     monkeypatch,
     native_vendor_seams,
     create_call,
+    create_phone_number,
     create_subscription,
     test_user,
     db_session,
@@ -2540,7 +2546,12 @@ async def test_native_reply_deadline_reaches_notice_playback_and_normal_end(
     clock.advance(2)
     owner = factory(clock=clock, assistant_config=make_assistant_config(workspace_id=test_user.workspace_id))
     if factory is make_call_handler:
-        owner.call = await create_call(call_sid="CA" + uuid4().hex)
+        phone = await create_phone_number()
+        owner.call = await create_call(
+            phone_number_id=phone.id,
+            outgoing_number=phone.phone_number,
+            call_sid="CA" + uuid4().hex,
+        )
         owner.call_id = str(owner.call.id)
         owner.telephony_control.terminate_call.return_value = True
         monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
