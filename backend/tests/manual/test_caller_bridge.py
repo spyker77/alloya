@@ -3,6 +3,7 @@ import base64
 import inspect
 import json
 import time
+import wave
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
@@ -330,9 +331,26 @@ def frames(pcm):
 async def test_assistant_frame_evidence_retains_mixed_item_pcm_and_excludes_padding(monkeypatch, producer):
     half = bridge.FRAME_BYTES // 2
     later = b"\xe8\x03" * (bridge.FRAME_BYTES // 2)
+    interrupted = b"\xff\x06" * 960
+    stop = {"type": "stop_playback"} if producer == "bridge" else {"type": "user_speaking", "speaking": True}
+    original_observation = web_call.observed_frame
+    arrival = None
+
+    def observed(frame):
+        nonlocal arrival
+        event = original_observation(frame)
+        if frame.get("type") == "audio" and frame.get("item_id") == "interrupted":
+            arrival = event["at"]
+        elif arrival is not None:
+            event["at"] = max(event["at"], arrival + 0.01)
+        return event
+
+    monkeypatch.setattr(web_call, "observed_frame", observed)
     assistant = Socket(
         [
             {"type": "session.started"},
+            {**web_call.audio_frame(interrupted), "item_id": "interrupted"},
+            stop,
             {**web_call.audio_frame(bytes(half)), "item_id": "target", "injected": True},
             {**web_call.audio_frame(later), "item_id": "later"},
         ]
@@ -380,7 +398,102 @@ async def test_assistant_frame_evidence_retains_mixed_item_pcm_and_excludes_padd
             pcm = run.assistant_audio_pcm[offset : offset + span["bytes"]]
             assert pcm == (bytes(half) if span["item_id"] == "target" else later[:half])
             assert bridge.pcm16_rms(pcm) == span["rms"]
+    start = round((arrival - run.marks["recording_started"]) * bridge.PCM_RATE) * 2
+    assert run.assistant_playback_pcm[start : start + 480] == interrupted[:480]
+    assert interrupted[:482] not in run.assistant_playback_pcm
+    assert interrupted[:480] not in run.assistant_audio_pcm
+    assert later[:half] in run.assistant_playback_pcm
     assert any(not frame["item_spans"] for frame in run.audio_frames if frame["direction"] == "assistant")
+
+
+@pytest.mark.parametrize("stop", [{"type": "stop_playback"}, {"type": "user_speaking", "speaking": True}])
+def test_listening_export_preserves_media_gaps_and_truncates_interrupted_audio(tmp_path, stop):
+    run = bridge.BridgeRun(marks={"recording_started": 0.0})
+    tone = b"\x80\x01" * 960
+    tail = b"\x00\x80" * 240
+    run.events = [
+        {"type": "audio", "at": 0.0, "bytes": len(tone) * 3},
+        {**stop, "at": 0.02},
+        {"type": "audio", "at": 0.2, "bytes": len(tail)},
+        {"type": "call_ended", "at": 0.2475},
+        {"type": "playback_drained", "at": 0.25, "complete": True},
+    ]
+    run.termination = {"type": "call_ended"}
+    for event, pcm in zip(run.events[:3], (tone * 3, b"", tail), strict=True):
+        frame = {**event, "audio": base64.b64encode(pcm).decode()}
+        run.observe_playback(frame, event)
+        if event["at"] == 0:
+            run.observe_playback({"type": "user_speaking", "speaking": False}, {"at": 0.01})
+    raw = bytearray()
+    for at, frame, used in [(0.045, bytes(len(tone)), 0), (0.212, tail, len(tail))]:
+        offset = bridge.record_pcm(raw, frame, at)
+        run.audio_frames.append(
+            {
+                "at": at,
+                "bytes": len(frame),
+                "direction": "assistant",
+                "recording_offset_bytes": offset,
+                "item_spans": [{"offset_bytes": 0, "bytes": used}],
+            }
+        )
+    run.assistant_audio_pcm = bytes(raw)
+    caller = bytearray()
+    for at, offset_in_clip in [(0.10, 0), (0.143, len(tone)), (0.245, 0)]:
+        offset = bridge.record_pcm(caller, tone, at)
+        run.audio_frames.append(
+            {
+                "at": at,
+                "bytes": len(tone),
+                "direction": "caller",
+                "recording_offset_bytes": offset,
+                "clip_offset_bytes": offset_in_clip,
+            }
+        )
+    run.caller_audio_pcm = bytes(caller)
+    bridge.save_bridge_run(run, tmp_path / "sample", {})
+
+    def read(name):
+        with wave.open(str(tmp_path / "sample" / name)) as track:
+            return track.readframes(track.getnframes())
+
+    assert read("assistant.wav") == raw
+    assert read("caller.wav") == caller
+    rendered = read("listening.wav")
+    assert rendered[:960] == tone[:960]
+    assert rendered[960:4800] == bytes(3840)
+    assert rendered[4800:8640] == tone * 2
+    assert rendered[8640:9600] == bytes(960)
+    assert rendered[9600:10080] == tail
+    assert not any(rendered[10080:11760])
+    assert rendered[11760:] == tone[:120] + bytes(120)
+    run.termination = {"type": "server_end", "at": 0.142}
+    drained = run.events.pop()
+    live = bridge.listening_pcm(run)
+    assert live[4800:] == tone + bytes(96)
+    run.termination["type"] = "caller_hang_up"
+    assert bridge.listening_pcm(run) == live
+    for late_event in (
+        {"type": "server_end", "reason": "provider_closed"},
+        {"type": "end_send_failure"},
+        {"type": "settlement_timeout"},
+    ):
+        run.events.append(late_event)
+        assert not bridge.listening_pcm(run)
+        run.events.pop()
+    run.termination["type"] = "server_error"
+    assert not bridge.listening_pcm(run)
+    run.termination = None
+    run.events.append(drained)
+    assert not bridge.listening_pcm(run)
+    for terminal_type in ("call_ended", "server_end"):
+        for reason in ("reconnect_failed", "provider_closed"):
+            run.termination = {"type": terminal_type, "reason": reason, "at": 0.2475}
+            assert not bridge.listening_pcm(run)
+    run.termination = {"type": "call_ended"}
+    run.events[-1]["complete"] = False
+    bridge.save_bridge_run(run, tmp_path / "partial", {})
+    assert (tmp_path / "partial" / "assistant.wav").is_file()
+    assert not (tmp_path / "partial" / "listening.wav").exists()
 
 
 async def test_recorded_web_call_drains_streamed_tail_even_after_terminal_frame(monkeypatch):

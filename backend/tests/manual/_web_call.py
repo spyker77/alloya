@@ -212,17 +212,19 @@ class WebCall:
             self.closed = True
             self.done.set()
 
-    async def send(self, frame: dict) -> None:
+    async def send(self, frame: dict, clip_offset_bytes: int | None = None) -> None:
         async with self.send_lock:
             await self.ws.send(json.dumps(frame))
             if self.send_hooks:
                 event = observed_frame(frame)
+                if clip_offset_bytes is not None:
+                    event["clip_offset_bytes"] = clip_offset_bytes
                 for hook in self.send_hooks:
                     hook(frame, event)
 
     async def send_pcm(self, pcm: bytes) -> float:
         for i in range(0, len(pcm), FRAME_BYTES):
-            await self.send(audio_frame(pcm[i : i + FRAME_BYTES]))
+            await self.send(audio_frame(pcm[i : i + FRAME_BYTES]), i)
             await asyncio.sleep(FRAME_MS / 1000)
         return time.monotonic()
 

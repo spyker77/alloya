@@ -53,7 +53,7 @@ from src.services.call import CallService
 from src.services.cost_tracking import CostService
 from tests._kb import require_attached_kb
 
-from ._caller_bridge import AUDIBLE_RMS, BridgeRun, recorded_web_call
+from ._caller_bridge import AUDIBLE_RMS, BridgeRun, listening_pcm, recorded_web_call
 from ._caller_stream import FRAME_MS
 from ._conversation_runner import FAILED_RECOVERY_LINES, turn_activity_settled, turn_settled
 from ._conversation_spec import KB_SALON_PROMPT, PRICE_LIST_MD
@@ -1122,6 +1122,8 @@ async def handler_journey(
             turn["text"] = text
         (output / f"{row['identity']}-assistant.wav").write_bytes(to_wav(run.assistant_audio_pcm, 1, CASCADE_RATE))
         (output / f"{row['identity']}-caller.wav").write_bytes(to_wav(run.caller_audio_pcm, 1, CASCADE_RATE))
+        if playback := listening_pcm(run):
+            (output / f"{row['identity']}-listening.wav").write_bytes(to_wav(playback, 1, CASCADE_RATE))
 
 
 def callback_confirmation_started(trace: list[dict], after: float, _call: WebCall) -> bool:

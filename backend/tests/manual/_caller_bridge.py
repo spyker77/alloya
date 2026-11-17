@@ -10,6 +10,7 @@ import wave
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
+from itertools import chain
 from pathlib import Path
 
 import httpx2
@@ -210,8 +211,16 @@ class BridgeRun:
     caller_billing: dict | None = None
     audio_frames: list[dict] = field(default_factory=list)
     caller_model: str | None = None
+    assistant_playback_pcm: bytearray = field(default_factory=bytearray, repr=False)
     caller_audio_pcm: bytes = b""
     assistant_audio_pcm: bytes = b""
+
+    def observe_playback(self, frame: dict, event: dict) -> None:
+        elapsed = event["at"] - self.marks["recording_started"]
+        if frame["type"] == "audio":
+            record_pcm(self.assistant_playback_pcm, base64.b64decode(frame["audio"]), elapsed)
+        elif frame["type"] == "stop_playback" or (frame["type"] == "user_speaking" and frame["speaking"]):
+            del self.assistant_playback_pcm[round(elapsed * PCM_RATE) * 2 :]
 
 
 def _playback_evidence(pcm: bytes, spans: list[tuple[str | None, int, int]], injected_items: dict[str, bool]) -> dict:
@@ -267,6 +276,8 @@ async def recorded_web_call(
     def sent(frame: dict, event: dict) -> None:
         if frame.get("type") == "audio":
             record("caller", base64.b64decode(frame["audio"]), event["at"])
+            if "clip_offset_bytes" in event:
+                run.audio_frames[-1]["clip_offset_bytes"] = event["clip_offset_bytes"]
 
     async def play() -> None:
         while True:
@@ -281,7 +292,7 @@ async def recorded_web_call(
     async with web_call(token, assistant_id, base_url) as call:
         call.playback = player
         run.events = call.events
-        call.hooks.append(observed)
+        call.hooks.extend((observed, run.observe_playback))
         call.send_hooks.append(sent)
         task = asyncio.create_task(play())
         try:
@@ -319,20 +330,73 @@ def add_caller_cost(total: float | None, cost: float | None) -> float | None:
     return None if total is None or cost is None else total + cost
 
 
+def listening_pcm(run: BridgeRun) -> bytes:
+    terminal = run.termination
+    if run.error or not run.assistant_playback_pcm or not terminal:
+        return b""
+    if terminal["type"] not in {"call_ended", "server_end", "caller_hang_up"}:
+        return b""
+    if any(
+        event.get("reason") in {"reconnect_failed", "provider_closed"}
+        or (terminal["type"] == "caller_hang_up" and event["type"] in {"end_send_failure", "settlement_timeout"})
+        for event in chain((terminal,), run.events)
+    ):
+        return b""
+    drain = next((e for e in reversed(run.events) if e["type"] == "playback_drained"), None)
+    if terminal["type"] == "call_ended":
+        if not drain or not drain["complete"]:
+            return b""
+        terminal = next(e for e in run.events if e["type"] == "call_ended")
+    caller_end = terminal["at"]
+    end = drain["at"] if drain else caller_end
+    limit = max(0, round((end - run.marks["recording_started"]) * PCM_RATE) * 2)
+    assistant = memoryview(run.assistant_playback_pcm)[:limit]
+    caller = bytearray()
+    previous_end = None
+    for row in run.audio_frames:
+        if row["direction"] != "caller":
+            continue
+        src, size = row["recording_offset_bytes"], row["bytes"]
+        remaining = round((caller_end - row["at"]) * PCM_RATE) * 2
+        if remaining <= 0:
+            break
+        pcm = run.caller_audio_pcm[src : src + min(size, remaining)]
+        clip_offset = row.get("clip_offset_bytes")
+        if clip_offset == 0 or previous_end is None or (clip_offset is None and src - previous_end >= FRAME_BYTES):
+            caller.extend(bytes(max(0, src - len(caller))))
+        if clip_offset is None and not any(pcm):
+            previous_end = None
+            continue
+        caller.extend(pcm)
+        previous_end = src + size
+    caller = memoryview(caller)[:limit]
+    mix = np.zeros(limit // 2, dtype=np.int32)
+    for track in (assistant, caller):
+        samples = np.frombuffer(track, dtype="<i2")
+        mix[: len(samples)] += samples
+    if mix.max(initial=0) > 32767 or mix.min(initial=0) < -32768:
+        peak = np.abs(mix).max()
+        mix = np.rint(mix * (32767 / peak))
+    return mix.astype("<i2").tobytes()
+
+
 def save_bridge_run(run: BridgeRun, directory: Path, metadata: dict) -> None:
     directory.mkdir(parents=True, exist_ok=False)
-    result = asdict(run)
-    for side in ("caller", "assistant"):
-        pcm = result.pop(f"{side}_audio_pcm")
+    result = vars(run).copy()
+    result["conv"] = asdict(run.conv)
+    result.pop("assistant_playback_pcm")
+    tracks = {side: result.pop(f"{side}_audio_pcm") for side in ("caller", "assistant")}
+    (directory / "run.json").write_text(
+        json.dumps({"metadata": metadata, "result": result}, ensure_ascii=False, indent=2)
+    )
+    for side in ("caller", "assistant", "listening"):
+        pcm = listening_pcm(run) if side == "listening" else tracks[side]
         if pcm:
             with wave.open(str(directory / f"{side}.wav"), "wb") as recording:
                 recording.setnchannels(1)
                 recording.setsampwidth(2)
                 recording.setframerate(PCM_RATE)
                 recording.writeframes(pcm)
-    (directory / "run.json").write_text(
-        json.dumps({"metadata": metadata, "result": result}, ensure_ascii=False, indent=2)
-    )
 
 
 def merge_intervals(times: list[float], span: float) -> list[list[float]]:
@@ -746,6 +810,8 @@ async def bridge_run(
         if frame.get("type") == "audio":
             pending = len(turn_pcm) + state["stream_audio_bytes"] if caller.turned else len(streamed_caller.pending)
             record_audio("caller", base64.b64decode(frame["audio"]), event["at"], pending)
+            if "clip_offset_bytes" in event:
+                run.audio_frames[-1]["clip_offset_bytes"] = event["clip_offset_bytes"]
 
     def pending_audio() -> dict:
         if caller.turned:
@@ -1092,7 +1158,7 @@ async def bridge_run(
             if generation != playback_generation:
                 break
             chunk = pcm[i : i + FRAME_BYTES].ljust(FRAME_BYTES, b"\x00")
-            await call.send(audio_frame(chunk))
+            await call.send(audio_frame(chunk), None if free else i)
             state["stream_audio_bytes"] -= min(FRAME_BYTES, len(pcm) - i)
             last = time.monotonic()
             await asyncio.sleep(FRAME_MS / 1000)
@@ -1316,7 +1382,7 @@ async def bridge_run(
             caller_socket(caller, instructions, free) as ws_b,
             web_call(bearer_token(auth), assistant_id) as call,
         ):
-            call.hooks.append(observe_assistant)
+            call.hooks.extend((observe_assistant, run.observe_playback))
             call.send_hooks.append(observe_caller)
             if caller.turned:
                 first = json.loads(await asyncio.wait_for(ws_b.recv(), timeout=GEMINI_SETUP_TIMEOUT))
