@@ -304,7 +304,11 @@ async function run() {
 			const catalog = catalogs();
 			catalog.assistants[0].role = 'support_agent';
 			const call = detail(request(), 'completed', 'partial');
-			call.extracted_data = { callback_time: 'завтра после трёх', email: 'client@example.com' };
+			call.extracted_data = {
+				callback_time: 'лучше в четыре',
+				scheduled_callback_at: '2026-11-17T13:00:00Z',
+				email: 'client@example.com'
+			};
 			call.actions = ['accepted', 'unknown'].map((outcome, sequence) => ({
 				assistant_id: ASSISTANT,
 				assistant_name: 'QA',
@@ -472,7 +476,8 @@ async function run() {
 					}
 					if (sdk) {
 						assert.deepEqual(observed.extracted_data, {
-							callback_time: 'завтра после трёх',
+							callback_time: 'лучше в четыре',
+							scheduled_callback_at: '2026-11-17T13:00:00Z',
 							appointment_time: null,
 							appointment_type: null,
 							email: 'client@example.com',

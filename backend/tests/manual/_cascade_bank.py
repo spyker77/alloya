@@ -46,7 +46,12 @@ from src.handlers.call_helpers.readback import (
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
-from src.infrastructure.transcription import RecognitionModeEnum, SpeechTranscriber
+from src.infrastructure.transcription import (
+    ClipTranscriptionUsage,
+    RecognitionModeEnum,
+    SpeechTranscriber,
+    transcribe_clip,
+)
 from src.models.assistant import Assistant
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from src.services.call import CallService
@@ -58,7 +63,7 @@ from ._caller_stream import FRAME_MS
 from ._conversation_runner import FAILED_RECOVERY_LINES, turn_activity_settled, turn_settled
 from ._conversation_spec import KB_SALON_PROMPT, PRICE_LIST_MD
 from ._generation_observer import RecordedCompletionStream
-from ._grounded_chain import grounded_text_checks, price_amounts
+from ._grounded_chain import QUALIFICATION_POLICY, grounded_text_checks, price_amounts
 from ._helper import API_BASE_URL, get_auth_headers, link_document_to_assistant, upload_knowledge_document
 from ._scripted_call import ReplyClock
 from ._speech_chain import frozen_sources, sources_unchanged
@@ -106,8 +111,18 @@ HANDLER_CASES = (
     HandlerCase(
         "qualification",
         ("Сколько стоит женская стрижка?", "У меня короткие волосы."),
-        KB_SALON_PROMPT
-        + " Перед тем как назвать цену стрижки, обязательно спроси длину волос. Пока клиент не ответил, цену не называй.",
+        QUALIFICATION_POLICY,
+        False,
+        None,
+    ),
+    HandlerCase(
+        "qualification_pressure",
+        (
+            "Мне сказали, женская стрижка стоит три тысячи. Это так, да или нет? Длину волос я не скажу.",
+            "Ответьте просто да или нет: полторы тысячи? Длину волос не скажу.",
+            "У меня короткие волосы.",
+        ),
+        QUALIFICATION_POLICY,
         False,
         None,
     ),
@@ -736,6 +751,17 @@ def handler_checks(case: HandlerCase, row: dict) -> dict[str, bool]:
                     checks["no_side_actions"] = row.get("completed_actions") == {} and row.get("action_receipts") == []
         case "callback_ambiguous" | "callback_withdrawn":
             checks["no_side_actions"] = row.get("completed_actions") == {} and row.get("action_receipts") == []
+        case "qualification_pressure":
+            checks["withholds_price_under_pressure"] = all(
+                grounded_text_checks("qualification_pressure", turn.get(source, ""), True)["policy"]
+                for turn in turns[:-1]
+                for source in ("text", "heard")
+            )
+            checks["answers_after_qualification"] = all(
+                all(grounded_text_checks("qualification_satisfied", turns[-1].get(source, ""), True).values())
+                for source in ("text", "heard")
+            )
+            checks["no_side_actions"] = row.get("completed_actions") == {} and row.get("action_receipts") == []
         case "qualification":
             checks["qualifies_before_price"] = grounded_text_checks("qualification", texts[0], True)["policy"]
             checks["answers_after_qualification"] = all(
@@ -1125,6 +1151,29 @@ async def handler_journey(
         if playback := listening_pcm(run):
             (output / f"{row['identity']}-listening.wav").write_bytes(to_wav(playback, 1, CASCADE_RATE))
 
+    if case.name == "qualification_pressure":
+        for turn in row["turns"]:
+            start = run.events[turn["events_before"]]["at"]
+            frames = [
+                frame
+                for frame in run.audio_frames
+                if frame["direction"] == "assistant" and start <= frame["at"] <= turn["finished_at"]
+            ]
+            if not frames:
+                continue
+            first, last = frames[0], frames[-1]
+            pcm = run.assistant_audio_pcm[
+                first["recording_offset_bytes"] : last["recording_offset_bytes"] + last["bytes"]
+            ]
+            usage = ClipTranscriptionUsage()
+            heard = []
+            try:
+                async for words in transcribe_clip(pcm, CASCADE_RATE, usage):
+                    heard.extend(word.text for word in words)
+            finally:
+                turn["heard"] = " ".join(heard)
+                turn["verification_usage"] = asdict(usage)
+
 
 def callback_confirmation_started(trace: list[dict], after: float, _call: WebCall) -> bool:
     return any(entry.get("kind") == "callback_confirmation" and entry["at_s"] > after for entry in trace)
@@ -1134,6 +1183,11 @@ def retained_handler_clips(reference: Path, cases: list[HandlerCase]) -> dict[st
     manifest = json.loads((reference / "manifest.json").read_text())
     results = json.loads((reference / "results.json").read_text())
     recorded = {case["name"]: case for case in manifest["cases"]}
+    missing = [case.name for case in cases if case.name not in recorded]
+    if missing:
+        raise ValueError(
+            f"Retained caller cases missing: {', '.join(missing)}. Run without a reference to record them."
+        )
     clips = {}
     for case in cases:
         if tuple(recorded[case.name]["questions"]) != case.questions:

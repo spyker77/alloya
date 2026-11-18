@@ -6,6 +6,7 @@ from uuid import uuid4
 import orjson
 import pytest
 
+from src.ai.conversation_turn import FACTUAL_ANSWER_INSTRUCTION
 from src.ai.eou.detector import EndOfUtterance
 from src.enums.telephony import CallerIntentEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call import PROVIDER_SESSION_CLOSED_MESSAGE
@@ -260,6 +261,7 @@ async def test_segmented_question_reaches_retrieval_and_playback_as_one_request(
                     "source": "Результат поиска платформы",
                     "query": query,
                     "result": f"<tool_result>\n{reply}\n</tool_result>",
+                    "presentation": FACTUAL_ANSWER_INSTRUCTION,
                 },
             ]
             assert not any(message.get("role") == "tool" for message in request["messages"])

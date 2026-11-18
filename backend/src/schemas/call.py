@@ -2,7 +2,16 @@ from datetime import datetime
 from typing import Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, computed_field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    computed_field,
+    field_validator,
+    model_validator,
+)
 
 from src.enums.assistant import (
     AgentRoleEnum,
@@ -205,11 +214,6 @@ class ConfigSegmentResponse(BaseModel):
 
 
 class ExtractedData(BaseModel):
-    callback_time: str | None = Field(
-        default=None,
-        max_length=120,
-        description="Когда перезвонить — СЛОВАМИ собеседника, например «в следующий понедельник в 15:00»",
-    )
     appointment_time: str | None = Field(
         default=None,
         max_length=120,
@@ -225,6 +229,15 @@ class ExtractedData(BaseModel):
         default=None,
         max_length=60,
         description="Сумма, которую собеседник сам обещал оплатить — его словами, не предложение ассистента или сотрудника",
+    )
+    callback_time: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Когда собеседник хотел бы получить перезвон — его последними словами о желаемом времени",
+    )
+    scheduled_callback_at: AwareDatetime | None = Field(
+        default=None,
+        description="Время перезвона, назначенного платформой к концу разговора",
     )
 
 

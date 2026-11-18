@@ -13,16 +13,16 @@ from src.handlers.call_helpers.caller_turn_engine import (
     RequestReply,
 )
 from src.handlers.call_helpers.compensation import CompensationEnum
-from src.handlers.call_helpers.control_plane import (
-    MAX_SPOKEN_CHARS_PER_SECOND,
-    TRANSCRIPT_CHARS_SLACK,
-    CutClip,
-    transcript_outruns_forwarded_speech,
-)
+from src.handlers.call_helpers.control_plane import CutClip
 from src.handlers.call_helpers.provider import provider_event
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
+from src.infrastructure.transcription import (
+    MAX_SPOKEN_CHARS_PER_SECOND,
+    TRANSCRIPT_CHARS_SLACK,
+    transcript_outruns_forwarded_speech,
+)
 from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler, native_response_created
 from tests.handlers._turn_replay import hear, spoken_turn
 

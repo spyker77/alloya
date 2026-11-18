@@ -5,6 +5,8 @@ from src.ai.agents.post_call_agent import PostCallAnalysis
 from src.enums.telephony import CallOutcomeEnum
 
 JUDGED = {
+    "requested_operations": [],
+    "extracted_data": {},
     "conclusions": [],
     "sentiment": "neutral",
     "sentiment_score": 0.0,

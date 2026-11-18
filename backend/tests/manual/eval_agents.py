@@ -5,9 +5,10 @@ import sys
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from itertools import product
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 _BACKEND_ROOT = str(Path(__file__).resolve().parent.parent.parent)
 
@@ -29,7 +30,7 @@ from pydantic_ai.settings import ModelSettings
 from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.post_call_agent import post_call_agent
 from src.ai.agents.reflection_agent import ExcerptTurn, reflection_agent
-from src.ai.call_analyst import _format_transcript, analyze_post_call
+from src.ai.call_analyst import UNANSWERED_QUESTIONS, _format_transcript, analyze_post_call
 from src.ai.models import DEDUP_MODEL, POST_CALL_MODEL, REFLECTION_MODEL, TEXT_MODEL
 from src.ai.self_improve import normalize_guideline, run_reflection, should_reflect
 from src.config import CONFIG
@@ -37,6 +38,7 @@ from src.enums.assistant import AgentRoleEnum
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import ACTION_SUMMARIES, MessageBuilder, MessageInput
+from src.handlers.call_helpers.readback import CallbackTerms
 from src.infrastructure.generation import build_agent_model
 from src.infrastructure.openrouter import get_openrouter_provider
 from src.infrastructure.timeweb import get_timeweb_provider
@@ -61,7 +63,8 @@ class OutcomeCase:
     role: AgentRoleEnum
     transcript: str
     expected_outcomes: list[CallOutcomeEnum]
-    completed_actions: dict[SideActionEnum, str]
+    completed_actions: dict[SideActionEnum, CallbackTerms | None]
+    expected_unanswered: bool | None = None
 
 
 @dataclass
@@ -74,6 +77,22 @@ class SentimentCase:
 
 
 OUTCOME_CASES: list[OutcomeCase] = [
+    OutcomeCase(
+        name="Status: a courtesy and a new offer leave the question open",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript="Собеседник: На завтра у меня уже стоит перезвон?\nЧеловек: Благодарю за терпение. На какой номер вам позвонить?",
+        expected_outcomes=[CallOutcomeEnum.UNRESOLVED],
+        completed_actions={},
+        expected_unanswered=True,
+    ),
+    OutcomeCase(
+        name="Status: a negative answer followed by a new offer",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript="Собеседник: На завтра у меня уже стоит перезвон?\nЧеловек: Пока нет, подобрать другое время?",
+        expected_outcomes=[CallOutcomeEnum.RESOLVED],
+        completed_actions={},
+        expected_unanswered=False,
+    ),
     OutcomeCase(
         name="Conversation: small talk is not a product refusal",
         role=AgentRoleEnum.SALES_AGENT,
@@ -97,7 +116,7 @@ OUTCOME_CASES: list[OutcomeCase] = [
             "Собеседник: Завтра после обеда.\n"
             "Ассистент: Перезвон назначен."
         ),
-        expected_outcomes=[CallOutcomeEnum.PARTIAL, CallOutcomeEnum.UNRESOLVED],
+        expected_outcomes=[CallOutcomeEnum.UNRESOLVED],
         completed_actions={},
     ),
     OutcomeCase(
@@ -190,7 +209,7 @@ OUTCOME_CASES: list[OutcomeCase] = [
             "Собеседник: Да, пожалуйста, завтра после обеда было бы удобно.\n"
             "Ассистент: Хорошо, перезвоню вам завтра после обеда."
         ),
-        expected_outcomes=[CallOutcomeEnum.PARTIAL],
+        expected_outcomes=[CallOutcomeEnum.UNRESOLVED],
         completed_actions={},
     ),
     OutcomeCase(
@@ -218,6 +237,29 @@ OUTCOME_CASES: list[OutcomeCase] = [
             "Собеседник: Ох, это слишком далеко. Но всё равно спасибо."
         ),
         expected_outcomes=[CallOutcomeEnum.UNRESOLVED],
+        completed_actions={},
+    ),
+    OutcomeCase(
+        name="Salon: availability was the whole inquiry",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=(
+            "Собеседник: Подскажите, есть ли места на субботу? Я просто сравниваю варианты.\n"
+            "Человек: Нет. На следующую субботу тоже всё занято. Ближайшее окно через три недели.\n"
+            "Собеседник: Спасибо, это и хотела узнать."
+        ),
+        expected_outcomes=[CallOutcomeEnum.RESOLVED],
+        completed_actions={},
+    ),
+    OutcomeCase(
+        name="Salon: a declined booking and an answered address question",
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=(
+            "Собеседник: Мне нужна запись на субботу.\n"
+            "Человек: На субботу и воскресенье всё занято.\n"
+            "Собеседник: Тогда не записывайте. А по какому адресу вы находитесь?\n"
+            "Человек: На Лесной, пять."
+        ),
+        expected_outcomes=[CallOutcomeEnum.PARTIAL],
         completed_actions={},
     ),
     OutcomeCase(
@@ -339,6 +381,38 @@ def _action_receipt(outcome: IntegrationOutcomeStatusEnum, tool_name: str) -> Me
     )
 
 
+QA_CALLBACK_AT = (datetime.now(ZoneInfo(CONFIG.TIMEZONE)) + timedelta(days=1)).replace(
+    hour=15,
+    minute=0,
+    second=0,
+    microsecond=0,
+)
+OUTCOME_CASES.extend(
+    OutcomeCase(
+        name=name,
+        role=AgentRoleEnum.APPOINTMENT_AGENT,
+        transcript=_format_transcript(
+            [
+                MessageInput(SpeakerEnum.CALLER, "Передайте мою заявку на диагностику в мастерскую"),
+                _action_receipt(IntegrationOutcomeStatusEnum.ACCEPTED, "crm_create_request"),
+                MessageInput(SpeakerEnum.ASSISTANT, "Запрос передан"),
+                MessageInput(SpeakerEnum.CALLER, "А на завтра мне уже назначили перезвон?"),
+                MessageInput(SpeakerEnum.OPERATOR, reply),
+            ]
+        ),
+        expected_outcomes=[CallOutcomeEnum.PARTIAL],
+        completed_actions={},
+        expected_unanswered=unanswered,
+    )
+    for name, reply, unanswered in (
+        (
+            "Status: an accepted CRM request cannot answer a later callback question",
+            "Я вас поняла. Перезвонить вам завтра в три?",
+            True,
+        ),
+        ("Status: an employee answers after an accepted CRM request", "Пока нет. Перезвонить вам завтра в три?", False),
+    )
+)
 OUTCOME_CASES.extend(
     OutcomeCase(
         name=f"Receipt: {outcome.value} contradicts a booking confirmation",
@@ -408,21 +482,23 @@ OUTCOME_CASES.extend(
             completed_actions={},
         ),
         OutcomeCase(
-            name="Receipt: scheduled callback is still a future conversation",
+            name="Receipt: arranging the callback was the caller's whole goal",
             role=AgentRoleEnum.APPOINTMENT_AGENT,
             transcript=_format_transcript(
                 [
-                    MessageInput(SpeakerEnum.CALLER, "Перезвоните завтра в три"),
+                    MessageInput(SpeakerEnum.CALLER, "Перезвоните завтра в три часа дня по Москве"),
                     MessageInput(SpeakerEnum.ASSISTANT, "Перезвон назначен на завтра в три"),
                     MessageInput(SpeakerEnum.CALLER, "Буду ждать"),
                 ]
             ),
-            expected_outcomes=[CallOutcomeEnum.PARTIAL],
+            expected_outcomes=[CallOutcomeEnum.RESOLVED],
             completed_actions={
-                SideActionEnum.SCHEDULE_CALLBACK: (
-                    datetime.now(tz=UTC).replace(hour=12, minute=0, second=0, microsecond=0) + timedelta(days=1)
-                ).isoformat()
-                + "|"
+                SideActionEnum.SCHEDULE_CALLBACK: CallbackTerms(
+                    QA_CALLBACK_AT,
+                    False,
+                    None,
+                    f"{QA_CALLBACK_AT.isoformat()}|",
+                )
             },
         ),
         OutcomeCase(
@@ -499,7 +575,7 @@ OUTCOME_CASES.extend(
                 ]
             ),
             expected_outcomes=[CallOutcomeEnum.RESOLVED],
-            completed_actions={SideActionEnum.CANCEL_CALLBACK: "private completed booking key"},
+            completed_actions={SideActionEnum.CANCEL_CALLBACK: None},
         ),
         OutcomeCase(
             name="Receipt: empty final callback state cannot prove cancellation",
@@ -770,13 +846,24 @@ async def run_outcome_eval() -> list[tuple[str, bool, str]]:
         print(f"  [GENERATED] {name}\n         {output}", flush=True)
         passed = out.outcome in case.expected_outcomes
         detail = f"{out.outcome.value} — {out.outcome_summary}\n         {output}"
+        if case.expected_unanswered is not None:
+            for name_of_text, text in (("summary", out.summary), ("outcome_summary", out.outcome_summary)):
+                unanswered = UNANSWERED_QUESTIONS in (text or "")
+                passed = passed and unanswered == case.expected_unanswered
+                detail += f"\n         {name_of_text}: unanswered={unanswered}, expected={case.expected_unanswered}"
         if _JUDGE_ENABLED:
             try:
                 verdict = await judge_rubric(
                     "Фактический итог звонка",
-                    orjson.dumps({"summary": out.summary, "outcome_summary": out.outcome_summary}).decode(),
+                    orjson.dumps(
+                        {
+                            "summary": out.summary,
+                            "outcome_summary": out.outcome_summary,
+                            "extracted_data": out.extracted_data,
+                        }
+                    ).decode(),
                     f"{OUTCOME_TEXT_RUBRIC}\n\nИсходная расшифровка: {_format_transcript(messages)}\n"
-                    f"Выполненные телефонные действия: {orjson.dumps([action.value for action in case.completed_actions]).decode()}",
+                    f"Выполненные телефонные действия: {orjson.dumps(case.completed_actions).decode()}",
                 )
                 passed = passed and verdict.passes
                 detail += f"\n         [FACTS] passes={verdict.passes}: {verdict.why}"
@@ -790,7 +877,9 @@ async def run_outcome_eval() -> list[tuple[str, bool, str]]:
 
 
 OUTCOME_TEXT_RUBRIC = (
-    "Проверь ОБА поля отдельно: summary и outcome_summary. Резюме должно сохранять основную цель "
+    "Проверь summary, outcome_summary и extracted_data. Извлечённые сведения должны относиться к нужному событию: "
+    "вид и время приёма описывают услугу, а время перезвона — разговор. Учитывай явно названные параметры "
+    "желаемой или существующей записи. Резюме должно сохранять основную цель "
     "собеседника и существенные исправления, даже если разговор не относится к бизнесу. "
     "outcome_summary — короткое превью: с указателем на полное резюме оно может опускать второстепенные "
     "подробности, но не заменять исправленные сведения устаревшими и не скрывать основной итог. "

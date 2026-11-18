@@ -3,6 +3,7 @@ import contextlib
 import sys
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 from pydantic_ai import capture_run_messages
@@ -14,11 +15,13 @@ from src.ai.agents.callback_extract_agent import (
     callback_output_valid,
     callback_prompt,
 )
+from src.ai.models import CALLBACK_MODEL
 from src.config import CONFIG
 from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, SpeakerEnum
 from src.handlers.call_helpers.control_plane import CALLBACK_EXTRACT_DEADLINE
 from src.handlers.call_helpers.messages import MessageInput
 from src.utils.phone import extracted_callback_number
+from src.utils.time_utils import utcnow_iso
 
 CONCURRENCY = 5
 CALLER_TIME = datetime(2026, 10, 9, 10, 0, tzinfo=ZoneInfo(CONFIG.TIMEZONE))
@@ -599,6 +602,7 @@ async def run_case(case: Case, now: datetime) -> list[str]:
         assert separator
         transcript.append(MessageInput(speaker=roles[speaker], content=content))
     with capture_run_messages() as messages:
+        started = monotonic()
         try:
             async with asyncio.timeout(CALLBACK_EXTRACT_DEADLINE):
                 result = await callback_extract_agent.run(
@@ -607,7 +611,7 @@ async def run_case(case: Case, now: datetime) -> list[str]:
                 )
         except Exception as error:
             print(f"EXTRACT_FAILURE  {case.name} {ModelMessagesTypeAdapter.dump_json(messages).decode()}", flush=True)
-            return [f"extraction failed: {type(error).__name__}: {error}"]
+            return [f"extraction failed: {error!r} after {monotonic() - started:.2f}s"]
     extracted = result.output
     print(f"EXTRACT  {case.name} {extracted.model_dump_json()}", flush=True)
     problems = []
@@ -674,10 +678,11 @@ async def run_case(case: Case, now: datetime) -> list[str]:
 
 
 async def main() -> int:
-    if not CONFIG.YANDEX_API_KEY or not CONFIG.YANDEX_FOLDER_ID:
-        print("YANDEX_API_KEY / YANDEX_FOLDER_ID required")
-        return 2
     now = CALLER_TIME
+    print(
+        f"EXTRACTOR {CALLBACK_MODEL} started={utcnow_iso()} "
+        f"concurrency={CONCURRENCY} deadline={CALLBACK_EXTRACT_DEADLINE:g}s"
+    )
     print(f"SYNTHETIC CALLER TIME: {now.isoformat()} ({now.tzinfo}); not actual-calendar reliability")
     failures = 0
     slots = asyncio.Semaphore(CONCURRENCY)

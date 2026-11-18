@@ -23,6 +23,7 @@ from src.infrastructure import yandex
 from tests.manual._control_baseline import control_agent, decide_action
 
 ANALYSIS = {
+    "requested_operations": [],
     "conclusions": [
         {
             "kind": "information",
@@ -33,7 +34,7 @@ ANALYSIS = {
             "answer_summary": "Ассистент назвал цену — 2500 рублей",
         }
     ],
-    "extracted_data": None,
+    "extracted_data": {},
     "mood_curve": [{"caller_turn_index": 0, "score": 0.0}],
     "outcome": "resolved",
     "sentiment": "neutral",

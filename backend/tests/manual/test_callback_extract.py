@@ -506,8 +506,8 @@ async def test_the_probe_reports_every_case_in_declared_order_however_they_finis
         return ["miss"] if case.name in failing else []
 
     monkeypatch.setattr(probe, "run_case", finishing_backwards)
-    monkeypatch.setattr(probe.CONFIG, "YANDEX_API_KEY", "test")
-    monkeypatch.setattr(probe.CONFIG, "YANDEX_FOLDER_ID", "test")
+    monkeypatch.setattr(probe.CONFIG, "YANDEX_API_KEY", "")
+    monkeypatch.setattr(probe.CONFIG, "YANDEX_FOLDER_ID", "")
 
     assert await probe.main() == 1
 

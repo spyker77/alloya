@@ -673,7 +673,13 @@ async def test_the_analyzed_payload_carries_the_structured_data_the_assistant_ca
     plain_transport,
 ):
     secret = await make_endpoint(db_session, test_user.workspace_id, await receiver.start())
-    booking = {"name": "Иван", "service": "чистка", "when": "2026-09-02T10:00:00+03:00"}
+    booking = {
+        "name": "Иван",
+        "service": "чистка",
+        "when": "2026-09-02T10:00:00+03:00",
+        "callback_time": "Лучше после обеда",
+        "scheduled_callback_at": "2026-09-02T13:00:00Z",
+    }
     await create_call(
         status=CallStatusEnum.COMPLETED,
         ended_at=utcnow(),

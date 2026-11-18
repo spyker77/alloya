@@ -188,7 +188,12 @@ describe('the downloadable n8n workflow is a bounded operator-authorized call', 
 			unavailable_actions: [{ sequence: 5 }]
 		});
 		expect(result).not.toHaveProperty('booking_success');
-		const extracted_data = { appointment_time: 'завтра после трёх', appointment_type: 'диагностика подвески' };
+		const extracted_data = {
+			callback_time: 'лучше в четыре',
+			scheduled_callback_at: null,
+			appointment_time: 'завтра после трёх',
+			appointment_type: 'диагностика подвески'
+		};
 		const enquiry = observe({ ...call, outcome: 'partial', summary: 'Собеседник оставил заявку', extracted_data }, 0);
 		expect(enquiry).toMatchObject({ extracted_data, actions: [], observation: 'observed_terminal' });
 		expect(enquiry).not.toHaveProperty('booking_success');

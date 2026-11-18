@@ -157,11 +157,13 @@ from src.handlers.call_helpers.readback import (
     CALLBACK_NOT_BOOKED_PREFIX,
     CALLBACK_NOT_MOVED_PREFIX,
     READBACK_WINDOW_TURNS,
+    CallbackTerms,
     ReadbackEvidence,
     ReadbackSpeech,
     callback_confirmation_line,
     readback_whisper,
     reads_back_callback_exactly,
+    spoken_tokens,
 )
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_debt import (
@@ -222,7 +224,11 @@ from src.infrastructure.speechkit import (
     SynthesizedSpeech,
     synthesize_timed_line,
 )
-from src.infrastructure.transcription import ClipTranscriptionUsage, transcribe_clip
+from src.infrastructure.transcription import (
+    ClipTranscriptionUsage,
+    transcribe_clip,
+    transcript_outruns_forwarded_speech,
+)
 from src.integrations.base import IntegrationOutcome
 from src.schemas.call import AssistantConfig, TeammateRef, covered_zone
 from src.services.billing import can_workspace_make_calls
@@ -318,8 +324,6 @@ CLIP_RESUME_WINDOW_S = 8.0
 CLIP_RESUME_LIMIT = 2
 WORDS_WAIT_MS = 1000
 CALLER_REPLAY_SECONDS = 30.0
-MAX_SPOKEN_CHARS_PER_SECOND = 30
-TRANSCRIPT_CHARS_SLACK = 6
 TOOL_SELECTION_DEADLINE = 6.0
 SENTENCE_END_PATTERN = re.compile(r"^.*[.!?…]", re.DOTALL)
 NO_REGREET_WHISPER = (
@@ -341,14 +345,6 @@ class CallbackAttempt:
     action: Literal[SideActionEnum.SCHEDULE_CALLBACK, SideActionEnum.CANCEL_CALLBACK]
     sequence: int | None
     awaiting_caller: bool
-
-
-@dataclass(frozen=True)
-class CallbackTerms:
-    callback_dt: datetime
-    asap: bool
-    target_number: str | None
-    committed_key: str
 
 
 class CallbackGapEnum(StrEnum):
@@ -394,12 +390,6 @@ class ProvisionalReplyEnum(StrEnum):
     DEFERRED = "deferred"
     REQUESTED = "requested"
     RETRACTED = "retracted"
-
-
-def transcript_outruns_forwarded_speech(text: str, forwarded_ms: float | None) -> bool:
-    if forwarded_ms is None:
-        return False
-    return len(text.strip()) > forwarded_ms / 1000 * MAX_SPOKEN_CHARS_PER_SECOND + TRANSCRIPT_CHARS_SLACK
 
 
 @dataclass(frozen=True)
@@ -4478,6 +4468,51 @@ class ControlPlaneMixin(ABC):
             or readback.terms.callback_dt <= utcnow()
         ):
             return None
+        first_reply = None
+        in_reply = True
+        timed_assent = False
+        for index in range(readback.after_sequence + 1, len(messages)):
+            row = messages[index]
+            if row.kind is not MessageKindEnum.SPEECH or not is_meaningful_transcript(row.content):
+                continue
+            if row.speaker is not SpeakerEnum.CALLER:
+                in_reply = False
+                continue
+            if in_reply and timed_assent:
+                return None
+            if first_reply is None:
+                first_reply = index
+            opening = re.match(r"\W*(нет|не|пожалуйста|мне|нам)\b", row.content, re.IGNORECASE)
+            if opening is None or not self._cp_caller_after_readback(readback, index):
+                continue
+            words = spoken_tokens(row.content)
+            if "не" in words:
+                command = [w for w in words if w not in {"нет", "пожалуйста", "мне", "нам"}]
+                match command:
+                    case ["не", ("звоните" | "перезвоните" | "перезванивайте")]:
+                        return None
+                    case ["не", ("надо" | "нужно"), ("звонить" | "перезванивать")]:
+                        return None
+            if not in_reply:
+                continue
+            if words == ["нет"]:
+                return None
+            if words[0] != "нет" or not any(w.isdecimal() for w in words):
+                continue
+            if first_reply != index or index != sequence or terms.asap:
+                return None
+            assent = re.fullmatch(
+                r"\s*(?:нет\s+(?:возражений|проблем)[\s,.!…–—-]+)+(?:пере)?звоните\s+в\s+([\w\s]+?)[\s.!…]*",
+                row.content,
+                re.IGNORECASE,
+            )
+            if assent is None:
+                return None
+            local = terms.callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE))
+            hour = spoken_tokens(assent[1])
+            if local.minute or (hour != [str(local.hour)] and not (local.hour > 12 and hour == [str(local.hour - 12)])):
+                return None
+            timed_assent = True
         return readback
 
     def _cp_callback_consent_sequence(

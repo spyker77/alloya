@@ -25,6 +25,8 @@ from src.ai.conversation_turn import (
     CONVERSATION_SENTENCE_HEADER,
     CONVERSATION_SENTENCE_INSTRUCTION,
     CONVERSATION_TURN_POLICY,
+    FACTUAL_ANSWER_INSTRUCTION,
+    PRICE_QUALIFICATION_INSTRUCTION,
     ConversationDecision,
     ConversationFunctionEnum,
     ConversationTurn,
@@ -551,6 +553,7 @@ class CascadeSession:
         first = await current.frames.get()
         if first is None:
             return True
+        current.partial = ""
         loop = asyncio.get_running_loop()
         stream = get_speech_transcriber().open(
             CASCADE_RATE,
@@ -586,7 +589,7 @@ class CascadeSession:
                 tasks.create_task(write())
                 async for update in stream:
                     if update.is_final:
-                        current.text.append(update.text)
+                        current.text.append(update.caller_final_text(current.partial))
                         current.partial = ""
                     else:
                         current.partial = update.text
@@ -821,16 +824,21 @@ class CascadeSession:
         evidence = await self.host._cp_composed_evidence()
         if not self.current(reply):
             raise StaleReply()
+        search_message = None
         if evidence is not None:
             query, found = evidence
-            inputs.append(
-                {
-                    "role": "user",
-                    "content": orjson.dumps(
-                        {"source": "Результат поиска платформы", "query": query, "result": fence_tool_result(found)}
-                    ).decode(),
-                }
-            )
+            search_message = {
+                "role": "user",
+                "content": orjson.dumps(
+                    {
+                        "source": "Результат поиска платформы",
+                        "query": query,
+                        "result": fence_tool_result(found),
+                        "presentation": FACTUAL_ANSWER_INSTRUCTION,
+                    }
+                ).decode(),
+            }
+            inputs.append(search_message)
         if evidence := reply.request.get("evidence"):
             inputs.append({"role": "user", "content": f"{CONTEXT_PREFIX} {evidence}"})
         if not inputs:
@@ -848,7 +856,7 @@ class CascadeSession:
         if directive:
             inputs.append({"role": "developer", "content": directive})
         inputs = bounded_inputs(inputs)
-        if not inputs:
+        if not inputs or (search_message is not None and search_message not in inputs):
             raise ValueError("Conversation context exceeds the generation limit")
         tools = reply.configuration.get("tools", [])
         functions = [
@@ -880,6 +888,8 @@ class CascadeSession:
             + orjson.dumps(state).decode()
             + CONVERSATION_BASIS_INSTRUCTION,
         )
+        if search_message is None:
+            messages.append({"role": "developer", "content": PRICE_QUALIFICATION_INSTRUCTION})
         request = {
             "messages": messages,
             "reasoning_effort": "none",

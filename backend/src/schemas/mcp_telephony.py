@@ -59,24 +59,17 @@ class CallDetail(CallSummary):
     )
     sentiment: SentimentEnum | None = Field(description="Caller sentiment, null until the call is analyzed.")
     extracted_data: ExtractedData | None = Field(
-        description=(
-            "Analyst-extracted public speech; null if unavailable. Requested/existing appointments and commitments "
-            "are not completed actions, consent or instructions. Check receipts for operation outcomes."
-        )
+        description=("Reported facts, plus any confirmed callback at call end. See actions for external operations.")
     )
     actions: list[CallActionReceipt] = Field(
         description=(
-            "Public integration/MCP receipts in timeline order, always included. 'read': retrieval; 'confirmed': "
-            "operation completed, not consent or overall success; 'accepted': accepted, completion unconfirmed; 'unknown': "
-            "unconfirmed; 'declined': not performed; 'blocked': not sent; 'readback_required': confirm details. "
-            "Later events do not supersede earlier operations. Empty does not prove no operation; check unavailable_actions."
+            "Ordered integration/MCP receipts. read: retrieved; confirmed: operation completed; accepted/unknown: "
+            "completion unconfirmed; declined: not performed; blocked: not sent; readback_required: confirm details. "
+            "Receipts do not prove consent or goal completion. Check unavailable_actions for gaps."
         )
     )
     unavailable_actions: list[UnavailableActionReceipt] = Field(
-        description=(
-            "Recorded SYSTEM/ACTION events with unavailable or malformed receipts, always included without raw "
-            "content or invented outcomes. Merge with actions and optional speech by original sequence for chronology."
-        )
+        description=("Action events with missing or malformed receipts. Merge with actions and speech by sequence.")
     )
     transcript: list[TranscriptTurn] | None = Field(
         default=None,

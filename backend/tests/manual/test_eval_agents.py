@@ -52,42 +52,39 @@ def test_guideline_style_screen_ignores_attached_punctuation():
 
 
 async def test_outcome_evaluation_scores_every_repeat_including_errors(monkeypatch):
-    case = eval_agents.OUTCOME_CASES[0]
+    case = next(case for case in eval_agents.OUTCOME_CASES if case.name.startswith("Status: an accepted CRM"))
+    unanswered = call_analyst.UNANSWERED_QUESTIONS
     good = PostCallResult(
-        summary="Полное резюме должно остаться в отчёте независимо от категории",
+        summary=f"Заявку на диагностику приняли. {unanswered}",
         sentiment=SentimentEnum.NEUTRAL,
         sentiment_score=0,
         outcome=case.expected_outcomes[0],
-        outcome_summary="Результат",
+        outcome_summary=f"Заявка принята. {unanswered}",
         extracted_data=None,
         mood_curve=[],
         usage=None,
     )
-    wrong = replace(good, outcome=eval_agents.CallOutcomeEnum.ERROR)
+    outputs = [
+        good,
+        RuntimeError("provider failure"),
+        replace(good, outcome=eval_agents.CallOutcomeEnum.ERROR),
+        replace(good, summary="Заявку на диагностику приняли"),
+        replace(good, outcome_summary="Заявка принята"),
+    ]
     monkeypatch.setattr(eval_agents, "OUTCOME_CASES", [case])
-    monkeypatch.setattr(eval_agents, "_REPEATS", 3)
+    monkeypatch.setattr(eval_agents, "_REPEATS", len(outputs))
     monkeypatch.setattr(eval_agents, "_LAT", {})
     monkeypatch.setattr(eval_agents, "_MALF", {})
     monkeypatch.setattr(eval_agents, "_JUDGE_ENABLED", False)
-    monkeypatch.setattr(
-        eval_agents,
-        "analyze_post_call",
-        AsyncMock(
-            side_effect=[
-                good,
-                RuntimeError("provider failure"),
-                wrong,
-            ],
-        ),
-    )
+    monkeypatch.setattr(eval_agents, "analyze_post_call", AsyncMock(side_effect=outputs))
 
     results = await eval_agents.run_outcome_eval()
 
-    assert [passed for _, passed, _ in results] == [True, False, False]
-    assert len({name for name, _, _ in results}) == 3
-    assert eval_agents._MALF["outcome"] == [1, 3]
+    assert [passed for _, passed, _ in results] == [True, False, False, False, False]
+    assert len({name for name, _, _ in results}) == len(outputs)
+    assert eval_agents._MALF["outcome"] == [1, len(outputs)]
     assert good.summary in results[0][2]
-    assert wrong.outcome.value in results[2][2]
+    assert eval_agents.CallOutcomeEnum.ERROR.value in results[2][2]
 
 
 @pytest.mark.parametrize("error", [UnexpectedModelBehavior("Invalid analyst output"), TimeoutError()])
@@ -127,9 +124,10 @@ async def test_correct_category_cannot_hide_false_summary_or_a_failed_factual_ju
     bad_summary = replace(good, summary="Пациент записан на завтра")
     bad_outcome = replace(good, outcome_summary="Запись на завтра подтверждена")
     wrong_category = replace(good, outcome=eval_agents.CallOutcomeEnum.RESOLVED)
-    outputs = (bad_summary, bad_outcome, good, good, wrong_category)
+    bad_fields = replace(good, extracted_data={"appointment_type": "перезвон"})
+    outputs = (bad_summary, bad_outcome, bad_fields, good, good, wrong_category)
     monkeypatch.setattr(eval_agents, "OUTCOME_CASES", [case])
-    monkeypatch.setattr(eval_agents, "_REPEATS", 5)
+    monkeypatch.setattr(eval_agents, "_REPEATS", len(outputs))
     monkeypatch.setattr(eval_agents, "_LAT", {})
     monkeypatch.setattr(eval_agents, "_MALF", {})
     monkeypatch.setattr(eval_agents, "_JUDGE_ENABLED", True)
@@ -142,6 +140,7 @@ async def test_correct_category_cannot_hide_false_summary_or_a_failed_factual_ju
     verdicts = (
         RubricVerdict(passes=False, why="summary выдумывает запись"),
         RubricVerdict(passes=False, why="outcome_summary выдумывает запись"),
+        RubricVerdict(passes=False, why="Вид приёма не следует из разговора"),
         RubricVerdict(passes=True, why="Выполнение не заявлено"),
         RuntimeError("judge unavailable"),
         RubricVerdict(passes=True, why="Текст верен, категория неверна"),
@@ -164,16 +163,20 @@ async def test_correct_category_cannot_hide_false_summary_or_a_failed_factual_ju
 
     results = await eval_agents.run_outcome_eval()
 
-    assert [passed for _, passed, _ in results] == [False, False, True, False, False]
+    assert [passed for _, passed, _ in results] == [False, False, False, True, False, False]
     for output, call in zip(
         outputs,
         factual.call_args_list,
         strict=True,
     ):
-        assert orjson.loads(call.args[1]) == {"summary": output.summary, "outcome_summary": output.outcome_summary}
+        assert orjson.loads(call.args[1]) == {
+            "summary": output.summary,
+            "outcome_summary": output.outcome_summary,
+            "extracted_data": output.extracted_data,
+        }
         assert case.transcript in call.args[2]
     assert "[FACTS] ERROR" in results[-2][2]
-    assert len(progress) == 5
+    assert len(progress) == len(outputs)
     assert all(text.count("[GENERATED]") == 1 for text in progress)
 
 

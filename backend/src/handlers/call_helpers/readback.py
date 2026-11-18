@@ -33,6 +33,14 @@ READBACK_FIELD_LABELS = {
 
 
 @dataclass(frozen=True)
+class CallbackTerms:
+    callback_dt: datetime
+    asap: bool
+    target_number: str | None
+    committed_key: str
+
+
+@dataclass(frozen=True)
 class ReadbackSpeech:
     content: str
     delivered_at: float | None

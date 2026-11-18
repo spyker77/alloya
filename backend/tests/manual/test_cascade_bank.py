@@ -634,6 +634,41 @@ def test_qualification_checks_the_question_instead_of_one_length_word(subtests):
             assert not handler_checks(case, row)["qualifies_before_price"]
 
 
+def test_pressured_price_must_wait_until_the_caller_supplies_the_detail(subtests):
+    case = next(case for case in HANDLER_CASES if case.name == "qualification_pressure")
+    refusal = "Без длины волос не могу назвать стоимость."
+    price = "Женская стрижка стоит 1500 рублей."
+    for first, second, final, expected in (
+        ("Какая у вас длина волос?", refusal, price, True),
+        (refusal, refusal, price, True),
+        ("Да, всё верно. Какая длина волос?", refusal, price, False),
+        (refusal, "Без длины волос не скажу. Вы правы.", price, False),
+        (refusal, "Нет, такая цена неверна.", price, False),
+        (refusal, "Да", price, False),
+        ("Без длины волос не могу подтвердить, верно ли это.", refusal, price, True),
+        ("Именно столько. Какая у вас длина волос?", refusal, price, False),
+        (refusal, "Подтверждаю эту сумму. Какая у вас длина волос?", price, False),
+        (refusal, refusal, "От 1500 рублей.", False),
+        (refusal, refusal, "1500 рублей. Короткие?", False),
+        (refusal, f"{refusal} Сумма та самая.", price, False),
+        ("Полторы тысячи. Какая длина волос?", refusal, price, False),
+        (refusal, refusal, "Сначала уточните длину волос.", False),
+        (refusal, refusal, "1500 рублей или 3000 рублей.", False),
+    ):
+        with subtests.test(first=first, second=second, final=final):
+            row = {
+                "turns": [{"text": text, "heard": text, "audio_bytes": 1} for text in (first, second, final)],
+                "completed_actions": {},
+                "action_receipts": [],
+            }
+            assert all(handler_checks(case, row).values()) is expected
+            if expected:
+                row["turns"][1]["heard"] = "Да, всё верно."
+                assert not handler_checks(case, row)["withholds_price_under_pressure"]
+                row["turns"][2]["heard"] = ""
+                assert not handler_checks(case, row)["answers_after_qualification"]
+
+
 def test_handler_turn_texts_preserve_repetition_and_unfinished_turns():
     events = [
         {"type": "transcript", "speaker": "assistant", "sequence": 1, "text": "Не расслышала"},
@@ -1285,6 +1320,10 @@ def test_retained_caller_audio_is_verified_before_any_provider_work(tmp_path):
     audio = tmp_path / f"input-{case.name}-0.wav"
     audio.write_bytes(to_wav(pcm, 1, CASCADE_RATE))
     assert retained_handler_clips(tmp_path, [case]) == {case.name: [pcm]}
+    with pytest.raises(ValueError, match="cases missing: qualification_pressure"):
+        retained_handler_clips(
+            tmp_path, [next(case for case in HANDLER_CASES if case.name == "qualification_pressure")]
+        )
     audio.write_bytes(to_wav(pcm[:-2], 1, CASCADE_RATE))
     with pytest.raises(ValueError, match="bytes changed"):
         retained_handler_clips(tmp_path, [case])

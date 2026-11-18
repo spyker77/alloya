@@ -166,6 +166,11 @@ conversation-quality finding; this instrument does not certify its absence by co
 Mixed-café reply attribution is likewise a keyword/window proxy, not a reason to reject a semantically valid paraphrase.
 The separate bystander-only suppression guard still gates its calls; the report does not mix these denominators.
 
+When comparing a release with production, match the clock and the caller's task first. The dashboard times the first
+eligible server audio. A closing reply and a factual answer can both produce a dashboard timing. For a release replay,
+keep the recording, direction, knowledge result and retrieval delay paired. Record cached and uncached input tokens
+and count repeated caller turns separately when describing the production sample.
+
 First audio may be filler, control speech or a greeting tail. Useful-answer onset/completion instead use the first complete
 answer-bearing clause selected by exact inclusive word references, including necessary qualifiers. An earlier wrong claim
 invalidates the result, rather than selecting the later correction as a fast success. The whole recognized clip must have

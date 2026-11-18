@@ -20,6 +20,14 @@ STT_LANGUAGE = "ru-RU"
 PARTIAL_EVENT = "partial"
 FINAL_EVENT = "final"
 CLIP_TRANSCRIPTION_TIMEOUT_SECONDS = 5.0
+MAX_SPOKEN_CHARS_PER_SECOND = 30
+TRANSCRIPT_CHARS_SLACK = 6
+
+
+def transcript_outruns_forwarded_speech(text: str, forwarded_ms: float | None) -> bool:
+    if forwarded_ms is None:
+        return False
+    return len(text.strip()) > forwarded_ms / 1000 * MAX_SPOKEN_CHARS_PER_SECOND + TRANSCRIPT_CHARS_SLACK
 
 
 class RecognitionModeEnum(StrEnum):
@@ -38,6 +46,21 @@ class TranscriptUpdate:
     text: str
     is_final: bool
     words: tuple[SpeechWord, ...] = ()
+
+    def caller_final_text(self, partial: str) -> str:
+        if not partial or len(self.words) < 2 or self.text != f"{partial} {partial}":
+            return self.text
+        middle = len(self.words) // 2
+        start, end = self.words[0].start_ms, self.words[middle - 1].end_ms
+        tail_start, tail_end = self.words[middle].start_ms, self.words[-1].end_ms
+        if (
+            0 <= start < tail_start < end <= tail_end
+            and not transcript_outruns_forwarded_speech(partial, end - start)
+            and transcript_outruns_forwarded_speech(partial, tail_end - tail_start)
+            and " ".join(word.text for word in self.words[:middle]) == partial
+        ):
+            return self.text[: len(partial)]
+        return self.text
 
 
 @dataclass

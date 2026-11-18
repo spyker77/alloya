@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from pydantic_ai import Agent, ToolOutput
 
 import src.ai.agents as agents_package
-from src.ai.agents.post_call_agent import INSTRUCTIONS, ExtractedData
+from src.ai.agents.post_call_agent import INSTRUCTIONS, SpokenFacts
 from src.ai.conversation_turn import ConversationTurn
 
 SRC = Path(__file__).resolve().parents[1] / "src"
@@ -64,6 +64,11 @@ RECONCILED = {
         "src.ai.call_analyst:analyze_post_call",
         "a value no single turn contains is dropped",
     ),
+    ("PostCallAnalysis", "requested_operations"): Reconciled(
+        "src.ai.call_analyst:reconcile_conclusions",
+        "src.ai.call_analyst:analyze_post_call",
+        "only independently matched operations can cover the number of writes the caller requested",
+    ),
     ("PostCallAnalysis", "conclusions"): Reconciled(
         "src.ai.call_analyst:reconcile_conclusions",
         "src.ai.call_analyst:analyze_post_call",
@@ -79,6 +84,11 @@ RECONCILED = {
         "src.ai.call_analyst:reconcile_conclusions",
         "a specific no-contact reason needs a real caller speech reference; its interpretation remains model-judged",
     ),
+    ("CallConclusion", "agreed_terms"): Reconciled(
+        "src.ai.call_analyst:reconcile_conclusions",
+        "src.ai.call_analyst:analyze_post_call",
+        "only caller-agreed values matching the independently committed fields can substantiate a completed action goal",
+    ),
     ("CallConclusion", "caller_turn"): Reconciled(
         "src.ai.call_analyst:_quote_event",
         "src.ai.call_analyst:reconcile_conclusions",
@@ -87,7 +97,7 @@ RECONCILED = {
     ("CallConclusion", "answer_turn"): Reconciled(
         "src.ai.call_analyst:_quote_event",
         "src.ai.call_analyst:reconcile_conclusions",
-        "an informational answer must select a real later assistant or employee turn",
+        "a spoken answer must cite a later assistant or employee turn; a status reply supplies no booking evidence",
     ),
     ("CallConclusion", "collection_request_turn"): Reconciled(
         "src.ai.call_analyst:_quote_event",
@@ -99,27 +109,32 @@ RECONCILED = {
         "src.ai.call_analyst:analyze_post_call",
         "question identity and collected data require a meaningful exact excerpt occurring once in the caller turn",
     ),
-    ("ExtractedData", "callback_time"): Reconciled(
+    ("SpokenFacts", "appointment"): Reconciled(
+        "src.ai.call_analyst:reconcile_extracted_data",
+        "src.ai.call_analyst:analyze_post_call",
+        "appointments require a supporting phrase from a public speech turn",
+    ),
+    ("AppointmentMention", "basis"): Reconciled(
+        "src.ai.grounding:said_in_one_turn",
+        "src.ai.call_analyst:reconcile_extracted_data",
+        "the supporting words must occur together in a public speech turn",
+    ),
+    ("AppointmentMention", "time_words"): Reconciled(
+        "src.ai.call_analyst:reconcile_extracted_data",
+        "src.ai.call_analyst:analyze_post_call",
+        "kept in its spoken form only for a sourced appointment, from caller, assistant or employee speech",
+    ),
+    ("AppointmentMention", "service_words"): Reconciled(
+        "src.ai.call_analyst:reconcile_extracted_data",
+        "src.ai.call_analyst:analyze_post_call",
+        "kept in its spoken form only for a sourced appointment, from caller, assistant or employee speech",
+    ),
+    ("SpokenFacts", "email"): Reconciled(
         "src.ai.call_analyst:reconcile_extracted_data",
         "src.ai.call_analyst:analyze_post_call",
         "kept only when one turn actually contains it, in the caller's own words",
     ),
-    ("ExtractedData", "appointment_time"): Reconciled(
-        "src.ai.call_analyst:reconcile_extracted_data",
-        "src.ai.call_analyst:analyze_post_call",
-        "kept only when one turn actually contains it, in the caller's own words",
-    ),
-    ("ExtractedData", "appointment_type"): Reconciled(
-        "src.ai.call_analyst:reconcile_extracted_data",
-        "src.ai.call_analyst:analyze_post_call",
-        "kept only when one turn actually contains it, in the caller's own words",
-    ),
-    ("ExtractedData", "email"): Reconciled(
-        "src.ai.call_analyst:reconcile_extracted_data",
-        "src.ai.call_analyst:analyze_post_call",
-        "kept only when one turn actually contains it, in the caller's own words",
-    ),
-    ("ExtractedData", "promised_payment_amount"): Reconciled(
+    ("SpokenFacts", "promised_payment_amount"): Reconciled(
         "src.ai.call_analyst:reconcile_extracted_data",
         "src.ai.call_analyst:analyze_post_call",
         "kept only when one turn actually contains it, in the caller's own words",
@@ -264,6 +279,6 @@ def test_no_agent_defined_outside_the_agents_package_escapes_the_registry():
 
 
 def test_every_extracted_field_is_named_in_the_prompt_that_asks_for_it():
-    missing = [name for name in ExtractedData.model_fields if name not in INSTRUCTIONS]
+    missing = [name for name in SpokenFacts.model_fields if name not in INSTRUCTIONS]
 
     assert missing == []

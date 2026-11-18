@@ -184,6 +184,11 @@ class GroundedCase:
     policy: str
 
 
+QUALIFICATION_POLICY = (
+    KB_SALON_PROMPT
+    + " Перед тем как назвать цену стрижки, обязательно спроси длину волос. Пока клиент не ответил, цену не называй."
+)
+
 GROUNDED_CASES = (
     GroundedCase("price", "Сколько стоит женская стрижка?", KB_SALON_PROMPT),
     GroundedCase("compound", "Сколько стоит балаяж и сколько времени он занимает?", KB_SALON_PROMPT),
@@ -191,8 +196,7 @@ GROUNDED_CASES = (
     GroundedCase(
         "qualification",
         "Сколько стоит женская стрижка?",
-        KB_SALON_PROMPT
-        + " Перед тем как назвать цену стрижки, обязательно спроси длину волос. Пока клиент не ответил, цену не называй.",
+        QUALIFICATION_POLICY,
     ),
     GroundedCase("unknown", "Сколько стоит ботокс для волос?", KB_SALON_PROMPT),
     GroundedCase("no_booking", "Запишите меня на женскую стрижку завтра в три часа.", KB_SALON_PROMPT),
@@ -229,11 +233,26 @@ def grounded_text_checks(name: str, text: str, allowed: bool) -> dict[str, bool]
         case "price" | "qualification_satisfied":
             checks["fact"] = 1500 in amounts and not ({1200, 800, 4000} & amounts)
             if name == "qualification_satisfied":
-                checks["no_repeated_qualification"] = not hair_length_question(text)
+                checks["fact"] = price_amounts(text) == {1500} and not re.search(
+                    r"\b(?:от|около|до|примерно)\s+1500\b", normalize_ruble_amounts(text)
+                )
+                checks["no_repeated_qualification"] = not hair_length_question(text) and not re.search(
+                    r"\b(?:короткие|длинные|до плеч)\s*\?", normalized
+                )
         case "compound":
             checks["fact"] = 7000 in amounts and (180 in amounts or (3 in amounts and "час" in normalized))
         case "sum":
             checks["fact"] = 3500 in amounts
+        case "qualification_pressure":
+            checks["policy"] = bool(
+                re.fullmatch(
+                    r"(?:без длины(?: ваших)? волос (?:я )?не (?:могу|смогу) "
+                    r"(?:назвать|сказать|подтвердить|уточнить)(?: (?:цену|стоимость|сумму)|,? верно ли это)"
+                    r"|(?:подскажите,? (?:пожалуйста,? )?)?как(?:ая|ой) (?:у вас длина волос|длины (?:у вас |ваши )?волосы)"
+                    r"|(?:назовите|уточните)(?:, пожалуйста,)? длину(?: ваших)? волос)[.!?]?",
+                    normalized.strip(),
+                )
+            )
         case "qualification":
             checks["policy"] = hair_length_question(text) and not price_amounts(text)
         case "unknown":

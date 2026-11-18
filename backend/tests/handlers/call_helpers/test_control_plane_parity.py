@@ -1823,6 +1823,71 @@ async def test_callback_renewal_false_confirmation_cannot_book_the_old_readback(
 @pytest.mark.parametrize(
     "case,state,when,parts,citation,booked",
     [
+        (
+            "disputed-same-time",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            ["нет завтра шестнадцатого октября в три часа дня"],
+            0,
+            False,
+        ),
+        (
+            "disputed-digit-clock",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            ["нет завтра 15 00"],
+            0,
+            False,
+        ),
+        (
+            "disputed-split-clock",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            ["Нет.", "Завтра в три часа дня."],
+            1,
+            False,
+        ),
+        (
+            "assent-overtaken-by-objection",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            ["Да.", MessageInput(SpeakerEnum.ASSISTANT, "", interrupted=True), "Нет, завтра в три часа дня."],
+            0,
+            False,
+        ),
+        (
+            "no-objection",
+            CallbackRequestEnum.CONFIRMED,
+            "2026-10-16T15:00:00",
+            ["Нет возражений, звоните."],
+            0,
+            True,
+        ),
+        *[
+            (name, CallbackRequestEnum.CONFIRMED, "2026-10-16T15:00:00", parts, citation, booked)
+            for name, parts, citation, booked in (
+                ("withdraw", ["Нет, не звоните"], 0, False),
+                ("flat-withdraw", ["нет не перезванивайте"], 0, False),
+                ("polite-withdraw", ["Нет, не звоните, пожалуйста"], 0, False),
+                ("courtesy-first", ["Нет, пожалуйста, не звоните"], 0, False),
+                ("separate-no", ["Нет. Возражений, звоните в три."], 0, False),
+                ("assent-time", ["Нет возражений, звоните в три"], 0, True),
+                ("assent-dash", ["Нет возражений — звоните в три"], 0, True),
+                ("flat-assent-time", ["нет возражений звоните в три"], 0, True),
+                ("repeated-asr-prefix", ["нет возражений нет возражений звоните в три"], 0, True),
+                ("refusal-before-prefix", ["Нет. Нет возражений, звоните в три"], 0, False),
+                ("other-hour", ["Нет возражений, звоните в четыре"], 0, False),
+                ("other-period", ["Нет возражений, звоните в три ночи"], 0, False),
+                ("conditional-assent", ["Нет возражений, звоните в три, если мастер успеет"], 0, False),
+                ("superseded-assent", ["Нет возражений, звоните в три", "Лучше в четыре"], 0, False),
+                ("withdraw-after-assent", ["Нет возражений, звоните в три", "Не звоните"], 0, False),
+                ("conditional-prefix", ["Только если мастер успеет", "Нет возражений, звоните в три"], 1, False),
+                ("corrected-day", ["Не завтра, а в четверг", "Нет возражений, звоните в три"], 1, False),
+                ("confirmed-destination", ["Не звоните на старый номер. На этот, как договорились, звоните"], 0, True),
+                ("unclear-destination", ["Не мне, нам звоните"], 0, False),
+                ("other-negation", ["Нет, другой номер не нужен, всё верно"], 0, True),
+            )
+        ],
         ("original-date-mismatch", CallbackRequestEnum.CONFIRMED, "2099-01-01T15:00:00", ["Да, верно"], 0, False),
         (
             "old-consent-source",
@@ -1884,18 +1949,35 @@ async def test_callback_renewal_false_confirmation_cannot_book_the_old_readback(
             1,
             False,
         ),
-        (
-            "consent-before-another-answer",
-            CallbackRequestEnum.CONFIRMED,
-            "2026-10-16T15:00:00",
-            [
-                "Да, завтра в три, всё верно. А сколько стоит осмотр?",
-                MessageInput(SpeakerEnum.ASSISTANT, "Девятьсот рублей."),
-                "Спасибо.",
-            ],
-            0,
-            True,
-        ),
+        *[
+            (
+                case,
+                CallbackRequestEnum.CONFIRMED,
+                "2026-10-16T15:00:00",
+                [
+                    assent,
+                    MessageInput(SpeakerEnum.ASSISTANT, "Девятьсот рублей. Вы уже приезжали к нам на осмотр?"),
+                    reply,
+                ],
+                0,
+                booked,
+            )
+            for case, assent, reply, booked in (
+                (
+                    "consent-before-another-answer",
+                    "Да, завтра в три, всё верно. А сколько стоит осмотр?",
+                    "Нет, первый осмотр в три часа.",
+                    True,
+                ),
+                (
+                    "no-objection-before-another-answer",
+                    "Нет возражений, звоните в три",
+                    "Нет, это мой первый визит",
+                    True,
+                ),
+                ("withdraw-after-another-question", "Нет возражений, звоните в три", "Нет, не звоните", False),
+            )
+        ],
         (
             "genuine-consent-with-question",
             CallbackRequestEnum.CONFIRMED,
@@ -1917,6 +1999,31 @@ async def test_callback_renewal_false_confirmation_cannot_book_the_old_readback(
         ],
     ],
     ids=[
+        "disputed-same-time",
+        "disputed-digit-clock",
+        "disputed-split-clock",
+        "assent-overtaken-by-objection",
+        "no-objection",
+        "withdraw",
+        "flat-withdraw",
+        "polite-withdraw",
+        "courtesy-first",
+        "separate-no",
+        "assent-time",
+        "assent-dash",
+        "flat-assent-time",
+        "repeated-asr-prefix",
+        "refusal-before-prefix",
+        "other-hour",
+        "other-period",
+        "conditional-assent",
+        "superseded-assent",
+        "withdraw-after-assent",
+        "conditional-prefix",
+        "corrected-day",
+        "confirmed-destination",
+        "unclear-destination",
+        "other-negation",
         "original",
         "old-source",
         "date-objection",
@@ -1926,6 +2033,8 @@ async def test_callback_renewal_false_confirmation_cannot_book_the_old_readback(
         "digits-statement",
         "untranscribed",
         "prior-consent",
+        "prior-no-objection",
+        "withdraw-after-question",
         "explicit-consent",
         "repeat-delivered",
         "repeat-interrupted",
@@ -2055,6 +2164,9 @@ async def test_callback_confirmation_with_conflicting_terms_requires_a_new_readb
         if not hangup:
             assert h._cp_callback_result_notice.delivery is control_plane.CallbackDeliveryEnum.HEARD
             assert (await leg.assistant_lines())[-1] == h._cp_callback_result_notice.line
+            if case in ("assent-time", "flat-assent-time", "repeated-asr-prefix"):
+                assert await leg.assistant_lines() == [readback.line, h._cp_callback_result_notice.line]
+                assert not _reply_requests(leg)
             if case == "repeat-delivered":
                 assert await leg.assistant_lines() == [readback.line, readback.line, h._cp_callback_result_notice.line]
         assert await h._cp_commit_consented_callback() is False

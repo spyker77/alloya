@@ -20,6 +20,7 @@ from src.ai.agents.post_call_agent import (
     CallConclusion,
     ConclusionKindEnum,
     PostCallAnalysis,
+    SpokenFacts,
     post_call_agent,
 )
 from src.ai.call_analyst import PostCallResult
@@ -1441,6 +1442,8 @@ async def _prepare_resolved_call_conversion(handler, monkeypatch):
         await db.commit()
     await persist_call_record(handler.call)
     analysis = PostCallAnalysis(
+        extracted_data=SpokenFacts(),
+        requested_operations=[],
         outcome=CallOutcomeEnum.RESOLVED,
         conclusions=[
             CallConclusion(
@@ -1523,6 +1526,17 @@ async def test_finalization_never_converts_without_resolved_analysis(committed_h
     elif case == "analysis_failed":
         await _save_resolved_call_exchange(handler, SpeakerEnum.ASSISTANT)
         agent.side_effect = RuntimeError("analysis unavailable")
+        stale = {
+            "summary": "Предыдущее неподтверждённое резюме",
+            "sentiment": SentimentEnum.POSITIVE,
+            "sentiment_score": 1,
+            "mood_curve": [{"score": 1, "caller_turn_index": 0}],
+        }
+        async with db_context() as db:
+            await db.execute(update(Call).where(Call.id == handler.call.id).values(**stale))
+            await db.commit()
+        for field, value in stale.items():
+            setattr(handler.call, field, value)
     await handler._cp_drain_history()
     handler.state.call_start_time = handler.call.started_at
     handler._save_recording = AsyncMock()
@@ -1546,6 +1560,8 @@ async def test_finalization_never_converts_without_resolved_analysis(committed_h
     assert saved.outcome is (
         CallOutcomeEnum.ANALYSIS_FAILED if case == "analysis_failed" else CallOutcomeEnum.NO_CONNECTION
     )
+    if case == "analysis_failed":
+        assert (saved.summary, saved.sentiment, saved.sentiment_score, saved.mood_curve) == (None, None, None, None)
     assert not events
 
 
@@ -1665,6 +1681,62 @@ async def test_first_resolved_call_failure_does_not_retry_analysis_or_billing(
     billing.assert_not_awaited()
 
 
+@pytest.mark.parametrize("analysis_available", [True, False])
+async def test_journal_persists_the_committed_time_after_a_correction(
+    committed_handler,
+    monkeypatch,
+    analysis_available,
+):
+    handler = committed_handler
+    messages = [
+        MessageInput(SpeakerEnum.CALLER, "Перезвоните завтра в три"),
+        MessageInput(SpeakerEnum.ASSISTANT, "Завтра в три?"),
+        MessageInput(SpeakerEnum.CALLER, "Нет, лучше в четыре"),
+        MessageInput(SpeakerEnum.ASSISTANT, "Перезвонить в четыре часа?"),
+        MessageInput(SpeakerEnum.CALLER, "Да, подтверждаю"),
+    ]
+    for message in messages:
+        await handler.update_call_messages(message)
+    await handler._cp_drain_history()
+    seed_callback(handler, "2026-11-17T13:00:00+00:00|")
+    analysis = PostCallAnalysis(
+        extracted_data=SpokenFacts(),
+        requested_operations=[ConclusionKindEnum.SCHEDULE_CALLBACK],
+        conclusions=[
+            CallConclusion(
+                kind=ConclusionKindEnum.SCHEDULE_CALLBACK,
+                request_summary="Попросил перезвонить",
+                caller_turn=1,
+                agreed_terms={"время": "2026-11-17 16:00", "телефон": None},
+                caller_excerpt="Нет, лучше в четыре",
+                answer_turn=None,
+                answer_summary=None,
+            )
+        ],
+        sentiment=SentimentEnum.NEUTRAL,
+        sentiment_score=0,
+        outcome=CallOutcomeEnum.RESOLVED,
+    )
+    agent = AsyncMock(return_value=SimpleNamespace(output=analysis, usage=RunUsage()))
+    monkeypatch.setattr(post_call_agent, "run", agent)
+    if not analysis_available:
+        monkeypatch.setattr(call_module, "analyze_post_call", AsyncMock(side_effect=RuntimeError("unavailable")))
+    await handler._run_post_call_analysis(EndCallReasonEnum.USER_HANGUP)
+    async with db_context() as db:
+        stored = await db.get(Call, handler.call.id)
+        assert stored.outcome_extracted_data == {
+            "scheduled_callback_at": "2026-11-17T13:00:00+00:00",
+            **({"callback_time": "Нет, лучше в четыре"} if analysis_available else {}),
+        }
+        if analysis_available:
+            assert '"schedule_callback":["время","телефон"]' in agent.await_args.args[0]
+            assert "2026-11-17 16:00" not in agent.await_args.args[0]
+            assert stored.outcome is CallOutcomeEnum.RESOLVED
+            assert "Назначен перезвон" in stored.summary
+        else:
+            assert stored.outcome is None
+
+
 @pytest.mark.parametrize(
     "has_receipt,has_callback,heard_confirmation,has_caller",
     [
@@ -1707,10 +1779,10 @@ async def test_post_call_analysis_persists_receipts_and_its_actual_model_tariff(
     summary = ". ".join(
         part
         for present, part in (
-            (has_caller, "Клиент попросил записать его завтра"),
+            (has_caller, "Собеседник: «Запишите меня завтра»"),
             (has_receipt, "Результат действия не подтверждён"),
             (has_callback, "Назначен перезвон"),
-            (has_caller and not has_receipt and not has_callback, "Подтверждений выполнения нет"),
+            (has_caller and not has_receipt, "Выполнение просьбы не подтверждено"),
         )
         if present
     )
@@ -1721,6 +1793,8 @@ async def test_post_call_analysis_persists_receipts_and_its_actual_model_tariff(
         prompts.append(prompt)
         return SimpleNamespace(
             output=PostCallAnalysis(
+                extracted_data=SpokenFacts(),
+                requested_operations=[ConclusionKindEnum.ACTION],
                 conclusions=[
                     CallConclusion(
                         kind=ConclusionKindEnum.ACTION,
@@ -1752,13 +1826,17 @@ async def test_post_call_analysis_persists_receipts_and_its_actual_model_tariff(
                 CostEvent.category == CostCategoryEnum.POST_CALL_ANALYSIS,
             )
         )
+    if has_callback:
+        assert stored.outcome_extracted_data == {
+            "scheduled_callback_at": handler._cp_callback_result_notice.terms.callback_dt.isoformat()
+        }
     assert stored.outcome is outcome
     assert stored.outcome_summary == outcome_summary
     assert stored.summary == summary
     assert len(actions) == has_caller + has_receipt + heard_confirmation
     assert len(prompts) == 1
     assert ('"outcome":"unknown"' in prompts[0]) is has_receipt
-    assert ('["schedule_callback"]' in prompts[0]) is has_callback
+    assert ('"schedule_callback":[' in prompts[0]) is has_callback
     assert callback not in prompts[0]
     assert cost.source == POST_CALL_MODEL
     assert cost.detail["usage"] == {
@@ -1845,18 +1923,18 @@ async def test_post_call_summary_reaches_persisted_telegram_and_email_projection
     await handler._cp_drain_history()
     expected_summary = (
         "Клиент уточнил стоимость консультации в салоне <Лён & шёлк>. Ассистент назвал стоимость консультации — 3200 рублей. "
-        "Попросил записать его завтра после обеда; до полудня он занят на работе и не может прийти утром, "
-        "поэтому утреннее время ему не подходит. Результат действия не подтверждён"
+        f"Собеседник: «{request.removesuffix('.')}». Результат действия не подтверждён"
     )
     expected_outcome_summary = (
         "Результат действия не подтверждён: 1. "
         "Клиент уточнил стоимость консультации в салоне <Лён & шёлк>. "
-        "Попросил записать его завтра после обеда; до полудня он занят на работе и не может прийти утром, "
-        "поэтому утреннее время ему не подходит. Подробности — в резюме"
+        f"Собеседник: «{request.removesuffix('.')}». Подробнее в резюме"
     )
     analyze = AsyncMock(
         return_value=SimpleNamespace(
             output=PostCallAnalysis(
+                extracted_data=SpokenFacts(),
+                requested_operations=[ConclusionKindEnum.ACTION],
                 conclusions=[
                     CallConclusion(
                         kind=ConclusionKindEnum.INFORMATION,

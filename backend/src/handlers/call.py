@@ -39,6 +39,7 @@ from src.enums.telephony import (
     CallStatusEnum,
     EndCallReasonEnum,
     MessageKindEnum,
+    SideActionEnum,
     SpeakerEnum,
     TurnPlacementEnum,
 )
@@ -1559,6 +1560,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def _run_post_call_analysis(self, end_call_reason: EndCallReasonEnum) -> None:
         messages = list(self.state.messages)
+        callback = self._cp_callback_result_notice
 
         analysis = None
         try:
@@ -1566,24 +1568,34 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 messages,
                 end_call_reason,
                 system_prompt=self.system_message,
-                completed_actions=dict(self._completed_side_actions),
+                completed_actions={
+                    action: callback.terms if callback and action is SideActionEnum.SCHEDULE_CALLBACK else None
+                    for action in self._completed_side_actions
+                },
             )
             self.call.outcome = analysis.outcome
             self.call.outcome_summary = analysis.outcome_summary
             self.call.outcome_extracted_data = analysis.extracted_data
-            if analysis.sentiment is not None:
-                self.call.summary = analysis.summary
-                self.call.sentiment = analysis.sentiment
-                self.call.sentiment_score = analysis.sentiment_score
-                self.call.mood_curve = [
-                    {"score": p.score, "caller_turn_index": p.caller_turn_index} for p in analysis.mood_curve
-                ]
+            self.call.summary = analysis.summary
+            self.call.sentiment = analysis.sentiment
+            self.call.sentiment_score = analysis.sentiment_score
+            self.call.mood_curve = (
+                [{"score": p.score, "caller_turn_index": p.caller_turn_index} for p in analysis.mood_curve]
+                if analysis.sentiment is not None
+                else None
+            )
             logger.info(
                 f"Call {self.call_id} outcome: {analysis.outcome.value}"
                 + (f", sentiment: {analysis.sentiment.value}" if analysis.sentiment is not None else "")
             )
         except Exception:
             logger.exception(f"Post-call analysis failed for call {self.call_id}")
+
+        if callback is not None:
+            self.call.outcome_extracted_data = {
+                **(self.call.outcome_extracted_data or {}),
+                "scheduled_callback_at": callback.terms.callback_dt.isoformat(),
+            }
 
         if analysis and analysis.usage:
             await CostService.record_chat_completion(

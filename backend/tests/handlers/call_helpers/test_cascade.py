@@ -25,7 +25,12 @@ from yandex.cloud.ai.tts.v3 import tts_pb2
 from src.ai.agents.call_end_agent import CallEnding
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.control import ControlOutcome
-from src.ai.conversation_turn import CONVERSATION_BASIS_INSTRUCTION, CONVERSATION_BASIS_MAX_CHARACTERS
+from src.ai.conversation_turn import (
+    CONVERSATION_BASIS_INSTRUCTION,
+    CONVERSATION_BASIS_MAX_CHARACTERS,
+    FACTUAL_ANSWER_INSTRUCTION,
+    PRICE_QUALIFICATION_INSTRUCTION,
+)
 from src.ai.eou.detector import EndOfUtterance
 from src.ai.models import STT_BILLING_BLOCK_SECONDS, VOICE_ANSWER_MODEL, Unit
 from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE, fence_tool_result
@@ -228,6 +233,14 @@ def _completion(speech, tool, finish):
     )
 
 
+def _turn_messages(request):
+    return [
+        item
+        for item in request["messages"]
+        if item != {"role": "developer", "content": PRICE_QUALIFICATION_INSTRUCTION}
+    ]
+
+
 def _sentence_request(request):
     assert "response_format" not in request
     assert request["tool_choice"] == "required" and request["parallel_tool_calls"] is False
@@ -412,7 +425,7 @@ async def test_native_generation_expires_platform_hints_without_losing_history_o
         reply = await _reply(owner, session)
         assert reply.text == "Стрижка стоит 1500 рублей."
         [request] = requests
-        system = [row["content"] for row in request["messages"] if row["role"] in {"system", "developer"}]
+        system = [row["content"] for row in _turn_messages(request) if row["role"] in {"system", "developer"}]
         assert len(system) == 3
         assert all(obsolete not in content for content in system)
         assert system[1:] == [supervisor, current]
@@ -1097,7 +1110,10 @@ async def test_composed_generation_uses_the_real_completion_and_accounts_usage_o
         assert requests[0]["store"] is False
         assert requests[0]["max_tokens"] == cascade.CASCADE_REPLY_MAX_TOKENS
         _sentence_request(requests[0])
-        assert requests[0]["messages"][1:] == [_speech_message("user", "caller", 0, "Сколько стоит?")]
+        assert requests[0]["messages"][1:] == [
+            _speech_message("user", "caller", 0, "Сколько стоит?"),
+            {"role": "developer", "content": PRICE_QUALIFICATION_INSTRUCTION},
+        ]
         state, offset = json.JSONDecoder().raw_decode(
             requests[0]["messages"][0]["content"].split("Текущее состояние платформы: ", 1)[1]
         )
@@ -1125,7 +1141,10 @@ def test_each_leg_files_composed_generation_where_its_realtime_usage_goes():
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("citation", ["omitted", "assistant", "caller"])
 async def test_native_callback_cites_only_caller_speech_retained_in_its_request(
-    monkeypatch, quiet_handler, factory, citation
+    monkeypatch,
+    quiet_handler,
+    factory,
+    citation,
 ):
     callback = CALLBACK | {"request_turn": {"omitted": 0, "assistant": 1, "caller": 2}[citation]}
     requests, _, synthesized = _providers(
@@ -1151,7 +1170,7 @@ async def test_native_callback_cites_only_caller_speech_retained_in_its_request(
     try:
         reply = await _reply(owner, session)
         await owner._cp_drain_costs()
-        assert [orjson.loads(item["content"])["turn"] for item in requests[0]["messages"][1:]] == [1, 2]
+        assert [orjson.loads(item["content"])["turn"] for item in _turn_messages(requests[0])[1:]] == [1, 2]
         origin = owner._cp_response_origins[reply.identity]
         assert origin.audio_admitted
         assert synthesized == ["Стрижка стоит 1500 рублей."]
@@ -1682,7 +1701,9 @@ async def test_native_callback_recovers_a_pre_readback_citation_without_repeatin
             return
         assert len(requests) == (1 if proposal == "healthy" else 2)
         if proposal == "recover":
-            assert "Consent must cite a caller turn after read-back turn 2" in requests[1]["messages"][-1]["content"]
+            assert (
+                "Consent must cite a caller turn after read-back turn 2" in _turn_messages(requests[1])[-1]["content"]
+            )
         assert owner._cp_create_callback.await_count == 1
         assert owner._cp_create_callback.await_args.args[0] == terms.callback_dt
         assert not synthesized
@@ -2189,7 +2210,7 @@ async def test_pending_question_recovery_admits_only_current_answers_on_the_nati
                 assert not owner.debt.take_remedy()
             directive = recovery.request["answer_instructions"]
             assert ("верни action=end" in directive) is caller_closes
-            assert requests[1]["messages"][-1 if not tools else -2] == {"role": "developer", "content": directive}
+            assert _turn_messages(requests[1])[-1 if not tools else -2] == {"role": "developer", "content": directive}
             assert directive not in session.configuration["instructions"]
             value = {"basis": "Условия компании учтены", "action": action, "actions": actions, "intent": intent}
             if actions:
@@ -3755,7 +3776,7 @@ async def test_accepted_question_replaces_held_answer_during_newer_input(
     generating, finish_coffee = asyncio.Event(), asyncio.Event()
 
     async def generate(**kwargs):
-        evidence = orjson.loads(kwargs["messages"][-1]["content"])
+        evidence = orjson.loads(_turn_messages(kwargs)[-1]["content"])
         submitted.append(evidence["query"])
         answer = evidence["result"].removeprefix("<tool_result>\n").removesuffix("\n</tool_result>")
         if evidence["query"] == coffee:
@@ -4258,7 +4279,7 @@ async def test_native_reply_context_keeps_evidence_and_instructions_separate(mon
         await asyncio.wait_for(session.reply.task, 2)
         assert session.reply.configuration["tools"] == tools
         assert (NO_EXTERNAL_WRITES_RULE in session.configuration["instructions"]) is (tool is None or not tool[1])
-        inputs = requests[0]["messages"][1:]
+        inputs = _turn_messages(requests[0])[1:]
         capability = requests[0]["messages"][0]
         assert capability["role"] == "system"
         assert (NO_EXTERNAL_WRITES_RULE in capability["content"]) is (tool is None or not tool[1])
@@ -4427,7 +4448,7 @@ async def test_native_retry_keeps_the_structured_contract_and_captured_tools(
                 assert receipt_audio_count is not None
                 assert owner.telephony.send_audio.await_count > receipt_audio_count
         _outcome_request(requests[0], ["lookup_slots"])
-        assert requests[0]["messages"][1:-1] == [_speech_message("user", "caller", 0, "Сколько стоит?")]
+        assert _turn_messages(requests[0])[1:-1] == [_speech_message("user", "caller", 0, "Сколько стоит?")]
         assert [item for item in canonical if item.get("role") == "user"] == [
             {"role": "user", "content": "Сколько стоит?", "speaker": SpeakerEnum.CALLER, "turn": 0}
         ]
@@ -4990,7 +5011,7 @@ async def test_invalid_native_decisions_supply_only_current_origin_correction(
         corrected = any("Исправь формат" in item.get("content", "") for item in requests[1]["messages"])
         assert corrected is (boundary == "retry" and invalid != "generic-value-error")
         if invalid == "control-speech":
-            assert "Control and speech are separate outcomes" in requests[1]["messages"][-1]["content"]
+            assert "Control and speech are separate outcomes" in _turn_messages(requests[1])[-1]["content"]
             assert session.reply.control.action is ControlAction.STAY
             assert session.reply.control.actions == [SideActionEnum.CANCEL_CALLBACK]
         audible = boundary == "retry" and invalid != "generic-value-error"
@@ -5067,8 +5088,8 @@ async def test_repeated_invalid_replies_replace_feedback_without_mutating_the_ca
             assert reply.request == captured and command["response"] == captured
             assert reply.request is not command["response"]
             _sentence_request(requests[-1])
-            assert requests[-1]["messages"][-1]["role"] == "developer"
-            directive = requests[-1]["messages"][-1]["content"]
+            assert _turn_messages(requests[-1])[-1]["role"] == "developer"
+            directive = _turn_messages(requests[-1])[-1]["content"]
             assert directive.count(captured["instructions"]) == 1
             assert directive.count("Исправь формат") == int(attempt in (1, 2))
             if attempt in (1, 2):
@@ -5098,7 +5119,7 @@ async def test_repeated_invalid_replies_replace_feedback_without_mutating_the_ca
         owner.debt.continuation_expected = True
         continued = await _reply(owner, session)
         assert continued.settled_at_request and continued.request == {}
-        assert not [item for item in requests[-1]["messages"][1:] if item["role"] == "developer"]
+        assert not [item for item in _turn_messages(requests[-1])[1:] if item["role"] == "developer"]
         assert captured["instructions"] not in requests[-1]["messages"][0]["content"]
         _outcome_request(requests[-1], [LOOKUP["name"]])
         assert synthesized == [answer] * 3
@@ -5122,8 +5143,8 @@ async def test_the_outcome_rule_reaches_only_the_reply_it_governs(monkeypatch, q
             lambda: True,
         )
         await asyncio.wait_for(session.reply.task, 2)
-        assert requests[0]["messages"][-1]["role"] == "developer"
-        assert "не утверждай ни успех, ни отказ" in requests[0]["messages"][-1]["content"]
+        assert _turn_messages(requests[0])[-1]["role"] == "developer"
+        assert "не утверждай ни успех, ни отказ" in _turn_messages(requests[0])[-1]["content"]
         assert "не утверждай ни успех, ни отказ" not in session.configuration["instructions"]
         await owner._cp_send_provider(session, {"type": "input_audio_buffer.commit"})
         owner.state.messages.append(MessageInput(SpeakerEnum.CALLER, "А на выходных?"))
@@ -5131,7 +5152,7 @@ async def test_the_outcome_rule_reaches_only_the_reply_it_governs(monkeypatch, q
         owner.turn.mark_response_requested()
         await session.send({"type": "response.create"})
         await asyncio.wait_for(session.reply.task, 2)
-        assert not [item for item in requests[1]["messages"][1:] if item.get("role") == "developer"]
+        assert not [item for item in _turn_messages(requests[1])[1:] if item.get("role") == "developer"]
         assert "не утверждай ни успех, ни отказ" not in requests[1]["messages"][0]["content"]
     finally:
         await session.close()
@@ -5402,7 +5423,7 @@ async def test_native_tool_outcome_recovery_preserves_the_vendor_fence_until_new
             assert not notes and not synthesized
             _sentence_request(requests[0])
             original_directive = first.request["instructions"]
-            assert requests[0]["messages"][-1] == {"role": "developer", "content": original_directive}
+            assert _turn_messages(requests[0])[-1] == {"role": "developer", "content": original_directive}
             if boundary == "reconnect-adopted":
                 assert admitted.caller_source == (len(owner.state.messages) - 1, "Приеду на велосипеде")
                 assert any("Приеду на велосипеде" in item.get("content", "") for item in requests[0]["messages"])
@@ -5608,10 +5629,10 @@ async def test_pending_answer_survives_native_tool_and_callback_continuations(
                     )
                     assert result.request["answer_instructions"] == directive
                     assert directive in next(
-                        row["content"] for row in reversed(requests[-1]["messages"]) if row["role"] == "developer"
+                        row["content"] for row in reversed(_turn_messages(requests[-1])) if row["role"] == "developer"
                     )
                     if command.get("response", {}).get("instructions"):
-                        assert command["response"]["instructions"] in requests[-1]["messages"][-1]["content"]
+                        assert command["response"]["instructions"] in _turn_messages(requests[-1])[-1]["content"]
                     if boundary != "read":
                         assert result.request["tool_choice"] == "none"
                         _sentence_request(requests[-1])
@@ -5622,7 +5643,7 @@ async def test_pending_answer_survives_native_tool_and_callback_continuations(
                     if boundary == "unknown" and not answers:
                         retried = await _reply(owner, session)
                         assert retried.completion_status is CompletionStatusEnum.FAILED
-                        current_directive = requests[-1]["messages"][-1]["content"]
+                        current_directive = _turn_messages(requests[-1])[-1]["content"]
                         assert current_directive.count(directive) == 1
                         assert current_directive.count(command["response"]["instructions"]) == 1
                         await session.send(
@@ -5638,7 +5659,7 @@ async def test_pending_answer_survives_native_tool_and_callback_continuations(
                         newer = await _reply(owner, session)
                         assert newer.completion_status is CompletionStatusEnum.COMPLETED
                         assert newer.request == {"answer_instructions": directive}
-                        assert requests[-1]["messages"][-2] == {"role": "developer", "content": directive}
+                        assert _turn_messages(requests[-1])[-2] == {"role": "developer", "content": directive}
                         assert synthesized == [answer]
                     owner.state.messages.append(MessageInput(SpeakerEnum.CALLER, "Спасибо, всё понятно"))
                     owner._cp_on_accepted_caller_turn()
@@ -5679,7 +5700,7 @@ async def test_a_tool_exchange_keeps_its_place_and_the_next_question_stays_last(
         owner.state.messages.append(MessageInput(SpeakerEnum.CALLER, "А сколько стоит стрижка?"))
         owner._cp_caller_turns += 1
         await _reply(owner, session)
-        later = requests[-1]["messages"][1:-1]
+        later = _turn_messages(requests[-1])[1:-1]
         assert later == [
             _speech_message("user", "caller", 0, "Сколько стоит?"),
             {
@@ -5896,6 +5917,7 @@ async def test_native_mcp_round_trip_preserves_real_wire_outcomes_and_playground
                         "source": "Результат поиска платформы",
                         "query": "Сколько стоит?",
                         "result": fence_tool_result("Доступных сведений для ответа нет"),
+                        "presentation": FACTUAL_ANSWER_INSTRUCTION,
                     }
                 ]
                 assert all(
@@ -6057,7 +6079,7 @@ async def test_a_context_note_without_an_id_reaches_the_next_reply_in_place(monk
         owner.state.messages.append(MessageBuilder.dtmf_input_message("123"))
         await owner._cp_inject_context(session, note)
         await _reply(owner, session)
-        assert requests[0]["messages"][1:][-2:] == [
+        assert _turn_messages(requests[0])[1:][-2:] == [
             _speech_message("user", "caller", 1, "[DTMF ввод: 123]"),
             {"role": "user", "content": note},
         ]
@@ -6107,7 +6129,8 @@ async def test_composed_grounding_uses_the_planes_bounded_prefetched_search(
         await _reply(owner, session)
         assert len(requests) == 1
         assert searches == ([] if backend == "no-store" else [("vs_1", "Сколько стоит?")])
-        messages = requests[0]["messages"][1:]
+        assert sum(item["content"].count(PRICE_QUALIFICATION_INSTRUCTION) for item in requests[0]["messages"]) == 1
+        messages = _turn_messages(requests[0])[1:]
         assert not any(item.get("tool_calls") or item["role"] == "tool" for item in messages)
         grounded = [
             orjson.loads(item["content"])
@@ -6116,7 +6139,8 @@ async def test_composed_grounding_uses_the_planes_bounded_prefetched_search(
         ]
         assert len(grounded) == (0 if backend == "no-store" else 1)
         if grounded:
-            assert set(grounded[0]) == {"source", "query", "result"}
+            assert set(grounded[0]) == {"source", "query", "result", "presentation"}
+            assert grounded[0]["presentation"] == FACTUAL_ANSWER_INSTRUCTION
             assert grounded[0]["query"] == "Сколько стоит?"
             assert grounded[0]["source"] == "Результат поиска платформы"
         if backend == "prefetched":
@@ -6246,7 +6270,7 @@ async def test_input_bound_grounding_starts_early_but_only_adopts_the_admitted_q
             assert current.knowledge is None
             if update_before_close:
                 assert owner._cp_kb_prefetch.task is refreshed.task
-            assert orjson.loads(requests[0]["messages"][-1]["content"])["result"] == fence_tool_result(
+            assert orjson.loads(_turn_messages(requests[0])[-1]["content"])["result"] == fence_tool_result(
                 "Стоимость — 1500 ₽"
             )
             assert synthesized == ["Стоимость — 1500 рублей."]
@@ -6356,7 +6380,7 @@ async def test_first_recognition_update_after_commit_starts_only_the_current_inp
             assert owner._cp_kb_prefetch is not None and owner._cp_kb_prefetch.task is prepared.task
             assert current.knowledge is None and searches == [("vs_late_input", question)]
             assert len(requests) == 1
-            assert orjson.loads(requests[0]["messages"][-1]["content"])["result"] == fence_tool_result(
+            assert orjson.loads(_turn_messages(requests[0])[-1]["content"])["result"] == fence_tool_result(
                 "Стоимость — 1500 ₽"
             )
             assert synthesized == [answer] and leg.audio_emitted()
@@ -6493,7 +6517,7 @@ async def test_a_caller_revision_during_grounding_retires_the_admitted_input_sna
             caller_inputs = [row["content"] for row in requests[0]["messages"] if row.get("role") == "user"]
             assert _speech_message("user", "caller", 0, revision)["content"] in caller_inputs
             assert _speech_message("user", "caller", 0, question)["content"] not in caller_inputs
-            assert orjson.loads(requests[0]["messages"][-1]["content"])["result"] == fence_tool_result(
+            assert orjson.loads(_turn_messages(requests[0])[-1]["content"])["result"] == fence_tool_result(
                 "Двенадцать лицензий — 12000 ₽"
             )
             assert synthesized == [answer] and leg.audio_emitted()
@@ -6874,6 +6898,58 @@ async def test_recognition_keeps_resumed_speech_in_its_original_acoustic_input(m
                             finish.set()
                             await session.close()
                             await owner._cp_drain_costs()
+
+
+async def test_recognition_keeps_corroborated_final_words_and_genuine_repetitions(monkeypatch, quiet_handler):
+    monkeypatch.setattr(CostService, "record_cost", AsyncMock())
+    phrase = "сколько стоит детская стрижка"
+    words = tuple(
+        SpeechWord(text, start, end)
+        for text, (start, end) in zip(
+            phrase.split(), [(1160, 1392), (1439, 1660), (1719, 2006), (2060, 2343)], strict=True
+        )
+    )
+    tail = tuple(
+        SpeechWord(text, start, end)
+        for text, (start, end) in zip(
+            phrase.split(), [(2300, 2440), (2460, 2560), (2580, 2600), (2600, 2600)], strict=True
+        )
+    )
+    repeated = tuple(SpeechWord(w.text, w.start_ms + 1500, w.end_ms + 1500) for w in words)
+    refusal = "нет не перезванивайте"
+    doubled = f"{phrase} {phrase}"
+    updates = [
+        TranscriptUpdate(phrase, False),
+        TranscriptUpdate(doubled, True, words + tail),
+        TranscriptUpdate(phrase, False),
+        TranscriptUpdate(doubled, True, words + repeated),
+        TranscriptUpdate(phrase, False),
+        TranscriptUpdate(f"{phrase} {refusal}", True, (*words, SpeechWord(refusal, 2300, 2600))),
+        TranscriptUpdate(doubled, True, words + tail),
+    ]
+
+    class Recognizer:
+        async def send(self, pcm):
+            pass
+
+        async def finish(self):
+            pass
+
+        async def __aiter__(self):
+            for update in updates:
+                yield update
+
+    _recognizer(monkeypatch, Recognizer)
+    session = _session(_owner(make_call_handler, quiet_handler))
+    try:
+        await session.append(bytes(960))
+        await session.send({"type": "input_audio_buffer.commit"})
+        event, consumed = await asyncio.wait_for(session.events.get(), 1)
+        consumed.set()
+        assert not event["incomplete"]
+        assert event["transcript"] == " ".join((phrase, doubled, f"{phrase} {refusal}", doubled))
+    finally:
+        await session.close()
 
 
 async def test_recognition_rotates_streams_but_publishes_one_caller_utterance(monkeypatch, quiet_handler):
@@ -7569,13 +7645,22 @@ async def test_invalid_provider_usage_never_becomes_a_known_zero_cost(monkeypatc
     await session.close()
 
 
-async def test_evicted_context_is_not_an_empty_opening_or_a_paid_generation(monkeypatch, quiet_handler):
+@pytest.mark.parametrize("recovery_instruction", [None, "Ответь на оставшийся вопрос"])
+async def test_evicted_context_is_not_an_empty_opening_or_a_paid_generation(
+    monkeypatch,
+    quiet_handler,
+    recovery_instruction,
+):
     requests, _, synthesized = _providers(monkeypatch, "response.completed", "Неправильный ответ", None)
-    monkeypatch.setattr(cascade, "CASCADE_CONTEXT_LIMIT", 1)
     owner = _owner(make_web_handler, quiet_handler)
     session = _session(owner)
+    command = {"type": "response.create"}
+    if recovery_instruction:
+        owner._cp_composed_evidence = AsyncMock(return_value=("Сколько стоит?", "Цена " * 100))
+        command["response"] = {"instructions": recovery_instruction}
+    monkeypatch.setattr(cascade, "CASCADE_CONTEXT_LIMIT", 160 if recovery_instruction else 1)
     try:
-        reply = await _reply(owner, session)
+        reply = await _requested_reply(owner, session, command)
         await owner._cp_drain_costs()
         assert not reply.generations
         assert not requests
@@ -7611,7 +7696,7 @@ async def test_a_composed_answer_has_no_parallel_generator_continuation_or_repla
         assert reply.text == "Цена для десяти лицензий — 1500 рублей."
         assert len(requests) == 1
         assert synthesized == [reply.text]
-        assert requests[0]["messages"][-1] == _speech_message("user", "caller", 2, "Десять, не девять")
+        assert _turn_messages(requests[0])[-1] == _speech_message("user", "caller", 2, "Десять, не девять")
         assert session.anchored == []
         assert not session.calls
         assert not owner._reconnect_requested

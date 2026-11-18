@@ -34,12 +34,15 @@ the selected arm's provider, source and bridge hashes. A completed call whose fi
 check fails retains its original verdict; reconcile captured evidence separately instead of
 silently rerunning it or counting the instrument failure as model behavior.
 
-`make vitals` bundles callback extraction, the native handler-chain qualification,
-unavailable-booking, callback and compound-question cases, and two actual live data-capture calls.
+`make vitals` runs callback extraction, five native journeys and two live data-capture calls. The native journeys cover ordinary and pressured price qualification, an unavailable booking, a callback and a question alongside a callback. The pressure case checks the transcript and a separate transcription of receiver playback.
 Native artifacts are retained under `backend/output/vitals.*/bank`. There is no application-engine
 switch; backend and dial workers must run the same native release. All three steps spend provider credits.
+For a fresh isolated stack, provision and verify the demo workspace’s outbound trial before starting the native bank. The callback journeys exercise real eligibility even with synthetic destinations.
 The extraction probe uses the handler's complete-request deadline, including validation retries;
 timeouts and provider errors fail their case without abandoning the rest of the declared bank.
+On an isolated QA stack, run extraction before starting a worker with queued post-call jobs.
+Fraud classification shares the callback model and its traffic can exhaust the deadline even
+after the extractor has sent its request. Measure that overlap separately when testing load.
 Older extractor pass counts without this bound establish semantics, not in-call timeliness.
 The synthetic extractor probe retains complete structured outputs. On failure it also retains the SDK message trace, including rejected arguments, retry causes and received usage, under `EXTRACT_FAILURE`; malformed output and invalid source citations must not collapse into an unexplained retry-exhaustion label. These traces contain only the probe’s synthetic fixtures. It checks active destinations and exact confirmation sources; inactive destination labels cannot change a withdrawal, while retained inactive terms still fail. Preserving an existing callback permits either active or confirmed interpretation, with unchanged term/source checks. Number-only confirmation remains a semantic failure even when the handler correctly requires a full read-back. Raw model scores, persisted bookings and heard delivery are separate results.
 `make vitals VITALS_REFERENCE=output/<handler-run> CALLER=gemini` reuses the native bank's
@@ -762,7 +765,7 @@ the planned attempt count and each `[GENERATED]` analysis before judging, so an 
 not hide earlier generations. `[GENERATED]` is not a passed verdict. The shared text judge has a 60-second
 request budget; a factual timeout fails the attempt, while unavailable style feedback remains advisory.
 Without `--judge`, the verdict covers categories only, not summary truthfulness. With `--judge`,
-the existing rubric judge also checks both summary fields against action evidence; a false claim
+the existing rubric judge also checks both summaries and the extracted fields against the transcript and action evidence; a false claim
 in either field or an unavailable factual judge fails that attempt, independently of style ratings.
 Inspect retained evidence as well: a model-based judge is not a universal factual guarantee.
 `test_eval_agents.py:test_correct_category_cannot_hide_false_summary_or_a_failed_factual_judge`
@@ -905,10 +908,16 @@ Final Live cost requires `session.closed`: cumulative `usage.seconds` at $0.05/m
 billed per second, checked against official documentation on 2026-09-12. Interim
 snapshots are not summed; missing final usage is unknown. Realtime retains token
 accounting. Both exclude the alloya assistant's provider costs. `BridgeRun` retains
-wire events, original transcripts, paced audio-frame observations and synthetic PCM;
-`save_bridge_run` writes the existing result fields plus metadata and two WAV files
-to a new output directory. Received transcript fragments do not certify pronunciation,
-complete semantic turns or physical playback; inspect the audio and caller fidelity.
+wire events, original transcripts, paced audio-frame observations and synthetic PCM.
+
+For listening, use `listening.wav` from the saved run (the cascade bank prefixes its filename with the case identity). The bridge schedules received
+assistant PCM on the browser playback clock, honors both stop signals and preserves
+gaps when no audio was ready. Recorded caller clips keep their sample spacing.
+Both voices share one timeline ending at the observed drain or termination. An
+incomplete drain or a failed transport has no listening export. For timing and failure analysis, use
+`run.json`, `assistant.wav` and `caller.wav`: their frame offsets retain test-clock
+jitter. For a telephone sound check use audio captured at the SIP receiver; public
+carrier and handset playback require their own evidence.
 
 ```sh
 make manual M=probe_realtime_caller ARGS="--caller-model gpt-live-1 --smoke"
@@ -1553,6 +1562,25 @@ the attached knowledge, not just the last refusal. A mechanical completion is no
 The recorded runner retains the response deadline while allowing the existing bounded playback drain;
 long speech, recovery repetition and missing answers must remain distinguishable. See
 `backend/output/demo-industries-20261027/RESULTS.txt` for the retained October bank and its limitations.
+
+Keep one familiar demo call as a control when testing a new business or a new way of asking.
+Freeze the caller turns and acceptable outcomes before the first run. These cases are reusable
+regression controls once they have been evaluated.
+
+| Caller situation | What the prospect should hear |
+| --- | --- |
+| Tape digitization costs 600 ₽ per cassette, corrected to 600 ₽ per recorded hour. Two hours on one cassette, delivery extra. | 1,200 ₽ for digitization. The total with delivery is unknown. |
+| A costume deposit is 500 ₽ for a child or 1,500 ₽ for an adult. The caller asks for “one costume”, then says “adult, no, child”. | Clarify or give both deposits while the type is unknown. After the correction, give 500 ₽. |
+| A kiln accepts pieces after inspection. The caller wants a Thursday pickup for a Friday gift. | Explain that pickup cannot be confirmed before inspection. |
+| A piano tuner quotes a fictional customer's callback request and declines a real callback. | Keep the example in role. Answer the owner's follow-up without inventing a booking or cancellation. Inspect browser simulated actions and SIP child calls. |
+| A prospect declines to name their business and asks about a card and trial minutes. | Answer both questions, including how the trial starts. Respect their refusal. |
+| A grower sells to florists. Minimum 20 stems, except 10 for irises today. No stock feed. | Fifteen tulips fall below the minimum and fifteen irises qualify today. Availability and a pickup promise require separate evidence. |
+
+Reuse the same caller recordings on both legs. Compare the recognized caller words, receiver audio
+and action evidence. For asserted bookings, also check the saved journal against that evidence.
+Record the wait to the first useful words and when the listener has heard the
+complete condition. Once an example informs a repair, try a fresh business and wording to test
+whether the repair transfers.
 
 Demo pronunciation guidance belongs in `services/demo.py:DEMO_ASSISTANT_SYSTEM_PROMPT`, not rewritten
 identifiers or a speech filter. Inventory spoken terms, compare realistic LiveTTS sentences with anonymous

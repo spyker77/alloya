@@ -626,6 +626,7 @@ async def test_get_call_protocol_preserves_public_action_evidence(
         outcome_extracted_data={
             "appointment_time": "завтра после трёх",
             "appointment_type": "диагностика подвески",
+            "callback_time": "лучше после трёх",
             "internal_prompt": "private instructions",
         },
     )
@@ -801,11 +802,22 @@ async def test_get_call_protocol_preserves_public_action_evidence(
         assert result.structured_content["result"]["actions"] == []
         assert result.structured_content["result"]["unavailable_actions"] == []
         extracted = result.structured_content["result"]["extracted_data"]
+        assert extracted["callback_time"] == "лучше после трёх"
+        assert extracted["scheduled_callback_at"] is None
         assert extracted["appointment_time"] == "завтра после трёх"
         assert extracted["appointment_type"] == "диагностика подвески"
         assert "internal_prompt" not in extracted
         assert "private" not in result.model_dump_json()
         assert list(LocalToolValidator(schema).iter_errors(result.structured_content)) == []
+        empty.outcome_extracted_data = {
+            **empty.outcome_extracted_data,
+            "scheduled_callback_at": "2026-11-17T13:00:00+00:00",
+        }
+        await db_session.commit()
+        booked = await session.call_tool("get_call", {"call_id": str(empty.id)})
+        booked_data = booked.structured_content["result"]["extracted_data"]
+        assert booked_data["callback_time"] == extracted["callback_time"]
+        assert booked_data["scheduled_callback_at"] == "2026-11-17T13:00:00Z"
         for malformed in ({"appointment_time": {"private": "legacy"}}, {"email": "x" * 255}):
             empty.outcome_extracted_data = malformed
             await db_session.commit()

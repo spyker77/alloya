@@ -8,8 +8,8 @@ import pytest
 
 from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers.cascade import CascadeSession
-from src.handlers.call_helpers.control_plane import transcript_outruns_forwarded_speech
 from src.handlers.call_helpers.messages import revises_transcript
+from src.infrastructure.transcription import transcript_outruns_forwarded_speech
 from tests.e2e import fake_yandex
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ, attenuate, mix, rms, speech_like_pcm
 from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm

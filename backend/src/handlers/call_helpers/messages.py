@@ -1,5 +1,6 @@
 import re
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import islice
@@ -24,7 +25,7 @@ class MessageInput:
     interrupted: bool = False
 
 
-def last_caller_sequence(messages: list[MessageInput]) -> int | None:
+def last_caller_sequence(messages: Sequence[MessageInput]) -> int | None:
     return next(
         (index for index in range(len(messages) - 1, -1, -1) if messages[index].speaker is SpeakerEnum.CALLER),
         None,

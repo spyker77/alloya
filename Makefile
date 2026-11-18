@@ -155,7 +155,14 @@ manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — 
 	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
 	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.$(M) $(ARGS)
 
+VITALS_HANDLER_CASES = qualification qualification_pressure no_booking callback callback_question
+
 vitals:  ## Native voice vitals: extractor, outcome gate and 2 live capture calls (REAL spend; Gemini Live caller by default)
+ifdef VITALS_REFERENCE
+	@uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -c \
+	  'import sys; from pathlib import Path; from tests.manual._cascade_bank import HANDLER_CASES, retained_handler_clips; retained_handler_clips(Path(sys.argv[1]), [case for case in HANDLER_CASES if case.name in sys.argv[2:]])' \
+	  "$(abspath $(VITALS_REFERENCE))" $(VITALS_HANDLER_CASES)
+endif
 	@red=""; \
 	echo "── 1/3 callback extractor (real agent model) ──"; \
 	uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.probe_callback_extract || red="$$red extractor"; \
@@ -165,8 +172,8 @@ vitals:  ## Native voice vitals: extractor, outcome gate and 2 live capture call
 		DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 		REDIS_URL="redis://localhost:6379/0" \
 		uv run --directory backend dotenv -f "$(CURDIR)/.env" run --no-override -- python -u -m tests.manual.probe_speechkit_matrix \
-		  --lane handler-chain --handler-arms cascade --handler-cases qualification no_booking callback callback_question \
-		  --repeats 1 $(if $(VITALS_REFERENCE),--reference "$(VITALS_REFERENCE)") --output "$$artifact/bank" || red="$$red native-outcomes"; \
+		  --lane handler-chain --handler-arms cascade --handler-cases $(VITALS_HANDLER_CASES) \
+		  --repeats 1 $(if $(VITALS_REFERENCE),--reference "$(abspath $(VITALS_REFERENCE))") --output "$$artifact/bank" || red="$$red native-outcomes"; \
 	else echo "Native evidence directory could not be created"; red="$$red native-outcomes"; fi; \
 	echo "── 3/3 data capture over a live /web-call ──"; \
 	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
