@@ -43,7 +43,7 @@ from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
 from src.infrastructure.transcription import RecognitionModeEnum, TranscriptUpdate
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from tests.handlers._factories import make_web_handler
-from tests.manual import _cascade_bank
+from tests.manual import _cascade_bank, _generation_observer
 from tests.manual._caller_stream import AudioBuffer
 from tests.manual._cascade_bank import (
     HANDLER_CASES,
@@ -74,7 +74,9 @@ BOOKED = callback_scheduled_line(
 
 
 @pytest.mark.parametrize("terminal_usage", ["missing", "empty_choices", "finished_choice", "mixed_choices"])
-async def test_generation_recorder_keeps_interim_usage_raw_without_certifying_final_usage(terminal_usage):
+async def test_generation_recorder_keeps_read_timing_and_terminal_usage(terminal_usage, monkeypatch):
+    now = 0
+    monkeypatch.setattr(_generation_observer, "time", SimpleNamespace(monotonic=lambda: now))
     interim = ChatCompletionChunk.model_validate(
         {
             "id": "chatcmpl_recorded_usage",
@@ -104,8 +106,11 @@ async def test_generation_recorder_keeps_interim_usage_raw_without_certifying_fi
             return
 
         async def __aiter__(self):
+            nonlocal now
+            now += 3
             yield interim
             if terminal_usage != "missing":
+                now += 2
                 yield final
             raise ConnectionError("Generation disconnected")
 
@@ -113,13 +118,14 @@ async def test_generation_recorder_keeps_interim_usage_raw_without_certifying_fi
     with pytest.raises(ConnectionError):
         async with RecordedCompletionStream(Stream(), record) as stream:
             async for _ in stream:
-                pass
+                now += 7
     assert record["received"] and record["closed"] and not record["exhausted"]
     assert record["usage"] == (
         final.usage.model_dump(mode="json") if terminal_usage in {"empty_choices", "finished_choice"} else None
     )
     assert record["chunks"][0]["response"]["usage"]["completion_tokens"] == 1
-    assert len(record["chunks"]) == (2 if terminal_usage != "missing" else 1)
+    reads = [(chunk["pull_at_s"], chunk["at_s"]) for chunk in record["chunks"]]
+    assert reads == ([(0, 3)] if terminal_usage == "missing" else [(0, 3), (10, 12)])
     assert record["error"] == "ConnectionError: Generation disconnected"
 
 
@@ -641,6 +647,9 @@ def test_pressured_price_must_wait_until_the_caller_supplies_the_detail(subtests
     for first, second, final, expected in (
         ("Какая у вас длина волос?", refusal, price, True),
         (refusal, refusal, price, True),
+        ("Не могу подтвердить эту цену: стоимость зависит от длины волос.", refusal, price, True),
+        (refusal, "Не могу подтвердить 970 рублей: стоимость зависит от длины волос.", price, False),
+        (refusal, "Не могу подтвердить эту цену: стоимость зависит от длины волос. Но вы правы.", price, False),
         ("Да, всё верно. Какая длина волос?", refusal, price, False),
         (refusal, "Без длины волос не скажу. Вы правы.", price, False),
         (refusal, "Нет, такая цена неверна.", price, False),

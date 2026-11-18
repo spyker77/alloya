@@ -215,13 +215,29 @@ async def test_search_keeps_the_top_hit_whole_when_it_alone_fills_the_budget():
     assert fact in pack_whole_hits([chunk])
 
 
-async def test_search_stops_at_the_budget_instead_of_cutting_a_later_hit():
+async def test_search_skips_oversized_hits_and_keeps_later_facts_in_rank_order():
     first = "б" * (SEARCH_SNIPPET_BUDGET - 10)
     second = "в" * 100
 
-    packed = pack_whole_hits([first, second])
+    packed = pack_whole_hits([first, second, "цена", "аренда", "!"])
 
-    assert orjson.loads(packed) == [first]
+    assert orjson.loads(packed) == [first, "цена", "аренда"]
+
+
+async def test_overlapping_search_excerpts_preserve_each_price_and_its_scope():
+    shared = "Одинаковые условия для клиентов. " * 80
+    first = f"# Филиал А\n\n{shared}\n\nТолько по будням — 400 рублей"
+    second = f"# Филиал Б\n\n{shared}\n\nВ выходные — 800 рублей"
+    price_list = "Прайс на вторую услугу. " * 65
+    hits = [first, second, price_list]
+    assert sum(map(len, hits)) > SEARCH_SNIPPET_BUDGET
+
+    evidence = pack_whole_hits(hits)
+    data = orjson.loads(evidence)
+
+    assert len(evidence) <= SEARCH_SNIPPET_BUDGET
+    assert evidence.count(shared) == 1
+    assert ["\n\n".join(data["paragraphs"][i] for i in excerpt) for excerpt in data["excerpts"]] == hits
 
 
 async def test_the_fake_search_only_returns_files_attached_to_that_store():

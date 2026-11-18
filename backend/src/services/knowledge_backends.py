@@ -21,17 +21,31 @@ SEARCH_SNIPPET_BUDGET = 6000
 SEARCH_TERM_MIN_LENGTH = 3
 
 
+def _shared_paragraphs(excerpts: list[str]) -> str:
+    paragraphs: dict[str, int] = {}
+    indices = [[paragraphs.setdefault(part, len(paragraphs)) for part in text.split("\n\n")] for text in excerpts]
+    return orjson.dumps({"paragraphs": list(paragraphs), "excerpts": indices}).decode()
+
+
 def pack_whole_hits(hits: Iterable[str]) -> str:
     packed: list[str] = []
     used = 0
+    compact = ""
     for text in hits:
-        if not text:
+        if not text or text in packed:
             continue
         if packed and used + len(text) > SEARCH_SNIPPET_BUDGET:
-            break
+            if len(text) > SEARCH_SNIPPET_BUDGET:
+                continue
+            candidate = _shared_paragraphs([*packed, text])
+            if len(candidate) > SEARCH_SNIPPET_BUDGET:
+                continue
+            compact = candidate
         packed.append(text)
         used += len(text)
-    return orjson.dumps(packed).decode() if packed else ""
+        if len(packed) == 1 and used >= SEARCH_SNIPPET_BUDGET:
+            break
+    return compact or (orjson.dumps(packed).decode() if packed else "")
 
 
 class KnowledgeBackend(Protocol):

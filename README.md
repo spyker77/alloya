@@ -1,22 +1,24 @@
 # Alloya
 
-AI-powered voice assistant platform on **self-hosted LiveKit + Exolve telephony** (Exolve DIDs for RU) and the **Yandex AI Studio Realtime API**.
+аллоя is a Russian voice AI platform for small businesses. Browser and telephone calls share a conversation engine: Yandex SpeechKit recognizes the caller, Selectel DeepSeek generates a response, and LiveTTS speaks it. Telephone calls reach the engine through self-hosted LiveKit SIP. See the [voice architecture](docs/voice.md#native-conversation-runtime).
 
 ## Features
 
 - **Multi-user auth** - Register/login with JWT, workspace invites
 - **AI Assistants** - Configure prompts, voice, amplua, language, knowledge, teams, and tools
-- **Knowledge Base** - Upload documents (PDF, DOCX, XLSX, TXT, markdown); Yandex AI Studio Vector Store + native file_search retrieval during calls. Conditions that change a price («краска не входит», «только по будням») are co-located with that price at upload for text, DOCX and XLSX — spreadsheets and Word files are extracted to markdown first so the pass can reach them. PDFs are indexed as uploaded (the vendor extracts and OCRs them), so a PDF price list does not get the co-location pass
+- **Knowledge Base** - Upload documents (PDF, DOCX, XLSX, TXT, markdown); the backend searches the assistant’s Yandex vector store and supplies the retrieved evidence to generation. Conditions that change a price («краска не входит», «только по будням») are co-located with that price at upload for text, DOCX and XLSX — spreadsheets and Word files are extracted to markdown first so the pass can reach them. PDFs are indexed as uploaded (the vendor extracts and OCRs them), so a PDF price list does not get the co-location pass
 - **Call management** - Outbound queue, history, transcripts with timestamps, recordings, cost tracking
 - **Campaigns** - Outbound call campaigns with scheduling and batch dialing
-- **Playground** - Test assistant configurations with simulated calls
+- **Playground** - Talk to an assistant from an authenticated browser session
 - **AI Analysis** - Automatic call summaries, sentiment analysis, mood curve (per-turn caller mood), and outcome classification
 - **Integration Hub** - Per-workspace connectors (e.g. Bitrix24) the assistant can invoke as tools during a call
 - **MCP server** - Model Context Protocol endpoint at `/mcp` so external AI agents (Yandex AI Studio, Claude Desktop, Cursor, OpenClaw, Hermes) can place calls and read history, transcripts, recordings, and numbers; API-key auth (`X-API-Key` or Bearer), workspace-scoped
 - **Live monitoring** - WebSocket stream of real-time call events (Valkey pub/sub for multi-instance)
 - **Object Storage** - Recordings stored in managed S3-compatible object storage (SeaweedFS locally)
-- **Dashboard UI** - SvelteKit frontend (single Russian locale today; i18n scaffolding lives in `frontend/src/lib/i18n/` for future locales) and WCAG 2.2 AA accessibility
+- **Dashboard UI** - SvelteKit frontend (single Russian locale today; i18n scaffolding lives in `frontend/src/lib/i18n/` for future locales) with keyboard, touch and accessibility checks
 - **Kubernetes-native** - Graceful shutdown with connection draining (runs on Timeweb Managed Kubernetes in prod)
+
+Start with [contributing](CONTRIBUTING.md) to run the project, [architecture](docs/architecture.md) to find a component’s owner, and [deployment](deploy/README.md) for the media edge and cluster guides.
 
 ## Workspace Roles
 
@@ -24,9 +26,10 @@ Users are organized into **workspaces** with role-based access:
 
 | Role       | Capabilities                                                 |
 | ---------- | ------------------------------------------------------------ |
-| **Owner**  | Full access, delete workspace, transfer ownership            |
+| **Owner**  | Manage the workspace and transfer ownership            |
 | **Admin**  | Manage members, invites, API keys, assistants, phone numbers |
-| **Member** | Use workspace resources, view team (read-only)               |
+| **Member** | Work with assistants and calls within the workspace |
+| **Viewer** | Read workspace resources, including the call journal |
 
 - Users can belong to multiple workspaces.
 - Invite links support optional expiration and usage limits.
@@ -34,23 +37,27 @@ Users are organized into **workspaces** with role-based access:
 
 ## Quick Start
 
-**Prerequisites:** Docker and Docker Compose
+**Prerequisites:** Docker with Compose and Make.
+
+To exercise the telephone path without provider accounts, run `make e2e-telephony` from the repository root. It starts the backend, LiveKit and test services using the tracked test configuration. Recognition, generation and synthesis use fakes. See the [telephony test guide](backend/tests/e2e/README.md) for what the call proves.
+
+For the development dashboard and live speech:
 
 1. **Configure environment** — copy the template and fill real values:
 
    ```bash
    cp .env.example .env
-   $EDITOR .env    # paste real keys: YANDEX_API_KEY, YANDEX_FOLDER_ID, SECRET_KEY, …
+   $EDITOR .env    # paste real keys: SELECTEL_API_KEY, YANDEX_API_KEY, YANDEX_FOLDER_ID and the app secrets
    ```
 
-   `.env` is gitignored. Compose reads it via `env_file: .env` on every service.
+   `.env` is gitignored. Compose reads the development configuration from this file.
    Defaults in `.env.example` (database URL, storage endpoint, Redis URL) work
    unchanged for local dev.
 
 2. **Start services:**
 
    ```bash
-   make up
+   make up-d
    make seed  # Optional: populate demo data
    ```
 
@@ -89,18 +96,18 @@ reload its mounted configuration. Keep the old volume until browser playback and
 
 No ngrok or carrier webhooks needed for the day-to-day loop:
 
-- **Web-call playground** (the daily AI-tuning loop) — a browser mic ↔ backend WebSocket onto the same Yandex realtime speech-to-speech session telephony uses, no telephony leg involved. See `backend/tests/manual/check_web_call.py`.
+- **Web-call playground** (the daily AI-tuning loop) — the browser microphone connects to the backend over WebSocket. The call exercises live recognition, generation and synthesis without a carrier. See `backend/tests/manual/check_web_call.py`.
 - **Real phone calls** — the LiveKit + Exolve media edge runs on a VM ([`deploy/livekit/`](./deploy/livekit/)), so a real-call go/no-go runs against that VM, not localhost (the browser path doesn't exercise SIP/RTP). See [`backend/README.md`](./backend/README.md) → "Telephony: LiveKit + Exolve".
 
 ## Production Deployment
 
-Built from `main` and deployed to **Kubernetes** — Timeweb Managed Kubernetes via the Helm chart in `helm/` (Traefik ingress + cert-manager TLS); images in the Timeweb Container Registry; secrets via GitHub Actions Secrets (CI) or a gitignored local file (manual). See [`helm/README.md`](./helm/README.md) for setup, the deploy workflow, and CI notes.
+Release images are built from a version tag and deployed to **Kubernetes** — Timeweb Managed Kubernetes via the Helm chart in `helm/` (Traefik ingress + cert-manager TLS); images in the Timeweb Container Registry; secrets via GitHub Actions Secrets (CI) or a gitignored local file (manual). See [`helm/README.md`](./helm/README.md) for setup, the deploy workflow, and CI notes.
 
 **Versioning** — releases are semantic-version git tags (`vX.Y.Z`); the tag is both the release identity and the deployed image tag, and CI's build+deploy jobs are gated on it (`refs/tags/v*`).
 
 **Cut a release**
 
-1. Land the changes on `main` — CI runs lint + tests on every push/PR (see [`CONTRIBUTING.md`](./CONTRIBUTING.md)).
+1. Land the changes on `main` — CI runs lint and tests on code pushes to `main` and on pull requests. Documentation-only changes are skipped (see [`CONTRIBUTING.md`](./CONTRIBUTING.md)).
 2. Tag and push (this is the release trigger):
 
    ```bash
@@ -123,18 +130,18 @@ make up         # Start the dev stack
 make down       # Stop the stack
 make logs       # Tail backend logs
 make seed       # Populate demo data
-make all        # Lint + test everything CI runs
+make all        # Run the local code gates
 ```
 
 ## Tech Stack
 
 - **Backend:** FastAPI + SQLAlchemy 2.x (async) + PostgreSQL
-- **Frontend:** SvelteKit 2 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
+- **Frontend:** SvelteKit 3 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
 - **UI:** bits-ui v2, @lucide/svelte, svelte-sonner
-- **AI Analysis:** Yandex AI Studio + PydanticAI agents for sentiment, mood curve, and outcome classification
-- **Voice:** self-hosted LiveKit + Exolve + Yandex AI Studio Realtime API
+- **AI Analysis:** PydanticAI agents using the selected text model for sentiment, mood curve, and outcome classification
+- **Voice:** SpeechKit recognition → validated text generation → LiveTTS. See [provider selection and fallback](docs/voice.md#native-conversation-runtime).
 - **Storage:** managed S3-compatible object storage for recordings + uploaded knowledge files (SeaweedFS locally)
-- **Knowledge:** Yandex AI Studio Vector Store + native file_search tool
+- **Knowledge:** Yandex AI Studio vector stores, searched by the backend
 - **Agent integration:** MCP server (Model Context Protocol) via the `mcp` SDK / FastMCP, mounted at `/mcp`
 - **Messaging:** Valkey pub/sub for live updates
 - **Auth:** JWT + Argon2
@@ -152,7 +159,7 @@ deploy/      Out-of-cluster: LiveKit media edge (VM) + static placeholder site
 
 ## API
 
-All routes are under `/api/*`. Full docs at `http://localhost/docs`.
+REST routes are under `/api/*`. Browse the local OpenAPI reference at `http://localhost/docs`.
 
 Two credentials reach the API and they are **not** interchangeable. A JWT is a signed-in **person**;
 an `X-API-Key` is a **workspace** service credential that names nobody — its role is granted
@@ -223,16 +230,7 @@ inbound is pointed at livekit-sip via Exolve `SetCallForwarding` at attach time.
 BYOC-SIP trunks are recorded against the LiveKit edge (SIP trunks are configured
 on the media VM), so the customer never sees a cloud provider. Exolve
 (АО «МТТ») is the licensed RU operator under 126-ФЗ.
-Trade-off: we own AUP / anti-spam responsibility for our numbers. Posture is
-"SaaS on a licensed operator", same as Smartcalls and similar RU voice-AI
-SaaS. The child-accounts pattern (each customer has their own VI sub-account,
-Bitrix24-style) was rejected for SMB target — public Management API has no
-`AddChildAccount`, and KYC would push customers to VI's portal, breaking the
-"few clicks" promise.
-
-**Outbound** picks the first ACTIVE phone via `get_available_phone_for_workspace`,
-explicitly excluding `byoc_forwarding` (caller-ID rewrite to a customer-owned
-number isn't reliable across RU carriers). Forwarding rows are inbound-only.
+For a workspace dial, the service uses the selected eligible number or, when none is specified, the oldest eligible number. A forwarding receiver can only receive calls. The assistant’s platform test call uses the platform caller ID. See the [media edge guide](deploy/livekit/README.md) for routing and transport requirements.
 
 ### Billing — two-bucket model
 
@@ -379,40 +377,16 @@ short-circuiting a legitimate fallback re-issue. See
 
 ### Region cells — single codebase, per-region deployment
 
-Compliance forces it: Russia's 152-ФЗ requires Russian personal data to stay
-on Russian soil; Kazakhstan's data-residency law mirrors that; Belarus has
-its own equivalent. The same image cannot legally share one Postgres across
-RU + KZ customers. So expansion to a new market means: same Docker image,
-**new k8s cluster + DB + bank account + legal entity** in-country, different
-env. No multi-tenancy across borders.
+RU is the current deployment. The regional design keeps storage, provider accounts, billing and legal identity separate. Before launching another region, verify its actual infrastructure, provider agreements and data flows. See the [regional billing model](backend/BILLING.md) and [data-processing inventory](COMPLIANCE.md).
 
-The codebase is built around this. **Every region-coupled value flows from
-env (backend) or `$env/dynamic/public` (frontend) at runtime, never from a
-literal.** The six base env vars define a deployment's identity:
-
-```bash
-REGION=RU                              # CountryCodeEnum: RU|BY|KZ
-PUBLIC_BASE_URL=https://alloya.ru      # → /privacy, /terms, canonical links
-EMAIL_DOMAIN=alloya.ru                 # → hello@, support@, demo@, billing@
-LEGAL_ENTITY_NAME=ООО «Аллоя»          # → email footers, JSON-LD, dashboard
-LEGAL_ENTITY_NAME_LATIN=OOO Alloya     # → ffmpeg recording metadata
-LEGAL_ENTITY_ADDRESS=Санкт-Петербург   # → email footers, contacts page
-```
-
-Mailboxes that need to escape the `{role}@{EMAIL_DOMAIN}` pattern (DMARC
-subdomains, legal aliases) use optional `EMAIL_{ROLE}_OVERRIDE` env vars.
-Frontend mirrors via `PUBLIC_*` siblings consumed by `lib/identity.ts`,
-`lib/legal.ts`, and `lib/region.ts`.
+The backend reads settings from its environment. Build the frontend for its public origin using `PUBLIC_BASE_URL`. SvelteKit uses that origin for prerendered URLs and runtime origin checks. Review the regional identity and legal copy as part of that build. See the [frontend guide](frontend/README.md).
 
 **Tax-ID polymorphism**: `LegalEntityProfile.tax_id` + `tax_id_kind`
 (INN_RU_LLC/IP, UNP_BY, BIN_KZ, IIN_KZ) — never add a country-specific
 column. New country = one new `TaxIdKindEnum` value + a validator branch
 in `LegalEntityProfileUpsertRequest`.
 
-**Currency**: `Payment.currency` derives from `Workspace.billing_currency`;
-`subscription_renewal.format_amount()` dispatches the symbol per
-`CurrencyEnum` (₽/Br/₸/$/€). Don't hardcode RUB anywhere — `payment.py`
-has been audited clean.
+Payments carry their currency. Billing messages use `utils/currency.py:format_amount` to render minor units in that currency.
 
 **AI prompts** (`schemas/role_config.py`) are neutral on local law — the
 sales/reminder agents reference "местное законодательство о персональных
@@ -420,23 +394,16 @@ sales/reminder agents reference "местное законодательство
 Belarusian users about a Russian statute.
 
 **i18n** stays deliberately framework-free — Paraglide was removed for DX
-reasons. UI strings live in `frontend/src/lib/i18n/messages-{shared,dashboard,website}.ts` as plain
-TypeScript functions consumed via `import * as m`. When BY/KZ launches, the
-locale-2 path is: clone each `messages-*.ts` → `messages-*.{locale}.ts`, swap with a
-~5-line Vite alias driven by a `LOCALE` build arg. **No new dev commands,
-no regenerate step, no code change in 3000+ message-key call sites.**
-
-**Defaults that exist** (in `backend/src/config.py`, `frontend/src/lib/legal.ts`,
-etc.) are the RU default and operator-overridable via env vars at deploy time.
-Anywhere else, push the literal behind a CONFIG/identity read.
+reasons. UI strings live in `frontend/src/lib/i18n/messages-{shared,dashboard,website,legal}.ts` as plain
+TypeScript functions. See the [i18n guide](frontend/src/lib/i18n/README.md#adding-a-second-locale) for the proposed second-locale workflow.
 
 #### What NOT to do during future development
 
 | Anti-pattern | Why it bites | Use instead |
 | --- | --- | --- |
-| `"alloya.ru"` in code | Would misroute on BY/KZ images | `CONFIG.PUBLIC_BASE_URL` / `$env/dynamic/public` |
+| `"alloya.ru"` in code | Would misroute on BY/KZ images | `CONFIG.PUBLIC_BASE_URL` and the frontend’s configured public origin |
 | `"ООО «Аллоя»"` in an email template | Same | `{{ entity_name }}` (Jinja global, set in `services/email.py`) |
-| `currency=CurrencyEnum.RUB` in a Payment row | Wrong currency for BY workspaces (bePaid charges BYN) | `await self._get_workspace_currency(workspace_id)` |
+| `currency=CurrencyEnum.RUB` in a Payment row | A workspace may use another currency | Capture the workspace currency when creating the payment |
 | New `LegalEntityProfile.${country}_tax_field` column | TIN polymorphism is already solved | Add a `TaxIdKindEnum` value + validator |
 | Reference to "152-ФЗ" / specific RU law in runtime code | Wrong jurisdiction for BY/KZ users | Use "местное законодательство" or i18n-localized copy |
 | Adding a hardcoded mailbox like `"compliance@alloya.ru"` | DMARC + per-region SMTP varies | Add `EMAIL_COMPLIANCE_OVERRIDE` config field + `_mailbox()` derivation |
@@ -444,7 +411,7 @@ Anywhere else, push the literal behind a CONFIG/identity read.
 
 #### Per-region deployment artifacts
 
-- **Same Docker image** built once from `main`, deployed to N regional clusters
+- **Same backend source** with regional configuration. Build the frontend for each public origin.
 - **Per-region Helm values** (`values-prod.yaml` today is RU; future
   `values-by.yaml` / `values-kz.yaml` swap the env + secrets + ingress host
   - image tag — no chart-template changes)
@@ -482,10 +449,9 @@ atomic.
 
 When to revisit: a bounded context with truly disjoint data and a real
 independent-deploy or independent-scale need. Most likely candidate is the
-live call orchestration layer (LiveKit media bridge + Yandex AI Studio
-Realtime WS loop) — stateful, scales differently, fails independently. Phone management
+live call orchestration layer (LiveKit media bridge and the native conversation session) — stateful, scales differently, fails independently. Phone management
 and billing stay together regardless.
 
 ## License
 
-Private/commercial. See `LICENSE`.
+This repository is proprietary. See [LICENSE.md](LICENSE.md).

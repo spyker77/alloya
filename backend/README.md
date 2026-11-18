@@ -11,7 +11,7 @@ FastAPI backend for browser and telephone voice AI calls, using SpeechKit recogn
 - Managed S3-compatible object storage for recordings (SeaweedFS locally)
 - Yandex AI Studio Vector Store for evidence retrieval through the shared conversation owner
 - LiveKit media bridge feeding the same native conversation contract as browser calls
-- Selectel DeepSeek selected in `src/ai/models.py:TEXT_MODEL`, with Yandex DeepSeek and Selectel Qwen available for explicit QA comparisons; see the [voice contract and qualification limits](../docs/voice.md#native-conversation-runtime)
+- Selectel DeepSeek selected in `src/ai/models.py:TEXT_MODEL`, with one Yandex DeepSeek fallback for eligible transport or transient service failures while opening live generation. Selectel Qwen is available for explicit QA comparisons; see the [voice contract and qualification limits](../docs/voice.md#native-conversation-runtime)
 - PydanticAI for structured call analysis (sentiment, mood curve, outcome classification)
 - CloudPayments + bePaid for card payments; LegalEntity wire-transfer flow
 - JWT auth + Argon2 password hashing; AES-256-GCM for at-rest secret encryption
@@ -24,7 +24,7 @@ make up              # Start all services
 make backend-test    # Run backend tests
 make backend-lint    # Lint backend (ruff format + ruff check)
 make backend-fix     # Auto-fix backend lint issues
-make e2e-telephony   # Full call e2e: real backend+dispatcher+LiveKit, fake Yandex (no PSTN)
+make e2e-telephony   # Full call e2e: real backend+dispatcher+LiveKit, fake speech and model services (no PSTN)
 make migrate-run     # Apply migrations
 make migrate-gen desc="change"  # Generate migration
 make migrate-check   # Verify no pending migrations
@@ -53,7 +53,7 @@ uv lock                       # Update uv.lock after changes
 - `src/mcp_server.py` — Telephony MCP server for external AI agents, mounted at `/mcp`; API-key auth (`X-API-Key` or Bearer), workspace-scoped tools — `make_call`, `cancel_call`, `list_calls`, `get_call`, `search_calls`, `list_assistants`, `list_phone_numbers`. `make_call.client_reference` provides retained retry identity shared with REST; conflicts reject changed parameters and replay returns actual typed lifecycle status. `get_call` always includes public integration/MCP `actions` and malformed-event positions in `unavailable_actions`; full or selected speech and signed recordings remain opt-in. Merge evidence by sequence; employee speech stays attributed. Transport completion, accepted operations and business success remain distinct. No internal prompts or raw provider content is returned; see [machine-consumer contracts](../docs/actions.md#execution-authority-and-outcomes)
 - `src/api/` — REST and WebSocket endpoints (auth, assistants, calls, campaigns, knowledge, analytics, integrations, billing, phone numbers, webhooks)
 - `src/ai/` — PydanticAI agents (sentiment, mood, outcome) + tool definitions
-- `src/handlers/` — Call handlers (LiveKit media over Exolve SIP, behind a unified TelephonyProvider seam ↔ Yandex Realtime bridge)
+- `src/handlers/` — Browser WebSocket and LiveKit media handlers, shared conversation control and the native speech pipeline
 - `src/services/` — Business logic, one file per domain (assistants, billing, calls, campaigns, fx, integrations, invoices, knowledge, live, notifications, numbers, partner, payment, phone_number, subscription_renewal, telephony_cost, trial, user, workspace, …)
 - `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, S3 storage, Yandex AI Studio, LiveKit, Exolve clients under `numbers/` (rental manager + read-only branded-call/подпись lookup, both over a shared `ExolveApi` given an explicit base URL), payment providers under `payments/`)
 - `src/taskiq/` — Background tasks and crons (renewals, reconcilers, webhooks, email)

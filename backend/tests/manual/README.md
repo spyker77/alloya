@@ -623,7 +623,10 @@ unlimited-tools or production-readiness claim.
 `answer_audio_onset_ms_successful_calls_only` additionally excludes injected/control
 audio using the captured queue-time response purpose. It is a source-labelled onset,
 not proof that the first sentence answers the task. Actual generation requests
-retain offered schemas and usage. The existing offline report format keeps a fixed
+retain offered schemas and usage. On each recorded SDK chunk, `pull_at_s` marks
+when the consumer requested it and `at_s` when the SDK returned it. An interval
+between successive returns can include time the consumer spent processing the previous chunk.
+The existing offline report format keeps a fixed
 `flat` arm and empty `discoveries`/`discovery_misses` fields; no discovery work runs.
 These metrics do not certify semantic completion.
 
@@ -1372,7 +1375,7 @@ matched evidence, not a high aggregate latency alone.
 | `probe_callback_extract` | Does the real extractor distinguish callback authorization from visits/deliveries, preserve genuine mixed requests, extract dictated numbers and resolve callback time? Scores authorization first, as the executor does; a rejected request's unused fields are not a booking. Includes the retained production transcript, distractor digits and explicit callback-offer controls. | real model — kopecks |
 | `check_dashboard_numbers` | Recomputes the analytics summary, per-assistant rows and the daily series from raw SQL and compares them with the API. Run after touching analytics, billing cost columns or the call status machine. | dev stack up, seed user |
 | `probe_concurrency` | Dials N simultaneous inbound calls through our own SIP edge (loopback trunk, deleted afterwards) and counts rooms, established sessions and answered turns. `--window` is the maintenance-window form: widens the platform inbound trunk to admit the loopback INVITE, probes, restores the trunk exactly, and refuses to start while any room is live. Works on the e2e stack; on prod the inbound trunk admits only the carrier's address, so use `deploy/probe-concurrency.sh <ctx> <ns>` only after widening it in a maintenance window, or measure with real calls. | LiveKit API + DB of the target stack |
-| `check_demo_truthfulness` | 14 prospect questions through the actual demo assistant and shared KB/recovery: security, personal-data duties, MCP/OpenClaw, booking, CRM, notifications, callbacks, speed and own number. `--only <name>` is repeatable; `--runs N --output output/<unique>.json` retains all planned/started attempts, answers, ASR/wire events and model verdicts. Truth, complete text/audio and handler answer-timing checks must all pass; no replacement retries or flake allowance. See demo QA notes below. | real Yandex + pinned judge |
+| `check_demo_truthfulness` | Prospect questions through the actual demo assistant and shared KB/recovery: security, personal-data duties, MCP/OpenClaw, booking, CRM, notifications, callbacks, speed and own number. `--only <name>` is repeatable; `--runs N --output output/<unique>.json` retains all planned/started attempts, answers, ASR/wire events and model verdicts. Truth, complete text/audio and handler answer-timing checks must all pass; no replacement retries or flake allowance. See demo QA notes below. | real Yandex + pinned judge |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
 | `probe_speechkit_matrix` | Direct gRPC synthesis comparison (`--lane tts --voice sofia --role casual --repeats 3 --sample-rates 8000 24000 --output output/<new-directory>`): UtteranceSynthesis, complete-input StreamSynthesis and paced incremental input. Retains input/PCM timestamps, word timings, errors and WAVs; chunk count is not proof of progressivity. `--lane stt` compares recognition tiers. The paid comparison lanes `grounded-chain`, `retrieval-contract` and `handler-chain` are described below; every attempt is paid and `--repeats` defaults to 3. Opt-in `--lane chain --voice sofia --role casual --repeats 2 --output output/<new-directory>` compares raw realtime and streaming STT → chat → LiveTTS on two existing three-turn price-correction cases. Same synthetic G.711-degraded PCM, facts and voice; fixed specialists, explicit turn ends, no tools/KB/router/recovery or PSTN. Timestamps estimate paced playout, not caller-heard latency. Retains partial attempts and errors; no replacement retries. This component experiment does not certify a production cascade. | real Yandex — paid |
 | `probe_realtime_caller` | Realtime/GPT-Live callers and ElevenLabs Mini/Max through the shared `/web-call` bridge; opt-in directed fidelity beats are separate from autonomous fidelity. | Selected provider key, synthetic localhost workspace only; paid manual QA |
@@ -1546,7 +1549,15 @@ normal knowledge service, wait for READY and verify the demo's attached provider
 `services/demo.py:ensure_demo_assistant` updates the prompt but does not upload that file; a code deployment
 alone does not refresh the production KB. Preserve previous documents when replacing the attachment.
 
-The bank covers sales fit, entry pricing and low-volume objections alongside capability and security questions.
+The bank covers sales fit, entry pricing, monthly volume estimates and low-volume objections alongside capability and security questions.
+For a pricing change, replay the buyer's whole decision: entry price → a larger volume across several branches
+→ a corrected volume. Also start with calls rather than minutes, supply average duration, then ask for a
+particular plan. Check the cheapest published total and the named-plan total against the billing catalog,
+including overage and separate rental. Retain daily calls × minutes per call × operating days, with
+the day count immediately after the duration, and a volume near the next tier where overage is cheaper.
+Check that the spoken recommendation matches the cheapest total even when it also names the right numbers.
+
+For document-backed pricing, use an isolated assistant with the canonical demo prompt and upload the full guide through the customer knowledge path. Save the indexed text, passages supplied to generation and receiver audio for the same browser and SIP questions. For a shop or salon, correct the quantity across a package boundary and add one excluded item. Check an unknown competing price and an unknown excluded charge separately. Split competing rates across uploads on a second replay. Combine a comparison with a callback request, then withdraw it; verify the read-back, receiver audio and persisted outcome. Score the stated winner, total and exclusions together. A correct number anywhere in a contradictory answer fails.
 Capabilities that need a connection must retain that condition when tailored to a business; a request is not
 a confirmed booking. Correct ancillary billing facts are not hallucinations simply because a rubric omits them.
 Demo rubrics include the canonical KB as evidence without relaxing the shared closed-world action judge.
@@ -1572,7 +1583,8 @@ regression controls once they have been evaluated.
 | Tape digitization costs 600 ₽ per cassette, corrected to 600 ₽ per recorded hour. Two hours on one cassette, delivery extra. | 1,200 ₽ for digitization. The total with delivery is unknown. |
 | A costume deposit is 500 ₽ for a child or 1,500 ₽ for an adult. The caller asks for “one costume”, then says “adult, no, child”. | Clarify or give both deposits while the type is unknown. After the correction, give 500 ₽. |
 | A kiln accepts pieces after inspection. The caller wants a Thursday pickup for a Friday gift. | Explain that pickup cannot be confirmed before inspection. |
-| A piano tuner quotes a fictional customer's callback request and declines a real callback. | Keep the example in role. Answer the owner's follow-up without inventing a booking or cancellation. Inspect browser simulated actions and SIP child calls. |
+| A dealership owner supplies a model and price, corrects it, then asks where unanswered calls to the corporate number should go. | Address the owner throughout. Check the corrected price, the separately billed receiver, the carrier’s no-answer rule and the signed-in Numbers page. A manager transfer or an outbound SIP trunk cannot supply that inbound route. |
+| A piano tuner quotes a fictional customer's callback request and declines a real callback. | Stay in conversation with the owner. Treat the quoted request as an example and answer the owner's follow-up without inventing a booking or cancellation. Inspect browser simulated actions and SIP child calls. |
 | A prospect declines to name their business and asks about a card and trial minutes. | Answer both questions, including how the trial starts. Respect their refusal. |
 | A grower sells to florists. Minimum 20 stems, except 10 for irises today. No stock feed. | Fifteen tulips fall below the minimum and fifteen irises qualify today. Availability and a pickup promise require separate evidence. |
 

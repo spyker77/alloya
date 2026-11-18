@@ -18,6 +18,7 @@ class RecordedCompletionStream:
     async def __anext__(self):
         if self.iterator is None:
             self.iterator = aiter(self.inner)
+        pull_at_s = time.monotonic()
         try:
             chunk = await anext(self.iterator)
         except StopAsyncIteration:
@@ -30,7 +31,13 @@ class RecordedCompletionStream:
         except Exception as exc:
             self.record["error"] = f"{type(exc).__name__}: {exc}"
             raise
-        self.record["chunks"].append({"at_s": time.monotonic(), "response": chunk.model_dump(mode="json")})
+        self.record["chunks"].append(
+            {
+                "pull_at_s": pull_at_s,
+                "at_s": time.monotonic(),
+                "response": chunk.model_dump(mode="json"),
+            }
+        )
         self.record["received"] = True
         if chunk.usage is not None and all(choice.finish_reason is not None for choice in chunk.choices):
             self.record["usage"] = chunk.usage.model_dump(mode="json")

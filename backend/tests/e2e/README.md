@@ -55,6 +55,11 @@ then applies the caller's selection predicate. A completed status alone precedes
 recording, accounting and analysis; it is not the final outcome boundary. Timeout
 fails the wait rather than returning another call or an unsettled result.
 
+For a missed SIP playback deadline, keep the receiver audio through the original cutoff.
+Before tearing down the isolated stack, export the finalized call with
+`python -m scripts.scan_turn_tapes --call <call-id>` inside its app container and keep the timestamped app log alongside it.
+The tape places recognition, retrieval and first released audio on one clock. Attributing a gap to a provider also needs request and response timing from that attempt.
+
 Carrier echo journeys also wait for the warm-up answer's observed audio and its end
 before measuring the idle check-in. `turn_tape.py:line_settled` requires audio
 inside that caller-send window; an earlier greeting, transcript persistence or silence
@@ -330,13 +335,6 @@ verdicts and a failed restoration of the destination number's previous assistant
 
 ## The live arm (`compose.e2e-live.yml`)
 
-`e2e-kb-grounding` and `e2e-concurrency` answer QUALITY questions, so they swap the mocks for the real
-services: the override injects `YANDEX_API_KEY`/`YANDEX_FOLDER_ID` and `SELECTEL_API_KEY` from the repo-root
-`./.env` (fails fast via `:?` if missing — never commit values into the compose file) and points generation/classifier/SpeechKit at the
-real endpoints. Two landmines it also defuses, learned the hard way: `.env.test` pins `KNOWLEDGE_BACKEND=fake`
-for BOTH `app` and `e2e-runner`, which hands the real model a `file_search` store id Yandex has never heard of
-(both legs then honestly answer «нет такой информации» — a fixture miss that reads exactly like a KB defect),
-so the override forces `vector_store` on both; and the app's `YANDEX_BASE_URL` must stay on `ai.api` (the
-vector-store host), not `llm.api`. These two targets spend real money per run; everything else in this
-directory uses native runtime with the bounded fake external services. The live override must use the same
-native generation and SpeechKit endpoints; no legacy websocket override can select another engine.
+Four targets use billable provider services by default: `make e2e-kb-grounding`, `make e2e-concurrency`, `make e2e-noisebank` and `make e2e-benchmark`. The [Makefile](../../../Makefile) lists them in `E2E_SPEND_SUITES`. Leave `E2E_LIVE` unset to run the ordinary telephony suite with fake services. Any nonempty value selects the live overlay.
+
+The live overlay requires `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` and `SELECTEL_API_KEY` from the environment or the repository-root `.env`. It sets `KNOWLEDGE_BACKEND=vector_store` for the app and runner so the fixture is indexed and searched by the same backend. Yandex vector search uses `https://ai.api.cloud.yandex.net/v1`. Check the chosen benchmark arm and its judge credentials before a paid run.

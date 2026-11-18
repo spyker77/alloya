@@ -10,6 +10,7 @@ from src.ai.conversation_turn import (
     ConversationDecision,
     ConversationFunctionEnum,
     ConversationTurn,
+    SentenceProjectionError,
     conversation_decision_schema,
     conversation_function_turn,
     conversation_functions,
@@ -236,6 +237,34 @@ def test_native_basis_is_bounded_metadata_not_a_domain_turn_field():
     assert ConversationDecision.model_validate(value).speech == value["speech"]
     with pytest.raises(ValidationError):
         ConversationTurn.model_validate(value)
+
+
+def test_calculated_reply_keeps_the_basis_private_and_has_no_callback_authority():
+    schema = conversation_sentence_schema(ConversationSpeechEnum.REQUIRED)
+    functions = {
+        tool["function"]["name"]: tool["function"]["parameters"] for tool in conversation_functions(schema, [], False)
+    }
+    ordinary = functions["conversation_turn"]["properties"]
+    calculated = functions["calculate_answer"]["properties"]
+    assert calculated == ordinary
+    assert list(ordinary)[-2:] == ["sentences", "basis"]
+    assert list(calculated)[-2:] == ["basis", "sentences"]
+
+    value = {
+        "intent": "question",
+        "actions": [],
+        "action": "stay",
+        "basis": "4 × 940 = 3760; пакет 3440",
+        "sentences": ["Пакетом — 3440 рублей."],
+    }
+    operation = ConversationFunctionEnum.CALCULATE
+    projected = conversation_function_turn(operation, value, True)
+    decision = ConversationDecision.model_validate({**sentence_turn_arguments(projected), "basis": projected["basis"]})
+    assert decision.speech == value["sentences"][0]
+    assert decision.callback is None and decision.actions == []
+    for extra in ({"caller_turn": 1}, {"callback": CALLBACK}, {"actions": ["schedule_callback"]}):
+        with pytest.raises(SentenceProjectionError):
+            conversation_function_turn(operation, value | extra, True)
 
 
 def test_callback_wire_requires_terms_while_runtime_retains_unusable_proposals_for_the_owner():

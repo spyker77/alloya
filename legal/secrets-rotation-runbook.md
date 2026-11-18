@@ -15,9 +15,10 @@
 
 | Класс | Ключи | Кто выдаёт | Последствие ротации |
 | --- | --- | --- | --- |
-| A. Ключи внешних провайдеров | `yandexApiKey`, `exolveApiToken`, `postboxAccessKey` + `postboxSecretKey`, `dadataApiKey`, `yclientsPartnerToken`, `yclientsApiKey`, `yclientsUserToken`, `metricaOauthToken`, `sentryDsn`, `otelExporterOtlpHeaders` | консоль провайдера | новый ключ работает сразу после выката; старый отзывается после проверки |
+| A. Ключи внешних провайдеров | `yandexApiKey`, `selectelApiKey`, `exolveApiToken`, `postboxAccessKey` + `postboxSecretKey`, `dadataApiKey`, `yclientsPartnerToken`, `yclientsApiKey`, `yclientsUserToken`, `metricaOauthToken`, `sentryDsn`, `otelExporterOtlpHeaders` | консоль провайдера | новый ключ работает сразу после выката; старый отзывается после проверки |
 | B. Учётные данные управляемой инфраструктуры | `databaseUrl`, `databaseHost`, `databasePort`, `postgresUser`, `postgresPassword`, `postgresDb`, `redisUrl`, `storageEndpoint`, `storageBucket`, `storageAccessKey`, `storageSecretKey` | консоль Timeweb | при смене пароля БД или ключей S3 старые соединения рвутся — выкатывать в окно низкой нагрузки |
-| C. Наши собственные симметричные ключи | `secretKey` (JWT и сессии), `integrationEncryptionKeyV1` / `V2` (токены интеграций клиентов, версионированы), `internalApiKey` (сервисные вызовы), `livekitApiSecret`, `livekitWebhookSecret`, `telegramWebhookSecret`, `maxWebhookSecret`, `tbankBusinessWebhookUser`, `tbankBusinessWebhookPassword`, `vapidPrivateKey` / `vapidPublicKey` / `vapidSubject` (подпись push-уведомлений) | генерируем сами: `python -c "import secrets; print(secrets.token_urlsafe(32))"` | см. п. 3: часть ключей инвалидирует сессии или требует синхронной смены у второй стороны |
+| C. Внутренние секреты | `secretKey` (JWT и сессии), `integrationEncryptionKeyV1` / `V2` (шифрование учётных данных), `internalApiKey`, `livekitApiSecret`, `livekitWebhookSecret`, `telegramWebhookSecret`, `maxWebhookSecret`, `tbankBusinessWebhookUser`, `tbankBusinessWebhookPassword` | генерируем сами | порядок смены зависит от назначения, см. п. 3 |
+| VAPID | `vapidPrivateKey` и `vapidPublicKey` (ключевая пара), `vapidSubject` (контакт) | `python -m scripts.generate_vapid_keys` | смена пары требует повторной подписки устройств, см. п. 3.8 |
 | D. Платёжные провайдеры | `cloudpaymentsPublicId`, `cloudpaymentsApiSecret`, `bepaidShopId`, `bepaidSecretKey`, `tochkaBusinessApiToken`, `tbankBusinessApiToken` (+ реквизиты счетов) | ЛК провайдера | вебхуки провайдера подписываются новым секретом с момента смены в ЛК — менять секрет в ЛК и в кластере одним окном |
 | E. Боты уведомлений | `telegramBotToken`, `maxBotToken` (+ `*BotUsername`) | BotFather / кабинет MAX | после смены токена вебхук бота нужно перерегистрировать |
 
@@ -73,21 +74,20 @@
 `postgresPassword` вместе (оба поля читаются), выкатывать сразу — пул соединений переподключится
 сам, активные звонки переживают короткий разрыв БД (heartbeat повторяет запись).
 
-3.7. **Ключ шифрования токенов интеграций — версионированный.** Хранимые токены интеграций клиентов
-зашифрованы ключом `integrationEncryptionKeyV1` или `V2`; какой ключ шифрует новые записи, задаёт
-`INTEGRATION_ENCRYPTION_CURRENT_VERSION`, а расшифровка пробует все заданные версии. Ротация: заполнить
-свободную версию новым ключом → выкатить → переключить `INTEGRATION_ENCRYPTION_CURRENT_VERSION` на неё →
-выкатить → дождаться, пока записи со старой версией перешифруются при следующем обращении, или
-перешифровать их скриптом → очистить старый ключ. Только после этого старый ключ можно отозвать.
+3.7. **Ключ шифрования учётных данных.** Ключи V1 и V2 используются для данных интеграций и MCP, паролей SIP и секретов исходящих вебхуков. Сначала добавьте новый ключ в свободную версию. Когда все процессы загрузили обе версии, переключите `INTEGRATION_ENCRYPTION_CURRENT_VERSION` для новых записей.
+
+Чтение расшифровывает значение в памяти. В базе остаётся прежний шифротекст. Сохраняйте старый ключ, пока все используемые значения не перешифрованы и не проверена их расшифровка одним новым ключом. У вебхука проверьте также предыдущий секрет, пока действует период смены подписи. Для восстановления из старых резервных копий храните соответствующий ключ отдельно согласно процедуре доступа.
+
+Helm требует непустое значение `secrets.integrationEncryptionKeyV1` даже при активной V2. Оставьте V1 заполненным. После переноса и проверки данных этот слот можно использовать для следующей ротации.
 
 3.8. **Ключи VAPID (push-уведомления).** Пара ECDSA, которой мы подписываем push для
 Apple, Google и Mozilla. Ротация ОТКЛЮЧАЕТ все существующие подписки: браузеры
 подписаны на старый публичный ключ и после смены перестают принимать уведомления,
-пока пользователь не включит их заново в личном кабинете. Поэтому ротировать только
-при подозрении на утечку приватного ключа, не планово: сгенерировать пару
-(`python -m scripts.generate_vapid_keys`), выкатить, затем очистить таблицу
-`push_subscriptions` — иначе накопятся мёртвые подписки, которые сервисы отклоняют
-кодами 403/404, и очередь будет их удалять по одной.
+пока устройство не оформит новую подписку. При подозрении на утечку сгенерируйте и
+выкатите новую пару. На тестовом устройстве отключите уведомления в кабинете, включите
+их снова и проверьте доставку. Тот же порядок нужен пользователям, подписанным со старым
+ключом. Сохраняйте новые подписки при очистке старых. Сервис автоматически удаляет
+подписку при ответе 404 или 410. Ответ 403 требует проверки ключа.
 
 ## 4. КОГДА
 

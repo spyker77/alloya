@@ -609,6 +609,7 @@ async def test_empty_completed_stream_keeps_incomplete_recovery_and_received_usa
     "failure",
     [
         "invalid_final",
+        "calculation_with_callback",
         "unknown_field",
         "invalid_sentences",
         "duplicate_key",
@@ -631,6 +632,10 @@ async def test_failed_stream_keeps_released_prefix_without_control_or_full_answe
         with subtests.test(intent=intent):
             intent_header = HEADER.replace('"intent":"question"', f'"intent":"{intent}"')
             async with _running(monkeypatch, quiet_handler, make_leg) as run:
+                if failure == "calculation_with_callback":
+                    run.stream.operation = "calculate_answer"
+                    run.stream.content(intent_header.removesuffix('"sentences":[') + '"basis":"4 × ', None)
+                    intent_header = '940 = 3760","sentences":['
                 run.stream.content(intent_header + orjson.dumps(FIRST).decode(), None)
                 await run.audio.wait()
                 if failure == "cancel":
@@ -640,6 +645,7 @@ async def test_failed_stream_keeps_released_prefix_without_control_or_full_answe
                 else:
                     suffix = {
                         "invalid_final": '],"basis":null}',
+                        "calculation_with_callback": '],"caller_turn":0,"callback":{}}',
                         "unknown_field": '],"basis":"Ответ","PRIVATE_FIELD":"PRIVATE_CONTENT"}',
                         "invalid_sentences": ',1],"basis":"Ответ"}',
                         "duplicate_key": '],"basis":"Ответ","action":"end"}',

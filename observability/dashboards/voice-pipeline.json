@@ -14,8 +14,8 @@
         {
           "id": "p_turn_latency",
           "type": "line",
-          "title": "Turn latency — felt (p50/p95/p99)",
-          "description": "",
+          "title": "Estimated answer wait (p50/p95/p99)",
+          "description": "Time to answer audio plus the configured VAD silence window. Includes answered turns.",
           "config": {
             "show_legends": true,
             "legends_position": null,
@@ -109,8 +109,8 @@
         {
           "id": "p_inference",
           "type": "line",
-          "title": "Inference latency (p50/p95)",
-          "description": "",
+          "title": "Time to answer audio (p50/p95)",
+          "description": "From the server's speech-stop event to the first audio classified as an answer.",
           "config": {
             "show_legends": true,
             "legends_position": null,
@@ -182,7 +182,7 @@
         {
           "id": "p_turn_volume",
           "type": "line",
-          "title": "Turn volume (turns/min)",
+          "title": "Answered turns per minute",
           "description": "",
           "config": {
             "show_legends": true,
@@ -232,7 +232,7 @@
         {
           "id": "p_mean_latency",
           "type": "line",
-          "title": "Mean turn latency",
+          "title": "Mean estimated answer wait",
           "description": "",
           "config": {
             "show_legends": true,

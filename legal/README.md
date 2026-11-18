@@ -13,9 +13,7 @@ sources used in bilateral counterparty negotiations.
 
 **Не здесь:**
 
-- Публикуемые юридические документы (Политика конфиденциальности, Партнёрский
-  договор) → канонический источник в `frontend/src/lib/i18n/messages-website.ts`,
-  рендерятся на `/privacy`, `/partner-agreement`. Параллельный markdown не ведём
+- Тексты политики конфиденциальности, условий использования и партнёрского договора хранятся в [юридическом каталоге](../frontend/src/lib/i18n/messages-legal.ts). Им соответствуют страницы `/privacy`, `/terms` и `/partner-agreement`. Параллельный markdown не ведём
   во избежание расхождения версий.
 - Лицензия проекта → `LICENSE.md` в корне.
 - Compliance-обзор и contributing-гайд → `COMPLIANCE.md`, `CONTRIBUTING.md` в корне.

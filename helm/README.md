@@ -65,7 +65,7 @@ never an outage. That HA posture sets the cluster floor:
 Wire into `secrets-prod.yaml`:
 
 | secret | value |
-|---|---|
+| --- | --- |
 | `databaseUrl` | `postgresql+asyncpg://USER:PASS@HOST:PORT/DB` |
 | `redisUrl` | `redis://:PASS@HOST:6379/0` |
 | `storageEndpoint` | Timeweb `https://s3.twcstorage.ru` · Yandex `https://storage.yandexcloud.net` |
@@ -122,8 +122,7 @@ the GitHub Secret and your local `secrets-prod.yaml`.
 in the application source. There is no model setting in Helm or the environment.
 The backend, workers and scheduler must use the same release image. Selectel
 requires `secrets.selectelApiKey`; a missing key fails application initialization.
-Keep the Yandex credentials: recognition, synthesis and knowledge retrieval still
-use them.
+Keep the Yandex credentials: recognition, synthesis, knowledge retrieval and the bounded live generation fallback use them.
 
 Drain active calls before an authorized model cutover and verify the selected
 model in every new process. A rollback uses the earlier application image and
@@ -381,7 +380,7 @@ A release tag (`refs/tags/v*`) **skips lint + test** and runs build + deploy onl
 ### CI secrets (GitHub `prod` Environment)
 
 | Secret | Purpose |
-|---|---|
+| --- | --- |
 | `KUBECONFIG_FILE` | **base64-encoded** kubeconfig for the prod cluster (`base64 < kubeconfig \| pbcopy`). The deploy job `base64 -d`s it. |
 | `SECRETS_PROD_YAML` | The whole `secrets:` block (from secrets-prod.example.yaml), written to a temp file and `-f`-ed into helm at deploy. |
 
