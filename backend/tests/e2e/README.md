@@ -322,13 +322,17 @@ are invisible to Мониторинг; this layer therefore runs on telephony, w
 
 ## Complementary: 2-DID prod canary (not in this dir)
 
-Local e2e proves *our wiring*, not that Exolve routes the DID. `check_telephony_qa.py` codes the AI-to-AI form —
-pass **two** owned DIDs (sidesteps the Exolve 400 on a single-DID self-call) and a deployed HTTPS API explicitly:
+The local suite covers the media path inside LiveKit. To verify a new rental at Exolve, read back its route with
+`number/v1/GetAttributes`, then run `check_telephony_qa.py` against the deployed HTTPS API. Use the configured
+platform caller ID and a **different, company-owned test DID** in the QA workspace as the destination. Exolve has
+rejected a same-number call with SIP 400. A call between two numbers on the same trunk still needs carrier verification.
 
 ```shell
 make manual M=check_telephony_qa ARGS="--base-url https://alloya.ru --caller-number +7... --destination-number +7... --scenarios happy_path"
 ```
 
+The harness temporarily assigns the destination to a test assistant, matches the inbound call by both numbers and
+checks the conversation. Use a dedicated destination so the public demo keeps its own assistant.
 Run it on demand against prod after a telephony change and alert on a non-zero exit — never on a schedule
 (it dials a real DID and drives real models). The harness refuses localhost, identical DIDs, invalid scenario
 verdicts and a failed restoration of the destination number's previous assistant.

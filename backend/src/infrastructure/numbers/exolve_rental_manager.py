@@ -23,7 +23,8 @@ logger = logging.getLogger(__name__)
 MINOR_UNITS_PER_MAJOR = 100
 LOCK_SECONDS = 120
 BROWSE_LIMIT = 50
-FORWARDING_TYPE_STATIC_IP = 4
+FORWARDING_TYPE_STATIC_IP = 6
+REDIRECT_TO_SINGLE_IP = 1
 FORWARDING_TIMEOUT_SECONDS = 60
 SIP_PORT = 5060
 
@@ -186,11 +187,16 @@ class ExolveRentalManager:
             {
                 "number_code": number_code,
                 "call_forwarding_type": FORWARDING_TYPE_STATIC_IP,
-                "call_forwarding_static": {
-                    "static_ip": CONFIG.LIVEKIT_SIP_STATIC_IP,
-                    "port": SIP_PORT,
-                    "timeout": FORWARDING_TIMEOUT_SECONDS,
-                    "did": number_code,
+                "call_forwarding_ip_statics": {
+                    "redirect_type": REDIRECT_TO_SINGLE_IP,
+                    "ip_statics": [
+                        {
+                            "ip": CONFIG.LIVEKIT_SIP_STATIC_IP,
+                            "port": SIP_PORT,
+                            "timeout": FORWARDING_TIMEOUT_SECONDS,
+                            "did": number_code,
+                        }
+                    ],
                 },
             },
         )

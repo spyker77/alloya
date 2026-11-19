@@ -4,6 +4,7 @@ import pytest
 
 from src.infrastructure.numbers.exolve_rental_manager import ExolveRentalManager
 from src.services.numbers import (
+    AttachedRental,
     NumberManagementError,
     RentalAttachSpec,
     RentalCategoryUnavailableError,
@@ -187,24 +188,21 @@ async def test_attach_buy_error_survives_unlock_failure(monkeypatch):
         await _manager(api).attach(_SPEC)
 
 
-async def test_attach_forwards_the_bought_did_to_livekit_sip(monkeypatch):
-    monkeypatch.setattr(_PURCHASE_FLAG, True)
+async def test_reclaim_reapplies_forwarding_to_the_pooled_did_without_purchase(monkeypatch):
     monkeypatch.setattr(_STATIC_IP_CFG, "203.0.113.9")
-    api = _api(
-        **{
-            "v1/GetFree": {"numbers": [{"number_code": "79300655934", "subscription_fee": 150}]},
-            "v1/Lock": {"Id": 1001884},
-            "v1/Buy": {},
-            "v1/SetCallForwarding": {},
-        }
-    )
-    await _manager(api).attach(_SPEC)
-    api.post_idempotent.assert_any_await(
+    api = _api(**{"v1/SetCallForwarding": {}})
+    rental = AttachedRental(provider_resource_id="79300655934", e164_number="+79300655934", monthly_fee_minor=15000)
+    await _manager(api).ensure_forwarding(rental)
+    api.post_non_idempotent.assert_not_awaited()
+    api.post_idempotent.assert_awaited_once_with(
         "v1/SetCallForwarding",
         {
             "number_code": 79300655934,
-            "call_forwarding_type": 4,
-            "call_forwarding_static": {"static_ip": "203.0.113.9", "port": 5060, "timeout": 60, "did": 79300655934},
+            "call_forwarding_type": 6,
+            "call_forwarding_ip_statics": {
+                "redirect_type": 1,
+                "ip_statics": [{"ip": "203.0.113.9", "port": 5060, "timeout": 60, "did": 79300655934}],
+            },
         },
     )
 

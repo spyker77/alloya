@@ -180,9 +180,16 @@ async def test_the_whole_rental_loop_from_browse_to_suspension_and_revival(
     forwarding_index = fake_exolve.paths().index("/number/v1/SetCallForwarding")
     assert lock_index < buy_index < forwarding_index
     assert fake_exolve.bodies("/number/v1/Buy") == [{"number_code": NUMBER_CODE, "reserve_uid": LOCK_UID}]
-    forwarding = fake_exolve.bodies("/number/v1/SetCallForwarding")[0]
-    assert forwarding["call_forwarding_static"]["static_ip"] == "203.0.113.10"
-    assert forwarding["call_forwarding_static"]["did"] == NUMBER_CODE
+    assert fake_exolve.bodies("/number/v1/SetCallForwarding") == [
+        {
+            "number_code": NUMBER_CODE,
+            "call_forwarding_type": 6,
+            "call_forwarding_ip_statics": {
+                "redirect_type": 1,
+                "ip_statics": [{"ip": "203.0.113.10", "port": 5060, "timeout": 60, "did": NUMBER_CODE}],
+            },
+        }
+    ]
 
     subscription = await load_subscription(db_session, test_user.workspace_id)
     assert subscription.credit_balance == 200_000 - ATTACH_TOTAL_MINOR
