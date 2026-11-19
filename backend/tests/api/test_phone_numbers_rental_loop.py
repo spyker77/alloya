@@ -186,7 +186,7 @@ async def test_the_whole_rental_loop_from_browse_to_suspension_and_revival(
             "call_forwarding_type": 6,
             "call_forwarding_ip_statics": {
                 "redirect_type": 1,
-                "ip_statics": [{"ip": "203.0.113.10", "port": 5060, "timeout": 60, "did": NUMBER_CODE}],
+                "ip_statics": [{"ip": "203.0.113.10", "port": 5060, "timeout": 60}],
             },
         }
     ]

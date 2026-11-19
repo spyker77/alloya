@@ -194,7 +194,6 @@ class ExolveRentalManager:
                             "ip": CONFIG.LIVEKIT_SIP_STATIC_IP,
                             "port": SIP_PORT,
                             "timeout": FORWARDING_TIMEOUT_SECONDS,
-                            "did": number_code,
                         }
                     ],
                 },

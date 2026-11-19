@@ -201,7 +201,7 @@ async def test_reclaim_reapplies_forwarding_to_the_pooled_did_without_purchase(m
             "call_forwarding_type": 6,
             "call_forwarding_ip_statics": {
                 "redirect_type": 1,
-                "ip_statics": [{"ip": "203.0.113.9", "port": 5060, "timeout": 60, "did": 79300655934}],
+                "ip_statics": [{"ip": "203.0.113.9", "port": 5060, "timeout": 60}],
             },
         },
     )
