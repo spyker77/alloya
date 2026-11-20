@@ -30,7 +30,7 @@ COACH_INSTRUCTIONS = (
 
 class CallerModel(StrEnum):
     REALTIME = "gpt-realtime-2.1"
-    LIVE = "gpt-live-1"
+    LIVE = "gpt-live-1.1"
     ELEVEN_MINI = "eleven_realtime_v1_mini"
     ELEVEN_MAX = "eleven_realtime_v1_max"
 

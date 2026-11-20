@@ -888,8 +888,8 @@ and each question's answer window separately from the final goal score.
 
 ## GPT-Live caller experiment
 
-`check_data_capture --caller live` and `probe_realtime_caller --caller-model gpt-live-1
---suite behavior` select the QA-only Live adapter. Realtime remains the default.
+`check_data_capture --caller live` and `probe_realtime_caller --caller-model gpt-live-1.1
+--suite behavior` select the QA-only Live adapter. `check_data_capture` defaults to Gemini Live.
 Both free callers use the same continuous, paced PCM24 bridge. `--telephony` applies
 a stateful 24→8→24 kHz G.711 μ-law round trip to caller audio; `--snr` adds seeded
 frame-relative noise before encoding. This is controlled degradation over web-call,
@@ -907,9 +907,9 @@ matched comparisons must withhold caller hangup tools from **both** models. Unex
 delegation fails the voice-only instrument rather than starting another paid model.
 Do not replace controlled pause/barge tapes with a prompt claiming a pause occurred.
 
-Final Live cost requires `session.closed`: cumulative `usage.seconds` at $0.05/min,
-billed per second, checked against official documentation on 2026-09-12. Interim
-snapshots are not summed; missing final usage is unknown. Realtime retains token
+Final Live cost uses the cumulative `usage.seconds` from `session.closed` at the
+[active WebSocket rate of $0.05/min](https://developers.openai.com/api/docs/models/gpt-live-1.1).
+Missing final usage is unknown. Realtime retains token
 accounting. Both exclude the alloya assistant's provider costs. `BridgeRun` retains
 wire events, original transcripts, paced audio-frame observations and synthetic PCM.
 
@@ -923,9 +923,9 @@ jitter. For a telephone sound check use audio captured at the SIP receiver; publ
 carrier and handset playback require their own evidence.
 
 ```sh
-make manual M=probe_realtime_caller ARGS="--caller-model gpt-live-1 --smoke"
+make manual M=probe_realtime_caller ARGS="--caller-model gpt-live-1.1 --smoke"
 make manual M=check_data_capture ARGS="--caller live --only phone-correction --repeat 3 --verbose"
-make manual M=probe_realtime_caller ARGS="--caller-model gpt-live-1 --suite behavior --only convo_correction --repeat 3 --trace"
+make manual M=probe_realtime_caller ARGS="--caller-model gpt-live-1.1 --suite behavior --only convo_correction --repeat 3 --trace"
 ```
 
 Only synthetic localhost assistants may participate: alloya's output goes to OpenAI
@@ -934,7 +934,7 @@ The Live smoke checks session startup and finalization only, not speech quality.
 Bridge failures consume their planned attempt; no automatic replacement retries.
 
 `docker exec backend python -m tests.manual.probe_realtime_caller --suite fidelity
---caller-model gpt-live-1 --compare-coach --repeat 2 --output
+--caller-model gpt-live-1.1 --compare-coach --repeat 2 --output
 output/caller-fidelity-<run>` interleaves the same four private
 agendas with voice-only and managed Responses coaching. The optional coach uses
 `gpt-6-luna`, low reasoning, a 512-token response budget and at most eight

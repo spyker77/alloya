@@ -662,7 +662,11 @@ def test_capture_rejects_an_ignored_model_override(monkeypatch, capsys):
     run = AsyncMock(return_value=0)
     monkeypatch.setattr(capture, "main_async", run)
     for caller in ("openai", "live"):
-        monkeypatch.setattr(sys, "argv", ["check_data_capture", "--caller", caller, "--caller-model", "gpt-live-1"])
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["check_data_capture", "--caller", caller, "--caller-model", CallerModel.LIVE.value],
+        )
         with pytest.raises(SystemExit) as exited:
             capture.main()
         assert exited.value.code == 2

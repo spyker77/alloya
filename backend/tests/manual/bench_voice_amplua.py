@@ -20,7 +20,15 @@ from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexVoiceEnum
 from src.infrastructure.speechkit import BufferedSynthesisUsage, close_speechkit_channels, synthesize_timed_line
 from src.utils.time_utils import utcnow
 
-from ._caller_stream import FRAME_BYTES, FRAME_MS, LIVE_WS_URL, CallerCoach, live_caller_cost, live_session_start
+from ._caller_stream import (
+    FRAME_BYTES,
+    FRAME_MS,
+    LIVE_WS_URL,
+    CallerCoach,
+    CallerModel,
+    live_caller_cost,
+    live_session_start,
+)
 from ._judge import AUDIO_JUDGE_MODEL, AUDIO_JUDGE_VERSION, AUDIO_RATING_FIELDS, AudioJudgeError, judge_audio
 from ._provider_socket import BASELINE_REALTIME_MODEL, BASELINE_REPLY_DELAY_MS, build_yandex_session_update
 from ._voice_sound import (
@@ -313,7 +321,7 @@ async def collect(args: argparse.Namespace) -> int:
         "cases": [asdict(case) for case in cases],
         "attempts": planned_attempts(cases, arms, args.repeats),
         "realtime_model": BASELINE_REALTIME_MODEL,
-        "live_model": "gpt-live-1" if args.live_reference else None,
+        "live_model": CallerModel.LIVE.value if args.live_reference else None,
         "speechkit": "UtteranceSynthesis v3",
         "transport": "contextual readings with a frozen spoken trigger; no microphone, handler or PSTN",
         "trigger": "Начинайте, пожалуйста.; SpeechKit LiveTTS denis/neutral; PCM24",
