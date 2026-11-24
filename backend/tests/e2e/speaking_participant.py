@@ -167,6 +167,7 @@ class CallerLine:
         self._echo_delay = echo_delay_ms / 1000
         self._outgoing: collections.deque[bytes] = collections.deque()
         self._echo: collections.deque[tuple[float, bytes]] = collections.deque()
+        self._pending_voiced_echo = 0
         self._drained = asyncio.Event()
         self._drained.set()
         self.heard: list[tuple[float, float]] = []
@@ -193,7 +194,11 @@ class CallerLine:
         self.heard.append((now, level))
         self.heard_pcm.append((now, pcm))
         if self._echo_gain > 0:
-            self._echo.append((now + self._echo_delay, attenuate(pcm, self._echo_gain)))
+            echo = attenuate(pcm, self._echo_gain)
+            if echo != SILENT_FRAME:
+                self._pending_voiced_echo += 1
+            if self._pending_voiced_echo:
+                self._echo.append((now + self._echo_delay, echo))
 
     def describe(self) -> str:
         return (
@@ -206,8 +211,13 @@ class CallerLine:
             frame = self._outgoing.popleft() if self._outgoing else SILENT_FRAME
             now = time.monotonic()
             if self._echo and self._echo[0][0] <= now:
-                frame = mix(frame, self._echo.popleft()[1])
-                self.echoed_frames += 1
+                _, echo = self._echo.popleft()
+                if echo != SILENT_FRAME:
+                    frame = mix(frame, echo)
+                    self.echoed_frames += 1
+                    self._pending_voiced_echo -= 1
+                    if not self._pending_voiced_echo:
+                        self._echo.clear()
             await self._source.capture_frame(rtc.AudioFrame(frame, SAMPLE_RATE, 1, SAMPLES_PER_FRAME))
             if not self._outgoing:
                 self._drained.set()

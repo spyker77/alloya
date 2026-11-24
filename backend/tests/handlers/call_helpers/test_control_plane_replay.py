@@ -1631,6 +1631,13 @@ async def test_the_greeting_plants_a_single_no_regreet_whisper(leg: str):
 
     async for raw in tape:
         await h._cp_dispatch_provider_event(raw)
+        if raw["type"] == "response.done" and h._cp_caller_turns == 0:
+            assert not h.state.waiting_for_initial_greeting
+            origin = h.debt.answered_by
+            assert origin is not None and origin.playback is not None
+            h._cp_on_playback_position(origin.item_id, 0, True)
+            assert origin.playback.confirmed_stop_ms == 0
+            assert not h.debt.owed
         clock.advance(0.4)
     await h._cp_await_tail()
 

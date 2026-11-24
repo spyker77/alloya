@@ -97,6 +97,9 @@ async def test_caller_pacing_preserves_quiet_audio_and_echo_without_catching_up_
             if len(captured) == 3 and stall:
                 clock.now += 0.4
             if len(captured) in (1, 2) and queued_before_stall:
+                if len(captured) == 1:
+                    for _ in range(3):
+                        line.hear(participant.SILENT_FRAME)
                 line.hear(echo[len(captured) - 1])
                 echo_at.append(clock.now + 0.04)
             if len(captured) == 3 and not queued_before_stall:
@@ -138,6 +141,27 @@ async def test_caller_pacing_preserves_quiet_audio_and_echo_without_catching_up_
     for stall in (False, True):
         for queued_before_stall in (False, True):
             await exercise(stall, queued_before_stall)
+
+    clock = SimpleNamespace(now=1.0)
+    captured = []
+
+    async def capture(frame):
+        captured.append(bytes(frame.data))
+        clock.now += step
+        if len(captured) == 5:
+            raise asyncio.CancelledError()
+
+    line = participant.CallerLine(SimpleNamespace(capture_frame=capture), 1.0, 40)
+    phrase = [echo[0], *[participant.SILENT_FRAME] * 3, echo[1]]
+    with monkeypatch.context() as patch:
+        patch.setattr(participant, "time", SimpleNamespace(monotonic=lambda: clock.now))
+        for frame in [participant.SILENT_FRAME, *phrase]:
+            line.hear(frame)
+            clock.now += step
+        clock.now += 0.4
+        with pytest.raises(asyncio.CancelledError):
+            await line.pace()
+    assert captured == phrase
 
     class SourceReady(Exception):
         pass

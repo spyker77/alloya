@@ -2668,6 +2668,63 @@ async def test_racing_opt_outs_confirm_only_once_after_storage(monkeypatch):
     handler._cp_apply_end.assert_not_awaited()
 
 
+@pytest.mark.parametrize("completed_first", [False, True], ids=["cut-during-greeting", "delivered-greeting"])
+async def test_rejected_opening_echo_leaves_the_first_caller_question_to_its_owner(
+    monkeypatch,
+    lifecycle_leg,
+    db_session,
+    completed_first,
+):
+    leg = await lifecycle_leg(
+        lambda clock: ParityLeg("telephony", manual_handler(monkeypatch, make=lambda: make_call_handler(clock=clock)))
+    )
+    h = leg.h
+    h._cp_launch_kb_prefetch = MagicMock()
+    h._cp_launch_tool_prefetch = MagicMock()
+    h.caller_turn.reference_voice = True
+    greeting = "Здравствуйте! Чем занимается ваш бизнес?"
+    h.clock.advance(1.0)
+    await h._cp_trigger_opening_line(h.provider_ws, greeting)
+    audio = _lifecycle_audio("resp_opening_echo")
+    audio["delta"] = base64.b64encode(b"\x10\x27" * 24000 * 4).decode()
+    waiting_at_history = []
+    commit = h._cp_commit_assistant_turn
+
+    async def persist(text, citations, interrupted):
+        waiting_at_history.append(h.state.waiting_for_initial_greeting)
+        await commit(text, citations, interrupted)
+
+    monkeypatch.setattr(h, "_cp_commit_assistant_turn", persist)
+    h.clock.advance(0.1)
+    await provider_sends(h, native_response_created(h, "resp_opening_echo"), audio)
+    if completed_first:
+        await provider_sends(h, _lifecycle_done("resp_opening_echo", greeting))
+        await h._cp_await_tail()
+        assert waiting_at_history == [False]
+    h.clock.advance(0.25)
+    h._cp_reply_text = greeting
+    await h._cp_own_playout(True)
+    await speak_and_stop(h, ms=1000)
+    await h._cp_own_playout(False)
+    assert h.caller_turn.provisional_pending
+    await h._cp_ingest_caller_transcript({"transcript": greeting})
+    await h._cp_flush_history()
+    assert sent(h).count("response.create") == 1
+    if not completed_first:
+        await provider_sends(h, _lifecycle_done("resp_opening_echo", greeting))
+    await h._cp_settle_response_debt()
+    assert h.debt.owed is not completed_first
+    question = "Какая абонентская плата?"
+    await speak_and_stop(h)
+    await h._cp_ingest_caller_transcript({"transcript": question})
+    await h._cp_drain_history()
+    assert sent(h).count("response.create") == 2
+    rows = await db_session.scalars(
+        select(Message.content).where(Message.call_id == h.call.id, Message.speaker == SpeakerEnum.CALLER)
+    )
+    assert rows.all() == [question]
+
+
 async def test_rejected_acoustic_input_recovers_the_original_native_answer(
     monkeypatch,
     lifecycle_leg,
@@ -2685,6 +2742,9 @@ async def test_rejected_acoustic_input_recovers_the_original_native_answer(
         h._cp_launch_kb_prefetch = MagicMock()
         h._cp_launch_tool_prefetch = MagicMock()
         h.caller_turn.reference_voice = True
+        h.assistant_config = h.assistant_config.model_copy(update={"teammates": COORDINATOR.teammates})
+        h._launch_control_decision = CallWebSocketHandler._launch_control_decision.__get__(h)
+        h._cp_classify = AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, None))
         question = "Сколько бесплатных минут после регистрации?"
         answer = "После регистрации получите шестьдесят минут."
         await speak_and_stop(h)
@@ -2716,9 +2776,10 @@ async def test_rejected_acoustic_input_recovers_the_original_native_answer(
             assert h.debt.owed
             assert h._cp_compensations[CompensationEnum.OWED_REPLY_REDRIVEN.value] == 2 + index
         response = "resp_acoustic_recovered"
+        await provider_sends(h, native_response_created(h, response))
+        assert await h._cp_composed_route(response) is None
         await provider_sends(
             h,
-            native_response_created(h, response),
             _lifecycle_audio(response),
             _lifecycle_done(response, answer),
         )

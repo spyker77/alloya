@@ -9,6 +9,7 @@ from pydantic_ai.usage import RunUsage
 
 from src.ai import control
 from src.ai.control import TRANSCRIPT_TURNS, ControlOutcome, _format_transcript, decide_route
+from src.ai.models import ENDING_MODEL
 from src.enums.telephony import ControlAction, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
@@ -47,12 +48,24 @@ def _caller(text: str) -> MessageInput:
 
 
 async def test_native_team_selection_can_only_select_a_captured_specialist(monkeypatch, subtests):
-    for index in (0, 1, 2, 3):
-        with subtests.test(index=index):
+    for team, index in (
+        (TEAM, 0),
+        (TEAM, 1),
+        (TEAM, 2),
+        (TEAM, 9),
+        (TEAM, True),
+        (TEAM, "1"),
+        (TEAM, -1),
+        (TEAM[:1], 2),
+        (TEAM[:1], 1),
+    ):
+        with subtests.test(size=len(team), index=index):
+            live_roster = team.copy()
             requests = []
 
-            async def respond(selected, captured, **request):
+            async def respond(selected, captured, roster, **request):
                 captured.append(request)
+                roster.reverse()
                 return ChatCompletion.model_validate(
                     {
                         "id": "chatcmpl-team",
@@ -85,7 +98,7 @@ async def test_native_team_selection_can_only_select_a_captured_specialist(monke
             monkeypatch.setattr(
                 CONFIGURED_TEAM_MODEL.client.chat.completions,
                 "create",
-                partial(respond, index, requests),
+                partial(respond, index, requests, live_roster),
             )
             request = _caller("Поправлю: десять лицензий. Теперь помогите с ошибкой")
             late_answer = MessageInput(
@@ -93,10 +106,12 @@ async def test_native_team_selection_can_only_select_a_captured_specialist(monke
                 content="Десять лицензий стоят тридцать две тысячи рублей",
             )
             with control.team_agent.override(model=CONFIGURED_TEAM_MODEL):
-                outcome = await decide_route([request, late_answer], TEAM, CUR, CUR_DESC)
-            assert outcome.failed is (index == 3)
-            assert outcome.target is (TEAM[index - 1] if index in (1, 2) else None)
-            assert outcome.action is (ControlAction.ROUTE if index in (1, 2) else ControlAction.STAY)
+                outcome = await decide_route([request, late_answer], live_roster, CUR, CUR_DESC)
+            valid = type(index) is int and 0 <= index <= len(team)
+            selected = team[index - 1] if valid and index else None
+            assert outcome.failed is (not valid)
+            assert outcome.target is selected
+            assert outcome.action is (ControlAction.ROUTE if selected else ControlAction.STAY)
             assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (20, 2)
             assert not outcome.actions
             assert len(requests) == 1
@@ -114,7 +129,16 @@ async def test_native_team_selection_can_only_select_a_captured_specialist(monke
                 }
             )
             assert prompt["conversation"][-1]["content"] == late_answer.content
-            assert [teammate["index"] for teammate in prompt["teammates"]] == [1, 2]
+            roster = [teammate["index"] for teammate in prompt["teammates"]]
+            assert roster == list(range(1, len(team) + 1))
+            tool = requests[0]["tools"][0]["function"]
+            index_schema = tool["parameters"]["properties"]["target_index"]
+            assert (index_schema["type"], index_schema["minimum"], index_schema["maximum"]) == (
+                "integer",
+                0,
+                len(roster),
+            )
+            assert tool["strict"] is True
 
 
 async def test_native_team_selection_skips_absent_work_and_preserves_failures(monkeypatch, subtests):
@@ -186,7 +210,7 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
             ]
             usage = RunUsage()
             with control.call_end_agent.override(model=CONFIGURED_ENDING_MODEL):
-                ending = await control.check_call_ending(messages, usage)
+                ending = await control.check_call_ending(messages, usage, ENDING_MODEL)
                 assert (ending is not None and ending.finished) is finished
                 if isinstance(output.get("question_pending"), bool):
                     assert ending.model_dump() == output
@@ -211,7 +235,7 @@ async def test_call_ending_check_fails_closed_without_losing_received_usage(call
     caller_finished.return_value.output.caller_closes = False
     messages = [_caller("Заказ отмените, перезвон оставьте")]
 
-    async def answer(failure, prompt, usage):
+    async def answer(failure, prompt, usage, model):
         usage.incr(RunUsage(input_tokens=30, output_tokens=4, requests=1))
         if failure:
             raise failure
@@ -220,7 +244,7 @@ async def test_call_ending_check_fails_closed_without_losing_received_usage(call
     for failure in (None, TimeoutError(), RuntimeError("provider failed")):
         caller_finished.side_effect = partial(answer, failure)
         usage = RunUsage()
-        ending = await control.check_call_ending(messages, usage)
+        ending = await control.check_call_ending(messages, usage, ENDING_MODEL)
         if failure is None:
             assert not ending.finished
             assert ending is caller_finished.return_value.output

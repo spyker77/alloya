@@ -199,19 +199,6 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             Unit.OUTPUT_TEXT_TOKEN: 486.4 / PER_M,
         },
     ),
-    "qwen3.8-flash-next": ModelSpec(
-        id="qwen3.8-flash-next",
-        display_name="Qwen 3.8 Flash Next",
-        provider=ModelProviderEnum.SELECTEL,
-        kind=ModelKind.CHAT,
-        rpm=200,
-        currency=CurrencyEnum.RUB,
-        rates={
-            Unit.INPUT_TEXT_TOKEN: 20.85 / PER_M,
-            Unit.CACHED_INPUT_TEXT_TOKEN: 2.09 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 61.3 / PER_M,
-        },
-    ),
 }
 
 TEXT_MODEL = "deepseek-v4.1-flash-1017"

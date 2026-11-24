@@ -250,7 +250,7 @@ async def test_segmented_question_reaches_retrieval_and_playback_as_one_request(
                 await h._cp_kb_prefetch.task
 
             assert h._cp_pending_caller_text() == query
-            assert backend.search.await_args.args == ("vs-segmented", query)
+            assert backend.search.await_args.args == ("vs-segmented", " ".join(segments))
             await run_native_turn(h, b"", [])
             request = native_vendor_seams.requests[-1]
             assert [

@@ -79,7 +79,7 @@ def test_only_an_exact_callback_read_back_counts_as_the_confirmation_question():
             assert not reads_back_callback_exactly(line, expected)
             assert not reads_back_callback_exactly(line.replace(when, "завтра в 16:00"), line)
             if number.startswith("+"):
-                assert not reads_back_callback_exactly(line.replace("плюс ", "минус "), line)
+                assert not reads_back_callback_exactly(line.replace("плюс", "минус"), line)
             moved = callback_confirmation_line({"datetime": when, "phone": number}, True)
             assert reads_back_callback_exactly(moved, moved)
             assert not reads_back_callback_exactly(moved, line)

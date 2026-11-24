@@ -1,5 +1,9 @@
+from copy import deepcopy
+
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent
+from pydantic_ai import Agent, RunContext, ToolOutput
+from pydantic_ai.capabilities import Hooks
+from pydantic_ai.tools import ToolDefinition
 
 from src.ai.models import TEAM_MODEL
 from src.infrastructure.generation import build_agent_model
@@ -14,12 +18,25 @@ TEAM_SELECTION_INSTRUCTIONS = """\
 
 
 class TeamSelection(BaseModel):
-    target_index: int = Field(ge=0, description="0 — текущий ассистент, иначе номер специалиста из серверного списка")
+    target_index: int = Field(
+        strict=True,
+        ge=0,
+        description="0 — текущий ассистент, иначе номер специалиста из серверного списка",
+    )
+
+
+async def _bound_selection(ctx: RunContext[int], tools: list[ToolDefinition]) -> list[ToolDefinition]:
+    (selection,) = tools
+    selection = deepcopy(selection)
+    selection.parameters_json_schema["properties"]["target_index"]["maximum"] = ctx.deps
+    return [selection]
 
 
 team_agent = Agent(
     build_agent_model(TEAM_MODEL),
-    output_type=TeamSelection,
+    deps_type=int,
+    output_type=ToolOutput(TeamSelection, strict=True),
+    capabilities=[Hooks(prepare_output_tools=_bound_selection)],
     instructions=TEAM_SELECTION_INSTRUCTIONS,
     retries=0,
     defer_model_check=True,

@@ -729,6 +729,10 @@ class CascadeSession:
                     "target": reply.control.target.model_dump(mode="json") if reply.control.target else None,
                     "actions": reply.control.actions,
                     "intent": reply.control.intent,
+                    "failed": reply.control.failed,
+                    "fallback_model": reply.generations[-1].model
+                    if reply.control.action is ControlAction.END and len(reply.generations) > 1
+                    else None,
                     "callback": reply.control.callback.model_dump(mode="json") if reply.control.callback else None,
                 }
                 if reply.control is not None

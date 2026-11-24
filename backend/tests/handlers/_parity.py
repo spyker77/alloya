@@ -46,8 +46,7 @@ def callback_terms(receipt: str) -> CallbackTerms:
 def seed_callback(handler, receipt: str) -> CallbackResultNotice:
     notice = CallbackResultNotice(
         callback_terms(receipt),
-        len(handler.state.messages) - 1 if handler.state.messages else None,
-        handler.state.messages[-1].content if handler.state.messages else None,
+        (len(handler.state.messages) - 1, handler.state.messages[-1].content) if handler.state.messages else None,
         "Готово, перезвоним вам завтра в 15:00.",
         "Перезвон оформлен.",
         CallbackDeliveryEnum.HEARD,

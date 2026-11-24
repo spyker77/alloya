@@ -1272,6 +1272,16 @@ instructions, the output schema and the production roster representation. An
 `Agent.override(instructions=...)` also replaces run-specific instructions: comparing
 only constructor instructions does not test the production path. Keep exact failed
 histories alongside the shorter conformance cases, including Russian-word prices.
+When reusing historical classifier cases, check their expected owner against the
+serving policy. After a topic change, compare a request to repeat the quoted price,
+a request to verify today's price and a corrected quantity. Record who answered
+and what the caller heard. Keep the original score for ambiguous requests.
+For a selector-only change, keep the answer model fixed. On each media leg,
+record the handoff, the answer provider’s response headers and when the caller
+first heard the requested fact. This locates silence after a successful handoff.
+For a saved synthetic answer request, compare its replay payload with what the
+serving client sends, including `reasoning_effort` and `store`. A hash of the
+export alone cannot detect fields omitted during export.
 
 ## Harnesses
 
@@ -1528,6 +1538,76 @@ Review every heard claim, repeated explanations, useful-answer onset and listeni
 sentences can still contain a long feature list. A natural ending does not clear an invented staff promise.
 Registration/activation evidence remains separate from model scoring; shared-number clicks are not attributed calls.
 The marketing criteria and rejected 30 October prompt/context experiments are linked from `MARKETING.md`.
+
+For a three-member demo trial, use the [pilot team settings](fixtures/demo-team.json)
+in an isolated workspace. They describe аллоя at entry, Ирина on telephony and
+Денис on pricing. Attach the same full product guide to each member.
+Replay the same caller clips through Chrome playback and the internal SIP receiver
+in both handoff orders:
+
+- Give a monthly volume, ask who is on the team, then where to forward calls.
+  Ask which plan is cheapest **at that volume**, correct the volume, and say goodbye.
+  Calculate expected totals independently from the current catalog. Check every
+  price the caller heard, including unsolicited comparisons.
+- Ask where to see a call summary, then ask about a named plan and explicitly ask
+  for forwarding setup steps. Decline a callback and ask how to contact a person.
+  Check the answering member, the directions at both ends of forwarding, the
+  first audible contact route, any scheduled calls and who ended the conversation.
+  For a general enquiry, listen through the end: the caller should hear the Contacts
+  page and form without a list of mailboxes. Ask separately for a support or billing
+  address, and check the original solo demo when someone asks to speak to a person.
+
+For routing failures, time out selection on the **caller’s correction or refusal**.
+Withhold confirmation until the receiver hears the corrected time and number.
+Sample the SIP callback row after confirmation, after withdrawal and before
+goodbye. A cancellation at hangup can otherwise conceal a failed withdrawal.
+Keep a confirmed booking when the caller merely quotes a cancellation.
+
+The pilot fixture has no calculator. To compare tool-backed pricing, expose
+the website calculation as a read-only tool to Денис alone. Have him use the
+existing result for the caller’s latest volume and request a calculation when
+that result is missing. Compare the receipts with every price heard on both
+sides of a tariff crossover and count repeated reads for the same correction.
+Also ask for the cheapest plan, switch to Ирина for an outbound-only question,
+then ask again at «моём объёме». Score the first recommendation and the return
+to Денис separately. Naming a cheaper plan later as a comparison does not
+correct an earlier recommendation. Record which scopes the selector received;
+editing a specialist’s instructions also regenerates their scope.
+
+For a dictated international number, compare the initial and corrected read-backs in receiver audio, digit by digit. If a digit is unclear, compare the same interval in the bridge playback reference and keep the original recording. A correct stored number proves only what was booked.
+
+After the third handoff, decline a callback and ask where to write to a person.
+The current specialist must still answer the question. Compare the raw search hits,
+the excerpts actually supplied and the destination heard on each leg. A SIP
+recognizer can combine the refusal and question even if Chrome splits the same
+recording. Pair that case with «А как это устроено?» following a named topic;
+the earlier words can be essential to finding the right source.
+
+For telephony, compare the same two recordings on the
+single assistant and the team: first ask **where** to forward, then **how**.
+Time the destination and the separately paid receiver from the end of each
+question, and check that the setup answer reaches the carrier-side step.
+Then ask for the exact dashboard address and whether an outbound-only trunk needs
+a receiver. This distinguishes a shorter answer from instructions lost in retrieval.
+
+If SIP speaks again after goodbye, replay the farewell and a genuine question
+using the same words as the preceding answer. Save the caller microphone, its
+echo component and receiver audio on one clock. Compare what recognition sent
+to the router, which member answered, and what played after the farewell.
+Before trimming an apparent echo prefix, replay the two saved «не перезванивайте»
+withdrawals against the bridge playback reference. Measure caller evidence inside
+«не» itself. Detecting the rest of the utterance does not protect its meaning.
+
+If selection times out, retain the current member, server roster, conversation and
+latest caller segment. Replay that input under the same deadline and resolve the
+returned index against the saved roster. On a timed-out call, distinguish time
+spent connecting, uploading and waiting for response headers. For a quoted
+cancellation, check which recognized segment actually reached recovery.
+
+Measure from the end of caller speech to playback onset and to the requested fact.
+For Chrome recordings, preserve WebM packet timestamps when exporting PCM.
+The recorder can skip silent intervals within a turn. Concatenating its packets
+moves the next answer earlier and can overlap it with the recorded caller.
 
 For knowledge-only comparisons, index both the unchanged document and the candidate through the same
 ingestion/attachment owners; compare actual indexed bytes and returned passages. A fresh index is not

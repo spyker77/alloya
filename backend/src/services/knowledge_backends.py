@@ -1,8 +1,10 @@
 import asyncio
 import base64
+import re
 import shutil
 import tempfile
 from collections.abc import Iterable
+from itertools import chain
 from pathlib import Path
 from typing import ClassVar, Protocol
 from uuid import uuid4
@@ -19,6 +21,8 @@ PAGE_SIZE = 100
 ALREADY_INDEXED_MESSAGE = "already indexed or being indexed"
 SEARCH_SNIPPET_BUDGET = 6000
 SEARCH_TERM_MIN_LENGTH = 3
+SEARCH_WORD = re.compile(r"\w{4,}")
+SOURCE_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+([^\n]+)$", re.MULTILINE)
 
 
 def _shared_paragraphs(excerpts: list[str]) -> str:
@@ -27,7 +31,30 @@ def _shared_paragraphs(excerpts: list[str]) -> str:
     return orjson.dumps({"paragraphs": list(paragraphs), "excerpts": indices}).decode()
 
 
-def pack_whole_hits(hits: Iterable[str]) -> str:
+def _matching_section(parts: Iterable[str], query: str) -> str:
+    words = set(SEARCH_WORD.findall(query.casefold().replace("ё", "е")))
+    best = ""
+    best_score = 0
+    for part in parts:
+        if "```" in part or "~~~" in part:
+            continue
+        headings = SOURCE_HEADING.finditer(part)
+        opening = next(headings, None)
+        if opening is None:
+            continue
+        for closing in headings:
+            if len(closing[1]) > len(opening[1]):
+                continue
+            if closing.start() - opening.start() <= SEARCH_SNIPPET_BUDGET:
+                score = len(words.intersection(SEARCH_WORD.findall(opening[2].casefold().replace("ё", "е"))))
+                if score > best_score and part[opening.end() : closing.start()].strip():
+                    best = part[opening.start() : closing.start()].rstrip()
+                    best_score = score
+            opening = closing
+    return best
+
+
+def pack_whole_hits(hits: Iterable[str], section: str) -> str:
     packed: list[str] = []
     used = 0
     compact = ""
@@ -45,6 +72,13 @@ def pack_whole_hits(hits: Iterable[str]) -> str:
         used += len(text)
         if len(packed) == 1 and used >= SEARCH_SNIPPET_BUDGET:
             break
+    if section and not any(section in text for text in packed):
+        supplemented = [section, *packed]
+        evidence = orjson.dumps(supplemented).decode()
+        if len(evidence) > SEARCH_SNIPPET_BUDGET:
+            evidence = _shared_paragraphs(supplemented)
+        if len(evidence) <= SEARCH_SNIPPET_BUDGET:
+            return evidence
     return compact or (orjson.dumps(packed).decode() if packed else "")
 
 
@@ -128,9 +162,9 @@ class VectorStoreBackend:
 
     async def search(self, vector_store_id: str, query: str) -> str:
         result = await self.client.vector_stores.search(vector_store_id=vector_store_id, query=query)
-        return pack_whole_hits(
-            " ".join((getattr(part, "text", "") or "") for part in hit.content).strip() for hit in result.data
-        )
+        parts = [[getattr(part, "text", "") or "" for part in hit.content] for hit in result.data]
+        section = _matching_section(chain.from_iterable(parts), query) if len(parts) > 1 else ""
+        return pack_whole_hits((" ".join(hit).strip() for hit in parts), section)
 
 
 class FakeKnowledgeBackend:
@@ -217,7 +251,8 @@ class FakeKnowledgeBackend:
             lowered = text.lower()
             if any(term in lowered for term in terms):
                 matches.append(text)
-        return pack_whole_hits(matches)
+        section = _matching_section(matches, query) if len(matches) > 1 else ""
+        return pack_whole_hits(matches, section)
 
 
 def get_knowledge_backend() -> KnowledgeBackend:

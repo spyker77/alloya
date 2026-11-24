@@ -12,7 +12,7 @@ from src.enums.assistant import ModelProviderEnum
 from src.infrastructure import generation, yandex
 
 
-@pytest.mark.parametrize("model", ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", "qwen3.8-flash-next"])
+@pytest.mark.parametrize("model", ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1017"])
 @pytest.mark.parametrize("limited", [False, True], ids=["typed-result", "quota-is-not-fallback"])
 async def test_generation_configuration_preserves_typed_calls_usage_and_no_hidden_retry(monkeypatch, model, limited):
     monkeypatch.delattr(call_end_agent, "run")

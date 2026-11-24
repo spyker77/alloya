@@ -29,8 +29,8 @@ async def _settlement_leg(make_leg, lifecycle_leg, native_vendor_seams, monkeypa
             delattr(h, name)
     dispatcher = h.dispatcher if leg.name == "web" else h.tools_executor.dispatcher
     dispatcher.vector_store_id = "vs-parity"
-    await leg.caller_says(QUESTION)
     seed_callback(h, "2099-01-02T15:00:00|")
+    await leg.caller_says(QUESTION)
     h._apply_end_decision = AsyncMock(return_value=False)
     native_vendor_seams.prime_prepared_lines(h)
     backend = SimpleNamespace(search=AsyncMock(return_value=ANSWER))

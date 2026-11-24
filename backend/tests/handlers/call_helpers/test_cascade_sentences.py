@@ -3,7 +3,7 @@ import contextlib
 import json
 from functools import partial
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import grpc
 import httpx2
@@ -12,6 +12,8 @@ import pytest
 from openai import APIConnectionError, APIStatusError
 from openai.types.chat import ChatCompletionChunk
 
+from src.ai.agents.call_end_agent import CallEnding
+from src.ai.control import call_end_agent
 from src.ai.models import Unit
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
@@ -201,6 +203,27 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
                     '"datetime_iso":"2099-01-02T15:00:00","asap":false,"notes":null}}',
                     "tool_calls",
                 )
+            elif failure == "connection":
+                run.leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "Спасибо, до свидания")])
+                del run.owner._cp_spawn_control_tail
+                del run.owner._cp_commit_assistant_turn
+                run.owner._cp_apply_end = AsyncMock()
+                run.owner._cp_record_chat_cost = Mock()
+
+                async def verify(prompt, usage, model):
+                    assert model.model_name.endswith("/deepseek-v4.1-flash")
+                    assert [t["content"] for t in orjson.loads(prompt)][-2:] == ["Спасибо, до свидания", "До свидания!"]
+                    usage.requests = 1
+                    usage.input_tokens = 16
+                    usage.output_tokens = 8
+                    return SimpleNamespace(output=CallEnding(question_pending=False, caller_closes=True))
+
+                monkeypatch.setattr(call_end_agent, "run", verify)
+
+                run.stream.content(
+                    '{"intent":"other","actions":[],"action":"end","sentences":["До свидания!"],"basis":"Завершение"}',
+                    "tool_calls",
+                )
             else:
                 run.stream.content(
                     HEADER + orjson.dumps(FIRST).decode() + ',"' + SECOND + '"],"basis":"Прайс"}', "tool_calls"
@@ -225,10 +248,21 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
             if failure == "unowned_consent":
                 assert not run.synthesized and not run.leg.audio_emitted()
                 assert reply.control is None and reply.completion_status is CompletionStatusEnum.FAILED
+            elif failure == "connection":
+                assert run.synthesized == ["До свидания!"] and run.leg.audio_emitted()
+                await run.owner._cp_await_tail()
+                run.owner._cp_apply_end.assert_awaited_once()
+                category, model, usage = run.owner._cp_record_chat_cost.call_args.args
+                assert (category, model, usage.input_tokens) == (
+                    CostCategoryEnum.CONTROL_PLANE,
+                    "deepseek-v4.1-flash",
+                    16,
+                )
             else:
                 assert run.synthesized == [FIRST, SECOND] and run.leg.audio_emitted()
                 assert reply.completion_status is CompletionStatusEnum.COMPLETED
                 assert generation[1][4] and generation[1][2][Unit.OUTPUT_TEXT_TOKEN] == 12
+                assert run.owner.realtime.completion(run.completions[0]).control.fallback_model is None
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
@@ -711,7 +745,6 @@ async def test_control_speech_retains_complete_decision_and_pending_confirmation
         if awaiting_confirmation:
             run.owner._cp_callback_result_notice = control_plane.CallbackResultNotice(
                 callback_terms("2099-01-02T12:00:00+00:00|"),
-                None,
                 None,
                 "Перезвон запланирован.",
                 "Перезвон запланирован.",

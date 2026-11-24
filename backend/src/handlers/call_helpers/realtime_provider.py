@@ -66,7 +66,9 @@ class CascadeProvider:
                 TeammateRef.model_validate(control["target"]) if control["target"] is not None else None,
                 None,
                 actions=[SideActionEnum(action) for action in control["actions"]],
+                failed=control.get("failed", False),
                 intent=CallerIntentEnum(control["intent"]),
+                fallback_model=control.get("fallback_model"),
                 callback=ExtractedCallback.model_validate(control["callback"]) if control.get("callback") else None,
             )
             if control is not None

@@ -659,7 +659,6 @@ async def test_parity_swap_recovery_answers_the_question_before_the_handoff_line
         notice = control_plane_module.CallbackResultNotice(
             callback_terms(receipt),
             None,
-            None,
             line,
             "Перезвон уже оформлен.",
             control_plane_module.CallbackDeliveryEnum.PENDING,
@@ -1128,6 +1127,7 @@ async def test_parity_route_notice_retires_responses_started_before_playback_fin
     question = "Соедините со специалистом по стрижкам"
     await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
     h.debt.continuation_expected = True
+    h._cp_owed_before_onset = True
     response_id = "resp_unsolicited_during_route_notice"
     started = False
 
@@ -1137,6 +1137,7 @@ async def test_parity_route_notice_retires_responses_started_before_playback_fin
             return
         started = True
         assert h.debt.answered_turn != h._cp_caller_turns
+        assert not await h._cp_send_provider(h.provider_ws, {"type": "response.create"})
         await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
 
     async def synthesize(text):
@@ -1157,6 +1158,7 @@ async def test_parity_route_notice_retires_responses_started_before_playback_fin
         h.telephony.send_audio.side_effect = send_audio
     await h._cp_keep_current_assistant()
     assert started
+    assert h.caller_turn.state is CallerTurnState.LISTENING
     audible = _routing_audio_bytes(leg)
     assert audible == (2400 if leg.name == "web" else 1200)
 
@@ -1343,6 +1345,27 @@ async def test_parity_failed_route_notice_has_one_narrow_remedy_before_reconnect
         frames = [call.args[0] for call in h.send_to_browser.await_args_list]
         assert [frame["text"] for frame in frames if frame.get("type") == "transcript"] == [question]
         assert len([frame for frame in frames if frame.get("type") == "tool_call"]) == int(completed_read)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("delivered", [True, False])
+async def test_parity_route_notice_cannot_settle_or_retry_on_a_replacement_socket(make_leg, lifecycle_leg, delivered):
+    leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
+    h = leg.h
+    h._cp_on_caller_turn()
+    replacement = AsyncMock()
+    replacement.state.name = "OPEN"
+
+    async def replace_socket(*args):
+        await h._cp_detach_replaced_session()
+        h.provider_ws = replacement
+        return SynthesizedSpeech(b"\x02\x00" * 1200, ()) if delivered else None
+
+    h._cp_synthesize_reengagement.side_effect = replace_socket
+    assert await h._cp_keep_current_assistant()
+    assert _routing_audio_bytes(leg) == 0
+    assert h.debt.answered_turn != h._cp_caller_turns
+    replacement.send.assert_not_awaited()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)

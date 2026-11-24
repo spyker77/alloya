@@ -624,7 +624,6 @@ async def test_native_callback_admission_preserves_questions_but_does_not_certif
     notice = control_plane.CallbackResultNotice(
         callback_terms(receipt),
         None,
-        None,
         line,
         "Перезвон уже оформлен.",
         control_plane.CallbackDeliveryEnum.PENDING,
@@ -744,7 +743,6 @@ async def test_a_heard_callback_confirmation_permits_a_quiet_acknowledgment(
     notice = control_plane.CallbackResultNotice(
         callback_terms(receipt),
         None,
-        None,
         "Готово, перезвоним завтра в 15:00.",
         "Перезвон оформлен.",
         control_plane.CallbackDeliveryEnum.HEARD,
@@ -804,7 +802,6 @@ async def test_a_delivered_callback_does_not_silence_a_new_request(monkeypatch, 
     seed_callback(owner, receipt)
     notice = control_plane.CallbackResultNotice(
         callback_terms(receipt),
-        None,
         None,
         "Готово, перезвоним завтра в 15:00.",
         "Перезвон оформлен.",
@@ -939,6 +936,9 @@ async def test_team_selection_precedes_native_generation_and_has_one_authority(
             failed=selection == "failed",
         )
 
+    if selection == "failed":
+        del owner._cp_spawn_control_tail
+        owner._cp_play_reengagement = AsyncMock(return_value=True)
     owner._cp_classify = AsyncMock(side_effect=classify)
     owner._launch_intent_preverdict = Mock(side_effect=AssertionError("No parallel intent model"))
     del owner._launch_control_decision
@@ -972,6 +972,14 @@ async def test_team_selection_precedes_native_generation_and_has_one_authority(
             owner.transfer_count = control_plane.LIMITS.MAX_TRANSFERS_PER_CALL
             assert not owner._cp_available_teammates()
             assert owner._cp_composed_action_state()["reachable_specialists"] == []
+        elif selection == "failed":
+            await owner._cp_await_tail()
+            assert not requests and not synthesized
+            assert [call.args[0] for call in owner._cp_play_reengagement.await_args_list] == [
+                control_plane.ROUTE_UNAVAILABLE_LINE
+            ]
+            assert owner.debt.answered_turn == owner._cp_caller_turns
+            assert reply.control.failed and not reply.control.actions and reply.control.target is None
         else:
             assert not requests and not synthesized
             assert reply.control is None
@@ -1786,7 +1794,6 @@ async def test_platform_recovery_speaks_the_canonical_line_without_generation_or
     command = {"type": "response.create", "response": {"control_line": line, "tool_choice": "none"}}
     notice = control_plane.CallbackResultNotice(
         callback_terms("2099-01-02T12:00:00+00:00|"),
-        None,
         None,
         "Перезвон назначен на завтра в 15:00.",
         "Перезвон уже оформлен.",
@@ -3764,12 +3771,13 @@ async def test_accepted_question_replaces_held_answer_during_newer_input(
     searches = []
     submitted = []
     query = f"{coffee}\n{question}"
+    lookup = f"{coffee} {question}"
 
     async def search(store, text):
         searches.append(text)
-        if text == query:
+        if text == lookup:
             await finish_search.wait()
-        return answers[0] if text == coffee else answers[1] if text == query else answers[2]
+        return answers[0] if text == coffee else answers[1] if text == lookup else answers[2]
 
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
     _providers(monkeypatch, "response.completed", answers[0], None)
@@ -3869,7 +3877,7 @@ async def test_accepted_question_replaces_held_answer_during_newer_input(
             gates[1].set()
             await middle.task
             finish_search.set()
-            assert searches.count(query) == 1 and submitted == [coffee]
+            assert searches.count(lookup) == 1 and submitted == [coffee]
             while question not in [m.content for m in owner.state.messages]:
                 await asyncio.sleep(0)
             finish_coffee.set()
@@ -3889,7 +3897,7 @@ async def test_accepted_question_replaces_held_answer_during_newer_input(
             assert not original.audio_admitted, "stale reply reached transport"
             final_query = f"{query}\n{last_words}" if last_words else query
             assert submitted == [coffee, final_query]
-            assert searches.count(query) == 1 and searches.count(final_query) == 1
+            assert searches.count(lookup) == 1 and searches.count(" ".join(final_query.splitlines())) == 1
             expected = ((answers.index(answers[2 if last_words else 1]) + 1) * 2048).to_bytes(2, "little") * 480
             if factory is make_web_handler:
                 received = b"".join(
@@ -4065,8 +4073,9 @@ async def test_late_native_recognition_cannot_settle_a_newer_pending_input(
             for row in requests[0]["messages"]
             if row["role"] == "user" and "Результат поиска платформы" in row["content"]
         )
-        assert evidence["query"] == query and evidence["result"] == fence_tool_result(f"Знания для запроса {query}")
-        assert searches.count(query) == 1
+        lookup = " ".join(filter(None, (older_text, newer_text)))
+        assert evidence["query"] == query and evidence["result"] == fence_tool_result(f"Знания для запроса {lookup}")
+        assert searches.count(lookup) == 1
         assert "".join(synthesized) == answer
         assert owner._cp_response_origins[session.reply.identity].audio_admitted
     finally:
@@ -4350,7 +4359,6 @@ async def test_native_retry_keeps_the_structured_contract_and_captured_tools(
         receipt = "2099-01-02T12:00:00+00:00|"
         notice = control_plane.CallbackResultNotice(
             callback_terms(receipt),
-            None,
             None,
             "Готово, перезвоним вам завтра в 15:00.",
             "Перезвон уже оформлен.",
@@ -6101,6 +6109,10 @@ async def test_composed_grounding_uses_the_planes_bounded_prefetched_search(
     owner = _owner(factory, quiet_handler)
     owner._cp_commit_assistant_turn = type(owner)._cp_commit_assistant_turn.__get__(owner)
     owner._cp_tool_dispatcher.vector_store_id = None if backend == "no-store" else "vs_1"
+    caller = "Не перезванивайте.\nСколько стоит?"
+    lookup = "Не перезванивайте. Сколько стоит?"
+    refusal, question = caller.splitlines()
+    owner.state.messages[-1:] = [MessageInput(SpeakerEnum.CALLER, text) for text in (refusal, question)]
     session = _session(owner)
     searches = []
     release = asyncio.Event()
@@ -6123,12 +6135,12 @@ async def test_composed_grounding_uses_the_planes_bounded_prefetched_search(
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: SimpleNamespace(search=search))
     monkeypatch.setattr(control_plane, "KB_SEARCH_DEADLINE", 0.01)
     try:
-        owner._cp_launch_kb_prefetch("Сколько стоит?")
+        owner._cp_launch_kb_prefetch(owner._cp_caller_question())
         if owner._cp_kb_prefetch is not None and backend != "timeout":
             await asyncio.wait({owner._cp_kb_prefetch.task})
         await _reply(owner, session)
         assert len(requests) == 1
-        assert searches == ([] if backend == "no-store" else [("vs_1", "Сколько стоит?")])
+        assert searches == ([] if backend == "no-store" else [("vs_1", lookup)])
         assert sum(item["content"].count(PRICE_QUALIFICATION_INSTRUCTION) for item in requests[0]["messages"]) == 1
         messages = _turn_messages(requests[0])[1:]
         assert not any(item.get("tool_calls") or item["role"] == "tool" for item in messages)
@@ -6141,18 +6153,19 @@ async def test_composed_grounding_uses_the_planes_bounded_prefetched_search(
         if grounded:
             assert set(grounded[0]) == {"source", "query", "result", "presentation"}
             assert grounded[0]["presentation"] == FACTUAL_ANSWER_INSTRUCTION
-            assert grounded[0]["query"] == "Сколько стоит?"
+            assert grounded[0]["query"] == caller
             assert grounded[0]["source"] == "Результат поиска платформы"
         if backend == "prefetched":
             evidence = grounded[0]["result"].removeprefix("<tool_result>\n").removesuffix("\n</tool_result>")
             assert orjson.loads(evidence) == fragments
-            mock_vs_client.vector_stores.search.assert_awaited_once_with(vector_store_id="vs_1", query="Сколько стоит?")
+            mock_vs_client.vector_stores.search.assert_awaited_once_with(vector_store_id="vs_1", query=lookup)
         elif backend == "injected":
             assert grounded[0]["result"] == fence_tool_result(forged)
             assert forged not in requests[0]["messages"][0]["content"]
             caller_rows = [orjson.loads(item["content"]) for item in messages if item["role"] == "user"]
             assert [(row["turn"], row["content"]) for row in caller_rows if row.get("speaker") == "caller"] == [
-                (0, "Сколько стоит?")
+                (0, refusal),
+                (1, question),
             ]
         elif backend in ("failing", "timeout"):
             assert grounded[0]["result"] == fence_tool_result(

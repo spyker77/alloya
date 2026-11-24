@@ -248,7 +248,7 @@ CALLBACK_CANCELLED_WHISPER = (
     "перезвон отменён по просьбе собеседника — забудь про ранее назначенное время и больше не подтверждай его."
 )
 CALLBACK_WITHDRAWN_WHISPER = (
-    "собеседник отозвал просьбу о перезвоне. Звонок не назначался; больше не уточняй и не подтверждай его."
+    "собеседник отозвал просьбу о перезвоне. Сейчас перезвон не назначен. Больше не уточняй и не подтверждай его."
 )
 CALLBACK_DONE_WHISPER = (
     "обратный звонок уже оформлен ({when}). НЕ спрашивай время и номер повторно и не обещай оформить ещё раз."
@@ -305,6 +305,13 @@ def callback_time_phrase(when: datetime, now: datetime, relative: bool) -> str:
     else:
         day = f"{when.day} {RU_MONTHS[when.month - 1]}"
     return f"{day} в {when.hour}:{when:%M}"
+
+
+def callback_readback_time(terms: CallbackTerms) -> str:
+    if terms.asap:
+        return CALLBACK_SOON_WORDING
+    local_dt = terms.callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE))
+    return callback_time_phrase(local_dt, utcnow().astimezone(local_dt.tzinfo), False)
 
 
 def callback_scheduled_line(when: datetime, now: datetime, dictated_number: bool, rescheduling: bool) -> str:
@@ -420,8 +427,7 @@ class DeferredCallbackNotice:
 @dataclass
 class CallbackResultNotice:
     terms: CallbackTerms
-    admitted_sequence: int | None
-    admitted_content: str | None
+    caller_source: tuple[int, str] | None
     line: str
     whisper: str
     delivery: CallbackDeliveryEnum
@@ -626,7 +632,7 @@ class ControlPlaneMixin(ABC):
             if session is not self.provider_ws or not self._cp_composed_reply_is_current(response_id):
                 return None
             if outcome.failed:
-                raise RuntimeError("Team selection failed")
+                return ControlOutcome(ControlAction.STAY, None, None, failed=True)
             if outcome.action is not ControlAction.ROUTE or outcome.intent in (
                 CallerIntentEnum.HOLD,
                 CallerIntentEnum.ASIDE,
@@ -801,11 +807,27 @@ class ControlPlaneMixin(ABC):
         if turn_index == self._cp_caller_turns:
             self.debt.settle()
             self._cp_caller_transcript.settle()
+            if (
+                self.state.waiting_for_initial_greeting
+                and response is not None
+                and response.completion_status is CompletionStatusEnum.COMPLETED
+            ):
+                self.state.waiting_for_initial_greeting = False
+                self._cp_remember_whisper(self._cp_greeting_follow_up_whisper())
 
     def _cp_reopen_answer(self, caller_turn: int) -> None:
         self.debt.reopen(caller_turn, self.clock.now())
         if caller_turn == self._cp_last_accepted_turn:
             self._cp_last_accepted_answered = False
+
+    def _cp_recover_interrupted_answer(self, origin: ResponseOrigin) -> None:
+        if origin.caller_source is not None or origin.caller_turn == self._cp_last_accepted_turn:
+            self._cp_reopen_answer(origin.caller_turn)
+            self._cp_owed_before_onset = True
+        elif self.state.waiting_for_initial_greeting:
+            self.debt.forget_answer()
+            self.debt.settle()
+            self.debt.resume_wait(self.clock.now())
 
     def _cp_observe_commit(self, text: str) -> None:
         if contains_tool_result_tag(text) or contains_spoken_json_object(text):
@@ -1171,11 +1193,12 @@ class ControlPlaneMixin(ABC):
                 if origin.purpose is ResponsePurposeEnum.ANSWER and self._cp_response_origin_is_current(origin):
                     if item_id == self.turn.last_assistant_item:
                         self.turn.discard_active()
-                    if self.debt.answered_by is origin:
-                        self._cp_reopen_answer(origin.caller_turn)
-                    elif first_stop and not self._cp_turn_settled():
-                        self.debt.settle()
-                        self.debt.resume_wait(self.clock.now())
+                    if origin.caller_turn or self.state.waiting_for_initial_greeting:
+                        if self.debt.answered_by is origin:
+                            self._cp_reopen_answer(origin.caller_turn)
+                        elif first_stop and not self._cp_turn_settled():
+                            self.debt.settle()
+                            self.debt.resume_wait(self.clock.now())
                 self._cp_recover_interrupted_history(origin, None)
             if origin.recovery_started and origin.history is not None:
                 self._cp_queue_audio_history(origin.history, origin)
@@ -1452,6 +1475,7 @@ class ControlPlaneMixin(ABC):
             if (
                 not self._cp_owed_before_onset
                 or self._cp_last_accepted_answered
+                or self._cp_route_repaired_turn == self._cp_caller_turns
                 or self._cp_call_over
                 or self._cp_ending
                 or self._cp_swap_settling
@@ -1467,6 +1491,12 @@ class ControlPlaneMixin(ABC):
             self._cp_last_accepted_turn = self._cp_caller_turns
             self.debt.reopen(self._cp_caller_turns, self.clock.now())
             self._cp_owe_the_caller()
+            if (
+                self.assistant_config.teammates
+                and not self._routed_this_utterance
+                and (self._control_task is None or self._cp_control_turn != self._cp_caller_turns)
+            ):
+                self._launch_control_decision(list(self.state.messages), TurnPlacementEnum.OPEN_TURN)
             self.caller_turn.reply_started()
             await self._cp_run_caller_intents([RequestReply(False)])
 
@@ -1488,7 +1518,7 @@ class ControlPlaneMixin(ABC):
         if cut.played_ms * self._cp_audio_rate * PCM16_BYTES_PER_SAMPLE // 1000 >= len(cut.speech.data):
             self._cp_compensate(CompensationEnum.CLIP_RESUME_SKIPPED, f"cut_ms={cut.played_ms} reason=nothing_left")
             return
-        if cut.origin.generation != self._cp_tool_generation():
+        if cut.origin.retired or cut.origin.generation != self._cp_tool_generation():
             return
         self._cp_cut_clip = replace(cut, resumes=cut.resumes + 1)
         played = await self._cp_play_prepared_reengagement(
@@ -2103,9 +2133,6 @@ class ControlPlaneMixin(ABC):
             if current_response():
                 self.turn.on_response_done()
                 await self._cp_caller_turns_reply_finished()
-                if self.state.waiting_for_initial_greeting and self._cp_turn_settled():
-                    self.state.waiting_for_initial_greeting = False
-                    await self._cp_whisper(self.provider_ws, self._cp_greeting_follow_up_whisper())
         if not current_response():
             return
         self._cp_spawn_control_tail(produced, verdict, response_text)
@@ -2225,8 +2252,7 @@ class ControlPlaneMixin(ABC):
             and self._cp_response_origin_is_current(active)
             and self._cp_playback_may_be_audible(active)
         ):
-            self._cp_reopen_answer(active.caller_turn)
-            self._cp_owed_before_onset = True
+            self._cp_recover_interrupted_answer(active)
         self._cp_retire_response()
         await self._cp_supersede_playback()
 
@@ -2503,9 +2529,8 @@ class ControlPlaneMixin(ABC):
             ):
                 return False
         if payload.get("type") == "response.create" and self._cp_route_repaired_turn == self._cp_caller_turns:
-            if self.debt.answered_turn == self._cp_caller_turns:
+            if self.debt.answered_turn == self._cp_caller_turns or payload != route_recovery_command():
                 return False
-            payload = route_recovery_command()
             self.debt.continuation_expected = True
         origin = None
         if payload.get("type") == "response.create":
@@ -2715,6 +2740,8 @@ class ControlPlaneMixin(ABC):
     async def _cp_detach_replaced_session(self) -> None:
         old = self.provider_ws
         self.provider_ws = None
+        if self._cp_route_repaired_turn == self._cp_caller_turns and self._cp_stop_self_speech():
+            await self._cp_discard_queued_playback()
         await self._cp_provider_availability_changed()
         if old is not None:
             with contextlib.suppress(Exception):
@@ -3149,8 +3176,7 @@ class ControlPlaneMixin(ABC):
             and self._cp_response_origin_is_current(origin)
             and self.debt.answered_by is origin
         ):
-            self._cp_reopen_answer(origin.caller_turn)
-            self._cp_owed_before_onset = True
+            self._cp_recover_interrupted_answer(origin)
         if (
             origin is not None
             and not origin.retired
@@ -3488,6 +3514,13 @@ class ControlPlaneMixin(ABC):
                             break
                         await self.clock.wait(remaining)
                     if current() and not self._cp_playback_stopped and not self._cp_leg_echo_free_input:
+                        if (
+                            origin is not None
+                            and source is HeardSourceEnum.NOTICE
+                            and text == ROUTE_UNAVAILABLE_LINE
+                            and self._cp_route_repaired_turn == origin.caller_turn
+                        ):
+                            self._cp_mark_turn_answered(origin.caller_turn, origin)
                         await self.clock.wait(TIMEOUTS.IDLE_ECHO_TAIL)
                 completed = completed and current() and not self._cp_playback_stopped
                 return completed
@@ -3783,7 +3816,7 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_search_with_cost(self, store_id: str, query: str) -> str:
         try:
-            found = await get_knowledge_backend().search(store_id, query)
+            found = await get_knowledge_backend().search(store_id, " ".join(query.splitlines()))
         except Exception, asyncio.CancelledError:
             self._cp_record_vendor_cost(
                 CostCategoryEnum.KB_RETRIEVAL,
@@ -3880,9 +3913,6 @@ class ControlPlaneMixin(ABC):
                 assert_never(proposed_action)
         booked = self._cp_callback_result_notice
         request = self._cp_callback_request_sequence
-        if not scheduling and booked is None and request is None:
-            logger.info(f"{self._cp_label} - cancel_callback with nothing booked; not confirming an imaginary cancel")
-            return False
 
         def current() -> bool:
             return self._cp_side_action_current(origin[0], origin[1:])
@@ -3895,6 +3925,15 @@ class ControlPlaneMixin(ABC):
         ):
             return False
         transcript = tuple(self.state.messages[: caller_sequence + 1] if scheduling else self.state.messages)
+        speech = callback_transcript(transcript)
+        if extracted is not None and not callback_output_valid(extracted, speech):
+            extracted = None
+        if extracted is not None and extracted.request_state is CallbackRequestEnum.WITHDRAWN:
+            first = self._cp_first_withdrawal_sequence(booked, caller_sequence)
+            if not self._cp_withdrawal_applies(extracted, speech, first):
+                return False
+        elif not scheduling and booked is None and request is None:
+            return False
         if scheduling:
             if self._cp_callback_ineligible:
                 logger.info(f"{self._cp_label} - callback still refused for this call; not repeating the line")
@@ -3912,13 +3951,7 @@ class ControlPlaneMixin(ABC):
                     CALLBACK_INELIGIBLE_WHISPER,
                     answer_pending,
                 )
-        attempt = self._cp_callback_attempt = CallbackAttempt(
-            proposed_action,
-            caller_sequence,
-            False,
-        )
-        if extracted is not None and not callback_output_valid(extracted, callback_transcript(transcript)):
-            extracted = None
+        attempt = self._cp_callback_attempt = CallbackAttempt(proposed_action, caller_sequence, False)
         if not current() or (not scheduling and request != self._cp_callback_request_sequence):
             return False
         if booked is not self._cp_callback_result_notice:
@@ -4035,7 +4068,25 @@ class ControlPlaneMixin(ABC):
                     answer_pending,
                 )
         committed_key = terms.committed_key
-        if self._side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, committed_key):
+        notice = self._cp_callback_result_notice
+        if notice is not None and notice.receipt == committed_key:
+            sequence = attempt.sequence
+            if (
+                sequence is not None
+                and extracted.request_state is CallbackRequestEnum.ACTIVE
+                and self._cp_callback_consent_sequence(extracted, transcript) == sequence
+                and notice.caller_source != (sequence, transcript[sequence].content)
+            ):
+                notice.caller_source = (sequence, transcript[sequence].content)
+                if notice.delivery is not CallbackDeliveryEnum.HEARD:
+                    return False
+                notice.line = (
+                    f"Да, перезвоним {callback_readback_time(notice.terms)}."
+                    if notice.terms.callback_dt > utcnow()
+                    else "Заявка на перезвон уже принята."
+                )
+                notice.delivery = CallbackDeliveryEnum.PENDING
+                return await self._cp_deliver_callback_result(notice, answer_pending)
             return False
         if readback is None:
             cited = self._cp_callback_consent_sequence(extracted, transcript)
@@ -4197,7 +4248,11 @@ class ControlPlaneMixin(ABC):
         authority: tuple[Any, int, int] | None,
     ) -> CallbackBooking:
         admitted_sequence = last_caller_sequence(self.state.messages)
-        admitted_content = self.state.messages[admitted_sequence].content if admitted_sequence is not None else None
+        caller_source = (
+            (admitted_sequence, self.state.messages[admitted_sequence].content)
+            if admitted_sequence is not None
+            else None
+        )
 
         async def book() -> CallbackBookingEnum:
             if self._cp_callback_lock is None:
@@ -4218,8 +4273,7 @@ class ControlPlaneMixin(ABC):
                 when = f"{local_dt:%d.%m в %H:%M}" + (f", номер {terms.target_number}" if terms.target_number else "")
                 self._cp_callback_result_notice = CallbackResultNotice(
                     terms,
-                    admitted_sequence,
-                    admitted_content,
+                    caller_source,
                     callback_scheduled_line(
                         local_dt,
                         datetime.now(local_dt.tzinfo),
@@ -4243,17 +4297,34 @@ class ControlPlaneMixin(ABC):
         booking = self._cp_callback_booking
         return booking is not None and not booking.task.done()
 
-    def _cp_withdrawal_sequence(self, extracted: ExtractedCallback, transcript: Sequence[MessageInput]) -> int | None:
+    def _cp_first_withdrawal_sequence(self, booked: CallbackResultNotice | None, caller_sequence: int) -> int:
+        if booked is None:
+            request = self._cp_callback_request_sequence
+            return caller_sequence if request is None else request
+        if booked.caller_source is None:
+            return caller_sequence
+        sequence, content = booked.caller_source
+        if self.state.messages[sequence].content != content:
+            return sequence
+        return sequence + 1
+
+    def _cp_withdrawal_applies(
+        self,
+        extracted: ExtractedCallback,
+        transcript: Sequence[MessageInput],
+        first: int,
+    ) -> bool:
         if extracted.request_state is not CallbackRequestEnum.WITHDRAWN or extracted.request_turn is None:
-            return None
-        withdrawn = transcript[extracted.request_turn]
-        return next((index for index, message in enumerate(self.state.messages) if message is withdrawn), None)
+            return False
+        withdrawal = transcript[extracted.request_turn]
+        return any(self.state.messages[i] is withdrawal for i in range(first, len(self.state.messages)))
 
     async def _cp_drop_booked_callback(self, booked: CallbackResultNotice, turn: int) -> CallbackCancelEnum:
         if self._cp_callback_lock is None:
             self._cp_callback_lock = asyncio.Lock()
+        caller_source = booked.caller_source
         async with self._cp_callback_lock:
-            if booked is not self._cp_callback_result_notice:
+            if booked is not self._cp_callback_result_notice or booked.caller_source != caller_source:
                 return CallbackCancelEnum.SKIPPED
             self._cp_callback_attempt = CallbackAttempt(
                 SideActionEnum.CANCEL_CALLBACK,
@@ -4269,24 +4340,12 @@ class ControlPlaneMixin(ABC):
             return CallbackCancelEnum.CANCELLED
 
     async def _cp_reconcile_withdrawal_at_hangup(self, booked: CallbackResultNotice) -> bool:
-        booked_at = booked.admitted_sequence
         caller_sequence = last_caller_sequence(self.state.messages)
-        admitted_content = (
-            self.state.messages[booked_at].content
-            if booked_at is not None and 0 <= booked_at < len(self.state.messages)
-            else None
-        )
-        admission_revised = (
-            booked.admitted_content is not None
-            and admitted_content is not None
-            and admitted_content != booked.admitted_content
-        )
-        if (
-            booked_at is not None
-            and booked.admitted_content is not None
-            and admitted_content == booked.admitted_content
-            and (caller_sequence is None or caller_sequence <= booked_at)
-        ):
+        if caller_sequence is None:
+            return False
+        caller_source = booked.caller_source
+        first = self._cp_first_withdrawal_sequence(booked, caller_sequence)
+        if caller_sequence < first:
             return False
         transcript = callback_transcript(self.state.messages)
         extracted = None
@@ -4312,12 +4371,10 @@ class ControlPlaneMixin(ABC):
             break
         if extracted is None:
             extracted = await self._cp_extract_callback_time(transcript)
-        if extracted is None:
-            return False
-        withdrawn_at = self._cp_withdrawal_sequence(extracted, transcript)
-        if withdrawn_at is None or (
-            booked_at is not None
-            and (withdrawn_at < booked_at or (withdrawn_at == booked_at and not admission_revised))
+        if (
+            extracted is None
+            or booked.caller_source != caller_source
+            or not self._cp_withdrawal_applies(extracted, transcript, first)
         ):
             return False
         if await self._cp_drop_booked_callback(booked, self._cp_caller_turns) is not CallbackCancelEnum.CANCELLED:
@@ -4355,6 +4412,7 @@ class ControlPlaneMixin(ABC):
                 or (origin.generation, origin.caller_turn) != (self._cp_tool_generation(), self._cp_caller_turns)
                 or origin.completion_status not in (CompletionStatusEnum.COMPLETED, CompletionStatusEnum.FAILED)
                 or origin.control is None
+                or origin.control.failed
                 or origin.caller_source is None
             ):
                 continue
@@ -4546,12 +4604,7 @@ class ControlPlaneMixin(ABC):
             or (readback is not None and readback.terms.committed_key == terms.committed_key)
         ):
             return
-        local_dt = terms.callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE))
-        spoken = {
-            "datetime": CALLBACK_SOON_WORDING
-            if terms.asap
-            else callback_time_phrase(local_dt, utcnow().astimezone(local_dt.tzinfo), False)
-        }
+        spoken = {"datetime": callback_readback_time(terms)}
         if terms.target_number is not None:
             spoken["phone"] = dictated_form(extracted.phone, terms.target_number)
         self._cp_callback_confirmation_ask = CallbackConfirmationAsk(
@@ -5095,6 +5148,9 @@ class ControlPlaneMixin(ABC):
         decision = origin.control if origin is not None and self._cp_response_origin_is_current(origin) else None
         if not current(True):
             return
+        if decision is not None and decision.failed:
+            await self._cp_keep_current_assistant()
+            return
         if (
             origin is not None
             and origin.purpose is ResponsePurposeEnum.CONTROL
@@ -5254,7 +5310,20 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_keep_current_assistant(self) -> bool:
         caller_turn = self._cp_caller_turns
-        if self._cp_call_over or self._cp_caller_voice_active:
+        ws = self.provider_ws
+        generation = self._cp_tool_generation()
+
+        def current() -> bool:
+            return (
+                ws is self.provider_ws
+                and generation == self._cp_tool_generation()
+                and caller_turn == self._cp_caller_turns
+                and not self._cp_caller_voice_active
+                and self._reflex_session_live
+                and not self._cp_call_over
+            )
+
+        if not current():
             return False
         if self._cp_route_repaired_turn == caller_turn:
             return True
@@ -5262,27 +5331,27 @@ class ControlPlaneMixin(ABC):
         self.debt.continuation_expected = False
         self._cp_retire_response()
         await self._cp_supersede_playback()
-        self.turn.suppress_audio()
-        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+        if not current():
             return False
+        self.turn.suppress_audio()
         played = await self._cp_play_reengagement(
             ROUTE_UNAVAILABLE_LINE,
             HeardSourceEnum.NOTICE,
             ResponsePurposeEnum.CONTROL,
         )
-        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+        if not current():
             return True
         if played:
             self._cp_mark_turn_answered(caller_turn, None)
             self.debt.continuation_expected = False
-            if self.provider_ws is not None:
-                await self._cp_inject_context(self.provider_ws, f"{CONTEXT_PREFIX} {ROUTE_UNAVAILABLE_LINE}")
+            if ws is not None:
+                await self._cp_inject_context(ws, f"{CONTEXT_PREFIX} {ROUTE_UNAVAILABLE_LINE}")
             return True
         self.debt.forget_answer()
         self._cp_owe_the_caller()
-        if self.provider_ws is not None:
+        if ws is not None:
             self.debt.continuation_expected = True
-            await self._cp_send_provider(self.provider_ws, route_recovery_command())
+            await self._cp_send_provider(ws, route_recovery_command())
         return True
 
     async def _cp_dispatch_side_action(self, action: SideActionEnum, decision: ControlOutcome) -> bool:
@@ -5453,12 +5522,13 @@ class ControlPlaneMixin(ABC):
                 return True
             if answer_unsettled():
                 return False
+            model = decision.fallback_model or ENDING_MODEL
             usage = RunUsage()
             try:
-                ending = await check_call_ending(list(self.state.messages), usage)
+                ending = await check_call_ending(list(self.state.messages), usage, model)
             finally:
                 if usage.requests:
-                    self._cp_record_chat_cost(CostCategoryEnum.CONTROL_PLANE, ENDING_MODEL, usage)
+                    self._cp_record_chat_cost(CostCategoryEnum.CONTROL_PLANE, model, usage)
             if superseded():
                 return True
             if answer_unsettled():

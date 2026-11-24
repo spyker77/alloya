@@ -212,14 +212,14 @@ async def test_search_keeps_the_top_hit_whole_when_it_alone_fills_the_budget():
     fact = "Росток — 9 900 ₽ в месяц"
     chunk = ("а" * SEARCH_SNIPPET_BUDGET) + fact
 
-    assert fact in pack_whole_hits([chunk])
+    assert fact in pack_whole_hits([chunk], "")
 
 
 async def test_search_skips_oversized_hits_and_keeps_later_facts_in_rank_order():
     first = "б" * (SEARCH_SNIPPET_BUDGET - 10)
     second = "в" * 100
 
-    packed = pack_whole_hits([first, second, "цена", "аренда", "!"])
+    packed = pack_whole_hits([first, second, "цена", "аренда", "!"], "")
 
     assert orjson.loads(packed) == [first, "цена", "аренда"]
 
@@ -232,7 +232,7 @@ async def test_overlapping_search_excerpts_preserve_each_price_and_its_scope():
     hits = [first, second, price_list]
     assert sum(map(len, hits)) > SEARCH_SNIPPET_BUDGET
 
-    evidence = pack_whole_hits(hits)
+    evidence = pack_whole_hits(hits, "")
     data = orjson.loads(evidence)
 
     assert len(evidence) <= SEARCH_SNIPPET_BUDGET
@@ -277,6 +277,29 @@ async def test_provider_search_preserves_untrusted_evidence_and_whole_hits(mock_
 
     assert orjson.loads(await VectorStoreBackend().search("vs-1", "прайс")) == [first]
     mock_vs_client.vector_stores.search.assert_awaited_once_with(vector_store_id="vs-1", query="прайс")
+
+
+async def test_complete_section_supplements_existing_excerpts_only_within_budget(mock_vs_client):
+    section = "## Возвраты\n\nПринимаем в течение недели.\n\n### Исключения\n\nТолько в упаковке."
+    trailing = "\n\n  ## Оплата\n\nТолько наличными.\n\n## Доставка\n\nДругие условия."
+    first = ("Тариф А — 500 ₽. " * 220).rstrip()
+    second = ("Тариф Б — 750 ₽. " * 90).rstrip()
+    prefix = "Подробности. " * 180
+    for parts, primary, expected in [
+        ([prefix + "\n" + section + trailing], first, [section, first, second]),
+        (["# Только для филиала Б\n" + prefix + "\n" + section + trailing], first, [first, second]),
+        ([prefix + "\n" + section + trailing], "я" * 4400, ["я" * 4400, second]),
+        ([prefix + "\n" + section], first, [first, second]),
+        ([prefix + "\n" + section, trailing], first, [first, second]),
+    ]:
+        mock_vs_client.vector_stores.search.return_value = SimpleNamespace(
+            data=[
+                SimpleNamespace(content=[SimpleNamespace(text=t) for t in hit]) for hit in ([primary], [second], parts)
+            ]
+        )
+        packed = await VectorStoreBackend().search("vs-1", "Как работают возвраты?")
+        assert len(packed) <= SEARCH_SNIPPET_BUDGET
+        assert orjson.loads(packed) == expected
 
 
 async def test_fake_search_preserves_original_evidence_without_answer_cleanup():

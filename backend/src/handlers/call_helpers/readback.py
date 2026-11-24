@@ -66,7 +66,7 @@ def callback_confirmation_line(values: dict[str, str], moving: bool) -> str:
     destination = " на номер, с которого звоните"
     if number:
         digits = ", ".join(SPOKEN_DIGITS[int(digit)] for digit in digits_of(number))
-        prefix = "плюс " if number.startswith("+") else ""
+        prefix = "плюс, " if number.startswith("+") else ""
         destination = f" на номер {prefix}{digits}"
     pending = "Перезвон ещё не перенесён. " if moving else ""
     return f"{pending}Перезвонить {values['datetime']}{destination}, всё верно?"
