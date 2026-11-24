@@ -27,7 +27,7 @@ ADD --checksum=sha256:${SPEECH_GATE_MODEL_SHA256} \
 
 RUN chmod 0644 /usr/local/share/alloya/silero-vad.onnx
 
-FROM mwader/static-ffmpeg:9.0.1 AS ffmpeg
+FROM mwader/static-ffmpeg:9.1 AS ffmpeg
 
 FROM python:3.14.10-slim AS runner
 
