@@ -8,7 +8,6 @@ from tests.e2e.seed import OPENING_LINE, SPECIALIST_NAME, SPECIALIST_ROSTER_INDE
 
 pytestmark = [pytest.mark.e2e, pytest.mark.handoff]
 
-HANDOFF_LINE = SPECIALIST_NAME
 NUDGE_LINE = IDLE_REENGAGE_LINE
 HANDOFF_TIMEOUT_S = 20
 NUDGE_TIMEOUT_S = 45
@@ -46,19 +45,17 @@ async def test_the_specialist_checks_in_when_the_caller_goes_quiet_after_the_han
         for _ in range(HANDOFF_TIMEOUT_S):
             messages = await workspace_messages(seeded_team.workspace_id, room)
             pushed = await provider_instructions()
-            if any(HANDOFF_LINE in message for message in messages) and any(
-                SPECIALIST_NAME in instructions for instructions in pushed
-            ):
+            if SPECIALIST_NAME in messages and any(SPECIALIST_NAME in instructions for instructions in pushed):
                 break
             await asyncio.sleep(1)
-        assert any(HANDOFF_LINE in message for message in messages)
+        assert SPECIALIST_NAME in messages
         assert any(SPECIALIST_NAME in instructions for instructions in pushed)
         messages = await _await_messages(
             workspace_messages,
             seeded_team.workspace_id,
             room,
-            lambda ms: any(HANDOFF_LINE in m for m in ms) and any(NUDGE_LINE in m for m in ms),
+            lambda ms: SPECIALIST_NAME in ms and any(NUDGE_LINE in m for m in ms),
         )
 
-    assert any(HANDOFF_LINE in m for m in messages)
+    assert SPECIALIST_NAME in messages
     assert any(NUDGE_LINE in m for m in messages)

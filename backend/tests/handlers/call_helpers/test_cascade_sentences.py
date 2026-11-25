@@ -168,13 +168,16 @@ async def _running(monkeypatch, quiet_handler, make_leg):
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
 async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage(monkeypatch, quiet_handler, make_leg):
-    for failure in (429, 503, "connection", "unowned_consent"):
+    monkeypatch.setattr(cascade, "CASCADE_PRIMARY_OPEN_TIMEOUT", 0.05)
+    for failure in (429, 503, "connection", "slow_open", "unowned_consent"):
         async with _running(monkeypatch, quiet_handler, make_leg) as run:
             requests = []
 
             async def create(requests, failure, **request):
                 requests.append(request)
                 if len(requests) == 1:
+                    if failure == "slow_open":
+                        await asyncio.Future()
                     wire = httpx2.Request("POST", "https://provider.invalid/v1/chat/completions")
                     if failure == "connection":
                         raise APIConnectionError(request=wire)
@@ -287,12 +290,28 @@ async def test_generation_fallback_does_not_retry_permanent_failure_or_stale_aut
     quiet_handler,
     make_leg,
 ):
-    for boundary in (400, 401, 403, "billing", "billing_type", "stale", "pending", "cancel", "both_failed"):
+    monkeypatch.setattr(cascade, "CASCADE_PRIMARY_OPEN_TIMEOUT", 0.05)
+    for boundary in (
+        400,
+        401,
+        403,
+        "denied_on_timeout",
+        "billing",
+        "billing_type",
+        "stale",
+        "pending",
+        "cancel",
+        "both_failed",
+    ):
         async with _running(monkeypatch, quiet_handler, make_leg) as run:
             requests = []
 
             async def create(requests, boundary, **request):
                 requests.append(request)
+                if boundary == "denied_on_timeout":
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await asyncio.Future()
+                    boundary = 401
                 if boundary == "stale":
                     run.owner._cp_response_origins[run.session.reply.identity].retired = True
                 elif boundary == "pending":

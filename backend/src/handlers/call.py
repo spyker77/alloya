@@ -462,6 +462,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.realtime = get_voice_provider()
         self.active_assistant_id = target_config.assistant_id
         self.tools_executor.retarget()
+        self._cp_introduction_generation = self._cp_tool_generation()
 
         await self._record_config_segment(target_config, reason, confidence)
         await self._cp_push_active_config()

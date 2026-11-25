@@ -45,6 +45,7 @@ class ResponseOrigin:
     failure: CompletionFailureReasonEnum | None = None
     playback: SpeechPlayback | None = None
     audio_admitted: bool = False
+    introduces_speaker: bool = False
     recovery_started: bool = False
     item_id: str | None = None
     provisional: bool = False

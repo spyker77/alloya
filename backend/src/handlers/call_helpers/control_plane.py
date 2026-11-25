@@ -28,6 +28,7 @@ from src.ai.agents.callback_extract_agent import (
     callback_prompt,
 )
 from src.ai.control import ControlOutcome, check_call_ending, decide_route
+from src.ai.conversation_turn import contains_speech_protocol
 from src.ai.grounding import digits_the_caller_said
 from src.ai.models import (
     CALLBACK_MODEL,
@@ -527,6 +528,7 @@ class ControlPlaneMixin(ABC):
     _cp_callback_readback: CallbackReadback | None = None
     _cp_callback_result_notice: CallbackResultNotice | None = None
     _cp_standing_whispers: list[StandingWhisper] | None = None
+    _cp_introduction_generation: int | None = None
     _cp_settled_tool_generation: int = 0
     _cp_resumed_after_cap: bool = False
     _cp_cap_cut_pending: bool = False
@@ -640,6 +642,34 @@ class ControlPlaneMixin(ABC):
                 return None
             return ControlOutcome(ControlAction.ROUTE, outcome.target, None, intent=outcome.intent)
         return None
+
+    def _cp_first_answer_unit(self, response_id: str, text: str) -> str:
+        origin = (self._cp_response_origins or {}).get(response_id)
+        if (
+            origin is None
+            or origin.generation != self._cp_introduction_generation
+            or origin.purpose is not ResponsePurposeEnum.ANSWER
+            or not self._cp_response_origin_is_current(origin)
+        ):
+            return text
+        name = self.assistant_config.name
+        cue = f"С вами {name}."
+        cue_words = spoken_tokens(cue)
+        for previous in self._cp_playback_origins():
+            playback = previous.playback
+            if previous.generation != origin.generation or not previous.introduces_speaker or playback is None:
+                continue
+            if playback.completed_prefixes and (
+                playback.stopped_ms is None or playback.completed_prefixes[0][0] <= playback.stopped_ms
+            ):
+                return text
+            if playback.words and spoken_tokens(playback.heard_text())[: len(cue_words)] == cue_words:
+                return text
+        spoken = f"{cue} {text}"
+        if not spoken_tokens(name) or contains_speech_protocol(spoken, origin.tools.names):
+            return text
+        origin.introduces_speaker = True
+        return spoken
 
     def _cp_composed_context(self, generation: int, anchored: Sequence[AnchoredItems]) -> list[dict]:
         return self._cp_conversation_context().project(
@@ -1472,9 +1502,16 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_redrive_owed_reply(self) -> None:
         async with self._caller_turn_lock:
+            origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
             if (
                 not self._cp_owed_before_onset
                 or self._cp_last_accepted_answered
+                or (
+                    origin is not None
+                    and origin.audio_admitted
+                    and not origin.recovery_started
+                    and self.realtime.owns_response_timeout(self.provider_ws, self._cp_active_response_id)
+                )
                 or self._cp_route_repaired_turn == self._cp_caller_turns
                 or self._cp_call_over
                 or self._cp_ending
@@ -5778,4 +5815,16 @@ class ControlPlaneMixin(ABC):
             query = self._cp_pending_caller_text()
             if query and self._cp_vector_store_id:
                 self._cp_launch_kb_prefetch(query)
-            await self._cp_send_provider_sequence(ws, {"type": "response.create"})
+            await self._cp_send_provider_sequence(
+                ws,
+                {
+                    "type": "response.create",
+                    "response": {
+                        "instructions": (
+                            "Если отвечаешь по существу, отдели первый полезный факт в собственный элемент sentences. "
+                            "Начни с ответа: твоё имя добавит платформа. Например, цена за месяц — один элемент, включённые минуты — "
+                            "следующий. Не разрывай условие, от которого зависит истинность ответа."
+                        )
+                    },
+                },
+            )

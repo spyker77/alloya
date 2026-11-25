@@ -58,7 +58,12 @@ from src.handlers.call_helpers.response_lifecycle import (
     ReplyRequestOrigin,
 )
 from src.handlers.call_helpers.session import wire_tools
-from src.infrastructure.generation import generation_fallback, generation_model_name, get_generation_client
+from src.infrastructure.generation import (
+    GENERATION_FALLBACK,
+    generation_model_name,
+    get_generation_client,
+    is_retryable_generation_error,
+)
 from src.infrastructure.speechkit import (
     TTS_MAX_ATTEMPTS,
     TTS_RETRY_DELAY_SECONDS,
@@ -74,6 +79,7 @@ logger = logging.getLogger(__name__)
 
 CASCADE_RATE = 24000
 CASCADE_REPLY_TIMEOUT = 30.0
+CASCADE_PRIMARY_OPEN_TIMEOUT = 15.0
 CASCADE_TERMINAL_TIMEOUT = 5.0
 CASCADE_RECOGNITION_DRAIN = 5.0
 CASCADE_STREAM_SECONDS = 180
@@ -137,6 +143,7 @@ class CascadeHost(Protocol):
         settled_at_request: bool,
     ) -> ReplyRequestOrigin | None: ...
     async def _cp_composed_route(self, response_id: str) -> ControlOutcome | None: ...
+    def _cp_first_answer_unit(self, response_id: str, text: str) -> str: ...
     def _cp_composed_context(self, generation: int, anchored: Sequence[AnchoredItems]) -> list[dict]: ...
     async def _cp_composed_evidence(self) -> tuple[str, str] | None: ...
     def _cp_composed_action_state(self) -> dict: ...
@@ -197,6 +204,7 @@ class ComposedReply:
     identity: str = field(default_factory=lambda: f"resp_{uuid4().hex}")
     item_id: str = field(default_factory=lambda: f"item_{uuid4().hex}")
     text: str = ""
+    spoken_text: str = ""
     output: list[dict] = field(default_factory=list)
     generations: list[GenerationAttempt] = field(default_factory=list)
     synthesis: list[StreamingSynthesisUsage] = field(default_factory=list)
@@ -719,7 +727,7 @@ class CascadeSession:
                         "id": reply.item_id,
                         "type": "message",
                         "role": "assistant",
-                        "content": [{"type": "output_audio", "transcript": reply.text}],
+                        "content": [{"type": "output_audio", "transcript": reply.spoken_text}],
                     }
                 )
             completion = {
@@ -1023,24 +1031,27 @@ class CascadeSession:
             async with asyncio.TaskGroup() as group:
                 while True:
                     reply.generations.append(attempt)
+                    fallback = GENERATION_FALLBACK.get(attempt.model)
+                    opening = asyncio.timeout(CASCADE_PRIMARY_OPEN_TIMEOUT if fallback else None)
                     try:
-                        stream = await get_generation_client(attempt.model).chat.completions.create(
-                            **request,
-                            model=generation_model_name(attempt.model),
-                            tools=tools,
-                            tool_choice="required",
-                            parallel_tool_calls=False,
-                            stream=True,
-                            stream_options={"include_usage": True},
-                        )
+                        async with opening:
+                            stream = await get_generation_client(attempt.model).chat.completions.create(
+                                **request,
+                                model=generation_model_name(attempt.model),
+                                tools=tools,
+                                tool_choice="required",
+                                parallel_tool_calls=False,
+                                stream=True,
+                                stream_options={"include_usage": True},
+                            )
                         break
                     except Exception as exc:
                         if not self.current(reply) or self.host._cp_composed_input_pending():
                             raise
                         if len(reply.generations) == 2:
                             raise GenerationProvidersExhausted() from exc
-                        fallback = generation_fallback(attempt.model, exc)
-                        if fallback is None:
+                        timed_out = isinstance(exc, TimeoutError) and opening.expired()
+                        if fallback is None or not (timed_out or is_retryable_generation_error(exc)):
                             raise
                         logger.warning(
                             f"{self.host._cp_label} - Generation provider failed; "
@@ -1210,8 +1221,16 @@ class CascadeSession:
         if not text:
             return
         previous = reply.text
+        previous_spoken = reply.spoken_text
+        reply.text = f"{previous} {text}" if previous else text
+        if (
+            not previous
+            and not (reply.request.get("control_line") or reply.request.get("opening_line"))
+            and (reply.control is None or reply.control.action is ControlAction.STAY)
+        ):
+            text = self.host._cp_first_answer_unit(reply.identity, text)
         delta = " " + text if previous else text
-        reply.text = previous + delta
+        reply.spoken_text = previous_spoken + delta
         text_event = {
             "type": "response.output_text.delta",
             "response_id": reply.identity,
@@ -1291,13 +1310,14 @@ class CascadeSession:
                         "item_id": reply.item_id,
                         "audio_bytes": sum(part.received_bytes for part in reply.synthesis),
                         "sample_rate": CASCADE_RATE,
-                        "text": reply.text,
+                        "text": reply.spoken_text,
                     },
                     False,
                 )
         finally:
             if frame is None or not frame.released:
                 reply.text = previous
+                reply.spoken_text = previous_spoken
 
     def admit_turn(self, reply: ComposedReply, arguments: str) -> ConversationTurn:
         actions = self.host._cp_composed_action_state()

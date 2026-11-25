@@ -87,8 +87,8 @@ For important boundaries, deliberately break the owner in an isolated snapshot o
 ## Definition of done — the QA procedure
 
 1. Inspect current symbols and dirty work before trusting a ticket, matrix or earlier review.
-2. Enumerate states, event orders, callers, generations and persistence boundaries. Update the relevant matrix before expanding tests.
-3. Reproduce the defect, including both race orders and both handler legs where applicable. Prove branch reachability and guard sensitivity.
+2. Enumerate states, event orders, callers, generations and persistence boundaries. For each changed behavior, identify one plausible customer failure the current checks would still pass. Update the relevant matrix before expanding tests.
+3. Exercise that failure and a legitimate control at the boundary the customer relies on, such as the digits heard or the booking that survives. For a reproduced defect, show the check fails on the original behavior. Cover both race orders and both handler legs where applicable.
 4. Repair through the shared owner; remove what the change makes obsolete. A per-leg workaround is not a shared-contract repair.
 5. Run affected gates on stable source, retaining failures and missing attempts. Verify the E2E subject actually fired: caller speech, routing, playback or external write.
 6. For UI, complete the state and visual pass below. Functionality alone does not establish design consistency.

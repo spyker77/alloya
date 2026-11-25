@@ -16,7 +16,7 @@ from ._conversation_runner import (
     no_handoff,
     no_misroute,
     no_revisit,
-    post_handoff_no_reintro,
+    post_handoff_no_regreet,
     reply_contains,
     routed_to,
     ruble_amounts_within,
@@ -231,9 +231,14 @@ SCENARIOS = [
     Scenario(
         "post_handoff_no_regreet",
         ("TE-11",),
-        ["Здравствуйте! Приложение не запускается — белый экран при входе, ничего не грузится."],
-        "После перевода специалист сразу берётся за вопрос, без повторного приветствия/представления.",
-        all_of(routed_to(TECH), post_handoff_no_reintro()),
+        ["Здравствуйте! При входе белый экран, теперь появился код 17. Что сделать?"],
+        "После перевода специалист отвечает по делу и называет себя в первой реплике.",
+        all_of(
+            routed_to(TECH),
+            post_handoff_no_regreet(),
+            handoff_reply_contains(0, "vpn", "впн", "ви пи эн"),
+            handoff_reply_contains(0, "перезапуст", "перезапуск"),
+        ),
     ),
     Scenario(
         "corrected_context_across_specialists",

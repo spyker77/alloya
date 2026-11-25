@@ -7,13 +7,8 @@ from tests.e2e.seed import SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
 
 pytestmark = [pytest.mark.e2e, pytest.mark.reroute]
 
-HANDOFF_LINE = SPECIALIST_NAME
 TURN_TIMEOUT_S = 45
 SECOND_SWAP_GRACE_S = 8
-
-
-def _handoff_count(messages: list[str]) -> int:
-    return len([m for m in messages if HANDOFF_LINE in m])
 
 
 async def test_a_waiting_caller_does_not_get_routed_again(
@@ -34,7 +29,7 @@ async def test_a_waiting_caller_does_not_get_routed_again(
 
         routed = 0
         for _ in range(TURN_TIMEOUT_S):
-            routed = _handoff_count(await workspace_messages(seeded_team.workspace_id, room))
+            routed = (await workspace_messages(seeded_team.workspace_id, room)).count(SPECIALIST_NAME)
             if routed:
                 break
             await asyncio.sleep(1)
@@ -42,6 +37,6 @@ async def test_a_waiting_caller_does_not_get_routed_again(
 
         await turn()
         await asyncio.sleep(SECOND_SWAP_GRACE_S)
-        after_waiting = _handoff_count(await workspace_messages(seeded_team.workspace_id, room))
+        after_waiting = (await workspace_messages(seeded_team.workspace_id, room)).count(SPECIALIST_NAME)
 
     assert after_waiting == 1

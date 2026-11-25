@@ -11,19 +11,17 @@ from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum
 from src.infrastructure.yandex import build_yandex_agent_model, get_yandex_vector_store_client, yandex_model_uri
 
+GENERATION_FALLBACK = {"deepseek-v4.1-flash-1017": "deepseek-v4.1-flash"}
 
-def generation_fallback(model: str, error: Exception) -> str | None:
-    if model != "deepseek-v4.1-flash-1017":
-        return None
+
+def is_retryable_generation_error(error: Exception) -> bool:
     if isinstance(error, APIStatusError) and any(
         value in ("insufficient_quota", "billing_hard_limit_reached") for value in (error.code, error.type)
     ):
-        return None
-    if isinstance(error, (APIConnectionError, httpx2.TransportError)) or (
+        return False
+    return isinstance(error, (APIConnectionError, httpx2.TransportError)) or (
         isinstance(error, APIStatusError) and error.status_code in (429, 500, 502, 503, 504)
-    ):
-        return "deepseek-v4.1-flash"
-    return None
+    )
 
 
 @cache

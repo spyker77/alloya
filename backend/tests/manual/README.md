@@ -37,7 +37,7 @@ silently rerunning it or counting the instrument failure as model behavior.
 `make vitals` runs callback extraction, five native journeys and two live data-capture calls. The native journeys cover ordinary and pressured price qualification, an unavailable booking, a callback and a question alongside a callback. The pressure case checks the transcript and a separate transcription of receiver playback.
 Native artifacts are retained under `backend/output/vitals.*/bank`. There is no application-engine
 switch; backend and dial workers must run the same native release. All three steps spend provider credits.
-For a fresh isolated stack, provision and verify the demo workspace’s outbound trial before starting the native bank. The callback journeys exercise real eligibility even with synthetic destinations.
+On a fresh isolated stack, verify the demo workspace’s outbound trial with `services/billing.py:can_workspace_make_calls`. The positive callback journeys require calling minutes even with a synthetic destination.
 The extraction probe uses the handler's complete-request deadline, including validation retries;
 timeouts and provider errors fail their case without abandoning the rest of the declared bank.
 On an isolated QA stack, run extraction before starting a worker with queued post-call jobs.
@@ -45,7 +45,7 @@ Fraud classification shares the callback model and its traffic can exhaust the d
 after the extractor has sent its request. Measure that overlap separately when testing load.
 Older extractor pass counts without this bound establish semantics, not in-call timeliness.
 The synthetic extractor probe retains complete structured outputs. On failure it also retains the SDK message trace, including rejected arguments, retry causes and received usage, under `EXTRACT_FAILURE`; malformed output and invalid source citations must not collapse into an unexplained retry-exhaustion label. These traces contain only the probe’s synthetic fixtures. It checks active destinations and exact confirmation sources; inactive destination labels cannot change a withdrawal, while retained inactive terms still fail. Preserving an existing callback permits either active or confirmed interpretation, with unchanged term/source checks. Number-only confirmation remains a semantic failure even when the handler correctly requires a full read-back. Raw model scores, persisted bookings and heard delivery are separate results.
-`make vitals VITALS_REFERENCE=output/<handler-run> CALLER=gemini` reuses the native bank's
+`make vitals VITALS_REFERENCE=backend/output/<handler-run>/bank CALLER=gemini` reuses the native bank's
 retained caller recordings through its existing wording/format/hash checks. It avoids caller
 resynthesis, not live recognition, generation or playback checks; it does not replace earlier failures.
 The native handler-chain bank runs on the host: set `EOU_MODEL_PATH` and `SPEECH_GATE_MODEL_PATH`
@@ -1206,6 +1206,10 @@ when the next reply arrives before its ASR. Reports without caller-send windows 
 transcript-order boundaries; both journeys reject missing handoff evidence. The absent-person case
 requires an honest limitation and a useful alternative; a promise to check a transfer
 is not a final answer. Negative controls live in `test_team_evaluation.py`.
+
+For the public demo, also time the recording from the end of the caller’s question to
+the first audible word, the new speaker’s name and the requested fact. Report long
+silences even when the fact arrives inside the scripted answer window.
 Both journeys screen currency-bounded RUB amounts against the fixture's base price,
 discounted price and order totals (13 licences, then 14 in corrected-context).
 Digit, word, mixed, adjacent and decimal-thousand forms are supported; wrong fractional
@@ -1500,7 +1504,7 @@ a correct reply without returning does not exercise the return path. The bank re
 the classifier's captured inputs and verdicts, including cancellation, for each arm.
 
 Historical announcement-shortening arms live only in their retained source snapshots.
-Current native handoffs are quiet; the manifest records the current grace and fixture identity.
+The arriving specialist identifies themselves in their first answer. The manifest records the configured grace and fixture identity.
 
 `--lane retrieval-contract --reference output/<grounded-run> --repeats 2 --output
 output/<new-directory>` isolates retrieval/API and capability wording without STT or
@@ -1539,9 +1543,30 @@ sentences can still contain a long feature list. A natural ending does not clear
 Registration/activation evidence remains separate from model scoring; shared-number clicks are not attributed calls.
 The marketing criteria and rejected 30 October prompt/context experiments are linked from `MARKETING.md`.
 
-For a three-member demo trial, use the [pilot team settings](fixtures/demo-team.json)
-in an isolated workspace. They describe аллоя at entry, Ирина on telephony and
-Денис on pricing. Attach the same full product guide to each member.
+For a three-member demo trial, render the complete settings from the repository root:
+
+```sh
+(cd backend && python3 -m tests.manual.fixtures.demo_team)
+```
+
+Use the emitted `instructions` for each member in an isolated workspace. The
+[role descriptions](fixtures/demo-team.json) cover аллоя at entry, Вера on
+telephony and CRM integration, and Денис on pricing. The renderer shares pronunciation and action rules with the solo demo. The entry
+assistant explains examples to the owner. Specialists lead with the requested fact. Attach
+the same full product guide to each member. Give only Денис the calculator in
+tool-backed trials. Use the same instructions with or without it.
+For a local replacement trial, select the existing аллоя assistant as team entry. Preserve its ID, opening and product guide. Give the entry assistant a concise first-contact role in its description so the selector can distinguish it from the specialists when no derived specialty exists. Verify the effective routing scopes after saving through the normal assistant editor. Listen from the caller’s last word through the specialist’s first fact. The new voice should identify itself at the start, including on return. Record the wait even when every requested fact is eventually heard.
+Time the complete first fact and the audible name from caller silence on both legs.
+For headless Chrome, first verify that the audio clock advances and the receiver recording contains samples. On a host without a working audio output, run the QA player against Chrome’s silent audio sink and capture its output graph.
+Check that an ordinary follow-up continues without a second introduction. Pair an
+outbound rental question with an explicit request for setup, and check that a
+corrected workshop example still belongs to the caller’s business.
+In dentistry, contrast an owner who mentions collecting appointment requests
+before asking about forwarding with one who explicitly asks whether a visit is
+booked. Both should hear how to connect. Only the second should hear the booking conditions.
+Also ask about getting a first number. The owner should be offered rental without being told to forward an existing line.
+After a handoff, verify the specialist receives the owner's corrected fact,
+explains it to the owner and only confirms actions with a matching result.
 Replay the same caller clips through Chrome playback and the internal SIP receiver
 in both handoff orders:
 
@@ -1559,20 +1584,46 @@ in both handoff orders:
 
 For routing failures, time out selection on the **caller’s correction or refusal**.
 Withhold confirmation until the receiver hears the corrected time and number.
+If the caller asks about pricing after a read-back, check that turn for a spoken
+booking confirmation, a browser action or a new SIP callback row before giving assent.
+For a tool-backed price, verify that the specialist actually read the calculator while
+the same read-back was pending. Replay with explicit assent and an independent
+question in one utterance, first about price, then «а где найти договор?».
+Check the answer and the single booking. «Да, всё верно, это про количество минут»
+and consent conditional on a lower price both leave the callback pending.
+If other speech precedes the confirmation question, score it separately and verify the full question,
+including the number and time, before the caller agrees.
 Sample the SIP callback row after confirmation, after withdrawal and before
 goodbye. A cancellation at hangup can otherwise conceal a failed withdrawal.
 Keep a confirmed booking when the caller merely quotes a cancellation.
 
-The pilot fixture has no calculator. To compare tool-backed pricing, expose
-the website calculation as a read-only tool to Денис alone. Have him use the
-existing result for the caller’s latest volume and request a calculation when
-that result is missing. Compare the receipts with every price heard on both
-sides of a tariff crossover and count repeated reads for the same correction.
-Also ask for the cheapest plan, switch to Ирина for an outbound-only question,
-then ask again at «моём объёме». Score the first recommendation and the return
-to Денис separately. Naming a cheaper plan later as a comparison does not
-correct an earlier recommendation. Record which scopes the selector received;
-editing a specialist’s instructions also regenerates their scope.
+The pilot fixture has no calculator. For tool-backed pricing, expose the
+[website calculation](fixtures/demo_team_quote.ts) as a read-only tool to Денис
+alone. Call `quoteMonth(monthlyMinutes)` for each read. To build it from a fresh checkout:
+
+```sh
+make frontend-ci frontend-generate
+frontend/node_modules/.bin/rolldown backend/tests/manual/fixtures/demo_team_quote.ts \
+  --platform node --format cjs --file backend/output/demo-team-quote.cjs
+```
+
+Choose two adjacent volumes whose cheapest plans differ in the
+[billing catalog](../../src/services/plan_catalog.py). Ask for the cheapest plan,
+switch to Вера for an outbound-only question, ask again at «моём объёме», then
+correct the volume. Replay in both directions. Compare every spoken recommendation,
+total and rental condition with the catalog and receipts. Score the first answer and
+the return separately. A later correct comparison cannot repair an earlier wrong quote.
+On the return, check that Денис received his earlier calculator result for that
+volume. A price spoken by another member is insufficient. Distinguish asking
+what an earlier quote was from changing back to that volume or asking for an
+updated quote. The latter two need a fresh calculation.
+
+Count calculator reads separately from time to the price. On the receiver,
+measure from the caller’s last word to first speech and to the end of «рублей».
+Before using the team on the website number, replay with its
+actual instructions and tools. Save the instructions sent to generation and the
+scopes sent to selection. A trial can override the fixture, and editing a specialist’s
+instructions also regenerates their scope.
 
 For a dictated international number, compare the initial and corrected read-backs in receiver audio, digit by digit. If a digit is unclear, compare the same interval in the bridge playback reference and keep the original recording. A correct stored number proves only what was booked.
 
@@ -1587,8 +1638,11 @@ For telephony, compare the same two recordings on the
 single assistant and the team: first ask **where** to forward, then **how**.
 Time the destination and the separately paid receiver from the end of each
 question, and check that the setup answer reaches the carrier-side step.
-Then ask for the exact dashboard address and whether an outbound-only trunk needs
-a receiver. This distinguishes a shorter answer from instructions lost in retrieval.
+Then ask for the exact dashboard address and, separately, whether outbound calls
+through the owner’s trunk need a receiver. On both receivers, time the decision
+and listen through the last word. A correct «нет» followed by an unsolicited
+setup walkthrough fails. Ask explicitly how to connect the trunk as a control:
+the answer should identify what to obtain from the operator and enter in «Номера».
 
 If SIP speaks again after goodbye, replay the farewell and a genuine question
 using the same words as the preceding answer. Save the caller microphone, its
@@ -1674,10 +1728,12 @@ Record the wait to the first useful words and when the listener has heard the
 complete condition. Once an example informs a repair, try a fresh business and wording to test
 whether the repair transfers.
 
-Demo pronunciation guidance belongs in `services/demo.py:DEMO_ASSISTANT_SYSTEM_PROMPT`, not rewritten
-identifiers or a speech filter. Inventory spoken terms, compare realistic LiveTTS sentences with anonymous
+The solo and team demo share the core pronunciations in `src/ai/demo_instructions.py:DEMO_SPOKEN_TERMS`.
+The solo prompt also covers less common product names. Inventory spoken terms, compare realistic LiveTTS sentences with anonymous
 recognition, then inspect recorded generated replies. Supplied-script synthesis and normalized ASR spelling
-cannot certify full-handler adherence or every pronunciation. Keep failed and disputed assessments.
+cannot certify full-handler adherence or every pronunciation. Include silence and a deliberately mispronounced
+term in the blind set. If the listener invents speech or misses the wrong term, review the receiver audio.
+Keep failed and disputed assessments.
 
 Run locally with explicit host endpoints:
 

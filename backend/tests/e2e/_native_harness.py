@@ -38,6 +38,9 @@ class NativeHost:
     async def _cp_composed_route(self, response_id):
         return None
 
+    def _cp_first_answer_unit(self, response_id, text):
+        return text
+
     def _cp_composed_context(self, generation, anchored):
         return [*copy.deepcopy(self.history), *(item for entry in anchored for item in entry.items)]
 

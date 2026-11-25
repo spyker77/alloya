@@ -48,6 +48,9 @@ PRICE_QUALIFICATION_INSTRUCTION = (
     "Иначе назови выбранный вариант и его итог с существенными условиями; другие суммы — по просьбе."
 )
 FACTUAL_ANSWER_INSTRUCTION = (
+    "Результат поиска сам по себе не означает, что задан вопрос. В начале распознанной реплики может быть эхо "
+    "последних слов ассистента. Если собеседник только прощается, не продолжай своё пояснение. "
+    "Если он задаёт вопрос, уточняет или просит повторить, ответь по смыслу. "
     "При фактическом ответе скажи ровно то, что собеседнику нужно узнать сейчас. "
     "На вопрос «за сколько» или «с какого момента» первая реплика начинается самой границей "
     "и сразу объясняет, что она даёт. Форма: «Не позднее чем за … до … — тогда …», с направлением и единицами из источника. "
@@ -92,6 +95,17 @@ CONVERSATION_TURN_POLICY = """\
 """
 
 
+def contains_speech_protocol(speech: str, tool_names: frozenset[str]) -> bool:
+    return (
+        any(marker in speech for marker in REASONING_MARKERS)
+        or contains_inline_tool_call(speech)
+        or contains_code_fence(speech)
+        or contains_tool_result_tag(speech)
+        or contains_spoken_json_object(speech)
+        or contains_realtime_tool_leak(speech, tool_names | set(ConversationFunctionEnum))
+    )
+
+
 class ConversationTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -103,16 +117,7 @@ class ConversationTurn(BaseModel):
     @field_validator("speech")
     @classmethod
     def validate_speech(cls, speech: str, info: ValidationInfo) -> str:
-        if (
-            any(marker in speech for marker in REASONING_MARKERS)
-            or contains_inline_tool_call(speech)
-            or contains_code_fence(speech)
-            or contains_tool_result_tag(speech)
-            or contains_spoken_json_object(speech)
-            or contains_realtime_tool_leak(
-                speech, (info.context or {}).get("tool_names", frozenset()) | set(ConversationFunctionEnum)
-            )
-        ):
+        if contains_speech_protocol(speech, (info.context or {}).get("tool_names", frozenset())):
             raise ValueError("Speech contains a protocol marker")
         return speech
 
@@ -389,7 +394,10 @@ def conversation_functions(schema: dict, external_names: list[str], has_callback
     common["actions"] = {"type": "array", "items": {"type": "string", "const": SideActionEnum.OPT_OUT}, "maxItems": 1}
     descriptions = {
         ConversationFunctionEnum.CONVERSATION: "Ответить или управлять разговором без новой операции перезвона",
-        ConversationFunctionEnum.CALCULATE: "Рассчитать или сравнить стоимость, только когда собеседник просит информацию без действия.",
+        ConversationFunctionEnum.CALCULATE: (
+            "Выполнить арифметический расчёт или сравнить цены нескольких вариантов, когда собеседник просит "
+            "информацию без действия. Цену из прайса без вычислений назови через conversation_turn."
+        ),
         ConversationFunctionEnum.SCHEDULE: "Передать просьбу, изменённые условия или отдельное согласие со всеми прочитанными условиями перезвона",
         ConversationFunctionEnum.CANCEL: "Передать явную отмену телефонного перезвона, не визита или заказа; результат сообщает платформа, здесь только независимый ответ",
         ConversationFunctionEnum.EXTERNAL: "Вызвать один внешний инструмент из разрешённого каталога без сопутствующей речи",

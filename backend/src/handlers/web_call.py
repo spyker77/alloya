@@ -665,6 +665,7 @@ class WebCallHandler(ControlPlaneMixin):
                 test_mode=True,
             )
         )
+        self._cp_introduction_generation = self._cp_tool_generation()
         await self._cp_push_active_config()
 
     async def _cp_on_reopen_failure(self) -> None:

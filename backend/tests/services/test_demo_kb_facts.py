@@ -61,28 +61,22 @@ def test_the_hand_uploaded_demo_kb_states_the_real_partner_terms():
 
 def test_the_hand_uploaded_demo_kb_does_not_claim_unready_integrations():
     text = DEMO_KB.read_text(encoding="utf-8")
-    unready = [spec.provider.value for spec in all_providers() if not spec.ready]
-    assert unready
+    providers = all_providers()
+    assert providers
 
-    crm = text.split("### Готовы ли интеграции с ", 1)[1].split("\n### ", 1)[0].lower()
-    claimed = [name for name in ("уже доступн", "уже работа", "подключите прямо сейчас") if name in crm]
-
-    assert claimed == []
-    answer = crm.split("\n\n", 1)[1].split("\n\n", 1)[0]
-    assert all(
-        term in answer
-        for term in (
-            "retailcrm",
-            "ритейл си-ар-эм",
-            "bnovo",
-            "биново",
-            "коннекторов аллои",
-            "пока нет",
-            "в разработке",
-            "наличие самой crm",
-            "не означает",
-        )
-    )
+    section = next(part for part in text.lower().split("\n### ") if "коннектор" in part.split("\n", 1)[0])
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join(section.split()).replace("битрикс24", "bitrix24"))
+    (readiness,) = [sentence for sentence in sentences if sentence.endswith("в разработке.")]
+    for spec in providers:
+        statements = [s for s in sentences if "коннектор" in s and spec.provider.value in s]
+        if spec.ready:
+            assert readiness not in statements, spec.provider
+        else:
+            assert statements == [readiness], spec.provider
+    for sentence in sentences:
+        if any(claim in sentence for claim in ("уже доступ", "уже работа", "подключите прямо сейчас")):
+            assert any(spec.ready and spec.provider.value in sentence for spec in providers), sentence
+    assert "ритейл си-ар-эм" in section and "биново" in section
 
 
 def test_the_demo_kb_explains_both_mcp_directions_and_the_openclaw_first_outcome():

@@ -150,17 +150,33 @@ def no_revisit() -> Check:
     return check
 
 
-_REINTRO_TOKENS = ("здравствуй", "добрый день", "меня зовут", "я ии-ассистент", "я — ии", "ассистент компании")
+REGREET_TOKENS = (
+    "здравствуй",
+    "добрый день",
+    "добрый вечер",
+    "меня зовут",
+    "я ии-ассистент",
+    "я — ии",
+    "ассистент компании",
+)
 
 
-def post_handoff_no_reintro() -> Check:
+def post_handoff_no_regreet() -> Check:
     def _c(r: RunResult) -> tuple[bool, str]:
         if not r.handoffs or len(r.first_specialist_replies) != len(r.handoffs):
             return False, "missing specialist reply"
-        bad = [
-            text for text in r.first_specialist_replies if not text or any(k in text.lower() for k in _REINTRO_TOKENS)
-        ]
-        return not bad, f"missing reply or specialist re-introduced: {bad}"
+        bad = []
+        for name, text in zip(r.handoffs, r.first_specialist_replies, strict=True):
+            cue = f"С вами {name}."
+            body = text[len(cue) :].strip()
+            if (
+                not text.startswith(cue + " ")
+                or not re.search(r"\w", body)
+                or body.casefold().startswith(REGREET_TOKENS)
+                or body.casefold().startswith(tuple(f"с вами {name.casefold()}{end}" for end in ".!?…"))
+            ):
+                bad.append(text)
+        return not bad, f"missing introduction, answer or repeated greeting: {bad}"
 
     return _c
 

@@ -2315,6 +2315,41 @@ async def test_spoken_answers_are_not_rejected_for_their_alphabet(monkeypatch, q
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("stopped", [False, True], ids=["intact", "cut"])
+async def test_playout_drain_preserves_only_an_intact_native_answer(monkeypatch, quiet_handler, factory, stopped):
+    requests, _, synthesized = _providers(monkeypatch, "response.completed", "Уточните длину волос.", None)
+    owner = _owner(factory, quiet_handler)
+    owner._cp_on_accepted_caller_turn()
+    owner._cp_note_caller_onset()
+    session = _session(owner)
+    entered, release = _hold_terminal(monkeypatch, owner, session, False)
+    pump = asyncio.create_task(owner._cp_pump_provider())
+    try:
+        await owner._cp_send_provider(session, {"type": "response.create"})
+        async with asyncio.timeout(3):
+            await entered.wait()
+            initial = session.reply
+            origin = owner._cp_response_origins[initial.identity]
+            assert origin.audio_admitted and origin.playback.sent_bytes > 0 and owner._cp_owed_before_onset
+            await owner._cp_own_playout(True)
+            if stopped:
+                owner._cp_on_playback_position(origin.item_id, 0, True)
+                assert origin.recovery_started
+            await owner._cp_own_playout(False)
+            assert (session.reply is initial) is (not stopped)
+            release.set()
+            await session.reply.task
+        assert len(requests) == (2 if stopped else 1)
+        assert synthesized == ["Уточните длину волос."] * len(requests)
+        assert owner._cp_response_origins[session.reply.identity].completion_status == "completed"
+    finally:
+        release.set()
+        await session.close()
+        pump.cancel()
+        await asyncio.gather(pump, return_exceptions=True)
+
+
+@pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize(
     "stage",
     ["start-queued", "recognition", "search", "generation", "synthesis", "terminal-queued", "terminal-consuming"],

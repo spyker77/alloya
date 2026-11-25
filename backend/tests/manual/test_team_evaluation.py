@@ -695,14 +695,48 @@ def test_advice_referral_cannot_invent_a_service_or_a_booking():
 def test_the_first_specialist_reply_is_checked_not_a_later_clean_turn():
     result = runner.RunResult(
         handoffs=[team.SALES],
-        first_specialist_replies=["Здравствуйте, меня зовут Ирина"],
+        first_specialist_replies=[f"Здравствуйте, меня зовут {team.SALES}"],
         transcript=[("assistant", "Одна лицензия стоит 3200 рублей")],
     )
-    assert runner.post_handoff_no_reintro()(result)[0] is False
+    assert runner.post_handoff_no_regreet()(result)[0] is False
     result.first_specialist_replies = ["По лицензиям: сколько нужно?"]
-    assert runner.post_handoff_no_reintro()(result)[0] is True
+    assert runner.post_handoff_no_regreet()(result)[0] is False
+    for incidental in (
+        f"Запишите «С вами {team.SALES}».",
+        f"Одна лицензия стоит 3200 рублей. С вами {team.SALES}.",
+        f"Это {team.SALES} попросил прислать договор.",
+        f"С вами {team.SALES}.",
+        f"С вами {team.SALES}? Тогда передайте договор.",
+        f"С вами {team.SALES}. Добрый день! Чем помочь?",
+        f"С вами {team.SALES}. С вами {team.SALES}. Цена прежняя.",
+    ):
+        result.first_specialist_replies = [incidental]
+        assert runner.post_handoff_no_regreet()(result)[0] is False
+    result.first_specialist_replies = [f"С вами {team.SALES}. Одна лицензия стоит 3200 рублей."]
+    assert runner.post_handoff_no_regreet()(result)[0] is True
+    result.first_specialist_replies = [f"С вами {team.SALES}. Передайте: «Добрый день. С вами {team.SALES}.»"]
+    assert runner.post_handoff_no_regreet()(result)[0] is True
     result.first_specialist_replies = [""]
-    assert runner.post_handoff_no_reintro()(result)[0] is False
+    assert runner.post_handoff_no_regreet()(result)[0] is False
+
+    scenario = next(case for case in team.SCENARIOS if case.key == "post_handoff_no_regreet")
+    for body, valid in (
+        (f"С вами {team.TECH}!", False),
+        ("Добрый вечер!", False),
+        ("Добрый вечер! Отключите VPN и перезапустите приложение.", False),
+        (f"С вами {team.TECH}! Отключите VPN и перезапустите приложение.", False),
+        (f"Меня зовут {team.TECH}. Отключите VPN и перезапустите приложение.", False),
+        ("Отключите VPN и перезапустите приложение.", True),
+    ):
+        reply = f"С вами {team.TECH}. {body}"
+        result = answered(scenario, reply, [team.TECH])
+        result.events.extend(
+            [
+                {"type": "handoff", "assistant": team.TECH, "caller_turn": 0},
+                {"type": "transcript", "speaker": "assistant", "text": reply, "caller_turn": 0},
+            ]
+        )
+        assert runner.score(scenario, result)[0] is valid
 
 
 def test_retained_context_requires_every_entity_and_rejects_the_previous_values():

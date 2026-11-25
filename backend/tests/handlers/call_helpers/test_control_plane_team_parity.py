@@ -30,7 +30,7 @@ from src.handlers.call import PROVIDER_SESSION_CLOSED_MESSAGE
 from src.handlers.call_helpers import cascade as cascade_module
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.audio import CallRecorder
-from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, ScoreEndpoint
+from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, RequestReply, ScoreEndpoint
 from src.handlers.call_helpers.constants import AUDIO, LIMITS, TIMEOUTS
 from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
@@ -76,6 +76,7 @@ from tests.handlers._parity import (
     SPECIALIST,
     ParityLeg,
     _assert_lifecycle_history,
+    _team_telephony_leg,
     _team_web_leg,
     _wire_reconnect,
     callback_terms,
@@ -306,14 +307,18 @@ async def test_parity_a_new_caller_turn_during_route_preparation_invalidates_the
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "name_heard", [None, False, True], ids=["late-cut-before-name", "cut-before-name", "cut-after-name"]
+)
 async def test_parity_a_specialists_native_generation_cannot_inherit_the_outgoing_reply_directive(
     make_leg,
     monkeypatch,
     native_vendor_seams,
+    name_heard,
 ):
-    leg = make_leg()
+    leg = make_leg(clock=DrivenClock())
     h = leg.h
-    question = "Что делать с ошибкой семнадцать?"
+    question = "Как написать, что ответила поддержка?"
     h._cp_on_accepted_caller_turn()
     h.state.messages.append(MessageBuilder.caller_message(question))
     await h._cp_send_provider(h.provider_ws, endpoint_uncertain_command())
@@ -321,9 +326,10 @@ async def test_parity_a_specialists_native_generation_cannot_inherit_the_outgoin
 
     await leg.route(B_REF)
     await leg.session_updated()
-    native_vendor_seams.reply["speech"] = "Перезапустите приложение."
+    answer = f"Можно написать «С вами {B_REF.name}»."
+    native_vendor_seams.reply["speech"] = answer
     native_vendor_seams.prime_prepared_lines(h)
-    await run_native_turn(h, b"", [])
+    _, events = await run_native_turn(h, b"", [])
 
     assert leg.active_name == B_REF.name
     assert len(native_vendor_seams.requests) == 1
@@ -331,7 +337,246 @@ async def test_parity_a_specialists_native_generation_cannot_inherit_the_outgoin
     assert question in str(messages)
     assert B_REF.name in messages[0]["content"]
     assert ENDPOINT_UNCERTAIN_INSTRUCTIONS not in str(messages)
-    assert native_vendor_seams.synthesized == ["Перезапустите приложение."]
+    spoken = f"С вами {B_REF.name}. {answer}"
+    assert native_vendor_seams.synthesized == [spoken]
+    assert [e["text"] for e in events if e["type"] == "response.audio.unit_done"] == [spoken]
+    assert [e["delta"] for e in events if e["type"] == "response.output_text.delta"] == [spoken]
+    assert events[-1]["response"]["output"][-1]["content"][0]["transcript"] == spoken
+
+    origin = h._cp_response_origins[events[-1]["response"]["id"]]
+    playback = origin.playback
+    step = playback.heard_limit_ms() // 9
+    assert step > 0
+    words = ["С", "вами", B_REF.name, "Можно", "написать", "С", "вами", B_REF.name]
+    playback.words = tuple(SpeechWord(word, i * step, (i + 1) * step) for i, word in enumerate(words))
+    if name_heard is None:
+        h.clock.advance(playback.queued_until - h.clock.now() + 1)
+    else:
+        assert h.debt.answered_turn == origin.caller_turn
+        h._cp_on_playback_position(origin.item_id, (3 if name_heard else 2) * step, True)
+        assert playback.confirmed_stop_ms == (3 if name_heard else 2) * step
+        assert h.debt.answered_turn != origin.caller_turn
+    h._cp_on_accepted_caller_turn()
+    h.state.messages.append(MessageBuilder.caller_message("Настройки сохранятся?"))
+    monkeypatch.setattr(
+        control_plane_module,
+        "decide_route",
+        AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, RunUsage())),
+    )
+    h._launch_control_decision(h.state.messages, TurnPlacementEnum.NEW_TURN)
+    native_vendor_seams.reply["speech"] = "Настройки сохранятся."
+    await run_native_turn(h, b"", [])
+    follow_up = "Настройки сохранятся." if name_heard is not False else f"С вами {B_REF.name}. Настройки сохранятся."
+    assert native_vendor_seams.synthesized == [spoken, follow_up]
+
+    if name_heard is None:
+        h._cp_on_playback_position(origin.item_id, 2 * step, True)
+        assert playback.heard_text() == "С вами"
+        h._cp_on_accepted_caller_turn()
+        h.state.messages.append(MessageBuilder.caller_message("А договор?"))
+        h._launch_control_decision(h.state.messages, TurnPlacementEnum.NEW_TURN)
+        native_vendor_seams.reply["speech"] = "Договор тоже сохранится."
+        await run_native_turn(h, b"", [])
+        assert native_vendor_seams.synthesized[-1] == f"С вами {B_REF.name}. Договор тоже сохранится."
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_new_voice_identifies_itself_while_handoff_publication_is_pending(
+    make_leg,
+    native_vendor_seams,
+    monkeypatch,
+):
+    leg = make_leg()
+    h = leg.h
+    native_vendor_seams.prime_prepared_lines(h)
+    monkeypatch.setattr(
+        control_plane_module,
+        "decide_route",
+        AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, RunUsage())),
+    )
+
+    async def ask(question, answer):
+        h._cp_on_accepted_caller_turn()
+        h.state.messages.append(MessageBuilder.caller_message(question))
+        h._launch_control_decision(h.state.messages, TurnPlacementEnum.NEW_TURN)
+        native_vendor_seams.reply["speech"] = answer
+        await run_native_turn(h, b"", [])
+
+    push = h._cp_push_active_config
+
+    async def receive_after_destination_settles():
+        await push()
+        assert not h._cp_swap_settling
+        await ask("Настройки сохранятся?", "Настройки сохранятся.")
+
+    h._cp_push_active_config = receive_after_destination_settles
+    await leg.route(B_REF)
+    await ask("А договор?", "Договор тоже сохранится.")
+    assert native_vendor_seams.synthesized == [
+        f"С вами {B_REF.name}. Настройки сохранятся.",
+        "Договор тоже сохранится.",
+    ]
+
+
+async def _receive_native_answer(h) -> ResponseOrigin:
+    async with asyncio.timeout(3), contextlib.aclosing(h.provider_ws.__aiter__()) as events:
+        async for event in events:
+            await h._cp_dispatch_provider_event(event)
+            if event["type"] == "response.done":
+                origin = h._cp_response_origins[event["response"]["id"]]
+                assert origin.audio_admitted
+                return origin
+    raise AssertionError("Session closed before the answer")
+
+
+@pytest.mark.parametrize("failed", [False, True], ids=["commit-pending", "commit-failed"])
+async def test_telephone_reconnect_introduces_the_adopted_specialist_before_handoff_persistence(
+    failed,
+    monkeypatch,
+    native_vendor_seams,
+):
+    leg = _team_telephony_leg()
+    h = leg.h
+    h.state.waiting_for_initial_greeting = False
+    h._cp_on_accepted_caller_turn()
+    await h._cp_commit_caller_turn("Настройки сохранятся?", TurnPlacementEnum.NEW_TURN, None, False)
+    h._run_control = AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, None))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def persist(call):
+        if failed:
+            raise ConnectionError("Handoff persistence failed")
+        entered.set()
+        await release.wait()
+
+    monkeypatch.setattr(call_module, "persist_call_record", persist)
+    native_vendor_seams.reply["speech"] = "Настройки сохранятся."
+    route = asyncio.create_task(leg.route(B_REF))
+    try:
+        if failed:
+            await route
+        else:
+            await asyncio.wait_for(entered.wait(), 3)
+            await h._cp_escalate_unresponsive_session()
+        assert h._reconnect_requested and leg.active_name == B_REF.name
+        await h._cp_reconnect_session()
+        reply = await _receive_native_answer(h)
+        assert reply.playback.heard_text() == f"С вами {B_REF.name}. Настройки сохранятся."
+    finally:
+        release.set()
+        await route
+        if h.provider_ws is not None:
+            await h.provider_ws.close()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_two_cuts_preserve_late_evidence_of_the_first_introduction(
+    make_leg,
+    monkeypatch,
+    native_vendor_seams,
+):
+    leg = make_leg(clock=DrivenClock())
+    h = leg.h
+    h.state.waiting_for_initial_greeting = False
+    h._cp_on_accepted_caller_turn()
+    h.state.messages.append(MessageBuilder.caller_message("Переключите в поддержку."))
+    h._run_control = AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, None))
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def recognize(pcm, rate, usage):
+        entered.set()
+        await release.wait()
+        yield (SpeechWord("С", 0, 80), SpeechWord("вами", 80, 210), SpeechWord(B_REF.name, 210, 450))
+
+    async def synthesize(fragments, voice, role, rate, timeout, usage):
+        async for text in fragments:
+            pcm = b"\x01\x00" * rate
+            usage.submitted_characters += len(text)
+            usage.received_bytes += len(pcm)
+            yield pcm
+        usage.completed = True
+
+    async def ask(question, answer):
+        h._cp_on_accepted_caller_turn()
+        await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
+        h._launch_control_decision(h.state.messages, TurnPlacementEnum.NEW_TURN)
+        native_vendor_seams.reply["speech"] = answer
+        await h._cp_run_caller_intent(RequestReply(False))
+        return await _receive_native_answer(h)
+
+    monkeypatch.setattr(control_plane_module, "transcribe_clip", recognize)
+    monkeypatch.setattr(cascade_module, "stream_speech", synthesize)
+    h.provider_ws = await h.realtime.open_session(h)
+    try:
+        await leg.route(B_REF)
+        first = await _receive_native_answer(h)
+        h.clock.advance(0.65)
+        h._cp_on_playback_position(first.item_id, 650, True)
+        try:
+            await asyncio.wait_for(entered.wait(), 3)
+            second = await ask("А договор?", "Второй ответ.")
+            assert second.playback.heard_text() == f"С вами {B_REF.name}. Второй ответ."
+            h._cp_on_playback_position(second.item_id, 0, True)
+        finally:
+            release.set()
+            await h._cp_drain_history()
+        assert first.playback.heard_text() == f"С вами {B_REF.name}"
+        assert second.playback.heard_text() == ""
+        third = await ask("А тариф?", "Третий ответ.")
+        assert third.playback.heard_text() == "Третий ответ."
+    finally:
+        await h.provider_ws.close()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_handoff_speech_keeps_the_admitted_answer_and_terminal_farewell(
+    make_leg,
+    native_vendor_seams,
+    subtests,
+):
+    for name, action, answer, expected in (
+        ("Рада", "stay", "Я рада помочь с договором.", "С вами Рада. Я рада помочь с договором."),
+        (
+            "Анна-Мария",
+            "stay",
+            "Продиктуйте два предложения. С вами Анна-Мария.",
+            "С вами Анна-Мария. Продиктуйте два предложения. С вами Анна-Мария.",
+        ),
+        ("Вера", "stay", "Можно написать «С вами Вера».", "С вами Вера. Можно написать «С вами Вера»."),
+        ("Вера <think>", "stay", "Цена прежняя.", "Цена прежняя."),
+        ("Вера", "end", "До свидания!", "До свидания!"),
+    ):
+        with subtests.test(name=name, action=action, answer=answer):
+            leg = make_leg()
+            h = leg.h
+            h._cp_on_accepted_caller_turn()
+            h.state.messages.append(MessageBuilder.caller_message("До свидания." if action == "end" else "Что нового?"))
+            await leg.route(B_REF)
+            await leg.session_updated()
+            h.assistant_config = h.assistant_config.model_copy(update={"name": name})
+            if action == "end" and leg.name == "telephony":
+                h.call.call_sid = "test-handoff-room"
+                h.telephony_control.terminate_call = AsyncMock(return_value=True)
+            native_vendor_seams.prime_prepared_lines(h)
+            native_vendor_seams.reply["tool"] = {
+                "id": "call_conversation_turn_1",
+                "type": "function",
+                "function": {
+                    "name": "conversation_turn",
+                    "arguments": orjson.dumps(
+                        {
+                            "action": action,
+                            "actions": [],
+                            "intent": "other",
+                            "speech": answer,
+                            "basis": "Ответ по теме",
+                        }
+                    ).decode(),
+                },
+            }
+            _, events = await run_native_turn(h, b"", [])
+            assert native_vendor_seams.synthesized[-1] == expected
+            assert [e["text"] for e in events if e["type"] == "response.audio.unit_done"] == [expected]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -928,6 +1173,7 @@ async def test_reconnect_reclassifies_the_owed_question_before_releasing_team_au
     replacement = await h.realtime.open_session(h)
     monkeypatch.setattr(CascadeProvider, "open_session", AsyncMock(return_value=replacement))
     answer = "Отключите VPN и перезапустите приложение."
+    spoken = f"С вами {SPECIALIST.name}. {answer}"
     native_vendor_seams.reply["speech"] = answer
     native_vendor_seams.prime_prepared_lines(h)
     try:
@@ -942,12 +1188,12 @@ async def test_reconnect_reclassifies_the_owed_question_before_releasing_team_au
         await _assert_lifecycle_history(leg, db_session, bridge_history)
         release.set()
         async with asyncio.timeout(3):
-            while not any(message.content == answer for message in h.state.messages):
+            while not any(message.content == spoken for message in h.state.messages):
                 await asyncio.sleep(0)
         await h._cp_await_tail()
         await h._cp_drain_history()
         assert leg.active_name == SPECIALIST.name and leg.transfer_count == 1
-        assert native_vendor_seams.synthesized == [answer]
+        assert native_vendor_seams.synthesized == [spoken]
         assert len(native_vendor_seams.requests) == 1
         assert question in str(native_vendor_seams.requests[0]["messages"])
         assert SPECIALIST.name in native_vendor_seams.requests[0]["messages"][0]["content"]
@@ -957,10 +1203,12 @@ async def test_reconnect_reclassifies_the_owed_question_before_releasing_team_au
         assert _routing_audio_bytes(leg) > bridge_audio
         assert [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT] == [
             RECONNECT_BRIDGE_LINE,
-            answer,
+            spoken,
         ]
         await _assert_lifecycle_history(
-            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+            leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
         )
         assert h.debt.answered_turn == h._cp_caller_turns
     finally:
@@ -1877,12 +2125,15 @@ async def test_handoff_adopts_only_current_target_preparation(
         release.set()
         await task
         delivered = change == "unchanged"
-        assert any(message.content == reply for message in h.state.messages) is delivered
+        spoken = f"С вами {target.name}. {reply}"
+        assert any(message.content == spoken for message in h.state.messages) is delivered
         assert (_routing_audio_bytes(leg) > 0) is delivered
-        assert native_vendor_seams.synthesized == ([reply] if delivered else [])
+        assert native_vendor_seams.synthesized == ([spoken] if delivered else [])
         assert len(native_vendor_seams.requests) == 1
         await _assert_lifecycle_history(
-            leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+            leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
         )
         if delivered:
             assert h.debt.answered_turn == h._cp_caller_turns
@@ -2307,16 +2558,19 @@ async def test_handoff_keeps_the_question_pending_and_prepares_the_specialists_k
     backend.search.assert_awaited_once_with("vs-sales", question)
     assert h._cp_pending_caller_text() == question
     assert leg.reply_driven()
+    spoken = f"С вами {SALES.name}. {reply}"
     native_vendor_seams.reply["speech"] = reply
     native_vendor_seams.prime_prepared_lines(h)
     await run_native_turn(h, b"", [])
     assert len(native_vendor_seams.requests) == 1
-    assert native_vendor_seams.synthesized == [reply]
-    assert [(m.kind, m.content) for m in h.state.messages] == [*expected, (MessageKindEnum.SPEECH, reply)]
+    assert native_vendor_seams.synthesized == [spoken]
+    assert [(m.kind, m.content) for m in h.state.messages] == [*expected, (MessageKindEnum.SPEECH, spoken)]
     assert h._cp_pending_caller_text() is None
     assert h.debt.answered_turn == h._cp_caller_turns
     await _assert_lifecycle_history(
-        leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+        leg,
+        db_session,
+        [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
     )
 
 
