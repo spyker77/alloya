@@ -4,7 +4,7 @@ Start with [AGENTS.md](AGENTS.md) for working rules and [architecture](docs/arch
 
 ## Development setup
 
-Run `make e2e-telephony` to exercise an isolated telephone call with fake providers and the tracked test configuration. For the interactive dashboard, follow the [development quick start](README.md#quick-start) to configure provider credentials, start the stack and seed local data.
+Run `make e2e-handoff` for an isolated team handoff on LiveKit with synthetic providers. For the interactive dashboard, follow the [dashboard setup](README.md#development-dashboard) to configure provider credentials, start the stack and seed local data.
 
 Run `make` for available commands. Follow the [backend](backend/README.md) and [frontend](frontend/README.md) setup guides for their prerequisites.
 

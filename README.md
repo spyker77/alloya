@@ -1,24 +1,50 @@
 # Alloya
 
-аллоя is a Russian voice AI platform for small businesses. Browser and telephone calls share a conversation engine: Yandex SpeechKit recognizes the caller, Selectel DeepSeek generates a response, and LiveTTS speaks it. Telephone calls reach the engine through self-hosted LiveKit SIP. See the [voice architecture](docs/voice.md#native-conversation-runtime).
+аллоя is a voice AI platform for Russian-speaking businesses. A caller can interrupt an answer, ask for a specialist or change the time of a callback. The business can replay the call and see what the assistant actually did.
+
+I’m Evgeni Sautin, co-founder and CTO. I led engineering from the voice engine shared by browser and SIP calls to the production deployment on Russian infrastructure.
+
+## Quick Start
+
+Run a team handoff with Docker Compose and Make from the repository root.
+
+```sh
+make e2e-handoff
+```
+
+A simulated caller speaks to the first assistant, transfers to a specialist and goes quiet. The test checks that the backend loads the specialist’s instructions and records their check-in. Look for `e2e-handoff PASSED` in the terminal. It runs against a local LiveKit server with synthetic speech services. Docker downloads the images on first use. No account, phone number or API keys are required.
+
+With [uv](https://docs.astral.sh/uv/) installed, `make simulate ARGS="--seeds 10 --legs web,telephony"` simulates browser and telephone conversations offline after dependency installation. On macOS, install the Xcode Command Line Tools for the native audio dependency.
+
+## Inside a call
+
+“Actually, don’t transfer me. What’s the address?” A caller can say this while a transfer is already underway. Each pending reply belongs to the assistant and caller turn that started it. When the correction arrives before the switch, the first assistant stays on the line and the caller’s new question is preserved. The same regression test exercises both the browser and telephone handlers. [Read the test](backend/tests/handlers/call_helpers/test_control_plane_team_parity.py) or [see the voice architecture and matched call results](docs/architecture.md#why-a-voice-cascade).
+
+The dashboard below shows a seeded support call, including sample timing and cost. An owner can go from the summary to the transcript and recording.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="frontend/static/images/platform/call-detail-dark.webp">
+  <img src="frontend/static/images/platform/call-detail-light.webp" width="760" alt="Sample support call in the Russian dashboard with the conversation transcript, summary, mood and audio recording">
+</picture>
 
 ## Features
 
 - **Multi-user auth** - Register/login with JWT, workspace invites
 - **AI Assistants** - Configure prompts, voice, amplua, language, knowledge, teams, and tools
-- **Knowledge Base** - Upload documents (PDF, DOCX, XLSX, TXT, markdown); the backend searches the assistant’s Yandex vector store and supplies the retrieved evidence to generation. Conditions that change a price («краска не входит», «только по будням») are co-located with that price at upload for text, DOCX and XLSX — spreadsheets and Word files are extracted to markdown first so the pass can reach them. PDFs are indexed as uploaded (the vendor extracts and OCRs them), so a PDF price list does not get the co-location pass
+- **Knowledge base** - Assistants answer from their attached documents. [Follow a price and its conditions from upload to spoken answer](docs/architecture.md#how-a-price-list-becomes-a-spoken-answer).
 - **Call management** - Outbound queue, history, transcripts with timestamps, recordings, cost tracking
 - **Campaigns** - Outbound call campaigns with scheduling and batch dialing
 - **Playground** - Talk to an assistant from an authenticated browser session
 - **AI Analysis** - Automatic call summaries, sentiment analysis, mood curve (per-turn caller mood), and outcome classification
-- **Integration Hub** - Per-workspace connectors (e.g. Bitrix24) the assistant can invoke as tools during a call
+- **Self-learning** - When enabled, post-call review can update an assistant’s instructions for future calls. [How a lesson is checked and saved](docs/actions.md#learning-and-evidence).
+- **CRM and tools** - Assistants can use a connected MCP server during a call. Webhooks deliver call events to external systems. Built-in CRM connectors, including Bitrix24, are in development.
 - **MCP server** - Model Context Protocol endpoint at `/mcp` so external AI agents (Yandex AI Studio, Claude Desktop, Cursor, OpenClaw, Hermes) can place calls and read history, transcripts, recordings, and numbers; API-key auth (`X-API-Key` or Bearer), workspace-scoped
 - **Live monitoring** - WebSocket stream of real-time call events (Valkey pub/sub for multi-instance)
 - **Object Storage** - Recordings stored in managed S3-compatible object storage (SeaweedFS locally)
 - **Dashboard UI** - SvelteKit frontend (single Russian locale today; i18n scaffolding lives in `frontend/src/lib/i18n/` for future locales) with keyboard, touch and accessibility checks
 - **Kubernetes-native** - Graceful shutdown with connection draining (runs on Timeweb Managed Kubernetes in prod)
 
-Start with [contributing](CONTRIBUTING.md) to run the project, [architecture](docs/architecture.md) to find a component’s owner, and [deployment](deploy/README.md) for the media edge and cluster guides.
+See the [contributor guide](CONTRIBUTING.md) for local development, the [telephony test guide](backend/tests/e2e/README.md) for more call scenarios, and the [architecture](docs/architecture.md) and [deployment](deploy/README.md) guides for the serving stack. Report vulnerabilities through the [security policy](SECURITY.md).
 
 ## Workspace Roles
 
@@ -35,13 +61,7 @@ Users are organized into **workspaces** with role-based access:
 - Invite links support optional expiration and usage limits.
 - All resources (assistants, calls, API keys) are scoped to a workspace.
 
-## Quick Start
-
-**Prerequisites:** Docker with Compose and Make.
-
-To exercise the telephone path without provider accounts, run `make e2e-telephony` from the repository root. It starts the backend, LiveKit and test services using the tracked test configuration. Recognition, generation and synthesis use fakes. See the [telephony test guide](backend/tests/e2e/README.md) for what the call proves.
-
-For the development dashboard and live speech:
+## Development dashboard
 
 1. **Configure environment** — copy the template and fill real values:
 
@@ -76,7 +96,7 @@ Previously created QA accounts and their data are left intact.
 
 The public demo owner (`CONFIG.EMAIL_DEMO`) is created with `DemoPass0+`; bootstrap never changes
 an existing password. Change that known default manually through account settings or password reset
-when securing the production demo account. A private repository does not make the default a secret.
+when securing the production demo account. Treat the bootstrap password as public. Rotate it on each hosted installation before inviting visitors.
 
 Local/test S3 uses [SeaweedFS](https://github.com/seaweedfs/seaweedfs) in single-node mode, pinned by release
 and multi-architecture digest in `compose.yml`, `compose.test.yml` and `helm/values.yaml`; update these
@@ -175,7 +195,7 @@ delete, export), consents, password change, session switching — requires the J
 - Assistants: `/api/assistants`
 - Calls: `/api/calls`, `/api/calls/dial`, `/api/calls/test` (test call via platform number)
 - Campaigns: `/api/campaigns`
-- Knowledge: `/api/knowledge` (upload/search documents)
+- Knowledge: `/api/knowledge` (manage documents and request index synchronization)
 - Playground: `/api/playground`
 - Phone Numbers: `/api/phone-numbers`
 - API Keys: `/api/api-keys`
@@ -454,4 +474,4 @@ and billing stay together regardless.
 
 ## License
 
-This repository is proprietary. See [LICENSE.md](LICENSE.md).
+Copyright 2026 Evgeni Sautin. The original аллоя source code and technical documentation are available under the [Apache License 2.0](LICENSE.md). This grant covers those original works in the published Git history. Third-party components retain their own licenses. Model weights, recordings, brand artwork and commercial presentations are outside this grant.

@@ -318,7 +318,7 @@ metadata:
 spec:
   acme:
     server: https://acme-staging-v02.api.letsencrypt.org/directory
-    email: evgeni.sautin@gmail.com
+    email: ops@example.com
     privateKeySecretRef:
       name: letsencrypt-staging-account-key
     solvers:
@@ -333,7 +333,7 @@ metadata:
 spec:
   acme:
     server: https://acme-v02.api.letsencrypt.org/directory
-    email: evgeni.sautin@gmail.com
+    email: ops@example.com
     privateKeySecretRef:
       name: letsencrypt-prod-account-key
     solvers:

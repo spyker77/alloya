@@ -208,18 +208,18 @@ e2e-telephony:  ## Full telephony e2e: real backend+dispatcher+livekit, fake Yan
 	$(e2e-run)
 
 e2e-handoff:  ## Team-handoff e2e: manual speech → timely routing → specialist configuration → idle check-in. Needs Docker.
-	E2E_SELECT="e2e and handoff" $(e2e-run)
+	export E2E_SELECT="e2e and handoff"; $(e2e-run)
 
 e2e-recording:  ## Recording e2e on its OWN stack: full ~31s call → mp3 → S3 → billed duration. Needs Docker.
-	E2E_SELECT="e2e and recording" $(e2e-run)
+	export E2E_SELECT="e2e and recording"; $(e2e-run)
 
 e2e-kb-grounding: E2E_LIVE_FILE = -f compose.e2e-live.yml
 e2e-kb-grounding:  ## KB answer quality on the TELEPHONY leg against REAL Yandex (real spend). Needs Docker + .env creds.
-	E2E_SELECT="e2e and kbgrounding" $(e2e-run)
+	export E2E_SELECT="e2e and kbgrounding"; $(e2e-run)
 
 e2e-noisebank: E2E_LIVE_FILE = -f compose.e2e-live.yml
 e2e-noisebank:  ## Noise bank on the TELEPHONY leg: DEMAND beds + bystander lines through livekit-sip into the real bridge, REAL Yandex (real spend ~14 calls). Needs Docker + .env creds.
-	E2E_SELECT="e2e and noisebank" $(e2e-run)
+	export E2E_SELECT="e2e and noisebank"; $(e2e-run)
 
 BENCHMARK_SUITE ?= v2
 BENCHMARK_CASES ?=
@@ -259,68 +259,68 @@ e2e-benchmark-stack-%:
 	NOISE_BANK_OUTPUT=benchmark-$(BENCHMARK_ID)/$(benchmark_arm)/shard-$(benchmark_shard) \
 	E2E_DISPATCHER_APP=$(BENCHMARK_DISPATCHER_$(benchmark_arm)) \
 	E2E_BACKEND_APP=$(BENCHMARK_BACKEND_$(benchmark_arm)) \
-	E2E_SELECT="e2e and noisebank" $(e2e-run)
+	export E2E_SELECT="e2e and noisebank"; $(e2e-run)
 
 e2e-concurrency: E2E_LIVE_FILE = -f compose.e2e-live.yml
 e2e-concurrency:  ## Load probe: CALL_CONCURRENCY simultaneous inbound calls; finds where the media edge sheds calls. Needs real Yandex creds in ./.env.
-	E2E_SELECT="e2e and concurrency" $(e2e-run)
+	export E2E_SELECT="e2e and concurrency"; $(e2e-run)
 
 e2e-transfer:  ## Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? Needs Docker.
-	E2E_SELECT="e2e and transfer" $(e2e-run)
+	export E2E_SELECT="e2e and transfer"; $(e2e-run)
 
 e2e-medialoss:  ## Kill the media bridge under a live caller: the call must record MEDIA_LOST, not a hangup. Needs Docker.
-	E2E_SELECT="e2e and medialoss" $(e2e-run)
+	export E2E_SELECT="e2e and medialoss"; $(e2e-run)
 
 e2e-escalate:  ## Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded. Needs Docker.
-	E2E_SELECT="e2e and escalate" $(e2e-run)
+	export E2E_SELECT="e2e and escalate"; $(e2e-run)
 
 e2e-reroute:  ## Two-turn caller tape: routes once, then a waiting caller must NOT be routed again. Needs Docker.
-	E2E_SELECT="e2e and reroute" $(e2e-run)
+	export E2E_SELECT="e2e and reroute"; $(e2e-run)
 
 e2e-write:  ## Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome.
-	E2E_SELECT="e2e and write" $(e2e-run)
+	export E2E_SELECT="e2e and write"; $(e2e-run)
 
 e2e-stall:  ## Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends.
-	E2E_SELECT="e2e and stall" $(e2e-run)
+	export E2E_SELECT="e2e and stall"; $(e2e-run)
 
 e2e-barge:  ## Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT.
-	E2E_SELECT="e2e and barge" $(e2e-run)
+	export E2E_SELECT="e2e and barge"; $(e2e-run)
 
 e2e-live:  ## Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed. Set RECORD_LIVE_TAPE=1 to re-record the tape the frontend replays.
-	E2E_SELECT="e2e and liveevents" $(e2e-run)
+	export E2E_SELECT="e2e and liveevents"; $(e2e-run)
 
 e2e-webstall:  ## Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing.
-	E2E_SELECT="e2e and webstall" $(e2e-run)
+	export E2E_SELECT="e2e and webstall"; $(e2e-run)
 
 e2e-kbrace:  ## Knowledge race e2e: the provider narrates a search instead of answering; the caller must hear the KB answer within the dead-air budget.
-	E2E_SELECT="e2e and kbrace" $(e2e-run)
+	export E2E_SELECT="e2e and kbrace"; $(e2e-run)
 
 e2e-webturns:  ## Web-leg conversation on real decoded caller audio: a wordless commit during our answer earns no second answer. One caller utterance, one answer — what e2e-monologue proves on the carrier leg, and nothing proved on web until a live call answered twice.
-	E2E_SELECT="e2e and webturns" $(e2e-run)
+	export E2E_SELECT="e2e and webturns"; $(e2e-run)
 
 e2e-webbarge:  ## Web-leg barge-in over an INJECTED clip on the shipped manual engine: the caller's voice must stop our check-in within a second.
-	E2E_SELECT="e2e and webbarge" $(e2e-run)
+	export E2E_SELECT="e2e and webbarge"; $(e2e-run)
 
 e2e-playback:  ## Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it.
-	E2E_SELECT="e2e and playback" $(e2e-run)
+	export E2E_SELECT="e2e and playback"; $(e2e-run)
 
 e2e-core:  ## Telephony, media loss, transfer, write, chain and recording journeys on ONE stack.
-	E2E_SELECT="e2e and ($(E2E_CORE_MARKERS))" $(e2e-run)
+	export E2E_SELECT="e2e and ($(E2E_CORE_MARKERS))"; $(e2e-run)
 
 e2e-faults:  ## Native provider-fault journeys on one stack: stalled/failed generation, empty completion, interrupted playback and scoped tool execution.
-	E2E_SELECT="e2e and ($(E2E_FAULTS_MARKERS))" $(e2e-run)
+	export E2E_SELECT="e2e and ($(E2E_FAULTS_MARKERS))"; $(e2e-run)
 
 e2e-journeys:  ## Handoff, escalation, reroute, live events, manual-turn and web-leg journeys on ONE stack: each test shapes the fake provider, classifier and SpeechKit per call.
-	E2E_SELECT="e2e and ($(E2E_JOURNEYS_MARKERS))" $(e2e-run)
+	export E2E_SELECT="e2e and ($(E2E_JOURNEYS_MARKERS))"; $(e2e-run)
 
 e2e-carrier:  ## Carrier-leg audio journeys on ONE stack (echo, talk-over, monologue, reply echo); each test shapes the fakes per call.
-	E2E_SELECT="e2e and ($(E2E_ECHO_MARKERS) or $(E2E_MONOLOGUE_MARKERS))" $(e2e-run)
+	export E2E_SELECT="e2e and ($(E2E_ECHO_MARKERS) or $(E2E_MONOLOGUE_MARKERS))"; $(e2e-run)
 
 e2e-carrier-echo:  ## Carrier-leg echo, talk-over and reply-echo journeys on one stack (the matrix's half of e2e-carrier).
-	E2E_SELECT="e2e and ($(E2E_ECHO_MARKERS))" $(e2e-run)
+	export E2E_SELECT="e2e and ($(E2E_ECHO_MARKERS))"; $(e2e-run)
 
 e2e-carrier-monologue:  ## Carrier-leg monologue and directed-clip journeys on one stack (the matrix's other half of e2e-carrier).
-	E2E_SELECT="e2e and ($(E2E_MONOLOGUE_MARKERS))" $(e2e-run)
+	export E2E_SELECT="e2e and ($(E2E_MONOLOGUE_MARKERS))"; $(e2e-run)
 
 e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the teardown trap).
 	@for p in $$($(dc) ls -aq | grep -E '^alloya-(e2e|test)-' || true); do \
@@ -329,7 +329,7 @@ e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the tea
 	@echo "no orphaned alloya test stacks remain"
 
 e2e-all:  ## Every fake-provider e2e suite on ONE stack, sequentially; use when the machine cannot host the matrix's concurrent stacks.
-	E2E_SELECT="$(E2E_MATRIX_SELECT)" $(e2e-run)
+	export E2E_SELECT="$(E2E_MATRIX_SELECT)"; $(e2e-run)
 
 e2e-matrix:  ## The pre-release gate: E2E_MATRIX_STACKS run CONCURRENTLY, one compose project and one output dir each; each prints one verdict line and a failed stack keeps its log.
 	@HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -f compose.test.yml --profile e2e build -q
@@ -339,22 +339,22 @@ e2e-matrix:  ## The pre-release gate: E2E_MATRIX_STACKS run CONCURRENTLY, one co
 	else echo "FAILED: the stacks above that report FAILED ($$(( $$(date +%s) - started )) s)" >&2; exit 1; fi
 
 e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor.
-	E2E_SELECT="e2e and chain" $(e2e-run)
+	export E2E_SELECT="e2e and chain"; $(e2e-run)
 
 e2e-manualturn:  ## Manual-turn e2e: real caller audio into the room -> bridge APM -> our endpointer -> commit -> answer.
-	E2E_SELECT="e2e and manualturn" $(e2e-run)
+	export E2E_SELECT="e2e and manualturn"; $(e2e-run)
 
 e2e-echo:  ## Carrier-echo e2e: the caller's line mirrors our check-in back at 6 dB loss and the provider hears our own words; the clip must play through and we must never answer ourselves.
-	E2E_SELECT="e2e and echo" $(e2e-run)
+	export E2E_SELECT="e2e and echo"; $(e2e-run)
 
 e2e-echotalk:  ## Carrier talk-over e2e: a caller speaks over our check-in on the echoing line; what they said must still be committed and answered.
-	E2E_SELECT="e2e and echotalk" $(e2e-run)
+	export E2E_SELECT="e2e and echotalk"; $(e2e-run)
 
 e2e-monologue:  ## Monologue e2e: a caller hesitates through a 21 s request on the echoing carrier leg; it must stay ONE turn, be answered once, and we must never talk over them.
-	E2E_SELECT="e2e and monologue" $(e2e-run)
+	export E2E_SELECT="e2e and monologue"; $(e2e-run)
 
 e2e-replyecho:  ## Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo.
-	E2E_SELECT="e2e and replyecho" $(e2e-run)
+	export E2E_SELECT="e2e and replyecho"; $(e2e-run)
 
 
 # === Frontend ===
@@ -440,7 +440,7 @@ compensation-report:  ## Share of turns carried by a provider workaround (ARGS=<
 	python3 backend/scripts/compensation_report.py $(or $(ARGS),30m)
 
 simulate:  ## Seeded deterministic simulation of the voice engine on every core, no spend (ARGS="--seeds 10000 --legs web,telephony --start 0"); failing calls land in backend/output/simulation as replayable turn tapes
-	cd backend && uv run python -m tests.manual.simulate_calls $(ARGS)
+	cd backend && uv run dotenv -f ../.env.test run -- python -m tests.manual.simulate_calls $(ARGS)
 
 scan-tapes:  ## Scan recent calls' turn tapes for engine anomalies and tripwires in the running stack (ARGS="--hours 24", or ARGS="--call <id>" to print one call's record)
 	$(dc) exec -T backend python -m scripts.scan_turn_tapes $(ARGS)
