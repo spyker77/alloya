@@ -780,7 +780,7 @@ async def test_control_route_respects_transfer_budget(control_handler, silent_li
 
 async def test_run_control_books_control_plane_cost(monkeypatch, control_handler):
     handler = control_handler
-    usage = SimpleNamespace(input_tokens=12, output_tokens=34, cache_read_tokens=8)
+    usage = RunUsage(requests=1, input_tokens=12, output_tokens=34, cache_read_tokens=8)
     outcome = ControlOutcome(ControlAction.STAY, None, usage)
     monkeypatch.setattr(control_plane_module, "decide_route", AsyncMock(return_value=outcome))
     record = AsyncMock()

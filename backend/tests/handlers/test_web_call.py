@@ -1367,7 +1367,7 @@ async def test_supervisor_debounce_cancels_in_flight_decision(monkeypatch):
 
     handler.assistant_config.teammates = [TeammateRef(assistant_id=uuid4(), name="Tech", description="Support")]
 
-    async def _slow(_messages):
+    async def _slow(_messages, is_current):
         await asyncio.sleep(5)
         return None
 
@@ -1620,7 +1620,7 @@ async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
 
 async def test_end_does_not_wait_when_goodbye_already_played(monkeypatch):
     handler = make_openai_web_handler()
-    monkeypatch.setattr("time.monotonic", lambda: 100.0)
+    monkeypatch.setattr("time.monotonic", lambda: 1003.0)
     slept: list[float] = []
 
     async def fake_sleep(seconds):
@@ -1628,8 +1628,9 @@ async def test_end_does_not_wait_when_goodbye_already_played(monkeypatch):
 
     monkeypatch.setattr("asyncio.sleep", fake_sleep)
 
-    handler.turn.response_start_monotonic = 90.0
-    handler.turn.response_audio_bytes = int(1.0 * 24000 * 2)
+    handler.turn.response_start_monotonic = 1000.0
+    handler.turn.response_audio_bytes = 30720 * 2
+    handler.turn.hold_playback_until(handler.turn.response_start_monotonic + 1.28)
 
     await handler._cp_apply_end()
 

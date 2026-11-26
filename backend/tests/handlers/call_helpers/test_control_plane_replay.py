@@ -1590,7 +1590,7 @@ async def test_a_native_route_cannot_steer_a_session_replaced_while_it_ran(leg: 
     response_id = "resp_native_selection"
     await h._cp_dispatch_provider_event(native_response_created(h, response_id))
 
-    async def classify(messages):
+    async def classify(messages, is_current):
         assert messages[0].content == "Хочу узнать про тарифы и цены."
         await h._cp_close_provider()
         h.provider_ws = replacement

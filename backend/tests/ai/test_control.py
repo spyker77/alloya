@@ -1,4 +1,6 @@
+import asyncio
 from functools import partial
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -9,9 +11,10 @@ from pydantic_ai.usage import RunUsage
 
 from src.ai import control
 from src.ai.control import TRANSCRIPT_TURNS, ControlOutcome, _format_transcript, decide_route
-from src.ai.models import ENDING_MODEL
+from src.ai.models import ENDING_MODEL, TEAM_MODEL
 from src.enums.telephony import ControlAction, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
+from src.infrastructure.generation import GENERATION_FALLBACK, build_agent_model
 from src.schemas.call import TeammateRef
 
 
@@ -106,7 +109,7 @@ async def test_native_team_selection_can_only_select_a_captured_specialist(monke
                 content="Десять лицензий стоят тридцать две тысячи рублей",
             )
             with control.team_agent.override(model=CONFIGURED_TEAM_MODEL):
-                outcome = await decide_route([request, late_answer], live_roster, CUR, CUR_DESC)
+                outcome = await decide_route([request, late_answer], live_roster, CUR, CUR_DESC, lambda: True)
             valid = type(index) is int and 0 <= index <= len(team)
             selected = team[index - 1] if valid and index else None
             assert outcome.failed is (not valid)
@@ -145,14 +148,64 @@ async def test_native_team_selection_skips_absent_work_and_preserves_failures(mo
     run = AsyncMock(side_effect=TimeoutError())
     monkeypatch.setattr(control.team_agent, "run", run)
     for messages, team in (([], TEAM), ([_caller("Здравствуйте")], [])):
-        outcome = await decide_route(messages, team, CUR, CUR_DESC)
+        outcome = await decide_route(messages, team, CUR, CUR_DESC, lambda: True)
         assert not outcome.failed and outcome.usage is None
     run.assert_not_awaited()
     for error in (TimeoutError(), RuntimeError("provider unavailable")):
         with subtests.test(error=type(error).__name__):
             run.side_effect = error
-            outcome = await decide_route([_caller("Помогите")], TEAM, CUR, CUR_DESC)
+            outcome = await decide_route([_caller("Помогите")], TEAM, CUR, CUR_DESC, lambda: True)
             assert outcome.failed and outcome.usage is None and outcome.target is None
+
+
+@pytest.mark.parametrize(("backup_stalls", "current"), [(False, True), (True, True), (False, False)])
+async def test_stalled_selection_reuses_frozen_request_within_original_deadline(monkeypatch, backup_stalls, current):
+    timeouts = []
+    timeout = asyncio.timeout
+    attempts = []
+    live_roster = TEAM.copy()
+    messages = [_caller("Поправлю: три машины")]
+    backup = GENERATION_FALLBACK[TEAM_MODEL]
+
+    def capture_timeout(delay):
+        scope = timeout(delay)
+        timeouts.append((delay, scope))
+        return scope
+
+    async def select(prompt, deps, usage, model=None):
+        attempts.append((prompt, deps, model))
+        if len(attempts) == 1:
+            live_roster.reverse()
+            messages.append(_caller("Более поздняя реплика"))
+            scope = timeouts[-1][1]
+        elif backup_stalls:
+            scope = timeouts[0][1]
+        else:
+            usage.requests = 1
+            usage.input_tokens = 31
+            return SimpleNamespace(output=SimpleNamespace(target_index=1), usage=usage)
+        scope.reschedule(asyncio.get_running_loop().time())
+        await asyncio.Future()
+
+    monkeypatch.setattr(asyncio, "timeout", capture_timeout)
+    monkeypatch.setattr(control.team_agent, "run", select)
+    outcome = await decide_route(messages, live_roster, CUR, CUR_DESC, lambda: current)
+    if not current:
+        assert len(attempts) == 1 and outcome.failed and outcome.fallback_model is None
+        assert outcome.target is None and not outcome.actions
+        return
+    assert len(attempts) == 2
+    first, second = attempts
+    assert first[:2] == second[:2]
+    assert orjson.loads(second[0])["request"]["content"] == "Поправлю: три машины"
+    assert first[2] is None and second[2].model_name == build_agent_model(backup).model_name
+    assert [delay for delay, _ in timeouts] == [control.CONTROL_TIMEOUT, control.CONTROL_TIMEOUT / 2]
+    assert outcome.fallback_model == backup and outcome.primary_usage is None
+    assert outcome.failed is backup_stalls
+    assert outcome.target is (None if backup_stalls else SALES)
+    assert outcome.action is (ControlAction.STAY if backup_stalls else ControlAction.ROUTE)
+    assert (outcome.usage.input_tokens if outcome.usage else None) == (None if backup_stalls else 31)
+    assert not outcome.actions
 
 
 async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usage(monkeypatch, subtests):

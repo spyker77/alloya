@@ -334,6 +334,7 @@ class WebCallHandler(ControlPlaneMixin):
     async def _send_call_ended(self, reason: str) -> None:
         if self.state.call_ended_sent:
             return
+        self.state.ending = True
         self.state.call_ended_sent = True
         with contextlib.suppress(Exception):
             await self.send_to_browser(self._call_ended_payload(reason))
@@ -608,10 +609,8 @@ class WebCallHandler(ControlPlaneMixin):
         await self._end_the_session(reason, True)
 
     async def _drain_assistant_audio(self) -> None:
-        remaining_s = max(
-            self.turn.remaining_playback_ms(BROWSER_BYTES_PER_MS) / 1000,
-            self._cp_queued_audio_until() - self.clock.now(),
-        )
+        deadline = max(self.turn.playback_end_monotonic(BROWSER_BYTES_PER_MS), self._cp_queued_audio_until())
+        remaining_s = deadline - self.clock.now()
         if remaining_s > 0:
             await self.clock.wait(min(remaining_s + TIMEOUTS.WEB_HANGUP_GRACE_BUFFER, TIMEOUTS.WEB_HANGUP_GRACE))
 

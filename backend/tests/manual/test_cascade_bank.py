@@ -244,7 +244,7 @@ async def test_native_handler_recorder_drains_history_and_stage_costs(
     async def play(handler, speech, rate, text, origin, source):
         return True
 
-    async def classify(handler, messages):
+    async def classify(handler, messages, is_current):
         return ControlOutcome(ControlAction.STAY, None, None)
 
     async def create(handler, callback_dt, notes, target_number, rescheduling):

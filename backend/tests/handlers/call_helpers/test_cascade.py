@@ -900,7 +900,7 @@ async def test_native_speech_and_waiting_do_not_start_a_second_inference(monkeyp
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("selection", ["route", "stay", "failed", "stale", "revised"])
+@pytest.mark.parametrize("selection", ["route", "stay", "failed", "stale", "revised", "closed"])
 async def test_team_selection_precedes_native_generation_and_has_one_authority(
     monkeypatch,
     quiet_handler,
@@ -923,7 +923,7 @@ async def test_team_selection_precedes_native_generation_and_has_one_authority(
 
     owner._cp_composed_route = select_route
 
-    async def classify(messages):
+    async def classify(messages, is_current):
         routes = selection == "route" or (selection == "revised" and not entered.is_set())
         entered.set()
         await release.wait()
@@ -951,6 +951,11 @@ async def test_team_selection_precedes_native_generation_and_has_one_authority(
         assert not requests and not synthesized
         if selection == "stale":
             owner._cp_caller_turns += 1
+        elif selection == "closed":
+            if factory is make_web_handler:
+                owner.state.ending = True
+            else:
+                owner.state.monitoring = True
         elif selection == "revised":
             owner._launch_control_decision(list(owner.state.messages), TurnPlacementEnum.OPEN_TURN)
         release.set()

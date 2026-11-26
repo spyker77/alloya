@@ -566,7 +566,7 @@ class ControlPlaneMixin(ABC):
 
     def _cp_composed_reply_is_current(self, response_id: str) -> bool:
         origin = (self._cp_response_origins or {}).get(response_id)
-        return origin is not None and self._cp_response_origin_is_current(origin)
+        return self._reflex_session_live and origin is not None and self._cp_response_origin_is_current(origin)
 
     def _cp_composed_input_pending(self) -> bool:
         return self.turn.awaiting_words
@@ -776,6 +776,10 @@ class ControlPlaneMixin(ABC):
         )
 
     def _cp_record_chat_cost(self, category: CostCategoryEnum, model: str, usage: RunUsage) -> None:
+        if usage.unmeasured_requests:
+            self._cp_record_vendor_cost(category, model, {}, {}, False)
+            if not (usage.input_tokens or usage.output_tokens):
+                return
         task = asyncio.create_task(
             CostService.record_chat_completion(
                 self.assistant_config.workspace_id,
@@ -4897,12 +4901,20 @@ class ControlPlaneMixin(ABC):
         messages: list[MessageInput],
         context: tuple[Any, int, int],
     ) -> ControlOutcome:
-        if self._cp_call_over or context != (self.provider_ws, self._cp_tool_generation(), self._cp_caller_turns):
-            return ControlOutcome(ControlAction.STAY, None, None)
-        classify = asyncio.create_task(self._cp_classify(messages))
+        waiter = asyncio.current_task()
+
+        def is_current() -> bool:
+            return (
+                not waiter.cancelling()
+                and not self._cp_call_over
+                and self._reflex_session_live
+                and context == (self.provider_ws, self._cp_tool_generation(), self._cp_caller_turns)
+            )
+
+        classify = asyncio.create_task(self._cp_classify(messages, is_current))
         self._cp_keep_inference(classify)
         outcome = await asyncio.shield(classify)
-        if not self._cp_call_over and context == (self.provider_ws, self._cp_tool_generation(), self._cp_caller_turns):
+        if is_current():
             self._cp_note_control_health(outcome)
         return outcome
 
@@ -4918,13 +4930,25 @@ class ControlPlaneMixin(ABC):
         if not task.cancelled() and (error := task.exception()) is not None:
             logger.warning(f"{self._cp_label} - admitted inference failed", exc_info=error)
 
-    async def _cp_classify(self, messages: list[MessageInput]) -> ControlOutcome:
+    async def _cp_classify(self, messages: list[MessageInput], is_current: Callable[[], bool]) -> ControlOutcome:
+        if not is_current():
+            return ControlOutcome(ControlAction.STAY, None, None)
         scope = covered_zone(self.assistant_config.specialty, self.assistant_config.description)
-        outcome = await decide_route(messages, self._cp_available_teammates(), self.assistant_config.name, scope)
-        if outcome.usage is not None:
-            self._cp_record_chat_cost(CostCategoryEnum.CONTROL_PLANE, TEAM_MODEL, outcome.usage)
-        elif outcome.failed:
-            self._cp_record_vendor_cost(CostCategoryEnum.CONTROL_PLANE, TEAM_MODEL, {}, {}, False)
+        outcome = await decide_route(
+            messages,
+            self._cp_available_teammates(),
+            self.assistant_config.name,
+            scope,
+            is_current,
+        )
+        attempts = [(outcome.fallback_model or TEAM_MODEL, outcome.usage)]
+        if outcome.fallback_model:
+            attempts.insert(0, (TEAM_MODEL, outcome.primary_usage))
+        for model, usage in attempts:
+            if usage is not None:
+                self._cp_record_chat_cost(CostCategoryEnum.CONTROL_PLANE, model, usage)
+            elif outcome.failed or outcome.fallback_model:
+                self._cp_record_vendor_cost(CostCategoryEnum.CONTROL_PLANE, model, {}, {}, False)
         return outcome
 
     def _cp_available_teammates(self) -> list[TeammateRef]:

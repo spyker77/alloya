@@ -29,6 +29,7 @@ from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.infrastructure import transcription
+from src.infrastructure.generation import GENERATION_FALLBACK
 from src.infrastructure.speechkit import SpeechWord
 from src.infrastructure.transcription import TranscriptUpdate
 from src.models.cost_event import CostEvent
@@ -61,6 +62,65 @@ async def _settle() -> None:
 def _team(handler) -> list[MessageInput]:
     handler.assistant_config.teammates = [TeammateRef(assistant_id=uuid4(), name="Поддержка")]
     return [MessageInput(speaker=SpeakerEnum.CALLER, content="Соедините с поддержкой")]
+
+
+@LEGS
+@pytest.mark.parametrize("measured", [True, False])
+async def test_team_selection_persists_both_provider_costs(
+    factory,
+    lifecycle_leg,
+    test_user,
+    db_session,
+    monkeypatch,
+    measured,
+):
+    handler = await _cost_handler(factory, lifecycle_leg, test_user, monkeypatch)
+    backup = GENERATION_FALLBACK[TEAM_MODEL]
+    usage = (
+        RunUsage(requests=1, input_tokens=40, output_tokens=3)
+        if measured
+        else RunUsage(requests=1, unmeasured_requests=1)
+    )
+    selected = ControlOutcome(ControlAction.STAY, None, usage, fallback_model=backup)
+    monkeypatch.setattr(cp, "decide_route", AsyncMock(return_value=selected))
+    await handler._start_control(_team(handler))
+    await handler._cp_drain_costs()
+    rows = (
+        await db_session.scalars(
+            select(CostEvent).where(
+                CostEvent.workspace_id == test_user.workspace_id,
+                CostEvent.category == CostCategoryEnum.CONTROL_PLANE,
+            )
+        )
+    ).all()
+    assert len(rows) == 2
+    by_model = {row.source: row.detail for row in rows}
+    assert by_model[TEAM_MODEL]["cost_known"] is False
+    assert by_model[TEAM_MODEL]["provider_amount"] is None
+    assert by_model[backup]["cost_known"] is measured
+    if measured:
+        assert by_model[backup]["usage"]["input_text_token"] == 40
+    else:
+        assert by_model[backup]["provider_amount"] is None
+
+
+async def test_client_hangup_withholds_selection_while_the_terminal_frame_is_sending(monkeypatch):
+    handler = make_web_handler(clock=DrivenClock())
+    messages = _team(handler)
+    handler.websocket.receive_text.return_value = '{"type":"end"}'
+    classify = AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, None))
+    monkeypatch.setattr(cp, "decide_route", classify)
+
+    async def send_terminal(frame):
+        await handler._start_control(messages)
+        return True
+
+    send = AsyncMock(side_effect=send_terminal)
+    monkeypatch.setattr(handler, "send_to_browser", send)
+    await handler.receive_from_browser()
+    assert send.await_count == 1 and send.await_args.args[0]["reason"] == "client_end"
+    assert handler.state.finalized
+    classify.assert_not_awaited()
 
 
 @LEGS
@@ -225,7 +285,9 @@ async def test_an_aside_disagreement_never_dispatches_the_proposed_action(factor
 
 
 @LEGS
-@pytest.mark.parametrize("replacement", ["caller_turn", "socket", "assistant", "finalized"])
+@pytest.mark.parametrize(
+    "replacement", ["caller_turn", "before_request", "socket", "assistant", "ending", "monitoring", "finalized"]
+)
 async def test_control_admission_keeps_its_origin_before_the_task_starts(factory, monkeypatch, replacement):
     handler = factory(clock=DrivenClock())
     classify = AsyncMock(side_effect=AssertionError("Retired selection cannot start inference"))
@@ -233,10 +295,16 @@ async def test_control_admission_keeps_its_origin_before_the_task_starts(factory
     task = handler._start_control(_team(handler))
     if replacement == "caller_turn":
         handler._cp_on_caller_turn()
+    elif replacement == "before_request":
+        asyncio.get_running_loop().call_soon(handler._cp_on_caller_turn)
     elif replacement == "socket":
         handler.provider_ws = AsyncMock()
     elif replacement == "assistant":
         handler._cp_tool_generation = Mock(return_value=handler._cp_tool_generation() + 1)
+    elif replacement == "ending":
+        ParityLeg("telephony" if factory is make_call_handler else "web", handler).set_ending()
+    elif replacement == "monitoring":
+        handler.state.monitoring = True
     else:
         handler.state.finalized = True
     outcome = await task
@@ -267,9 +335,11 @@ async def test_a_cancelled_native_route_still_accounts_admitted_inference(factor
     entered, release = asyncio.Event(), asyncio.Event()
     usage = RunUsage(input_tokens=900, output_tokens=20)
 
-    async def routing(*args):
+    async def routing(messages, teammates, name, scope, is_current):
+        assert is_current()
         entered.set()
         await release.wait()
+        assert not is_current()
         return ControlOutcome(ControlAction.ROUTE, handler.assistant_config.teammates[0], usage)
 
     monkeypatch.setattr(cp, "decide_route", routing)
