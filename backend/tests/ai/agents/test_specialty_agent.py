@@ -4,6 +4,8 @@ import orjson
 from openai.types.chat import ChatCompletion
 
 from src.ai.agents.specialty_agent import SPECIALTY_CHARS, DerivedSpecialty, derive_specialty, specialty_agent
+from src.ai.models import SPECIALTY_MODEL
+from src.infrastructure.generation import generation_model_name
 
 CONFIGURED_MODEL = specialty_agent.model
 
@@ -50,7 +52,7 @@ async def test_configured_specialty_model_returns_its_scope_through_the_provider
 
     assert result == scope
     assert len(requests) == 1
-    assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
+    assert requests[0]["model"] == generation_model_name(SPECIALTY_MODEL)
     assert requests[0]["reasoning_effort"] == "none"
     assert requests[0]["tools"][0]["function"]["parameters"]["required"] == ["specialty"]
 

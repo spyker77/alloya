@@ -50,12 +50,12 @@ def test_registry_chat_models_have_positive_input_price():
 
 
 def test_price_usage_sums_line_items():
-    cost = price_usage(VOICE_ANSWER_MODEL, {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
+    cost = price_usage("deepseek-v4.1-flash-1017", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
     assert cost == pytest.approx((500 * 243.2 + 100 * 486.4) / PER_M)
 
 
 def test_price_usage_ignores_units_a_model_does_not_bill():
-    cost = price_usage(VOICE_ANSWER_MODEL, {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
+    cost = price_usage("deepseek-v4.1-flash-1017", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
     assert cost == pytest.approx(500 * 243.2 / PER_M)
 
 
@@ -122,14 +122,14 @@ def test_registry_ru_provider_rates_are_denominated_in_rubles():
         assert spec.currency is expected
 
 
-def test_the_shipped_voice_answer_model_is_the_registered_selectel_chat_model():
-    assert VOICE_ANSWER_MODEL == "deepseek-v4.1-flash-1017"
+def test_the_shipped_voice_answer_model_is_the_registered_yandex_chat_model():
+    assert VOICE_ANSWER_MODEL == "deepseek-v4.1-flash"
     assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].kind is ModelKind.CHAT
-    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].provider is ModelProviderEnum.SELECTEL
+    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].provider is ModelProviderEnum.YANDEX
     assert price_usage(
         VOICE_ANSWER_MODEL,
         {Unit.INPUT_TEXT_TOKEN: 1000, Unit.CACHED_INPUT_TEXT_TOKEN: 1000, Unit.OUTPUT_TEXT_TOKEN: 1000},
-    ) == pytest.approx(0.2432 + 0.0587 + 0.4864)
+    ) == pytest.approx(0.3 + 0.075 + 0.5)
 
 
 def test_the_default_call_stack_has_only_livetts_voices():

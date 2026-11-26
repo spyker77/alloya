@@ -11,7 +11,11 @@ from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum
 from src.infrastructure.yandex import build_yandex_agent_model, get_yandex_vector_store_client, yandex_model_uri
 
-GENERATION_FALLBACK = {"deepseek-v4.1-flash-1017": "deepseek-v4.1-flash"}
+
+def generation_fallback(model: str) -> str | None:
+    if model == "deepseek-v4.1-flash" and CONFIG.SELECTEL_API_KEY:
+        return "deepseek-v4.1-flash-1017"
+    return None
 
 
 def is_retryable_generation_error(error: Exception) -> bool:

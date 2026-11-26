@@ -12,7 +12,7 @@ from src.ai.agents.team_agent import team_agent
 from src.ai.models import ENDING_MODEL, TEAM_MODEL
 from src.enums.telephony import CallerIntentEnum, ControlAction, SideActionEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
-from src.infrastructure.generation import GENERATION_FALLBACK, build_agent_model
+from src.infrastructure.generation import build_agent_model, generation_fallback
 from src.schemas.call import TeammateRef
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ async def decide_route(
         }
     ).decode()
     usage = RunUsage()
-    backup = GENERATION_FALLBACK.get(TEAM_MODEL)
+    backup = generation_fallback(TEAM_MODEL)
     fallback_model = None
     primary_usage = None
     target = None

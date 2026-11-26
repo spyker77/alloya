@@ -310,6 +310,6 @@ def test_cli_prints_unknown_inbound_costs_and_names_its_sources(capsys):
     assert "UNKNOWN: carrier tariff missing" in output
     assert "NOT net profit" in output
     assert "2026-10-05" in output
-    assert "speechkit-stt-streaming → deepseek-v4.1-flash-1017 → speechkit-livetts-v3" in output
+    assert "speechkit-stt-streaming → deepseek-v4.1-flash → speechkit-livetts-v3" in output
     assert "Native generation" in output
     assert "Realtime audio" not in output

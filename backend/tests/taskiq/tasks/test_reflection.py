@@ -13,11 +13,13 @@ from sqlalchemy import select
 
 from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.reflection_agent import Guideline, ReflectionResult, reflection_agent
+from src.ai.models import DEDUP_MODEL, REFLECTION_MODEL
 from src.ai.self_improve import MAX_ACTIVE_GUIDELINES, ReflectionRunResult
 from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import CallOutcomeEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
+from src.infrastructure.generation import generation_model_name
 from src.models.assistant_guideline import AssistantGuideline
 from src.models.cost_event import CostEvent
 from src.models.message import Message
@@ -285,7 +287,7 @@ async def test_reflect_deduplicates_against_existing_guidelines(
 
     assert result["status"] == "completed"
     assert len(requests) == 1
-    assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
+    assert requests[0]["model"] == generation_model_name(REFLECTION_MODEL)
     assert requests[0]["reasoning_effort"] == "low"
     kept = [duplicate, fresh] if dedup_failure else [fresh]
     assert result["guidelines_created"] == len(kept)
@@ -316,10 +318,10 @@ async def test_reflect_deduplicates_against_existing_guidelines(
     assert len(costs) == 2
     by_category = {cost.category: cost for cost in costs}
     for category, model, amount, input_tokens, cached_tokens, output_tokens in (
-        (CostCategoryEnum.SELF_LEARNING, "deepseek-v4.1-flash-1017", 0.25494, 800, 200, 100),
-        (CostCategoryEnum.SELF_LEARNING_DEDUP, "deepseek-v4.1-flash-1017", 0.38241, 1200, 300, 150)
+        (CostCategoryEnum.SELF_LEARNING, REFLECTION_MODEL, 0.305, 800, 200, 100),
+        (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 0.4575, 1200, 300, 150)
         if dedup_failure == "validation"
-        else (CostCategoryEnum.SELF_LEARNING_DEDUP, "deepseek-v4.1-flash-1017", 0.25494, 800, 200, 100),
+        else (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 0.305, 800, 200, 100),
     ):
         cost = by_category[category]
         assert cost.source == model

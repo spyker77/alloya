@@ -12,9 +12,10 @@ from pydantic_ai.usage import RunUsage
 from src.ai import control
 from src.ai.control import TRANSCRIPT_TURNS, ControlOutcome, _format_transcript, decide_route
 from src.ai.models import ENDING_MODEL, TEAM_MODEL
+from src.config import CONFIG
 from src.enums.telephony import ControlAction, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
-from src.infrastructure.generation import GENERATION_FALLBACK, build_agent_model
+from src.infrastructure.generation import build_agent_model, generation_fallback, generation_model_name
 from src.schemas.call import TeammateRef
 
 
@@ -118,7 +119,7 @@ async def test_native_team_selection_can_only_select_a_captured_specialist(monke
             assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (20, 2)
             assert not outcome.actions
             assert len(requests) == 1
-            assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
+            assert requests[0]["model"] == generation_model_name(TEAM_MODEL)
             assert requests[0]["reasoning_effort"] == "none"
             prompt = orjson.loads(requests[0]["messages"][-1]["content"])
             assert prompt["current"] == {"name": CUR, "scope": CUR_DESC}
@@ -165,7 +166,7 @@ async def test_stalled_selection_reuses_frozen_request_within_original_deadline(
     attempts = []
     live_roster = TEAM.copy()
     messages = [_caller("Поправлю: три машины")]
-    backup = GENERATION_FALLBACK[TEAM_MODEL]
+    backup = generation_fallback(TEAM_MODEL)
 
     def capture_timeout(delay):
         scope = timeout(delay)
@@ -206,6 +207,27 @@ async def test_stalled_selection_reuses_frozen_request_within_original_deadline(
     assert outcome.action is (ControlAction.STAY if backup_stalls else ControlAction.ROUTE)
     assert (outcome.usage.input_tokens if outcome.usage else None) == (None if backup_stalls else 31)
     assert not outcome.actions
+
+
+async def test_primary_selection_keeps_its_full_budget_without_a_backup_key(monkeypatch):
+    monkeypatch.setattr(CONFIG, "SELECTEL_API_KEY", "")
+    timeouts = []
+    timeout = asyncio.timeout
+
+    def record_timeout(delay):
+        timeouts.append(delay)
+        return timeout(delay)
+
+    selected = SimpleNamespace(output=SimpleNamespace(target_index=1), usage=RunUsage())
+    run = AsyncMock(return_value=selected)
+    monkeypatch.setattr(asyncio, "timeout", record_timeout)
+    monkeypatch.setattr(control.team_agent, "run", run)
+
+    outcome = await decide_route([_caller("Соедините с коллегой")], TEAM, CUR, CUR_DESC, lambda: True)
+
+    assert outcome.target is SALES and outcome.fallback_model is None
+    assert timeouts == [control.CONTROL_TIMEOUT, None]
+    run.assert_awaited_once()
 
 
 async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usage(monkeypatch, subtests):
@@ -276,7 +298,7 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
                 24 * expected_requests,
                 expected_requests,
             )
-            assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
+            assert requests[0]["model"] == generation_model_name(ENDING_MODEL)
             assert requests[0]["reasoning_effort"] == "none"
             assert all(request["temperature"] == 0 for request in requests)
             assert orjson.loads(requests[0]["messages"][-1]["content"]) == [

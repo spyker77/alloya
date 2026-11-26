@@ -118,11 +118,12 @@ the GitHub Secret and your local `secrets-prod.yaml`.
 
 ### Text model selection
 
-`backend/src/ai/models.py:TEXT_MODEL` selects `deepseek-v4.1-flash-1017` on Selectel
+`backend/src/ai/models.py:TEXT_MODEL` selects `deepseek-v4.1-flash` on Yandex
 in the application source. There is no model setting in Helm or the environment.
-The backend, workers and scheduler must use the same release image. Selectel
-requires `secrets.selectelApiKey`; a missing key fails application initialization.
-Keep the Yandex credentials: recognition, synthesis, knowledge retrieval and the bounded live generation fallback use them.
+The backend, workers and scheduler must use the same release image. Yandex uses
+`secrets.yandexApiKey` and `secrets.yandexFolderId` for primary text generation,
+recognition, synthesis and knowledge retrieval. The bounded Selectel fallback
+uses `secrets.selectelApiKey` and requires an active Selectel account.
 
 Drain active calls before an authorized model cutover and verify the selected
 model in every new process. A rollback uses the earlier application image and

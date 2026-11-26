@@ -59,7 +59,7 @@ from src.handlers.call_helpers.response_lifecycle import (
 )
 from src.handlers.call_helpers.session import wire_tools
 from src.infrastructure.generation import (
-    GENERATION_FALLBACK,
+    generation_fallback,
     generation_model_name,
     get_generation_client,
     is_retryable_generation_error,
@@ -1031,7 +1031,7 @@ class CascadeSession:
             async with asyncio.TaskGroup() as group:
                 while True:
                     reply.generations.append(attempt)
-                    fallback = GENERATION_FALLBACK.get(attempt.model)
+                    fallback = generation_fallback(attempt.model)
                     opening = asyncio.timeout(CASCADE_PRIMARY_OPEN_TIMEOUT if fallback else None)
                     try:
                         async with opening:

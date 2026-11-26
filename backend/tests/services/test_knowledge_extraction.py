@@ -14,7 +14,9 @@ import pytest
 from openai.types.chat import ChatCompletion
 
 from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
+from src.ai.models import KB_QUALIFIER_MODEL
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
+from src.infrastructure.generation import generation_model_name
 from src.infrastructure.storage import save_file
 from src.services import knowledge_extraction
 from src.services.knowledge import indexable_payload
@@ -242,7 +244,7 @@ async def test_the_store_receives_markdown_not_the_workbook(db_session, create_k
     assert stored_bytes.decode("utf-8") == expected
     assert len(requests) == (2 if mode in ("validation_repair", "invalid") else 1)
     for request in requests:
-        assert request["model"] == "deepseek-v4.1-flash-1017"
+        assert request["model"] == generation_model_name(KB_QUALIFIER_MODEL)
         assert request["reasoning_effort"] == "low"
 
 

@@ -20,6 +20,7 @@ async def test_generation_configuration_preserves_typed_calls_usage_and_no_hidde
     expected = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}" if model == "deepseek-v4.1-flash" else model
 
     def respond(request):
+        assert request.url.host == ("yandex.invalid" if model == "deepseek-v4.1-flash" else "selectel.invalid")
         body = orjson.loads(request.content)
         requests.append(body)
         assert body["model"] == expected
@@ -66,16 +67,19 @@ async def test_generation_configuration_preserves_typed_calls_usage_and_no_hidde
             },
         )
 
-    async with AsyncOpenAI(
-        api_key="test-key",
-        base_url="https://provider.invalid/v1",
-        max_retries=0,
-        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
-    ) as client:
-        monkeypatch.setattr(generation, "get_selectel_client", lambda: client)
-        monkeypatch.setattr(generation, "get_yandex_vector_store_client", lambda: client)
-        monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=client))
-        assert generation.get_generation_client(model) is client
+    def client_for(host):
+        return AsyncOpenAI(
+            api_key="test-key",
+            base_url=f"https://{host}/v1",
+            max_retries=0,
+            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
+        )
+
+    async with client_for("yandex.invalid") as primary, client_for("selectel.invalid") as backup:
+        monkeypatch.setattr(generation, "get_selectel_client", lambda: backup)
+        monkeypatch.setattr(generation, "get_yandex_vector_store_client", lambda: primary)
+        monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=primary))
+        assert generation.get_generation_client(model) is (primary if model == "deepseek-v4.1-flash" else backup)
         with call_end_agent.override(model=generation.build_agent_model(model)):
             if limited:
                 with pytest.raises(ModelHTTPError):

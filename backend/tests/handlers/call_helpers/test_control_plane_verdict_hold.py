@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback
 from src.ai.control import ControlOutcome
-from src.ai.models import TEAM_MODEL
+from src.ai.models import CALLBACK_MODEL, TEAM_MODEL
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import (
     CallbackDestinationEnum,
@@ -29,7 +29,7 @@ from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.infrastructure import transcription
-from src.infrastructure.generation import GENERATION_FALLBACK
+from src.infrastructure.generation import generation_fallback, generation_model_name
 from src.infrastructure.speechkit import SpeechWord
 from src.infrastructure.transcription import TranscriptUpdate
 from src.models.cost_event import CostEvent
@@ -75,7 +75,7 @@ async def test_team_selection_persists_both_provider_costs(
     measured,
 ):
     handler = await _cost_handler(factory, lifecycle_leg, test_user, monkeypatch)
-    backup = GENERATION_FALLBACK[TEAM_MODEL]
+    backup = generation_fallback(TEAM_MODEL)
     usage = (
         RunUsage(requests=1, input_tokens=40, output_tokens=3)
         if measured
@@ -181,7 +181,7 @@ async def test_cost_drain_joins_admitted_inference_before_its_persisted_usage(
             assert len(rows) == 2
             assert all(row.category == CostCategoryEnum.CONTROL_PLANE for row in rows)
             assert all(row.source == TEAM_MODEL for row in rows)
-            assert sorted(row.detail["provider_amount"] for row in rows) == pytest.approx([0.0111872, 0.228608])
+            assert sorted(row.detail["provider_amount"] for row in rows) == pytest.approx([0.0135, 0.28])
             assert sorted(row.detail["usage"]["input_text_token"] for row in rows) == [40, 900]
             assert all(not task.cancelled() for task in inferences)
         finally:
@@ -607,10 +607,10 @@ async def test_callback_extraction_persists_received_and_unknown_attempt_usage(
             .all()
         )
         assert len(requested) == len(rows) == 2
-        assert all(row["model"] == "deepseek-v4.1-flash-1017" for row in requested)
+        assert all(row["model"] == generation_model_name(CALLBACK_MODEL) for row in requested)
         assert all(row["reasoning_effort"] == "none" for row in requested)
         assert all(row.category == CostCategoryEnum.TIME_PARSING for row in rows)
-        assert all(row.source == "deepseek-v4.1-flash-1017" for row in rows)
+        assert all(row.source == CALLBACK_MODEL for row in rows)
         assert all(row.call_id == handler._cp_cost_call_id for row in rows)
         known = [row for row in rows if row.detail["cost_known"]]
         assert len(known) == (2 if outcome == "success" else 1)

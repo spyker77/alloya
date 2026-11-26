@@ -214,7 +214,7 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
                 run.owner._cp_record_chat_cost = Mock()
 
                 async def verify(prompt, usage, model):
-                    assert model.model_name.endswith("/deepseek-v4.1-flash")
+                    assert model.model_name == "deepseek-v4.1-flash-1017"
                     assert [t["content"] for t in orjson.loads(prompt)][-2:] == ["Спасибо, до свидания", "До свидания!"]
                     usage.requests = 1
                     usage.input_tokens = 16
@@ -234,15 +234,15 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
             run.stream.finish()
             await run.done.wait()
             assert len(requests) == 2
-            assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
-            assert requests[1]["model"].endswith("/deepseek-v4.1-flash")
+            assert requests[0]["model"].endswith("/deepseek-v4.1-flash")
+            assert requests[1]["model"] == "deepseek-v4.1-flash-1017"
             assert {k: v for k, v in requests[0].items() if k != "model"} == {
                 k: v for k, v in requests[1].items() if k != "model"
             }
             reply = run.session.reply
             assert len(run.completions) == 1
             generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
-            assert [cost[1] for cost in generation] == ["deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"]
+            assert [cost[1] for cost in generation] == ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1017"]
             assert generation[0][2] == {} and generation[0][4] is False
             assert [cost[3] for cost in generation] == [
                 {"response_id": reply.identity, "attempt": 1},
@@ -258,7 +258,7 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
                 category, model, usage = run.owner._cp_record_chat_cost.call_args.args
                 assert (category, model, usage.input_tokens) == (
                     CostCategoryEnum.CONTROL_PLANE,
-                    "deepseek-v4.1-flash",
+                    "deepseek-v4.1-flash-1017",
                     16,
                 )
             else:

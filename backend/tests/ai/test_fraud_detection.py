@@ -10,9 +10,11 @@ from sqlalchemy import select
 
 from src.ai.agents.fraud_agent import FraudResult, fraud_agent
 from src.ai.fraud_detection import FraudClassification, classify_fraud, decide, grounded_quote, metadata_signals
+from src.ai.models import FRAUD_MODEL
 from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
+from src.infrastructure.generation import generation_model_name
 from src.models.cost_event import CostEvent
 from src.models.message import Message
 from src.taskiq.tasks import fraud as fraud_task
@@ -98,7 +100,7 @@ async def test_configured_fraud_task_preserves_source_evidence_and_role_cost(
         duplicate = await fraud_task.detect_fraud_task(str(call.id))
     assert duplicate == {"status": "skipped", "reason": "lock_held"}
     assert len(requests) == (2 if mode == "validation_repair" else 1)
-    assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
+    assert requests[0]["model"] == generation_model_name(FRAUD_MODEL)
     assert requests[0]["reasoning_effort"] == "low"
     transcript = requests[0]["messages"][-1]["content"]
     assert "Внутренняя запись" not in transcript
@@ -127,10 +129,10 @@ async def test_configured_fraud_task_preserves_source_evidence_and_role_cost(
         assert first == {"status": "ok", "flagged": False}
         email.assert_not_awaited()
     assert len(costs) == 1
-    assert costs[0].source == "deepseek-v4.1-flash-1017"
+    assert costs[0].source == FRAUD_MODEL
     assert costs[0].workspace_id == call.workspace_id
     multiple = len(requests)
-    assert costs[0].detail["provider_amount"] == pytest.approx(0.25494 * multiple)
+    assert costs[0].detail["provider_amount"] == pytest.approx(0.305 * multiple)
     assert costs[0].detail["usage"] == {
         "input_text_token": 800 * multiple,
         "cached_input_text_token": 200 * multiple,

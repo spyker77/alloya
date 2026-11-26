@@ -11,6 +11,7 @@ from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.dedup_agent import DedupVerdict, dedup_agent
 from src.ai.agents.reflection_agent import ExcerptTurn, Guideline, ReflectionResult, reflection_agent
+from src.ai.models import DEDUP_MODEL
 from src.ai.self_improve import (
     MAX_ACTIVE_GUIDELINES,
     build_enhanced_prompt,
@@ -21,6 +22,7 @@ from src.ai.self_improve import (
 )
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum
+from src.infrastructure.generation import generation_model_name
 
 
 def test_should_reflect_skips_when_no_conversation():
@@ -186,7 +188,7 @@ async def test_filter_semantic_duplicates_drops_flagged_keeps_new(monkeypatch):
     assert usage.output_tokens == 40
     assert len(requests) == 2
     for request in requests:
-        assert request["model"] == "deepseek-v4.1-flash-1017"
+        assert request["model"] == generation_model_name(DEDUP_MODEL)
         assert request["reasoning_effort"] == "none"
         for field in (
             "temperature",
