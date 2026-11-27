@@ -113,7 +113,7 @@ Verify a real forwarded call reaches the intended assistant with two-way audio b
    ```sh
    cd /apps/livekit
    docker run --rm --network host --env-file .env.prod \
-     -e LIVEKIT_URL=ws://127.0.0.1:7880 livekit/livekit-cli:v2.16.7 room list
+     -e LIVEKIT_URL=ws://127.0.0.1:7880 livekit/livekit-cli:v2.20.1 room list
    ip -br -4 addr
    command -v tcpdump
    ```
@@ -140,7 +140,7 @@ Verify a real forwarded call reaches the intended assistant with two-way audio b
    ```sh
    cd /apps/livekit
    docker run --rm --network host --env-file .env.prod \
-     -e LIVEKIT_URL=ws://127.0.0.1:7880 livekit/livekit-cli:v2.16.7 sip dispatch list --json | \
+     -e LIVEKIT_URL=ws://127.0.0.1:7880 livekit/livekit-cli:v2.20.1 sip dispatch list --json | \
      jq '.items[]? | select(.name == "exolve-inbound-dispatch") | {trunkIds, attributes, rule}'
    ```
 

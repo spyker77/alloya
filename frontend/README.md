@@ -35,7 +35,9 @@ The Docker build accepts `PUBLIC_BASE_URL` (default `https://alloya.ru`); Compos
 
 The serving image updates Alpine packages and removes bundled npm/npx after installing production dependencies; it starts directly with `node build`. Development commands still use npm locally or in the builder stage. Scan the final image as well as lockfiles: base-image packages and bundled tooling are outside the application's dependency lock.
 
-`runed` is overridden to 0.38.0 because older transitive releases pull in SvelteKit 2; 0.38 migrates its optional Kit helpers to Kit 3. Keep the override until bits-ui and svelte-toolbelt accept that release. bits-ui stays at 2.19.5: newer releases failed the existing first-tap timestamp interaction controls.
+`runed` is overridden to 0.38.0 because older transitive releases pull in SvelteKit 2. Keep the override until bits-ui and svelte-toolbelt accept the Kit 3 release. When upgrading bits-ui, check the first tap on a transcript timestamp and keyboard focus on the copyable demo number. jsdom 31 reports keyboard-visible focus after the synthetic touch sequence in the demo-number test. The suite uses jsdom 30 and the touch journeys run in Chromium and WebKit.
+
+TypeScript stays on 6.0 while Svelte Check and typescript-eslint require it. Public-page components should reference their message catalogs directly so the bundler can omit unused translations.
 
 ### What happens automatically
 

@@ -8,7 +8,7 @@ name: alloya-livekit
 services:
   valkey:
     container_name: livekit-valkey
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.1-alpine
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     network_mode: host
@@ -24,7 +24,7 @@ services:
 
   livekit-server:
     container_name: livekit-server
-    image: livekit/livekit-server:v1.13.7
+    image: livekit/livekit-server:v1.13.11
     restart: unless-stopped
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     network_mode: host
@@ -40,7 +40,7 @@ services:
 
   livekit-sip:
     container_name: livekit-sip
-    image: livekit/sip:v1.17.0
+    image: livekit/sip:v1.26.0
     user: "31061:31061"
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

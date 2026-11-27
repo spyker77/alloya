@@ -1,7 +1,6 @@
 <script lang="ts">
-	import * as mShared from '#lib/i18n/messages-shared.js';
-	import * as mWebsite from '#lib/i18n/messages-website.js';
-	const m = { ...mShared, ...mWebsite };
+	import * as shared from '#lib/i18n/messages-shared.js';
+	import * as m from '#lib/i18n/messages-website.js';
 	import { websiteRoleMessages } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
@@ -23,7 +22,7 @@
 		role.relatedRoles.map((slug) => getRoleBySlug(slug)).filter(Boolean) as typeof ASSISTANT_ROLES
 	);
 
-	const pageTitle = $derived(`${roleMsgs?.metaTitle()} · ${m.meta_titlesuffix()}`);
+	const pageTitle = $derived(`${roleMsgs?.metaTitle()} · ${shared.meta_titlesuffix()}`);
 	const pageDesc = $derived(roleMsgs?.metaDescription());
 
 	const breadcrumbJsonLd = $derived({

@@ -104,7 +104,7 @@ services:
 
   valkey:
     container_name: valkey
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.1-alpine
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
@@ -118,7 +118,7 @@ services:
 
   storage:
     container_name: storage
-    image: chrislusf/seaweedfs:4.46@sha256:08d516132314207d10c8e37cbffc1f32b147d870169688734cc61c6231625b62
+    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
     restart: unless-stopped
     user: "1000:1000"
     command:
@@ -126,6 +126,7 @@ services:
       - -dir=/data
       - -s3.port=9000
       - -admin.port=9001
+      - -admin.port.legacy=0
       - -webdav=false
       - -s3.port.iceberg=0
       - -s3.port.lance=0

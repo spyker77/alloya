@@ -221,6 +221,8 @@ From the repository root, locate headings with `rg -n '^#{2,3} ' backend/tests/B
 
 ## Current contract notes
 
+Sentry receives application errors without recording OpenTelemetry exporter noise or failed agent tool arguments. The in-memory delivery check runs the serving initializer in an isolated process (`backend/tests/infrastructure/test_sentry.py:test_telemetry_plumbing_never_becomes_a_sentry_event`).
+
 AS-60 journal retries stop on explicit billing or credit-limit codes in a 429. A bare `insufficient_quota` can also mean Yandex's concurrent-generation limit, so it keeps the existing bounded retry. Unrecognized 429 details and provider 5xx responses retain their transient status.
 
 Dedicated SIP numbers accept a signed attach only from their own provisioned inbound trunk. Carrier IP admission is shared across accounts; an Exolve catch-all match cannot authorize another carrier’s dedicated DID.

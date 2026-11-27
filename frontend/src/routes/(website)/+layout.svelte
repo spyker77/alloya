@@ -2,9 +2,8 @@
 	import { onMount } from 'svelte';
 	import { onNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import * as mShared from '#lib/i18n/messages-shared.js';
-	import * as mWebsite from '#lib/i18n/messages-website.js';
-	const m = { ...mShared, ...mWebsite };
+	import * as shared from '#lib/i18n/messages-shared.js';
+	import * as m from '#lib/i18n/messages-website.js';
 
 	import { auth } from '#lib/stores/auth.svelte.js';
 	import { theme } from '#lib/stores/theme.svelte.js';
@@ -97,7 +96,7 @@
 		},
 		{
 			key: 'theme',
-			label: () => (theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()),
+			label: () => (theme.resolved === 'dark' ? shared.nav_lightmode() : shared.nav_darkmode()),
 			labelComponent: ThemeLabel,
 			icon: ThemeIcon,
 			action: () => theme.toggle()

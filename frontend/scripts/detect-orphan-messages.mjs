@@ -11,7 +11,8 @@ const messagesPaths = [
 	join(frontendRoot, 'src/lib/i18n/messages-shared.ts')
 ];
 const exportRe = /^export const (\w+)\s*=/gm;
-const refRe = /\bm\.([A-Za-z_][A-Za-z0-9_]*)/g;
+const messageRefs = /\bm\.([A-Za-z_][A-Za-z0-9_]*)/g;
+const sharedMessageRefs = /\bshared\.([A-Za-z_][A-Za-z0-9_]*)/g;
 const backendKeyRe = /[a-z_]+_i18n_key\s*=\s*["']([a-z][a-z0-9_]*)["']/g;
 
 const allKeys = new Set();
@@ -54,9 +55,13 @@ for (const rootDir of ['src', 'tests']) {
 	for (const file of walk(join(frontendRoot, rootDir), includeFrontendExt)) {
 		if (messagesPathSet.has(file)) continue;
 		const src = readFileSync(file, 'utf8');
-		for (const m of src.matchAll(refRe)) {
-			used.add(m[1]);
-			if (rootDir === 'src') usedInProduct.add(m[1]);
+		const patterns = [messageRefs];
+		if (src.includes("import * as shared from '#lib/i18n/messages-shared.js'")) patterns.push(sharedMessageRefs);
+		for (const pattern of patterns) {
+			for (const match of src.matchAll(pattern)) {
+				used.add(match[1]);
+				if (rootDir === 'src') usedInProduct.add(match[1]);
+			}
 		}
 	}
 }

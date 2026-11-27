@@ -5,7 +5,7 @@ services:
       service: valkey-test
 
   carrier-server:
-    image: livekit/livekit-server:v1.13.7
+    image: livekit/livekit-server:v1.13.11
     depends_on:
       carrier-valkey:
         condition: service_healthy
@@ -17,7 +17,7 @@ services:
         logging: {level: warn}
 
   carrier-sip:
-    image: livekit/sip:v1.17.0
+    image: livekit/sip:v1.26.0
     depends_on: [carrier-server]
     entrypoint:
       - /bin/sh

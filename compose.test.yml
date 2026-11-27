@@ -41,7 +41,7 @@ services:
       retries: 5
 
   valkey-test:
-    image: valkey/valkey:9.1.2-alpine
+    image: valkey/valkey:9.2.1-alpine
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
@@ -49,13 +49,14 @@ services:
       retries: 3
 
   storage-test:
-    image: chrislusf/seaweedfs:4.46@sha256:08d516132314207d10c8e37cbffc1f32b147d870169688734cc61c6231625b62
+    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
     user: "1000:1000"
     command:
       - mini
       - -dir=/data
       - -s3.port=9000
       - -admin.port=9001
+      - -admin.port.legacy=0
       - -webdav=false
       - -s3.port.iceberg=0
       - -s3.port.lance=0
@@ -76,7 +77,7 @@ services:
 
   livekit-server:
     profiles: ["e2e"]
-    image: livekit/livekit-server:v1.13.7
+    image: livekit/livekit-server:v1.13.11
     depends_on:
       valkey-test:
         condition: service_healthy
@@ -86,7 +87,7 @@ services:
 
   livekit-sip:
     profiles: ["e2e"]
-    image: livekit/sip:v1.17.0
+    image: livekit/sip:v1.26.0
     depends_on:
       valkey-test:
         condition: service_healthy

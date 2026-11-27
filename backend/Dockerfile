@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.10 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
 
 COPY pyproject.toml uv.lock ./
 
@@ -27,7 +27,7 @@ ADD --checksum=sha256:${SPEECH_GATE_MODEL_SHA256} \
 
 RUN chmod 0644 /usr/local/share/alloya/silero-vad.onnx
 
-FROM mwader/static-ffmpeg:9.0.1 AS ffmpeg
+FROM mwader/static-ffmpeg:9.1 AS ffmpeg
 
 FROM python:3.14.10-slim AS runner
 

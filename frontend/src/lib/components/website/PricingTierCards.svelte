@@ -1,7 +1,5 @@
 <script lang="ts">
-	import * as mShared from '#lib/i18n/messages-shared.js';
-	import * as mWebsite from '#lib/i18n/messages-website.js';
-	const m = { ...mShared, ...mWebsite };
+	import * as m from '#lib/i18n/messages-website.js';
 
 	import { PRICING_TIERS } from '#lib/data/pricing.js';
 	import { REGION } from '#lib/region.js';

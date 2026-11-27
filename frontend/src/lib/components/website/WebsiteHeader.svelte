@@ -1,7 +1,6 @@
 <script lang="ts">
-	import * as mShared from '#lib/i18n/messages-shared.js';
-	import * as mWebsite from '#lib/i18n/messages-website.js';
-	const m = { ...mShared, ...mWebsite };
+	import * as shared from '#lib/i18n/messages-shared.js';
+	import * as m from '#lib/i18n/messages-website.js';
 	import { websiteRoleMessages } from '#lib/i18n/lookups-website.js';
 
 	import { page } from '$app/state';
@@ -115,7 +114,7 @@
 
 		<NavigationMenu.Root
 			bind:value={() => openMenu, setMenu}
-			aria-label={m.nav_mainnavigation()}
+			aria-label={shared.nav_mainnavigation()}
 			class="hidden lg:flex"
 		>
 			<NavigationMenu.List bind:ref={navContainerEl} class="relative flex items-center gap-1">
@@ -276,7 +275,7 @@
 				type="button"
 				onclick={() => theme.toggle()}
 				class="text-muted-foreground hover:text-foreground hover:bg-muted flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full p-2 transition-colors"
-				aria-label={theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()}
+				aria-label={theme.resolved === 'dark' ? shared.nav_lightmode() : shared.nav_darkmode()}
 				data-pressable
 			>
 				<ThemeIcon class="h-4.5 w-4.5" />

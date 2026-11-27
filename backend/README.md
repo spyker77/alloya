@@ -37,6 +37,8 @@ make shell           # Shell into backend container
 
 Docker uses Python 3.14.10. Dependencies are installed from `uv.lock` in the builder; the serving image omits pip, ensurepip and pre-commit/virtualenv tooling. The runtime stage applies available Debian package updates before installing its OS dependencies. Local development retains the development tools through uv. Rebuild the image to change dependencies. For a security refresh, use `docker build --pull --no-cache` so cached base and package-install layers cannot hide available fixes, then scan the resulting image as well as the lockfiles. Unfixed upstream findings remain visible; a successful dependency-file scan does not clear the image.
 
+Sentry reports application errors. Its automatic Pydantic AI integration is disabled because tool validation exceptions can contain the rejected arguments even with AI content collection off. When upgrading croniter from 6.x to 7.x on an existing installation, compare saved campaign schedules first. For example, `59/15 * * * *` now matches only minute 59.
+
 ```bash
 # From backend repo
 uv venv                       # Create .venv (first time)
