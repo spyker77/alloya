@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import orjson
 import pytest
 from pydantic import ValidationError
-from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, ModelQuotaExceededError, UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
 from src.ai import call_analyst
@@ -418,10 +418,35 @@ async def test_a_failed_analysis_keeps_the_outcome_only_of_an_end_reason_that_de
     [
         ModelAPIError("test-model", "Connection error."),
         ModelHTTPError(429, "test-model"),
+        ModelHTTPError.for_category(
+            ModelQuotaExceededError,
+            status_code=429,
+            model_name="test-model",
+            provider_error_code="insufficient_quota",
+            body={
+                "message": "ai.textGenerationCompletionSessionsCount.count gauge quota limit exceed: allowed 5 requests"
+            },
+        ),
         ModelHTTPError(503, "test-model"),
+        ModelHTTPError.for_category(
+            ModelQuotaExceededError, status_code=429, model_name="test-model", provider_error_type="insufficient_quota"
+        ),
+        ModelHTTPError.for_category(
+            ModelQuotaExceededError, status_code=503, model_name="test-model", provider_error_code="insufficient_quota"
+        ),
+        ModelHTTPError(429, "test-model", provider_error_type={"unexpected": "limit"}),
         TimeoutError(),
     ],
-    ids=["connection", "rate-limited", "unavailable", "timeout"],
+    ids=[
+        "connection",
+        "rate-limited",
+        "concurrent-sessions",
+        "unavailable",
+        "ambiguous-quota",
+        "quota-503",
+        "malformed-type",
+        "timeout",
+    ],
 )
 async def test_a_transient_provider_failure_is_retried_before_the_analysis_gives_up(monkeypatch, transient):
     monkeypatch.setattr(call_analyst, "ANALYSIS_RETRY_DELAY_SECONDS", 0)
@@ -452,10 +477,18 @@ async def test_a_transient_provider_failure_is_retried_before_the_analysis_gives
     "permanent",
     [
         ModelHTTPError(400, "test-model"),
+        ModelHTTPError.for_category(
+            ModelQuotaExceededError,
+            status_code=429,
+            model_name="test-model",
+            provider_error_code="credit_balance_exhausted",
+            provider_error_type="insufficient_quota",
+        ),
+        ModelHTTPError(429, "test-model", provider_error_type="billing_hard_limit_reached"),
         UnexpectedModelBehavior("Exceeded maximum output retries (1)"),
         ValueError("analysis failed"),
     ],
-    ids=["rejected-request", "invalid-output", "defect"],
+    ids=["rejected-request", "exhausted-credit", "billing-limit", "invalid-output", "defect"],
 )
 async def test_a_failure_a_retry_cannot_fix_is_not_retried(monkeypatch, permanent):
     monkeypatch.setattr(call_analyst, "ANALYSIS_RETRY_DELAY_SECONDS", 0)

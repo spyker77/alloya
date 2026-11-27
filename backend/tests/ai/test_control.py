@@ -10,6 +10,7 @@ from openai.types.chat import ChatCompletion
 from pydantic_ai.usage import RunUsage
 
 from src.ai import control
+from src.ai.agents.call_end_agent import CallerMove
 from src.ai.control import TRANSCRIPT_TURNS, ControlOutcome, _format_transcript, decide_route
 from src.ai.models import ENDING_MODEL, TEAM_MODEL
 from src.config import CONFIG
@@ -157,6 +158,7 @@ async def test_native_team_selection_skips_absent_work_and_preserves_failures(mo
             run.side_effect = error
             outcome = await decide_route([_caller("Помогите")], TEAM, CUR, CUR_DESC, lambda: True)
             assert outcome.failed and outcome.usage is None and outcome.target is None
+            assert not outcome.deadline_expired
 
 
 @pytest.mark.parametrize(("backup_stalls", "current"), [(False, True), (True, True), (False, False)])
@@ -203,6 +205,7 @@ async def test_stalled_selection_reuses_frozen_request_within_original_deadline(
     assert [delay for delay, _ in timeouts] == [control.CONTROL_TIMEOUT, control.CONTROL_TIMEOUT / 2]
     assert outcome.fallback_model == backup and outcome.primary_usage is None
     assert outcome.failed is backup_stalls
+    assert outcome.deadline_expired is backup_stalls
     assert outcome.target is (None if backup_stalls else SALES)
     assert outcome.action is (ControlAction.STAY if backup_stalls else ControlAction.ROUTE)
     assert (outcome.usage.input_tokens if outcome.usage else None) == (None if backup_stalls else 31)
@@ -233,12 +236,15 @@ async def test_primary_selection_keeps_its_full_budget_without_a_backup_key(monk
 async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usage(monkeypatch, subtests):
     monkeypatch.setattr(control.call_end_agent, "run", CONFIGURED_ENDING_RUN)
     for output, finished in (
-        ({"question_pending": False, "caller_closes": False}, False),
-        ({"question_pending": False, "caller_closes": True}, True),
-        ({"question_pending": True, "caller_closes": False}, False),
-        ({"question_pending": True, "caller_closes": True}, False),
-        ({"caller_closes": True}, False),
-        ({"question_pending": "false", "caller_closes": True}, False),
+        ({"question_pending": False, "last_caller_move": "continue"}, False),
+        ({"question_pending": False, "last_caller_move": "ask"}, False),
+        ({"question_pending": False, "last_caller_move": "close"}, True),
+        ({"question_pending": False, "last_caller_move": "close_after_answer"}, True),
+        ({"question_pending": True, "last_caller_move": "ask"}, False),
+        ({"question_pending": True, "last_caller_move": "close_after_answer"}, False),
+        ({"last_caller_move": "close"}, None),
+        ({"question_pending": "false", "last_caller_move": "close"}, None),
+        ({"question_pending": False, "last_caller_move": "unknown"}, None),
     ):
         with subtests.test(output=output):
             requests = []
@@ -286,12 +292,12 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
             usage = RunUsage()
             with control.call_end_agent.override(model=CONFIGURED_ENDING_MODEL):
                 ending = await control.check_call_ending(messages, usage, ENDING_MODEL)
-                assert (ending is not None and ending.finished) is finished
-                if isinstance(output.get("question_pending"), bool):
+                if finished is not None:
+                    assert ending is not None and ending.finished is finished
                     assert ending.model_dump() == output
                 else:
                     assert ending is None
-            expected_requests = 1 if isinstance(output.get("question_pending"), bool) else 2
+            expected_requests = 1 if finished is not None else 2
             assert len(requests) == expected_requests
             assert (usage.input_tokens, usage.output_tokens, usage.requests) == (
                 30 * expected_requests,
@@ -307,7 +313,7 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
 
 
 async def test_call_ending_check_fails_closed_without_losing_received_usage(caller_finished):
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     messages = [_caller("Заказ отмените, перезвон оставьте")]
 
     async def answer(failure, prompt, usage, model):

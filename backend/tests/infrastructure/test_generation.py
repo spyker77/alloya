@@ -27,7 +27,12 @@ async def test_generation_configuration_preserves_typed_calls_usage_and_no_hidde
         assert body["reasoning_effort"] == "none"
         assert body["temperature"] == 0
         schema = body["tools"][0]["function"]["parameters"]
-        assert schema["properties"]["caller_closes"]["type"] == "boolean"
+        assert set(schema["properties"]["last_caller_move"]["enum"]) == {
+            "continue",
+            "ask",
+            "close",
+            "close_after_answer",
+        }
         assert schema["properties"]["question_pending"]["type"] == "boolean"
         if limited:
             return httpx2.Response(429, json={"error": {"message": "quota", "type": "insufficient_quota"}})
@@ -57,7 +62,7 @@ async def test_generation_configuration_preserves_typed_calls_usage_and_no_hidde
                                     "type": "function",
                                     "function": {
                                         "name": body["tools"][0]["function"]["name"],
-                                        "arguments": '{"question_pending":true,"caller_closes":true}',
+                                        "arguments": '{"question_pending":true,"last_caller_move":"close_after_answer"}',
                                     },
                                 }
                             ],

@@ -16,7 +16,7 @@ import pytest
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import select, update
 
-from src.ai.agents.call_end_agent import CallEnding
+from src.ai.agents.call_end_agent import CallEnding, CallerMove
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.control import ControlOutcome
 from src.ai.models import ENDING_MODEL, TEAM_MODEL
@@ -579,7 +579,7 @@ async def test_parity_idle_does_not_reopen_a_delivered_end_after_failed_verifica
     h._cp_on_accepted_caller_turn()
     leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "Спасибо, больше вопросов нет, до свидания")])
     caller_finished.side_effect = ending_error
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     response_id = "resp_goodbye_before_ending_failure"
     await _lifecycle_event(leg, native_response_created(h, response_id))
     await _lifecycle_event(leg, _lifecycle_audio(response_id))
@@ -644,7 +644,7 @@ async def test_parity_a_known_unanswered_question_survives_a_spoken_farewell(
     h._cp_on_accepted_caller_turn()
     leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "А по воскресеньям вы работаете? Спасибо, до свидания")])
     caller_finished.return_value.output.question_pending = True
-    caller_finished.return_value.output.caller_closes = True
+    caller_finished.return_value.output.last_caller_move = CallerMove.CLOSE_AFTER_ANSWER
     for attempt in range(2):
         answered = attempt == 1 and answered_on_retry
         interrupted = genuine and attempt == 1
@@ -733,7 +733,7 @@ async def test_parity_unresolved_ending_input_keeps_bounded_recovery(caller_fini
     h.debt.remedy_attempted = spent
     leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "А по воскресеньям вы работаете? Спасибо, до свидания")])
     caller_finished.return_value.output.question_pending = True
-    caller_finished.return_value.output.caller_closes = True
+    caller_finished.return_value.output.last_caller_move = CallerMove.CLOSE_AFTER_ANSWER
 
     def commit_overlap():
         score = h.caller_turn.silence_began()[0]
@@ -3522,7 +3522,7 @@ async def test_admitted_callback_retains_its_notice_when_the_waiter_is_cancelled
         leg.h._cp_on_accepted_caller_turn()
         revised = _timed_callback(monkeypatch, 16, CallbackRequestEnum.ACTIVE, 3)
         await leg.h._cp_resolve_callback(SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.END, revised)
-        assert leg.h._cp_callback_confirmation_owed_now()
+        assert leg.h._cp_owes_callback_question()
         assert leg.h._cp_callback_result_notice is None
         before = await leg.assistant_lines()
         assert not await leg.h._apply_end_decision(ControlOutcome(ControlAction.END, None, None), None)
@@ -4055,7 +4055,10 @@ async def test_callback_retry_notice_cannot_wait_for_a_changed_caller(monkeypatc
     monkeypatch.setattr(h, "_cp_synthesize_reengagement", caller_interrupts)
 
     assert not await h._cp_resolve_callback(
-        SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, UNUSABLE_CALLBACK
+        SideActionEnum.SCHEDULE_CALLBACK,
+        False,
+        ControlAction.STAY,
+        UNUSABLE_CALLBACK,
     )
 
     assert not await leg.assistant_lines()
@@ -4070,7 +4073,7 @@ async def test_callback_retry_notice_cannot_wait_for_a_changed_caller(monkeypatc
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_callback_failed_retry_defers_only_facts_behind_a_pending_booking(monkeypatch, caller_finished, make_leg):
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     leg = _callback_extraction_failure_leg(make_leg, True, False)
     h = leg.h
     notice = h._cp_callback_result_notice
@@ -4081,7 +4084,10 @@ async def test_callback_failed_retry_defers_only_facts_behind_a_pending_booking(
     monkeypatch.setattr(h, "_cp_synthesize_reengagement", AsyncMock(return_value=None))
 
     assert not await h._cp_resolve_callback(
-        SideActionEnum.SCHEDULE_CALLBACK, False, ControlAction.STAY, UNUSABLE_CALLBACK
+        SideActionEnum.SCHEDULE_CALLBACK,
+        False,
+        ControlAction.STAY,
+        UNUSABLE_CALLBACK,
     )
 
     assert not await leg.assistant_lines()
@@ -4484,7 +4490,7 @@ async def test_native_callback_confirmation_does_not_mean_the_call_is_over(monke
             len(h.state.messages) - 1,
         )
         caller_finished.reset_mock()
-        caller_finished.return_value.output.caller_closes = True
+        caller_finished.return_value.output.last_caller_move = CallerMove.CLOSE
         ended = AsyncMock()
         monkeypatch.setattr(h, "_cp_apply_end", ended)
         h._cp_note_response_started("resp_native_action_only")
@@ -6398,7 +6404,7 @@ async def test_callback_confirmation_keeps_the_line_open_for_the_callers_next_re
         ),
     }
     h._cp_conversation_context().caller_started_at[2] = h.clock.now()
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     origin = await _control_receipt(
         leg,
         ControlOutcome(
@@ -6468,7 +6474,7 @@ async def test_callback_confirmation_keeps_the_line_open_for_the_callers_next_re
         MessageInput(speaker=SpeakerEnum.CALLER, content="Отмените этот перезвон, я сам свяжусь. До свидания")
     )
     h._cp_caller_turns += 1
-    caller_finished.return_value.output.caller_closes = True
+    caller_finished.return_value.output.last_caller_move = CallerMove.CLOSE
     extracted = _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
@@ -6678,7 +6684,7 @@ async def test_native_withdrawal_checks_the_callers_goodbye_after_its_notice(
             destination=CallbackDestinationEnum.UNCHANGED,
         )
         caller_finished.reset_mock()
-        caller_finished.return_value.output.caller_closes = bool(finished)
+        caller_finished.return_value.output.last_caller_move = CallerMove.CLOSE if finished else CallerMove.CONTINUE
         caller_finished.side_effect = TimeoutError() if finished is None else None
         ended = AsyncMock()
         monkeypatch.setattr(h, "_cp_apply_end", ended)
@@ -7188,7 +7194,7 @@ async def test_unusable_callback_metadata_cannot_reopen_a_withdrawn_request(
             ]
             h._cp_callback_request_sequence = 0
             h.debt.mark_answered(h._cp_caller_turns, None)
-            caller_finished.return_value.output.caller_closes = finished
+            caller_finished.return_value.output.last_caller_move = CallerMove.CLOSE if finished else CallerMove.CONTINUE
             extracted = ExtractedCallback(
                 request_turn=1 if failure == "source" else 2,
                 request_state=CallbackRequestEnum.WITHDRAWN,
@@ -7250,7 +7256,7 @@ async def test_unbooked_request_cannot_end_on_a_fabricated_completion(
     ended = AsyncMock()
     monkeypatch.setattr(h, "_cp_apply_end", ended)
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
 
     await _consent_tail(
         leg,
@@ -7297,7 +7303,7 @@ async def test_native_cancellation_disagreement_preserves_corrected_callback_and
     h._cp_caller_turns = 1
     ended = AsyncMock()
     monkeypatch.setattr(h, "_cp_apply_end", ended)
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
 
     await _consent_tail(
@@ -7356,7 +7362,7 @@ async def test_native_cancellation_disagreement_preserves_corrected_callback_and
     ended.assert_not_awaited()
     caller_finished.assert_awaited_once()
     caller_finished.reset_mock()
-    caller_finished.return_value.output.caller_closes = True
+    caller_finished.return_value.output.last_caller_move = CallerMove.CLOSE
     assert not h._completed_side_actions
     assert [row.content for row in h.state.messages if row.speaker is SpeakerEnum.ASSISTANT] == [old_line, new_line]
     readback = h._cp_current_callback_readback()
@@ -7796,7 +7802,7 @@ async def test_parity_a_cancelled_callback_needs_a_fresh_request_turn_before_reb
     make_leg,
     caller_finished,
 ):
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
     leg = _attach_callback(make_leg())
     leg.h._cp_drop_callback = AsyncMock(return_value=True)
@@ -8061,7 +8067,9 @@ async def test_callback_notice_ending_keeps_its_own_afterthought_window(
         nonlocal check_finished_at
         await h.clock.wait(check_seconds)
         check_finished_at = h.clock.now()
-        return SimpleNamespace(output=CallEnding(question_pending=False, caller_closes=True), usage=RunUsage())
+        return SimpleNamespace(
+            output=CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE), usage=RunUsage()
+        )
 
     async def on_wait(seconds):
         nonlocal interrupted
@@ -8134,7 +8142,9 @@ async def test_parity_the_goodbye_is_synthesized_while_the_end_check_runs(make_l
     async def verify(prompt, usage, model):
         entered.set()
         await finish.wait()
-        return SimpleNamespace(output=CallEnding(question_pending=False, caller_closes=True), usage=RunUsage())
+        return SimpleNamespace(
+            output=CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE), usage=RunUsage()
+        )
 
     h._cp_synthesize_reengagement = synthesize
     caller_finished.side_effect = verify
@@ -8169,7 +8179,9 @@ async def test_parity_an_unconfirmed_end_drops_the_prepared_goodbye_unheard(make
 
     async def verify(prompt, usage, model):
         await asyncio.sleep(0)
-        return SimpleNamespace(output=CallEnding(question_pending=False, caller_closes=False), usage=RunUsage())
+        return SimpleNamespace(
+            output=CallEnding(question_pending=False, last_caller_move=CallerMove.CONTINUE), usage=RunUsage()
+        )
 
     h._cp_synthesize_reengagement = synthesize
     caller_finished.side_effect = verify
@@ -9413,7 +9425,7 @@ async def test_callback_readback_recovery_keeps_exact_terms_and_independent_answ
     question,
     caller_finished,
 ):
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _unconfirmed(_attach_callback(make_leg(clock=DrivenClock())), ASKED_NOTHING)
     h = leg.h
@@ -9931,7 +9943,7 @@ READ_BACK_MARKERS = (CALLBACK_NOT_BOOKED_PREFIX, "Действие пока НЕ
 async def test_parity_a_native_commit_preserves_the_owned_readback_and_canonical_history(
     monkeypatch, make_leg, source, caller_finished
 ):
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _unconfirmed(_attach_callback(make_leg()), ASKED_NOTHING)
     await READ_BACK_SOURCES[source](leg, extracted)
@@ -10045,7 +10057,7 @@ async def test_parity_an_end_after_the_confirmation_question_neither_asks_again_
     make_leg,
     caller_finished,
 ):
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _unconfirmed(_attach_callback(make_leg()), "Хорошо, перезвоню вам завтра в три часа дня. Всего доброго!")
     ended = AsyncMock()
@@ -10078,7 +10090,7 @@ async def test_parity_a_goodbye_owing_a_confirmation_still_gets_it_when_its_repl
     verdict,
     caller_finished,
 ):
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.CONTINUE
     extracted = _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _unconfirmed(_attach_callback(make_leg()), ASKED_NOTHING)
     ended = AsyncMock()
@@ -10118,7 +10130,7 @@ async def test_parity_an_end_the_caller_has_not_finished_leaves_a_dead_reply_to_
     ended = AsyncMock()
     monkeypatch.setattr(leg.h, "_cp_apply_end", ended)
     monkeypatch.setattr(control_plane, "synthesize_timed_line", line_synthesizer(SynthesizedSpeech(b"", ())))
-    caller_finished.return_value.output.caller_closes = False
+    caller_finished.return_value.output.last_caller_move = CallerMove.ASK
     caller_finished.return_value.output.question_pending = True
     leg.seed_messages(
         [
@@ -10349,7 +10361,9 @@ async def test_final_answer_end_rechecks_playback_through_check_and_grace(
             if stop == "echo_before_check" and leg.name == "telephony":
                 await resolve_overlap()
         checked_at = h.clock.now()
-        return SimpleNamespace(output=CallEnding(question_pending=False, caller_closes=True), usage=RunUsage())
+        return SimpleNamespace(
+            output=CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE), usage=RunUsage()
+        )
 
     async def on_wait(delay):
         if (
@@ -10703,7 +10717,9 @@ async def test_unconfirmed_callback_ending_preserves_caller_authority(
                 "Подождите, я ещё не решил" if resolution == "continuing" else "Спасибо, до свидания",
             )
             h._cp_on_accepted_caller_turn()
-            caller_finished.return_value.output.caller_closes = resolution != "continuing"
+            caller_finished.return_value.output.last_caller_move = (
+                CallerMove.CONTINUE if resolution == "continuing" else CallerMove.CLOSE
+            )
             caller_finished.side_effect = TimeoutError() if resolution == "unknown" else None
             ended = AsyncMock()
             monkeypatch.setattr(h, "_cp_apply_end", ended)
@@ -10767,7 +10783,7 @@ async def test_parity_a_caller_who_resumes_during_goodbye_synthesis_is_not_hung_
 
     async def finished(messages, usage, model):
         verified.set()
-        return CallEnding(question_pending=False, caller_closes=True)
+        return CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE)
 
     h._cp_synthesize_reengagement = slow_synthesis
     monkeypatch.setattr(control_plane, "check_call_ending", finished)

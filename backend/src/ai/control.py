@@ -35,6 +35,7 @@ class ControlOutcome:
     callback: ExtractedCallback | None = None
     fallback_model: str | None = None
     primary_usage: RunUsage | None = None
+    deadline_expired: bool = False
 
     @property
     def acted(self) -> bool:
@@ -86,7 +87,7 @@ async def decide_route(
     target = None
     failed = True
     try:
-        async with asyncio.timeout(CONTROL_TIMEOUT):
+        async with asyncio.timeout(CONTROL_TIMEOUT) as deadline:
             primary = asyncio.timeout(CONTROL_TIMEOUT / 2 if backup else None)
             try:
                 async with primary:
@@ -113,6 +114,7 @@ async def decide_route(
         target,
         usage if usage.requests else None,
         failed=failed,
+        deadline_expired=deadline.expired(),
         fallback_model=fallback_model,
         primary_usage=primary_usage,
     )

@@ -12,7 +12,7 @@ import pytest
 from openai import APIConnectionError, APIStatusError
 from openai.types.chat import ChatCompletionChunk
 
-from src.ai.agents.call_end_agent import CallEnding
+from src.ai.agents.call_end_agent import CallEnding, CallerMove
 from src.ai.control import call_end_agent
 from src.ai.models import Unit
 from src.enums.billing import CostCategoryEnum
@@ -219,7 +219,7 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
                     usage.requests = 1
                     usage.input_tokens = 16
                     usage.output_tokens = 8
-                    return SimpleNamespace(output=CallEnding(question_pending=False, caller_closes=True))
+                    return SimpleNamespace(output=CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE))
 
                 monkeypatch.setattr(call_end_agent, "run", verify)
 

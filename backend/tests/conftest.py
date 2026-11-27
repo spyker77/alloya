@@ -47,7 +47,7 @@ import src.infrastructure.db as db_mod
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
 import src.taskiq.tasks.knowledge as knowledge_tasks
-from src.ai.agents.call_end_agent import CallEnding, call_end_agent
+from src.ai.agents.call_end_agent import CallEnding, CallerMove, call_end_agent
 from src.ai.agents.callback_extract_agent import ExtractedCallback, callback_extract_agent
 from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
 from src.ai.agents.reflection_agent import ExcerptTurn
@@ -369,7 +369,7 @@ def _control_plane_provider_seams(monkeypatch):
         "run",
         AsyncMock(
             return_value=SimpleNamespace(
-                output=CallEnding(question_pending=False, caller_closes=True),
+                output=CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE),
                 usage=RunUsage(),
             )
         ),
@@ -2666,7 +2666,7 @@ def call_tools_executor(assistant_config_factory):
 def caller_finished(monkeypatch):
     verdict = AsyncMock(
         return_value=SimpleNamespace(
-            output=CallEnding(question_pending=False, caller_closes=True),
+            output=CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE),
             usage=RunUsage(),
         )
     )

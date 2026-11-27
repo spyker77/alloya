@@ -22,7 +22,7 @@ from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from sqlalchemy import select
 from yandex.cloud.ai.tts.v3 import tts_pb2
 
-from src.ai.agents.call_end_agent import CallEnding
+from src.ai.agents.call_end_agent import CallEnding, CallerMove
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.control import ControlOutcome
 from src.ai.conversation_turn import (
@@ -900,7 +900,10 @@ async def test_native_speech_and_waiting_do_not_start_a_second_inference(monkeyp
 
 
 @pytest.mark.parametrize("factory", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("selection", ["route", "stay", "failed", "stale", "revised", "closed"])
+@pytest.mark.parametrize(
+    "selection",
+    ["route", "stay", "failed", "timeout", "entry_deadline", "failed_assignment", "stale", "revised", "closed"],
+)
 async def test_team_selection_precedes_native_generation_and_has_one_authority(
     monkeypatch,
     quiet_handler,
@@ -915,6 +918,10 @@ async def test_team_selection_precedes_native_generation_and_has_one_authority(
     session = _session(owner)
     entered, release, selecting = asyncio.Event(), asyncio.Event(), asyncio.Event()
     target = owner.assistant_config.teammates[0]
+    if selection in ("timeout", "failed", "failed_assignment"):
+        owner.transfer_count = 1
+        if selection != "failed_assignment":
+            owner._cp_confirmed_handoff_generation = owner._cp_tool_generation()
     select_current = owner._cp_composed_route
 
     async def select_route(response_id):
@@ -933,10 +940,11 @@ async def test_team_selection_precedes_native_generation_and_has_one_authority(
             None,
             actions=[SideActionEnum.SCHEDULE_CALLBACK],
             intent=CallerIntentEnum.QUESTION,
-            failed=selection == "failed",
+            failed=selection in ("failed", "entry_deadline", "failed_assignment", "timeout"),
+            deadline_expired=selection in ("entry_deadline", "failed_assignment", "timeout"),
         )
 
-    if selection == "failed":
+    if selection in ("failed", "entry_deadline", "failed_assignment"):
         del owner._cp_spawn_control_tail
         owner._cp_play_reengagement = AsyncMock(return_value=True)
     owner._cp_classify = AsyncMock(side_effect=classify)
@@ -966,18 +974,19 @@ async def test_team_selection_precedes_native_generation_and_has_one_authority(
             assert not requests and not synthesized
             assert reply.control.action is ControlAction.ROUTE and reply.control.target is target
             assert not reply.control.actions
-        elif selection in ("stay", "revised"):
+        elif selection in ("stay", "revised", "timeout"):
             assert len(requests) == 1 and synthesized == ["Цена 3200 рублей."]
             state = json.JSONDecoder().raw_decode(
                 requests[0]["messages"][0]["content"].split("Текущее состояние платформы: ", 1)[1]
             )[0]
             assert state["actions"]["reachable_specialists"] == [{"name": "Поддержка", "scope": "Технические вопросы"}]
             assert str(target.assistant_id) not in orjson.dumps(state).decode()
+            assert reply.control.target is None and not reply.control.actions
             _sentence_request(requests[0])
             owner.transfer_count = control_plane.LIMITS.MAX_TRANSFERS_PER_CALL
             assert not owner._cp_available_teammates()
             assert owner._cp_composed_action_state()["reachable_specialists"] == []
-        elif selection == "failed":
+        elif selection in ("failed", "entry_deadline", "failed_assignment"):
             await owner._cp_await_tail()
             assert not requests and not synthesized
             assert [call.args[0] for call in owner._cp_play_reengagement.await_args_list] == [
@@ -2154,8 +2163,11 @@ async def test_pending_question_recovery_admits_only_current_answers_on_the_nati
     caller_closes = action != "stay"
     ending = AsyncMock(
         side_effect=[
-            CallEnding(question_pending=True, caller_closes=caller_closes),
-            CallEnding(question_pending=False, caller_closes=True),
+            CallEnding(
+                question_pending=True,
+                last_caller_move=CallerMove.CLOSE_AFTER_ANSWER if caller_closes else CallerMove.ASK,
+            ),
+            CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE),
         ]
     )
     monkeypatch.setattr(control_plane, "check_call_ending", ending)

@@ -389,18 +389,17 @@ async def test_parity_the_new_voice_identifies_itself_while_handoff_publication_
     leg = make_leg()
     h = leg.h
     native_vendor_seams.prime_prepared_lines(h)
-    monkeypatch.setattr(
-        control_plane_module,
-        "decide_route",
-        AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, RunUsage())),
-    )
+    h.state.waiting_for_initial_greeting = False
+    selector = AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, RunUsage()))
+    monkeypatch.setattr(control_plane_module, "decide_route", selector)
 
     async def ask(question, answer):
         h._cp_on_accepted_caller_turn()
-        h.state.messages.append(MessageBuilder.caller_message(question))
+        await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN, None, False)
         h._launch_control_decision(h.state.messages, TurnPlacementEnum.NEW_TURN)
         native_vendor_seams.reply["speech"] = answer
-        await run_native_turn(h, b"", [])
+        await h._cp_run_caller_intent(RequestReply(False))
+        await _receive_native_answer(h)
 
     push = h._cp_push_active_config
 
@@ -410,12 +409,18 @@ async def test_parity_the_new_voice_identifies_itself_while_handoff_publication_
         await ask("Настройки сохранятся?", "Настройки сохранятся.")
 
     h._cp_push_active_config = receive_after_destination_settles
-    await leg.route(B_REF)
-    await ask("А договор?", "Договор тоже сохранится.")
-    assert native_vendor_seams.synthesized == [
-        f"С вами {B_REF.name}. Настройки сохранятся.",
-        "Договор тоже сохранится.",
-    ]
+    h.provider_ws = await h.realtime.open_session(h)
+    try:
+        await leg.route(B_REF)
+        assert not h._routed_this_utterance
+        selector.return_value = ControlOutcome(ControlAction.STAY, None, None, failed=True, deadline_expired=True)
+        await ask("А договор?", "Договор тоже сохранится.")
+        assert native_vendor_seams.synthesized == [
+            f"С вами {B_REF.name}. Настройки сохранятся.",
+            "Договор тоже сохранится.",
+        ]
+    finally:
+        await h.provider_ws.close()
 
 
 async def _receive_native_answer(h) -> ResponseOrigin:
@@ -600,6 +605,7 @@ async def test_parity_single_handoff_swaps_announces_and_drives_reply(make_leg):
     leg = make_leg()
 
     await leg.route(B_REF)
+    assert leg.h._cp_confirmed_handoff_generation == leg.h._cp_tool_generation()
 
     assert leg.active_name == "Техподдержка"
     assert leg.transfer_count == 1
@@ -862,6 +868,7 @@ async def test_parity_a_failed_swap_reconnects_instead_of_parking_recovery_forev
     leg.h._cp_push_active_config = AsyncMock(side_effect=ConnectionError("session push failed"))
 
     await leg.route(B_REF)
+    assert leg.h._cp_confirmed_handoff_generation is None
 
     assert leg.active_name == "Техподдержка"
     assert leg.h._reconnect_requested is True
@@ -1828,7 +1835,7 @@ async def test_parity_write_ledger_survives_a_handoff(make_leg, confirmation, li
         current = h._cp_callback_confirmation_ask
         assert current.terms is terms and current.request_sequence == ask.request_sequence
         assert current.notes == ask.notes and current.spoken == ask.spoken
-        assert h._cp_callback_confirmation_owed_now() is (confirmation == "pending")
+        assert h._cp_owes_callback_question() is (confirmation == "pending")
         if confirmation == "pending":
             await leg.session_updated()
             requests_before = len([frame for frame in wire_frames(h.provider_ws) if frame["type"] == "response.create"])
@@ -1956,6 +1963,7 @@ async def test_parity_tool_prewarm_overlaps_the_playback_supersede(make_leg):
         "configuration",
         "repeat",
         "socket",
+        "generation",
         "store",
         "send_lock_caller",
         "send_lock_socket",
@@ -2010,6 +2018,9 @@ async def test_composed_handoff_reuses_only_current_destination_search(make_leg,
             h.state.messages.append(
                 MessageBuilder.caller_message("Тринадцать лицензий" if change == "configuration" else question)
             )
+        elif change == "generation":
+            leg.dispatcher.retarget(leg.dispatcher.ctx)
+            await leg.dispatcher.check_knowledge()
         elif change == "socket":
             h.provider_ws = AsyncMock(reply=None)
             h.provider_ws.state.name = "OPEN"

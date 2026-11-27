@@ -181,7 +181,7 @@ JUDGEMENTS = {
     ("ConversationTurn", "intent"),
     ("ConversationTurn", "speech"),
     ("CallEnding", "question_pending"),
-    ("CallEnding", "caller_closes"),
+    ("CallEnding", "last_caller_move"),
     ("DedupVerdict", "reasoning"),
     ("DerivedSpecialty", "specialty"),
     ("TranscriptCallback", "asap"),

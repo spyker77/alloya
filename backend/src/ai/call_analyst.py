@@ -123,6 +123,12 @@ NO_METADATA_OUTCOME = (CallOutcomeEnum.NO_CONNECTION, "Абонент не от�
 ANALYSIS_FAILED_SUMMARY = "Разговор состоялся, итог определить не удалось"
 ANALYSIS_MAX_ATTEMPTS = 3
 ANALYSIS_RETRY_DELAY_SECONDS = 1.0
+BILLING_LIMIT_CODES = (
+    "billing_hard_limit_reached",
+    "credit_balance_exhausted",
+    "project_spend_limit_exceeded",
+    "organization_spend_limit_exceeded",
+)
 
 
 def _classify_from_metadata(end_reason: EndCallReasonEnum | None) -> tuple[CallOutcomeEnum, str]:
@@ -154,7 +160,12 @@ def _unanalyzed_result(end_reason: EndCallReasonEnum | None) -> PostCallResult:
 
 def _is_transient(error: BaseException) -> bool:
     if isinstance(error, ModelHTTPError):
-        return error.status_code == 429 or error.status_code >= 500
+        if error.status_code == 429:
+            return (
+                error.provider_error_code not in BILLING_LIMIT_CODES
+                and error.provider_error_type not in BILLING_LIMIT_CODES
+            )
+        return error.status_code >= 500
     return isinstance(error, ModelAPIError | TimeoutError)
 
 

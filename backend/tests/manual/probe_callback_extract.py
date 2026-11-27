@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import sys
+import traceback
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from time import monotonic
@@ -611,6 +612,7 @@ async def run_case(case: Case, now: datetime) -> list[str]:
                 )
         except Exception as error:
             print(f"EXTRACT_FAILURE  {case.name} {ModelMessagesTypeAdapter.dump_json(messages).decode()}", flush=True)
+            traceback.print_exception(error, limit=0, file=sys.stdout)
             return [f"extraction failed: {error!r} after {monotonic() - started:.2f}s"]
     extracted = result.output
     print(f"EXTRACT  {case.name} {extracted.model_dump_json()}", flush=True)

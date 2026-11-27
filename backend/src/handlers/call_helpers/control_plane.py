@@ -529,6 +529,7 @@ class ControlPlaneMixin(ABC):
     _cp_callback_result_notice: CallbackResultNotice | None = None
     _cp_standing_whispers: list[StandingWhisper] | None = None
     _cp_introduction_generation: int | None = None
+    _cp_confirmed_handoff_generation: int | None = None
     _cp_settled_tool_generation: int = 0
     _cp_resumed_after_cap: bool = False
     _cp_cap_cut_pending: bool = False
@@ -634,6 +635,8 @@ class ControlPlaneMixin(ABC):
             if session is not self.provider_ws or not self._cp_composed_reply_is_current(response_id):
                 return None
             if outcome.failed:
+                if outcome.deadline_expired and self._cp_confirmed_handoff_generation == self._cp_tool_generation():
+                    return None
                 return ControlOutcome(ControlAction.STAY, None, None, failed=True)
             if outcome.action is not ControlAction.ROUTE or outcome.intent in (
                 CallerIntentEnum.HOLD,
@@ -3013,7 +3016,7 @@ class ControlPlaneMixin(ABC):
         if (
             self._cp_callback_ask_redriven is not None
             and self._cp_callback_ask_redriven is self._cp_callback_confirmation_ask
-            and self._cp_callback_confirmation_owed_now()
+            and self._cp_owes_callback_question()
         ):
             self._cp_response_origins[response_id].purpose = ResponsePurposeEnum.CONTROL
         if self._cp_caller_speaking:
@@ -3297,7 +3300,7 @@ class ControlPlaneMixin(ABC):
             and origin.control is not None
             and origin.control.action is ControlAction.END
             and not origin.control.actions
-            and not self._cp_callback_confirmation_owed_now()
+            and not self._cp_owes_callback_question()
             and not self._cp_callback_attempt_needs_reply()
             and (
                 self._cp_callback_result_notice is None
@@ -4198,7 +4201,7 @@ class ControlPlaneMixin(ABC):
                     notice.whisper,
                     answer_pending
                     or self._cp_deferred_callback_notice_now() is not None
-                    or self._cp_callback_confirmation_owed_now(),
+                    or self._cp_owes_callback_question(),
                 )
                 if spoken:
                     notice.delivery = CallbackDeliveryEnum.HEARD
@@ -4730,8 +4733,8 @@ class ControlPlaneMixin(ABC):
                 self.debt.continuation_expected = False
                 await self._cp_whisper(ws, f"{pending} Собеседнику уже задан вопрос: «{line}». {rest}")
                 return True
-        confirmation = self._cp_composed_action_state()["callback_confirmation"]
-        if confirmation is not None and not confirmation["delivered"]:
+        notice = self._cp_callback_result_notice
+        if notice is not None and notice.delivery is not CallbackDeliveryEnum.HEARD:
             await self._cp_whisper(ws, f"{pending}{CALLBACK_PENDING_SUFFIX}")
             command = control_reply_command()
         else:
@@ -5252,7 +5255,7 @@ class ControlPlaneMixin(ABC):
             and (not produced)
             and (not response_text)
             and self._cp_deferred_callback_notice_now() is None
-            and not self._cp_callback_confirmation_owed_now()
+            and not self._cp_owes_callback_question()
             and (action_state["callback_awaiting_caller"] or (confirmation is not None and confirmation["delivered"]))
         ):
             self._cp_mark_turn_answered(caller_turn, None)
@@ -5294,9 +5297,14 @@ class ControlPlaneMixin(ABC):
             await self._cp_recover_unresponsive_session(False)
             return
         deferred = self._cp_deferred_callback_notice_now()
-        confirmation = self._cp_composed_action_state()["callback_confirmation"]
-        if decision is not None and deferred is not None and (confirmation is None or confirmation["delivered"]):
-            self._cp_callback_result_notice.followup = None
+        notice = self._cp_callback_result_notice
+        if (
+            decision is not None
+            and deferred is not None
+            and notice is not None
+            and notice.delivery is CallbackDeliveryEnum.HEARD
+        ):
+            notice.followup = None
             answer_pending = answer_pending or deferred.answer_pending
             acted_side = await self._cp_callback_notice(deferred.line, deferred.whisper, answer_pending)
             if not current(False):
@@ -5332,7 +5340,7 @@ class ControlPlaneMixin(ABC):
         if (
             decision is not None
             and decision.intent is CallerIntentEnum.QUESTION
-            and self._cp_callback_confirmation_owed_now()
+            and self._cp_owes_callback_question()
             and self.debt.answered_turn != caller_turn
             and not self.turn.response_in_flight
             and self._cp_callback_confirmation_ask is not previous_ask
@@ -5525,14 +5533,14 @@ class ControlPlaneMixin(ABC):
         caller = last_caller_sequence(self.state.messages)
         pending_callback = (
             decision.action is ControlAction.END
-            and self._cp_callback_confirmation_owed_now()
+            and self._cp_owes_callback_question()
             and not self._cp_callback_booking_in_flight()
             and request is not None
             and caller is not None
             and request < caller
         )
         if (
-            (self._cp_callback_confirmation_owed_now() and not pending_callback)
+            (self._cp_owes_callback_question() and not pending_callback)
             or (
                 self._cp_callback_result_notice is not None
                 and self._cp_callback_result_notice.delivery is not CallbackDeliveryEnum.HEARD
@@ -5662,7 +5670,7 @@ class ControlPlaneMixin(ABC):
                 synthesis.cancel()
                 await asyncio.gather(synthesis, return_exceptions=True)
 
-    def _cp_callback_confirmation_owed_now(self) -> bool:
+    def _cp_owes_callback_question(self) -> bool:
         ask = self._cp_callback_confirmation_ask
         return (
             ask is not None
@@ -5762,7 +5770,7 @@ class ControlPlaneMixin(ABC):
             if not survived:
                 await self._cp_keep_current_assistant()
                 return
-            confirmation = self._cp_callback_confirmation_ask if self._cp_callback_confirmation_owed_now() else None
+            confirmation = self._cp_callback_confirmation_ask if self._cp_owes_callback_question() else None
             self._cp_on_caller_turn()
             adopted_turn = self._cp_caller_turns
             if self._cp_last_accepted_turn == caller_turn:
@@ -5782,11 +5790,19 @@ class ControlPlaneMixin(ABC):
                 self._cp_settled_tool_generation = self._cp_tool_generation()
                 await self._cp_escalate_unresponsive_session()
                 return
+            generation = origin[0] + 1
+            if (
+                ws is not self.provider_ws
+                or generation != self._cp_tool_generation()
+                or target_config.assistant_id != self.assistant_config.assistant_id
+                or self._reconnect_requested
+                or self._cp_session_suspended
+            ):
+                return
+            self._cp_confirmed_handoff_generation = generation
             if (
                 search_task is not None
-                and ws is self.provider_ws
                 and adopted_turn == self._cp_caller_turns
-                and target_config.assistant_id == self.assistant_config.assistant_id
                 and target_store == self._cp_vector_store_id
                 and not self._cp_caller_voice_active
                 and not self._cp_call_over
@@ -5799,17 +5815,12 @@ class ControlPlaneMixin(ABC):
                     search_task,
                 )
                 search_task = None
-            self._routed_this_utterance = True
             logger.info(f"{self._cp_label} - *** CONTROL ROUTE -> {target_config.name} ***")
-            if (
-                not self._cp_side_action_current(ws, (self._cp_tool_generation(), adopted_turn))
-                or target_config.assistant_id != self.assistant_config.assistant_id
-                or self._reconnect_requested
-                or self._cp_session_suspended
-            ):
+            if not self._cp_side_action_current(ws, (generation, adopted_turn)):
                 logger.info(f"{self._cp_label} - skipped post-swap reply (handoff superseded)")
                 return
-            await self._cp_request_specialist_reply(ws, self._cp_reply_request_origin())
+            self._routed_this_utterance = True
+            await self._cp_request_specialist_reply(ws, ReplyRequestOrigin(generation, adopted_turn))
         finally:
             if search_task is not None:
                 search_task.cancel()
