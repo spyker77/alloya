@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import orjson
 import pytest
@@ -6,11 +6,12 @@ from openai.types.chat import ChatCompletion
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 
 from src.ai.agents.fraud_agent import FraudResult, fraud_agent
 from src.ai.fraud_detection import FraudClassification, classify_fraud, decide, grounded_quote, metadata_signals
-from src.ai.models import FRAUD_MODEL
+from src.ai.models import FRAUD_MODEL, Unit, price_usage
 from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
@@ -22,7 +23,7 @@ from src.taskiq.tasks import fraud as fraud_task
 CONFIGURED_FRAUD_MODEL = fraud_agent.model
 
 
-@pytest.mark.parametrize("mode", ["high", "low", "wrong_turn", "validation_repair", "timeout"])
+@pytest.mark.parametrize("mode", ["high", "low", "wrong_turn", "validation_repair", "missing_usage", "timeout"])
 async def test_configured_fraud_task_preserves_source_evidence_and_role_cost(
     create_call,
     db_session,
@@ -64,7 +65,9 @@ async def test_configured_fraud_task_preserves_source_evidence_and_role_cost(
                 "object": "chat.completion",
                 "created": 0,
                 "model": request["model"],
-                "usage": {
+                "usage": None
+                if mode == "missing_usage"
+                else {
                     "prompt_tokens": 1000,
                     "completion_tokens": 100,
                     "total_tokens": 1100,
@@ -131,13 +134,17 @@ async def test_configured_fraud_task_preserves_source_evidence_and_role_cost(
     assert len(costs) == 1
     assert costs[0].source == FRAUD_MODEL
     assert costs[0].workspace_id == call.workspace_id
+    if mode == "missing_usage":
+        assert costs[0].detail["provider_amount"] is None and costs[0].detail["cost_known"] is False
+        return
     multiple = len(requests)
-    assert costs[0].detail["provider_amount"] == pytest.approx(0.25494 * multiple)
-    assert costs[0].detail["usage"] == {
-        "input_text_token": 800 * multiple,
-        "cached_input_text_token": 200 * multiple,
-        "output_text_token": 100 * multiple,
+    usage = {
+        Unit.INPUT_TEXT_TOKEN: 800 * multiple,
+        Unit.CACHED_INPUT_TEXT_TOKEN: 200 * multiple,
+        Unit.OUTPUT_TEXT_TOKEN: 100 * multiple,
     }
+    assert costs[0].detail["usage"] == usage
+    assert costs[0].detail["provider_amount"] == pytest.approx(price_usage(FRAUD_MODEL, usage))
 
 
 def _result(level: FraudRiskLevelEnum, categories: list[str] | None = None) -> FraudResult:
@@ -298,14 +305,13 @@ async def test_task_flags_high_risk_and_emails_ops(create_call, monkeypatch, db_
         AsyncMock(
             return_value=FraudClassification(
                 _result(FraudRiskLevelEnum.HIGH, ["bank_impersonation"]),
-                MagicMock(),
+                RunUsage(),
                 "цитата",
             )
         ),
     )
     email = AsyncMock(return_value=True)
     monkeypatch.setattr(fraud_task, "send_fraud_alert_email", email)
-    monkeypatch.setattr(fraud_task.CostService, "record_chat_completion", AsyncMock())
 
     res = await fraud_task.detect_fraud_task(str(call.id))
 
@@ -322,11 +328,10 @@ async def test_task_low_risk_stores_score_but_no_email(create_call, monkeypatch,
     monkeypatch.setattr(
         fraud_task,
         "classify_fraud",
-        AsyncMock(return_value=FraudClassification(_result(FraudRiskLevelEnum.LOW), MagicMock(), "")),
+        AsyncMock(return_value=FraudClassification(_result(FraudRiskLevelEnum.LOW), RunUsage(), "")),
     )
     email = AsyncMock()
     monkeypatch.setattr(fraud_task, "send_fraud_alert_email", email)
-    monkeypatch.setattr(fraud_task.CostService, "record_chat_completion", AsyncMock())
 
     res = await fraud_task.detect_fraud_task(str(call.id))
 
@@ -357,14 +362,13 @@ async def test_task_is_idempotent_on_redelivery(create_call, monkeypatch, db_ses
     classify = AsyncMock(
         return_value=FraudClassification(
             _result(FraudRiskLevelEnum.HIGH, ["bank_impersonation"]),
-            MagicMock(),
+            RunUsage(),
             "цитата",
         )
     )
     monkeypatch.setattr(fraud_task, "classify_fraud", classify)
     email = AsyncMock(return_value=True)
     monkeypatch.setattr(fraud_task, "send_fraud_alert_email", email)
-    monkeypatch.setattr(fraud_task.CostService, "record_chat_completion", AsyncMock())
 
     first = await fraud_task.detect_fraud_task(str(call.id))
     second = await fraud_task.detect_fraud_task(str(call.id))

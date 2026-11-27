@@ -2,6 +2,7 @@ import asyncio
 import logging
 from uuid import UUID
 
+from pydantic_ai.usage import RunUsage
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,6 +88,36 @@ class CostService:
                 await db.commit()
         except Exception as e:
             logger.warning(f"Failed to record {category.value} cost for call {call_id}: {e}")
+
+    @staticmethod
+    async def record_agent_usage(
+        workspace_id: UUID,
+        call_id: UUID | None,
+        category: CostCategoryEnum,
+        model: str,
+        usage: RunUsage,
+    ) -> None:
+        if usage.unmeasured_requests:
+            await CostService.record_estimate(
+                workspace_id,
+                call_id,
+                category,
+                model,
+                None,
+                MODEL_REGISTRY[model].currency,
+                {"unmeasured_requests": usage.unmeasured_requests},
+            )
+            if not (usage.input_tokens or usage.output_tokens):
+                return
+        await CostService.record_chat_completion(
+            workspace_id,
+            call_id,
+            category,
+            model,
+            usage.input_tokens,
+            usage.output_tokens,
+            cached_tokens=usage.cache_read_tokens,
+        )
 
     @staticmethod
     async def record_chat_completion(

@@ -779,22 +779,17 @@ class ControlPlaneMixin(ABC):
         )
 
     def _cp_record_chat_cost(self, category: CostCategoryEnum, model: str, usage: RunUsage) -> None:
-        if usage.unmeasured_requests:
-            self._cp_record_vendor_cost(category, model, {}, {}, False)
-            if not (usage.input_tokens or usage.output_tokens):
-                return
-        task = asyncio.create_task(
-            CostService.record_chat_completion(
-                self.assistant_config.workspace_id,
-                self._cp_cost_call_id,
-                category,
-                model,
-                usage.input_tokens or 0,
-                usage.output_tokens or 0,
-                cached_tokens=usage.cache_read_tokens or 0,
+        self._cp_track_cost(
+            asyncio.create_task(
+                CostService.record_agent_usage(
+                    self.assistant_config.workspace_id,
+                    self._cp_cost_call_id,
+                    category,
+                    model,
+                    usage,
+                )
             )
         )
-        self._cp_track_cost(task)
 
     def _cp_track_cost(self, task: asyncio.Task) -> None:
         if self._cp_cost_tasks is None:
@@ -5596,7 +5591,7 @@ class ControlPlaneMixin(ABC):
             try:
                 ending = await check_call_ending(list(self.state.messages), usage, model)
             finally:
-                if usage.requests:
+                if usage.requests or usage.unmeasured_requests:
                     self._cp_record_chat_cost(CostCategoryEnum.CONTROL_PLANE, model, usage)
             if superseded():
                 return True

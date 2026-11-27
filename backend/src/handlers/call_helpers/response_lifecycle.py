@@ -21,6 +21,7 @@ class CancellationReasonEnum(StrEnum):
 class CompletionFailureReasonEnum(StrEnum):
     NATIVE_REPLY_DEADLINE_EXHAUSTED = "native_reply_deadline_exhausted"
     SPEECH_SYNTHESIS_FAILED = "speech_synthesis_failed"
+    GENERATION_FAILED_AFTER_AUDIO = "generation_failed_after_audio"
     GENERATION_PROVIDERS_EXHAUSTED = "generation_providers_exhausted"
 
 

@@ -14,7 +14,7 @@ from openai.types.chat import ChatCompletionChunk
 
 from src.ai.agents.call_end_agent import CallEnding, CallerMove
 from src.ai.control import call_end_agent
-from src.ai.models import Unit
+from src.ai.models import TEXT_MODEL_ORDER, Unit
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import cascade, control_plane
@@ -23,6 +23,8 @@ from src.handlers.call_helpers.conversation_context import ConversationParticipa
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.realtime_provider import CascadeProvider
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
+from src.handlers.call_helpers.tools import CallToolsExecutor
+from src.infrastructure.generation import generation_model_name
 from src.infrastructure.speechkit import SpeechSynthesisError, SpeechWord
 from tests.handlers._parity import LEGS, callback_terms
 
@@ -169,7 +171,8 @@ async def _running(monkeypatch, quiet_handler, make_leg):
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
 async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage(monkeypatch, quiet_handler, make_leg):
     monkeypatch.setattr(cascade, "CASCADE_PRIMARY_OPEN_TIMEOUT", 0.05)
-    for failure in (429, 503, "connection", "slow_open", "unowned_consent"):
+    primary, backup = TEXT_MODEL_ORDER
+    for failure in (429, 503, "connection", "ending_timeout", "slow_open", "unowned_consent"):
         async with _running(monkeypatch, quiet_handler, make_leg) as run:
             requests = []
 
@@ -206,22 +209,25 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
                     '"datetime_iso":"2099-01-02T15:00:00","asap":false,"notes":null}}',
                     "tool_calls",
                 )
-            elif failure == "connection":
+            elif failure in ("connection", "ending_timeout"):
                 run.leg.seed_messages([MessageInput(SpeakerEnum.CALLER, "Спасибо, до свидания")])
                 del run.owner._cp_spawn_control_tail
                 del run.owner._cp_commit_assistant_turn
                 run.owner._cp_apply_end = AsyncMock()
                 run.owner._cp_record_chat_cost = Mock()
 
-                async def verify(prompt, usage, model):
-                    assert model.model_name.endswith("/deepseek-v4.1-flash")
+                async def verify(failure, prompt, usage, model):
+                    assert model.model_name == generation_model_name(backup)
                     assert [t["content"] for t in orjson.loads(prompt)][-2:] == ["Спасибо, до свидания", "До свидания!"]
+                    if failure == "ending_timeout":
+                        usage.unmeasured_requests = 1
+                        raise TimeoutError()
                     usage.requests = 1
                     usage.input_tokens = 16
                     usage.output_tokens = 8
                     return SimpleNamespace(output=CallEnding(question_pending=False, last_caller_move=CallerMove.CLOSE))
 
-                monkeypatch.setattr(call_end_agent, "run", verify)
+                monkeypatch.setattr(call_end_agent, "run", partial(verify, failure))
 
                 run.stream.content(
                     '{"intent":"other","actions":[],"action":"end","sentences":["До свидания!"],"basis":"Завершение"}',
@@ -234,15 +240,17 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
             run.stream.finish()
             await run.done.wait()
             assert len(requests) == 2
-            assert requests[0]["model"] == "deepseek-v4.1-flash-1017"
-            assert requests[1]["model"].endswith("/deepseek-v4.1-flash")
+            assert [request["model"] for request in requests] == [
+                generation_model_name(primary),
+                generation_model_name(backup),
+            ]
             assert {k: v for k, v in requests[0].items() if k != "model"} == {
                 k: v for k, v in requests[1].items() if k != "model"
             }
             reply = run.session.reply
             assert len(run.completions) == 1
             generation = [cost for cost in run.costs if cost[0] is run.owner._cp_conversation_cost_category]
-            assert [cost[1] for cost in generation] == ["deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"]
+            assert [cost[1] for cost in generation] == [primary, backup]
             assert generation[0][2] == {} and generation[0][4] is False
             assert [cost[3] for cost in generation] == [
                 {"response_id": reply.identity, "attempt": 1},
@@ -251,14 +259,24 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
             if failure == "unowned_consent":
                 assert not run.synthesized and not run.leg.audio_emitted()
                 assert reply.control is None and reply.completion_status is CompletionStatusEnum.FAILED
-            elif failure == "connection":
+            elif failure in ("connection", "ending_timeout"):
                 assert run.synthesized == ["До свидания!"] and run.leg.audio_emitted()
                 await run.owner._cp_await_tail()
+                if failure == "ending_timeout":
+                    run.owner._cp_apply_end.assert_not_awaited()
+                    category, model, usage = run.owner._cp_record_chat_cost.call_args.args
+                    assert (category, model, usage.requests, usage.unmeasured_requests) == (
+                        CostCategoryEnum.CONTROL_PLANE,
+                        backup,
+                        0,
+                        1,
+                    )
+                    continue
                 run.owner._cp_apply_end.assert_awaited_once()
                 category, model, usage = run.owner._cp_record_chat_cost.call_args.args
                 assert (category, model, usage.input_tokens) == (
                     CostCategoryEnum.CONTROL_PLANE,
-                    "deepseek-v4.1-flash",
+                    backup,
                     16,
                 )
             else:
@@ -269,19 +287,92 @@ async def test_generation_fallback_preserves_the_reply_and_actual_provider_usage
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])
-async def test_opened_stream_failure_never_restarts_on_another_provider(monkeypatch, quiet_handler, make_leg):
-    for spoken in (False, True):
-        async with _running(monkeypatch, quiet_handler, make_leg) as run:
-            if spoken:
-                run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+@pytest.mark.parametrize(
+    ("delivery", "failed_open"),
+    [("none", False), ("direct", False), ("direct", True), ("held", False), ("eof", False), ("tts_pending", False)],
+)
+async def test_opened_stream_failure_never_restarts_on_another_provider(
+    monkeypatch,
+    quiet_handler,
+    make_leg,
+    delivery,
+    failed_open,
+):
+    spoken = delivery not in ("none", "tts_pending")
+    async with _running(monkeypatch, quiet_handler, make_leg) as run:
+        if failed_open:
+
+            async def create(**request):
+                run.requests.append(request)
+                if len(run.requests) == 1:
+                    raise APIConnectionError(
+                        request=httpx2.Request("POST", "https://provider.invalid/v1/chat/completions")
+                    )
+                return run.stream
+
+            monkeypatch.setattr(
+                cascade,
+                "get_generation_client",
+                lambda model: SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create))),
+            )
+        if spoken:
+            if run.leg.name == "telephony":
+                run.owner.tools_executor = CallToolsExecutor(run.owner)
+            del run.owner._cp_spawn_control_tail
+            del run.owner._maybe_recover_dead_turn
+            run.owner._cp_synthesize_reengagement = AsyncMock(return_value=None)
+            run.owner._cp_apply_end = AsyncMock()
+            if delivery == "held":
+                held = asyncio.Event()
+                dispatch = run.owner._cp_dispatch_provider_event
+
+                async def capture(event):
+                    if event["type"] == "response.audio.delta":
+                        run.owner.turn.awaiting_words = True
+                    await dispatch(event)
+                    if event["type"] == "response.audio.delta":
+                        held.set()
+
+                monkeypatch.setattr(run.owner, "_cp_dispatch_provider_event", capture)
+                run.owner._cp_tail_lock = asyncio.Lock()
+                await run.owner._cp_tail_lock.acquire()
+            run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+            if delivery == "held":
+                await held.wait()
+                assert not run.leg.audio_emitted()
+            else:
                 await run.audio.wait()
-            run.stream.chunks.put_nowait(httpx2.ReadError("stream lost"))
-            await run.done.wait()
-            assert len(run.requests) == 1 and run.stream.closed
-            assert run.synthesized == ([FIRST] if spoken else [])
-            assert run.session.reply.completion_status is CompletionStatusEnum.FAILED
-            assert run.session.reply.control is None
-            assert len(run.session.reply.generations) == 1
+        if delivery == "tts_pending":
+            pending = asyncio.Event()
+
+            async def delayed_speech(*args):
+                pending.set()
+                await asyncio.Future()
+                yield b""
+
+            monkeypatch.setattr(cascade, "stream_speech", delayed_speech)
+            run.stream.content(HEADER + orjson.dumps(FIRST).decode(), None)
+            await pending.wait()
+        run.stream.chunks.put_nowait(None if delivery in ("eof", "tts_pending") else httpx2.ReadError("stream lost"))
+        await run.done.wait()
+        if delivery == "held":
+            run.owner.turn.awaiting_words = False
+            await run.owner._cp_release_patience_now()
+            assert run.leg.audio_emitted()
+            run.owner._cp_tail_lock.release()
+        if spoken:
+            await run.owner._cp_await_tail()
+            run.owner._cp_apply_end.assert_awaited_once()
+            run.owner._cp_synthesize_reengagement.assert_awaited_once()
+            assert run.owner.debt.answered_turn != run.owner._cp_caller_turns
+        attempts = [request["model"] for request in run.requests]
+        expected = TEXT_MODEL_ORDER if failed_open else TEXT_MODEL_ORDER[:1]
+        assert attempts == [generation_model_name(model) for model in expected] and run.stream.closed
+        assert run.synthesized == ([FIRST] if spoken else [])
+        expected_status = CompletionStatusEnum.INCOMPLETE if delivery == "tts_pending" else CompletionStatusEnum.FAILED
+        assert run.session.reply.completion_status is expected_status
+        assert run.session.reply.control is None
+        assert len(run.session.reply.generations) == len(expected)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=["web", "telephony"])

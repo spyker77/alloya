@@ -201,8 +201,9 @@ async def test_retrieval_and_agents_reuse_idle_connections_and_reopen_closed_pee
     [
         ({"prompt_tokens": 1181, "completion_tokens": None, "total_tokens": 1238}, 57),
         ({"prompt_tokens": 1181, "completion_tokens": None, "total_tokens": None}, 0),
+        ({"prompt_tokens": 1181, "completion_tokens": 57, "total_tokens": None}, 57),
     ],
-    ids=["total-known", "total-missing"],
+    ids=["output-derivable", "unmeasured", "total-derivable"],
 )
 async def test_a_completion_whose_usage_omits_output_tokens_still_returns_its_decision(
     monkeypatch,
@@ -233,7 +234,11 @@ async def test_a_completion_whose_usage_omits_output_tokens_still_returns_its_de
 
     assert outcome.failed is False
     assert outcome.action is ControlAction.END
-    assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (1181, output_tokens)
+    if output_tokens == 0:
+        assert outcome.usage.unmeasured_requests == 1
+    else:
+        assert outcome.usage.unmeasured_requests == 0
+        assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (1181, output_tokens)
 
 
 @pytest.mark.parametrize("envelope", ["properties", "parameters", "arguments"])

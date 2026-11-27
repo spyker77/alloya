@@ -3,6 +3,7 @@ import pytest
 from src.ai.models import (
     MODEL_REGISTRY,
     SYNTHESIS_MODEL,
+    TEXT_MODEL_ORDER,
     VOICE_ANSWER_MODEL,
     ModelKind,
     Unit,
@@ -122,12 +123,12 @@ def test_registry_ru_provider_rates_are_denominated_in_rubles():
         assert spec.currency is expected
 
 
-def test_the_shipped_voice_answer_model_is_the_registered_selectel_chat_model():
-    assert VOICE_ANSWER_MODEL == "deepseek-v4.1-flash-1017"
-    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].kind is ModelKind.CHAT
-    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].provider is ModelProviderEnum.SELECTEL
+def test_voice_uses_the_primary_of_two_independently_priced_deepseek_models():
+    assert TEXT_MODEL_ORDER[0] == VOICE_ANSWER_MODEL
+    assert set(TEXT_MODEL_ORDER) == {"deepseek-v4.1-flash", "deepseek-v4.1-flash-1017"}
+    assert all(MODEL_REGISTRY[model].kind is ModelKind.CHAT for model in TEXT_MODEL_ORDER)
     assert price_usage(
-        VOICE_ANSWER_MODEL,
+        "deepseek-v4.1-flash-1017",
         {Unit.INPUT_TEXT_TOKEN: 1000, Unit.CACHED_INPUT_TEXT_TOKEN: 1000, Unit.OUTPUT_TEXT_TOKEN: 1000},
     ) == pytest.approx(0.2432 + 0.0587 + 0.4864)
 

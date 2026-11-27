@@ -1,7 +1,10 @@
+import asyncio
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent
+from pydantic_ai import Agent, ModelRequestContext, RunContext
+from pydantic_ai.capabilities import Hooks, WrapModelRequestHandler
+from pydantic_ai.messages import ModelResponse
 
 from src.ai.models import ENDING_MODEL
 from src.infrastructure.generation import build_agent_model
@@ -43,9 +46,22 @@ last_caller_move определяется только на момент кон�
 """
 
 
+async def _account_ending_request(
+    ctx: RunContext,
+    request_context: ModelRequestContext,
+    handler: WrapModelRequestHandler,
+) -> ModelResponse:
+    try:
+        return await handler(request_context)
+    except Exception, asyncio.CancelledError:
+        ctx.usage.unmeasured_requests += 1
+        raise
+
+
 call_end_agent = Agent(
     build_agent_model(ENDING_MODEL),
     output_type=CallEnding,
+    capabilities=[Hooks(model_request=_account_ending_request)],
     instructions=INSTRUCTIONS,
     model_settings={"temperature": 0},
     defer_model_check=True,

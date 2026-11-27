@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback
 from src.ai.control import ControlOutcome
-from src.ai.models import CALLBACK_MODEL, TEAM_MODEL
+from src.ai.models import CALLBACK_MODEL, TEAM_MODEL, Unit, price_usage
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import (
     CallbackDestinationEnum,
@@ -181,7 +181,14 @@ async def test_cost_drain_joins_admitted_inference_before_its_persisted_usage(
             assert len(rows) == 2
             assert all(row.category == CostCategoryEnum.CONTROL_PLANE for row in rows)
             assert all(row.source == TEAM_MODEL for row in rows)
-            assert sorted(row.detail["provider_amount"] for row in rows) == pytest.approx([0.0111872, 0.228608])
+            assert sorted(row.detail["provider_amount"] for row in rows) == pytest.approx(
+                [
+                    price_usage(
+                        TEAM_MODEL, {Unit.INPUT_TEXT_TOKEN: u.input_tokens, Unit.OUTPUT_TEXT_TOKEN: u.output_tokens}
+                    )
+                    for u in usages
+                ]
+            )
             assert sorted(row.detail["usage"]["input_text_token"] for row in rows) == [40, 900]
             assert all(not task.cancelled() for task in inferences)
         finally:

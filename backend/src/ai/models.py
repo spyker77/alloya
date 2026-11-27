@@ -201,7 +201,8 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
     ),
 }
 
-TEXT_MODEL = "deepseek-v4.1-flash-1017"
+TEXT_MODEL_ORDER = ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash")
+TEXT_MODEL = TEXT_MODEL_ORDER[0]
 CALLBACK_MODEL = TEXT_MODEL
 ENDING_MODEL = TEXT_MODEL
 VOICE_ANSWER_MODEL = TEXT_MODEL

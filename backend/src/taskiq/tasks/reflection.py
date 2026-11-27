@@ -177,14 +177,12 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
                 (reflection.dedup_usage, CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL),
             ):
                 if usage:
-                    await CostService.record_chat_completion(
+                    await CostService.record_agent_usage(
                         workspace_id,
                         call_uuid,
                         category,
                         model,
-                        usage.input_tokens,
-                        usage.output_tokens,
-                        cached_tokens=usage.cache_read_tokens,
+                        usage,
                     )
 
             if reflection.output is None:

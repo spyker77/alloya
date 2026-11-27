@@ -558,7 +558,7 @@ or its billing period; even a zero net proxy is not proof of free rental. Custom
 and refunds come from `BalanceEntry`, not a historical category reclassification. Historical rows
 without provenance remain unverified. Do not present a complete margin while rental cost remains unknown.
 Provider amount/currency and available FX provenance remain in cost detail;
-unknown cost is not free cost. `TelephonyCostReconciler` records voice, transfer and original-dial
+unknown cost is not free cost. Agent runs with missing token measurements retain an unknown cost event under the attempted model, alongside any measured requests in the same run. `TelephonyCostReconciler` records voice, transfer and original-dial
 marking independently, including zero/unknown verdicts so unpriceable calls do not starve the sweep.
 LiveKit is a transport, not a carrier tariff: `REGION_CARRIERS` (`enums/telephony.py`, keyed by `CONFIG.REGION`) selects the estimator.
 A customer BYOC trunk has no platform caller-leg voice cost; a platform-carried transfer can still

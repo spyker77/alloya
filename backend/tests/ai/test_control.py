@@ -214,6 +214,7 @@ async def test_stalled_selection_reuses_frozen_request_within_original_deadline(
 
 async def test_primary_selection_keeps_its_full_budget_without_a_backup_key(monkeypatch):
     monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", "")
+    monkeypatch.setattr(CONFIG, "SELECTEL_API_KEY", "")
     timeouts = []
     timeout = asyncio.timeout
 
@@ -243,6 +244,7 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
         ({"question_pending": True, "last_caller_move": "ask"}, False),
         ({"question_pending": True, "last_caller_move": "close_after_answer"}, False),
         ({"last_caller_move": "close"}, None),
+        ({"timeout_on_repair": True}, None),
         ({"question_pending": "false", "last_caller_move": "close"}, None),
         ({"question_pending": False, "last_caller_move": "unknown"}, None),
     ):
@@ -251,6 +253,8 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
 
             async def respond(selected, captured, **request):
                 captured.append(request)
+                if selected.get("timeout_on_repair") and len(captured) == 2:
+                    raise TimeoutError()
                 return ChatCompletion.model_validate(
                     {
                         "id": "chatcmpl-ending",
@@ -299,6 +303,9 @@ async def test_ending_role_uses_the_qualified_model_and_retains_decision_and_usa
                     assert ending is None
             expected_requests = 1 if finished is not None else 2
             assert len(requests) == expected_requests
+            unmeasured = int(bool(output.get("timeout_on_repair")))
+            assert usage.unmeasured_requests == unmeasured
+            expected_requests -= unmeasured
             assert (usage.input_tokens, usage.output_tokens, usage.requests) == (
                 30 * expected_requests,
                 24 * expected_requests,

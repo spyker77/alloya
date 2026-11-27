@@ -11,7 +11,7 @@ FastAPI backend for browser and telephone voice AI calls, using SpeechKit recogn
 - Managed S3-compatible object storage for recordings (SeaweedFS locally)
 - Yandex AI Studio Vector Store for evidence retrieval through the shared conversation owner
 - LiveKit media bridge feeding the same native conversation contract as browser calls
-- Selectel DeepSeek selected in `src/ai/models.py:TEXT_MODEL`, with one Yandex DeepSeek fallback for eligible transport or transient service failures while opening live generation. See the [voice contract and qualification limits](../docs/voice.md#native-conversation-runtime)
+- The ordered DeepSeek pair in `src/ai/models.py:TEXT_MODEL_ORDER` selects the primary for all text roles and the backup for eligible live opening failures or stalled team selection. See the [voice contract and qualification limits](../docs/voice.md#native-conversation-runtime)
 - PydanticAI for structured call analysis (sentiment, mood curve, outcome classification)
 - CloudPayments + bePaid for card payments; LegalEntity wire-transfer flow
 - JWT auth + Argon2 password hashing; AES-256-GCM for at-rest secret encryption

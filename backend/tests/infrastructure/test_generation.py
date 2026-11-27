@@ -12,6 +12,26 @@ from src.enums.assistant import ModelProviderEnum
 from src.infrastructure import generation, yandex
 
 
+@pytest.mark.parametrize(
+    ("primary", "backup", "credentials"),
+    [
+        ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", ("YANDEX_API_KEY", "YANDEX_FOLDER_ID")),
+        ("deepseek-v4.1-flash", "deepseek-v4.1-flash-1017", ("SELECTEL_API_KEY",)),
+    ],
+)
+def test_only_the_primary_can_use_its_configured_backup(monkeypatch, primary, backup, credentials):
+    monkeypatch.setattr(generation, "TEXT_MODEL_ORDER", (primary, backup))
+    for name in ("SELECTEL_API_KEY", "YANDEX_API_KEY", "YANDEX_FOLDER_ID"):
+        monkeypatch.setattr(CONFIG, name, "test" if name in credentials else "")
+    assert generation.generation_fallback(primary) == backup
+    assert generation.generation_fallback(backup) is None
+    assert generation.generation_fallback("aliceai-llm-flash") is None
+    for name in credentials:
+        with monkeypatch.context() as missing:
+            missing.setattr(CONFIG, name, "")
+            assert generation.generation_fallback(primary) is None
+
+
 @pytest.mark.parametrize("model", ["deepseek-v4.1-flash", "deepseek-v4.1-flash-1017"])
 @pytest.mark.parametrize("limited", [False, True], ids=["typed-result", "quota-is-not-fallback"])
 async def test_generation_configuration_preserves_typed_calls_usage_and_no_hidden_retry(monkeypatch, model, limited):

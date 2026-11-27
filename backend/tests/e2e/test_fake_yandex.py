@@ -6,9 +6,11 @@ import numpy as np
 import orjson
 import pytest
 
+from src.ai.models import VOICE_ANSWER_MODEL
 from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers.cascade import CascadeSession
 from src.handlers.call_helpers.messages import revises_transcript
+from src.infrastructure.generation import generation_model_name
 from src.infrastructure.transcription import transcript_outruns_forwarded_speech
 from tests.e2e import fake_yandex
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ, attenuate, mix, rms, speech_like_pcm
@@ -143,7 +145,7 @@ async def test_native_session_runs_streaming_recognition_generation_and_synthesi
     assert done["response"]["output"][-1]["content"][0]["transcript"] == ANSWER
     assert synthesizer.streaming_requests[0].options.model == "livetts"
     request = harness.fake.requests[0]
-    assert request["model"] == "deepseek-v4.1-flash-1017"
+    assert request["model"] == generation_model_name(VOICE_ANSWER_MODEL)
     assert request["stream"] is True
     assert request["stream_options"] == {"include_usage": True}
     assert request["tools"][0]["function"]["name"] == "conversation_turn"
@@ -158,7 +160,7 @@ async def test_native_session_runs_streaming_recognition_generation_and_synthesi
     generation_costs = [
         (model, known) for category, model, _, _, known in harness.host.costs if category == CostCategoryEnum.PLAYGROUND
     ]
-    assert generation_costs == [("deepseek-v4.1-flash-1017", True)]
+    assert generation_costs == [(VOICE_ANSWER_MODEL, True)]
 
 
 async def test_native_tool_chain_consumes_the_actual_result_before_proposing_the_write(native_seams):

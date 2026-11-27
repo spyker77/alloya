@@ -1599,14 +1599,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
             }
 
         if analysis and analysis.usage:
-            await CostService.record_chat_completion(
+            await CostService.record_agent_usage(
                 self.call.workspace_id,
                 self.call.id,
                 CostCategoryEnum.POST_CALL_ANALYSIS,
                 POST_CALL_MODEL,
-                analysis.usage.input_tokens,
-                analysis.usage.output_tokens,
-                cached_tokens=analysis.usage.cache_read_tokens,
+                analysis.usage,
             )
 
         try:

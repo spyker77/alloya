@@ -66,14 +66,12 @@ async def detect_fraud_task(call_id: str) -> dict[str, Any]:
 
     if classification and classification.usage:
         usage = classification.usage
-        await CostService.record_chat_completion(
+        await CostService.record_agent_usage(
             workspace_id,
             call_uuid,
             CostCategoryEnum.FRAUD_DETECTION,
             FRAUD_MODEL,
-            usage.input_tokens,
-            usage.output_tokens,
-            cached_tokens=usage.cache_read_tokens,
+            usage,
         )
 
     if decision.flagged:

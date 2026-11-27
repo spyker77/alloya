@@ -12,7 +12,9 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import uuid4
 
+import httpx2
 import orjson
+from openai import APIError
 from openai.types.completion_usage import CompletionUsage
 from pydantic import ValidationError
 from pydantic_core import from_json
@@ -710,12 +712,17 @@ class CascadeSession:
             failure = CompletionFailureReasonEnum.GENERATION_PROVIDERS_EXHAUSTED
             error = "Generation providers unavailable"
             logger.exception(f"{self.host._cp_label} - generation providers unavailable")
-        except Exception:
+        except Exception as exc:
+            if isinstance(exc, EOFError):
+                reply.incomplete = not reply.spoken_text
             if reply.incomplete:
                 status = CompletionStatusEnum.INCOMPLETE
+            error = "Conversation generation failed"
             if body_timeout.expired():
                 failure = CompletionFailureReasonEnum.NATIVE_REPLY_DEADLINE_EXHAUSTED
-            error = "Conversation reply deadline exhausted" if failure is not None else "Conversation generation failed"
+                error = "Conversation reply deadline exhausted"
+            elif reply.spoken_text and isinstance(exc, (APIError, httpx2.RequestError, OSError, EOFError)):
+                failure = CompletionFailureReasonEnum.GENERATION_FAILED_AFTER_AUDIO
             logger.exception(f"{self.host._cp_label} - composed reply failed")
         finally:
             reply.completion_status = status
@@ -1004,8 +1011,8 @@ class CascadeSession:
         offered = {tool["function"]["name"] for tool in tools}
         attempt = GenerationAttempt(self.model)
 
-        def incomplete_decision() -> ValueError:
-            return ValueError(
+        def incomplete_details() -> str:
+            return (
                 f"Incomplete sentence decision: finish={finish!r} content_chars={len(content)} "
                 f"chunks={chunks} output_tokens={(attempt.usage or {}).get('output_tokens')} "
                 f"provider_id={provider_id!r}"
@@ -1094,7 +1101,7 @@ class CascadeSession:
                             finish = choice.finish_reason or finish
                             if finish is not None and finish not in ("tool_calls", "stop"):
                                 reply.incomplete = True
-                                raise incomplete_decision()
+                                raise ValueError(incomplete_details())
                             if operation_name not in ConversationFunctionEnum:
                                 continue
                             selected = ConversationFunctionEnum(operation_name)
@@ -1152,6 +1159,8 @@ class CascadeSession:
                             for sentence in sentences[len(queued) :]:
                                 queued.append(sentence)
                                 queue.put_nowait(sentence)
+                if finish is None:
+                    raise EOFError(incomplete_details())
                 if (
                     finish not in ("tool_calls", "stop")
                     or not content.strip()
@@ -1159,7 +1168,7 @@ class CascadeSession:
                     or operation is None
                 ):
                     reply.incomplete = True
-                    raise incomplete_decision()
+                    raise ValueError(incomplete_details())
                 completed = json.loads(
                     content,
                     object_pairs_hook=unique_decision_fields,

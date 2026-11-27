@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.reflection_agent import Guideline, ReflectionResult, reflection_agent
-from src.ai.models import DEDUP_MODEL, REFLECTION_MODEL
+from src.ai.models import DEDUP_MODEL, REFLECTION_MODEL, Unit, price_usage
 from src.ai.self_improve import MAX_ACTIVE_GUIDELINES, ReflectionRunResult
 from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.enums.billing import CostCategoryEnum
@@ -317,24 +317,26 @@ async def test_reflect_deduplicates_against_existing_guidelines(
     costs = list(await db_session.scalars(select(CostEvent).where(CostEvent.call_id == call.id)))
     assert len(costs) == 2
     by_category = {cost.category: cost for cost in costs}
-    for category, model, amount, input_tokens, cached_tokens, output_tokens in (
-        (CostCategoryEnum.SELF_LEARNING, REFLECTION_MODEL, 0.25494, 800, 200, 100),
-        (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 0.38241, 1200, 300, 150)
+    for category, model, input_tokens, cached_tokens, output_tokens in (
+        (CostCategoryEnum.SELF_LEARNING, REFLECTION_MODEL, 800, 200, 100),
+        (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 1200, 300, 150)
         if dedup_failure == "validation"
-        else (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 0.25494, 800, 200, 100),
+        else (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 800, 200, 100),
     ):
         cost = by_category[category]
         assert cost.source == model
         assert cost.workspace_id == assistant.workspace_id
         assert cost.currency is CurrencyEnum.RUB
         assert cost.detail["provider_currency"] == "RUB"
+        usage = {
+            Unit.INPUT_TEXT_TOKEN: input_tokens,
+            Unit.CACHED_INPUT_TEXT_TOKEN: cached_tokens,
+            Unit.OUTPUT_TEXT_TOKEN: output_tokens,
+        }
+        amount = price_usage(model, usage)
+        assert cost.detail["usage"] == usage
         assert cost.detail["provider_amount"] == pytest.approx(amount)
         assert cost.amount_minor == round(amount * 100)
-        assert cost.detail["usage"] == {
-            "input_text_token": input_tokens,
-            "cached_input_text_token": cached_tokens,
-            "output_text_token": output_tokens,
-        }
 
 
 async def test_reflect_skips_when_at_capacity(db_session, test_user, create_assistant, create_call):

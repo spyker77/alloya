@@ -56,11 +56,12 @@ class YandexChatModel(OpenAIChatModel):
     def _validate_completion(self, response: ChatCompletion) -> ChatCompletion:
         usage = response.usage
         if usage is not None and usage.completion_tokens is None:
-            prompt = usage.prompt_tokens or 0
-            total = usage.total_tokens or prompt
-            usage.prompt_tokens = prompt
-            usage.completion_tokens = max(0, total - prompt)
-            usage.total_tokens = max(total, prompt)
+            if usage.prompt_tokens is None or usage.total_tokens is None or usage.total_tokens < usage.prompt_tokens:
+                response.usage = None
+            else:
+                usage.completion_tokens = usage.total_tokens - usage.prompt_tokens
+        elif usage is not None and usage.total_tokens is None and usage.prompt_tokens is not None:
+            usage.total_tokens = usage.prompt_tokens + usage.completion_tokens
         return super()._validate_completion(response)
 
 

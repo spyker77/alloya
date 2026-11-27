@@ -118,11 +118,11 @@ the GitHub Secret and your local `secrets-prod.yaml`.
 
 ### Text model selection
 
-`backend/src/ai/models.py:TEXT_MODEL` selects `deepseek-v4.1-flash-1017` on Selectel
-in the application source. There is no model setting in Helm or the environment.
+Reverse the two model IDs on the `TEXT_MODEL_ORDER` line in
+`backend/src/ai/models.py` to switch the primary. The chart provisions credentials for both providers.
 The backend, workers and scheduler must use the same release image. Selectel
 requires `secrets.selectelApiKey`. Helm rejects a release with an empty key before rollout.
-Keep the Yandex credentials: recognition, synthesis, knowledge retrieval and the bounded live generation fallback use them.
+Yandex credentials also serve recognition, synthesis and knowledge retrieval.
 
 Drain active calls before an authorized model cutover and verify the selected
 model in every new process. A rollback uses the earlier application image and

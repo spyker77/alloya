@@ -6,16 +6,23 @@ from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.profiles import InlineDefsJsonSchemaTransformer
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from src.ai.models import MODEL_REGISTRY
+from src.ai.models import MODEL_REGISTRY, TEXT_MODEL_ORDER
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum
 from src.infrastructure.yandex import build_yandex_agent_model, get_yandex_vector_store_client, yandex_model_uri
 
 
 def generation_fallback(model: str) -> str | None:
-    if model == "deepseek-v4.1-flash-1017" and CONFIG.YANDEX_API_KEY and CONFIG.YANDEX_FOLDER_ID:
-        return "deepseek-v4.1-flash"
-    return None
+    primary, backup = TEXT_MODEL_ORDER
+    if model != primary:
+        return None
+    match MODEL_REGISTRY[backup].provider:
+        case ModelProviderEnum.YANDEX:
+            return backup if CONFIG.YANDEX_API_KEY and CONFIG.YANDEX_FOLDER_ID else None
+        case ModelProviderEnum.SELECTEL:
+            return backup if CONFIG.SELECTEL_API_KEY else None
+        case _:
+            raise ValueError("Unsupported fallback text provider")
 
 
 def is_retryable_generation_error(error: Exception) -> bool:
