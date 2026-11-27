@@ -143,7 +143,7 @@ async def test_native_session_runs_streaming_recognition_generation_and_synthesi
     assert done["response"]["output"][-1]["content"][0]["transcript"] == ANSWER
     assert synthesizer.streaming_requests[0].options.model == "livetts"
     request = harness.fake.requests[0]
-    assert request["model"] == "gpt://native-e2e-fake/deepseek-v4.1-flash"
+    assert request["model"] == "deepseek-v4.1-flash-1017"
     assert request["stream"] is True
     assert request["stream_options"] == {"include_usage": True}
     assert request["tools"][0]["function"]["name"] == "conversation_turn"
@@ -158,7 +158,7 @@ async def test_native_session_runs_streaming_recognition_generation_and_synthesi
     generation_costs = [
         (model, known) for category, model, _, _, known in harness.host.costs if category == CostCategoryEnum.PLAYGROUND
     ]
-    assert generation_costs == [("deepseek-v4.1-flash", True)]
+    assert generation_costs == [("deepseek-v4.1-flash-1017", True)]
 
 
 async def test_native_tool_chain_consumes_the_actual_result_before_proposing_the_write(native_seams):

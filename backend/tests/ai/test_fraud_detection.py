@@ -132,7 +132,7 @@ async def test_configured_fraud_task_preserves_source_evidence_and_role_cost(
     assert costs[0].source == FRAUD_MODEL
     assert costs[0].workspace_id == call.workspace_id
     multiple = len(requests)
-    assert costs[0].detail["provider_amount"] == pytest.approx(0.305 * multiple)
+    assert costs[0].detail["provider_amount"] == pytest.approx(0.25494 * multiple)
     assert costs[0].detail["usage"] == {
         "input_text_token": 800 * multiple,
         "cached_input_text_token": 200 * multiple,

@@ -8,7 +8,6 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from src.ai.agents.post_call_agent import post_call_agent
 from src.ai.call_analyst import analyze_post_call
-from src.ai.models import ENDING_MODEL, POST_CALL_MODEL
 from src.config import CONFIG
 from src.enums.telephony import (
     CallOutcomeEnum,
@@ -142,7 +141,7 @@ async def test_retrieval_and_agents_reuse_idle_connections_and_reopen_closed_pee
                 )
                 body = orjson.loads(await reader.readexactly(length))
                 query = body.get("query") or body["messages"][-1]["content"]
-                requests.append(query)
+                requests.append((query, body.get("model")))
                 payload = orjson.dumps(
                     {
                         "object": "vector_store.search_results.page",
@@ -184,11 +183,14 @@ async def test_retrieval_and_agents_reuse_idle_connections_and_reopen_closed_pee
                     assert agent_client.default_headers["x-data-logging-enabled"] == "false"
                     assert agent_client.default_headers["OpenAI-Project"] == CONFIG.YANDEX_FOLDER_ID
                     result = await agent_client.chat.completions.create(
-                        model=yandex.yandex_model_uri(ENDING_MODEL),
+                        model=yandex.yandex_model_uri("deepseek-v4.1-flash"),
                         messages=[{"role": "user", "content": "Спасибо, до свидания"}],
                     )
                     assert result.choices[0].message.tool_calls[0].function.arguments == '{"finished":true}'
-            assert requests == ["Сколько стоит?", "Спасибо, до свидания"]
+            assert requests == [
+                ("Сколько стоит?", None),
+                ("Спасибо, до свидания", f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"),
+            ]
             assert len(connections) == (2 if peer_closed else 1)
         finally:
             await asyncio.gather(*handlers)
@@ -208,6 +210,7 @@ async def test_a_completion_whose_usage_omits_output_tokens_still_returns_its_de
     output_tokens,
 ):
     def respond(request):
+        assert orjson.loads(request.content)["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
         arguments = {"action": "end", "confidence": 0.95, "actions": [], "pending_actions": []}
         return httpx2.Response(200, json=tool_call_completion(orjson.dumps(arguments).decode(), usage))
 
@@ -217,7 +220,7 @@ async def test_a_completion_whose_usage_omits_output_tokens_still_returns_its_de
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
     ) as client:
         monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=client))
-        with control_agent.override(model=yandex.build_yandex_agent_model(ENDING_MODEL)):
+        with control_agent.override(model=yandex.build_yandex_agent_model("deepseek-v4.1-flash")):
             outcome = await decide_action(
                 [MessageInput(speaker=SpeakerEnum.CALLER, content="Спасибо, до свидания!")],
                 [],
@@ -250,7 +253,7 @@ async def test_a_post_call_analysis_the_provider_wraps_in_a_schema_envelope_stil
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
     ) as client:
         monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=client))
-        with post_call_agent.override(model=yandex.build_yandex_agent_model(POST_CALL_MODEL)):
+        with post_call_agent.override(model=yandex.build_yandex_agent_model("deepseek-v4.1-flash")):
             result = await analyze_post_call(
                 [
                     MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -269,6 +272,7 @@ async def test_a_post_call_analysis_the_provider_wraps_in_a_schema_envelope_stil
         "Клиент уточнил стоимость педикюра. Ассистент назвал цену — 2500 рублей",
     )
     assert len(requests) == 1
+    assert orjson.loads(requests[0].content)["model"] == f"gpt://{CONFIG.YANDEX_FOLDER_ID}/deepseek-v4.1-flash"
     assert [point.model_dump() for point in result.mood_curve] == [{"caller_turn_index": 0, "score": 0.0}]
 
 

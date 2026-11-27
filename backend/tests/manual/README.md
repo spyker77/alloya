@@ -730,7 +730,7 @@ and fraud review uses `FRAUD_MODEL`.
 Reflection, fraud review and ingestion qualification (`KB_QUALIFIER_MODEL`) use
 agent-scoped low reasoning; ending and the factory default for other roles use none. A model-only
 override retains the agent's reasoning policy; override settings explicitly when comparing
-reasoning policies. All serving text roles derive from `ai/models.py:TEXT_MODEL`, currently Yandex DeepSeek V4.1 Flash.
+reasoning policies. All serving text roles derive from `ai/models.py:TEXT_MODEL`, currently Selectel DeepSeek V4.1 Flash 1017.
 Changing it requires a source change, matching backend/worker releases and qualification of background
 workflows as well as calls. Historical pricing and QA baselines still retain Alice. The historical factory and its `AGENT_MODEL_OVERRIDE` /
 `AGENT_PROVIDER_OVERRIDE` controls live only in `_agent_model.py:build_baseline_agent_model`;

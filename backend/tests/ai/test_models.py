@@ -122,14 +122,14 @@ def test_registry_ru_provider_rates_are_denominated_in_rubles():
         assert spec.currency is expected
 
 
-def test_the_shipped_voice_answer_model_is_the_registered_yandex_chat_model():
-    assert VOICE_ANSWER_MODEL == "deepseek-v4.1-flash"
+def test_the_shipped_voice_answer_model_is_the_registered_selectel_chat_model():
+    assert VOICE_ANSWER_MODEL == "deepseek-v4.1-flash-1017"
     assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].kind is ModelKind.CHAT
-    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].provider is ModelProviderEnum.YANDEX
+    assert MODEL_REGISTRY[VOICE_ANSWER_MODEL].provider is ModelProviderEnum.SELECTEL
     assert price_usage(
         VOICE_ANSWER_MODEL,
         {Unit.INPUT_TEXT_TOKEN: 1000, Unit.CACHED_INPUT_TEXT_TOKEN: 1000, Unit.OUTPUT_TEXT_TOKEN: 1000},
-    ) == pytest.approx(0.3 + 0.075 + 0.5)
+    ) == pytest.approx(0.2432 + 0.0587 + 0.4864)
 
 
 def test_the_default_call_stack_has_only_livetts_voices():

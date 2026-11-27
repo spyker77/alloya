@@ -318,10 +318,10 @@ async def test_reflect_deduplicates_against_existing_guidelines(
     assert len(costs) == 2
     by_category = {cost.category: cost for cost in costs}
     for category, model, amount, input_tokens, cached_tokens, output_tokens in (
-        (CostCategoryEnum.SELF_LEARNING, REFLECTION_MODEL, 0.305, 800, 200, 100),
-        (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 0.4575, 1200, 300, 150)
+        (CostCategoryEnum.SELF_LEARNING, REFLECTION_MODEL, 0.25494, 800, 200, 100),
+        (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 0.38241, 1200, 300, 150)
         if dedup_failure == "validation"
-        else (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 0.305, 800, 200, 100),
+        else (CostCategoryEnum.SELF_LEARNING_DEDUP, DEDUP_MODEL, 0.25494, 800, 200, 100),
     ):
         cost = by_category[category]
         assert cost.source == model

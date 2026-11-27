@@ -13,8 +13,8 @@ from src.infrastructure.yandex import build_yandex_agent_model, get_yandex_vecto
 
 
 def generation_fallback(model: str) -> str | None:
-    if model == "deepseek-v4.1-flash" and CONFIG.SELECTEL_API_KEY:
-        return "deepseek-v4.1-flash-1017"
+    if model == "deepseek-v4.1-flash-1017" and CONFIG.YANDEX_API_KEY and CONFIG.YANDEX_FOLDER_ID:
+        return "deepseek-v4.1-flash"
     return None
 
 

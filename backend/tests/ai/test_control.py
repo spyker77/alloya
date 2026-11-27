@@ -213,7 +213,7 @@ async def test_stalled_selection_reuses_frozen_request_within_original_deadline(
 
 
 async def test_primary_selection_keeps_its_full_budget_without_a_backup_key(monkeypatch):
-    monkeypatch.setattr(CONFIG, "SELECTEL_API_KEY", "")
+    monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", "")
     timeouts = []
     timeout = asyncio.timeout
 

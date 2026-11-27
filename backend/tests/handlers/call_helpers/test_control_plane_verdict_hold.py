@@ -181,7 +181,7 @@ async def test_cost_drain_joins_admitted_inference_before_its_persisted_usage(
             assert len(rows) == 2
             assert all(row.category == CostCategoryEnum.CONTROL_PLANE for row in rows)
             assert all(row.source == TEAM_MODEL for row in rows)
-            assert sorted(row.detail["provider_amount"] for row in rows) == pytest.approx([0.0135, 0.28])
+            assert sorted(row.detail["provider_amount"] for row in rows) == pytest.approx([0.0111872, 0.228608])
             assert sorted(row.detail["usage"]["input_text_token"] for row in rows) == [40, 900]
             assert all(not task.cancelled() for task in inferences)
         finally:
