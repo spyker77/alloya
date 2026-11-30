@@ -28,36 +28,58 @@ removed on that evidence. Keep recognition/query availability and overlapping re
 assessing a future model. Source hashes, optimistic oracles, callback tails, failures and replay limits:
 `output/streaming-eou-headroom-20261106/RESULTS.txt`.
 
-## Re-run the ladder sweep locally (no provider, no traffic needed)
+## Re-run the ladder sweep locally
 
-The endpoint schedule is decided offline, on this machine, in minutes. Production traffic is not an instrument
-for it and the synthesized bank only confirms a chosen schedule against the live provider. Score every voice
-family you can get: the 2026-09-17 sweep showed a first rung that is free on SpeechKit and OpenAI voices and
-costs 2–5 pp of false cuts on Gemini voices and on real human speech, so one engine's prosody is not evidence.
+Run each block from the repository root with uv and the [local environment](../../../../README.md#development-dashboard) configured. Scoring a retained corpus uses the local model and clips. Creating a corpus can call paid speech providers.
 
-```bash
-# 1. the fp32 model prod runs, out of the dev image (it is not in the repo)
-docker cp backend:/usr/local/share/alloya/smart-turn-v3.2.onnx backend/output/smart-turn-v3.2.onnx
-# 2. the self-labelled Russian corpora (Yandex TTS + STT, kopecks; cached under output/, reused afterwards)
-cd backend && PYTHONPATH=. uv run python -m tests.manual.smart_turn.ru_corpus --cache-dir output/ru-corpus
-PYTHONPATH=. uv run python -m tests.manual.smart_turn.ru_corpus --cache-dir output/ru-corpus-disfluent --disfluent
-# 3. the same lines voiced by other engines, labelled the same way (Gemini: 10 requests/min, ~12 min; OpenAI: ~2 min)
-PYTHONPATH=. uv run --with google-genai python -m tests.manual.smart_turn.voice_corpus --engine gemini --root output
-PYTHONPATH=. uv run python -m tests.manual.smart_turn.voice_corpus --engine openai --root output
-# 4. real human speech (English) and the pipecat Russian TTS rows: four eval shards, ~480 MB each
-mkdir -p output/stdata && for i in 0 1 2 3; do n=$(printf %05d $i); curl -L -o output/stdata/train-$n-of-00010.parquet \
-  https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-test/resolve/main/data/train-$n-of-00010.parquet; done
-# 5. the sweep the engine's constants define (60/360/660 ms rungs, 900 ms cap + 900 ms extension), per corpus
-PYTHONPATH=. uv run python -m tests.manual.smart_turn.tune --model output/smart-turn-v3.2.onnx \
-  --ru-cache-dir output/ru-corpus --policy-sweep --condition via-8k --holdout 0.5 --partial-rung-survival 1.0 0.10 0.03 \
-  --candidate 0.99,0.96,0.77 --candidate 0.97,0.96,0.77
-PYTHONPATH=. uv run --with pyarrow python -m tests.manual.smart_turn.tune --model output/smart-turn-v3.2.onnx \
-  --data-dir output/stdata --lang eng --policy-sweep --condition via-8k --partial-rung-survival 1.0 0.10 0.03 \
-  --candidate 0.99,0.96,0.77 --candidate 0.97,0.96,0.77
-# 6. the same clips through the telephony leg's level-2 suppressor and resampler:
-#    via-leg-none is the resampling control; via-leg adds suppression (not a complete SIP/PSTN replay)
-PYTHONPATH=. uv run python -m tests.manual.smart_turn.tune --model output/smart-turn-v3.2.onnx \
-  --ru-cache-dir output/ru-corpus --policy-sweep --condition via-leg --holdout 0.5 --partial-rung-survival 1.0 0.10 0.03
+Copy the pinned model from the running development backend:
+
+```sh
+mkdir -p backend/output && docker compose cp backend:/usr/local/share/alloya/smart-turn-v3.2.onnx backend/output/smart-turn-v3.2.onnx
+```
+
+To score the retained Russian clips over simulated 8 kHz audio, place their manifest and associated sample files in `backend/output/ru-corpus/`. The first command checks for that manifest. Without it the harness would start building a corpus.
+
+```sh
+test -f backend/output/ru-corpus/manifest.json && \
+  uv run --directory backend python -m tests.manual.smart_turn.tune --model output/smart-turn-v3.2.onnx \
+  --ru-cache-dir output/ru-corpus --policy-sweep --condition via-8k --holdout 0.5 \
+  --partial-rung-survival 1.0 0.10 0.03 --candidate 0.99,0.96,0.77 --candidate 0.97,0.96,0.77
+```
+
+For the same clips with the telephony preprocessing applied, change `--condition via-8k` to `--condition via-leg`. Use `via-leg-none` for the resampling control. Neither measures a complete telephone call.
+
+**Generating new Russian clips costs provider credits.** These commands synthesize and label the fluent and disfluent corpora using Yandex credentials. For extra speakers, Gemini or OpenAI supplies the voice and Yandex labels the audio. Choose the sources needed for your comparison.
+
+```sh
+make manual M=smart_turn.ru_corpus ARGS="--cache-dir output/ru-corpus"
+make manual M=smart_turn.ru_corpus ARGS="--cache-dir output/ru-corpus-disfluent --disfluent"
+```
+
+For Gemini (requires `GOOGLE_API_KEY`):
+
+```sh
+uv run --directory backend --with google-genai python -m tests.manual.smart_turn.voice_corpus --engine gemini --root output
+```
+
+For OpenAI (requires `OPENAI_API_KEY`):
+
+```sh
+make manual M=smart_turn.voice_corpus ARGS="--engine openai --root output"
+```
+
+To reproduce the public English comparison, download the four evaluation shards (about 480 MB each) and score them with PyArrow:
+
+```sh
+mkdir -p backend/output/stdata && (
+  cd backend/output/stdata || exit 1
+  for i in 0 1 2 3; do
+    shard=$(printf 'train-%05d-of-00010.parquet' "$i")
+    curl -fL -o "$shard" "https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-test/resolve/main/data/$shard" || exit 1
+  done
+) && uv run --directory backend --with pyarrow python -m tests.manual.smart_turn.tune --model output/smart-turn-v3.2.onnx \
+  --data-dir output/stdata --lang eng --policy-sweep --condition via-8k \
+  --partial-rung-survival 1.0 0.10 0.03 --candidate 0.99,0.96,0.77 --candidate 0.97,0.96,0.77
 ```
 
 The `shipping` control row reads the current `EOU_RUNG_THRESHOLDS` default from `config.py`, so the table always
@@ -70,7 +92,7 @@ closed, which the engine commits at 1.8 s when the last verdict was below the la
 ## The three-rung schedule — measured 2026-09-17
 
 `EOU_RUNG_THRESHOLDS = (0.97, 0.96, 0.77)`, decided with the recipe above on ten corpora and confirmed on two
-banks; the full tables and the two banks are in `docs/quality.md` («The endpoint schedule», 2026-09-17). The
+banks; the full tables and the two banks are in the [September endpointing measurements](../../../../docs/history/quality-2026-09-19.md#the-endpoint-schedule-a-real-first-rung-and-a-third-rung-decided-offline-on-ten-corpora--2026-09-17). The
 short form, holdout mean delay / cap rate / realistic false cuts, shipping `(0.99, 0.96)` → `(0.97, 0.96, 0.77)`:
 SpeechKit fluent 922 → 616 ms / 37.5 → 20.8% / 0.1 → 1.0%; OpenAI fluent 897 → 534 / 33.3 → 8.3 / 0.1 → 0.5;
 Gemini 3.1 fluent 390 → 240 / 4.2 → 4.2 / 1.0 → 5.8; real human English 573 → 291 / 13.5 → 6.1 / 0.3 → 2.1.
@@ -86,8 +108,7 @@ corpora the shipped schedule's realistic false-cut rate moves by at most 0.6 pp 
 human English 2.1 → 2.0%, several corpora lower) and cap rates by a few points either way, so the leg is not a
 population shift and no per-leg schedule or pre-suppression scoring followed. The 2026-09-15 open-verb clip is
 real but singular: the level-2 suppressor alone lifts «Мы занимаемся…» from 0.716 to 0.980 at the 360 ms lead
-(canceller alone 0.650, plain 8 kHz 0.755, μ-law hop −0.014). Full tables in `docs/quality.md` («The carrier
-leg, replicated offline»). Real PSTN audio (codec tails, line noise, surviving echo) is the part this cannot
+(canceller alone 0.650, plain 8 kHz 0.755, μ-law hop −0.014). The [carrier-leg tables](../../../../docs/history/quality-2026-09-19.md#the-carrier-leg-replicated-offline--2026-09-17) record the full comparison. Real PSTN audio (codec tails, line noise, surviving echo) is the part this cannot
 produce.
 
 ## Why (what was proven)
@@ -489,7 +510,7 @@ uv venv /tmp/stvenv --python 3.12 && uv pip install --python /tmp/stvenv/bin/pyt
 # model (BSD-2 weights):
 # the fp32 export — the int8 "-cpu" one measured far worse on RU telephony (see above):
 curl -L -o /tmp/smart-turn-v3.2.onnx \
-  https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-gpu.onnx
+  https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-gpu.onnx
 # eval data (ungated; ~480MB/shard, a few shards is plenty — RU/human are spread across all):
 mkdir -p /tmp/stdata && for i in 0 1 2 3; do n=$(printf %05d $i); curl -L -o /tmp/stdata/train-$n-of-00010.parquet \
   https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-test/resolve/main/data/train-$n-of-00010.parquet; done

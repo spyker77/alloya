@@ -7,14 +7,17 @@ from httpx2 import ASGITransport, AsyncClient
 
 from src.api.assistants import router as assistants_router
 from src.api.knowledge import router as knowledge_router
+from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
-from src.infrastructure.storage import save_file
+from src.infrastructure.storage import get_storage, save_file
 from src.middleware import setup_exception_handlers
 from src.models.knowledge_document import KnowledgeDocument
-from src.security.auth import ActiveWorkspace, require_workspace_admin, require_workspace_member
+from src.security.auth import EMAIL_NOT_VERIFIED, ActiveWorkspace, require_workspace_admin, require_workspace_member
+from src.services.api_key import APIKeyService
 from src.services.assistant import AssistantService, get_assistant_service
 from src.services.knowledge import MAX_FILE_SIZE, KnowledgeDeletionError, KnowledgeService, get_knowledge_service
+from src.services.user import UserService
 
 
 async def test_list_documents_empty(test_client, auth_headers):
@@ -26,22 +29,46 @@ async def test_list_documents_empty(test_client, auth_headers):
     assert data["total"] == 0
 
 
-async def test_upload_document_success(test_client, auth_headers):
-    with patch("src.api.knowledge.process_knowledge_document_task") as mock_task:
-        mock_task.kiq = AsyncMock()
+@pytest.mark.parametrize("use_api_key", [False, True], ids=["session", "workspace-key"])
+async def test_upload_requires_verified_admin(test_client, db_session, create_test_user, auth_headers_for, use_api_key):
+    admin = await create_test_user(workspace_role=WorkspaceRoleEnum.ADMIN, email_verified=False)
+    if use_api_key:
+        _, key = await APIKeyService(db_session).create_api_key(
+            admin.workspace_id,
+            "Knowledge",
+            admin.user.id,
+            role=WorkspaceRoleEnum.ADMIN,
+        )
+        headers = {"X-API-Key": key}
+    else:
+        headers = auth_headers_for(admin)
+    files = {"file": ("test.pdf", b"%PDF-1.4\nTest PDF content", "application/pdf")}
 
-        pdf_content = b"%PDF-1.4\nTest PDF content"
-        files = {"file": ("test.pdf", pdf_content, "application/pdf")}
+    with patch("src.api.knowledge.process_knowledge_document_task.kiq", new_callable=AsyncMock) as enqueue:
+        refused = await test_client.post("/knowledge", files=files, headers=headers)
+        assert refused.status_code == 403
+        assert refused.json()["error"]["code"] == EMAIL_NOT_VERIFIED
+        listing = await test_client.get("/knowledge", headers=headers)
+        assert listing.status_code == 200
+        assert listing.json()["total"] == 0
+        async with get_storage() as storage:
+            objects = await storage.list_objects_v2(
+                Bucket=CONFIG.STORAGE_BUCKET, Prefix=f"knowledge/{admin.workspace_id}/"
+            )
+        assert not objects.get("Contents")
+        enqueue.assert_not_awaited()
 
-        response = await test_client.post("/knowledge", files=files, headers=auth_headers)
+        token = UserService(db_session).create_verification_token(admin.user)
+        confirmed = await test_client.post("/auth/verify-email", json={"token": token})
+        assert confirmed.status_code == 200
+        uploaded = await test_client.post("/knowledge", files=files, headers=headers)
 
-        assert response.status_code == 201
-        data = response.json()
-        assert data["filename"] == "test.pdf"
-        assert data["original_filename"] == "test.pdf"
-        assert data["content_type"] == "application/pdf"
-        assert data["status"] == "processing"
-        mock_task.kiq.assert_called_once()
+    assert uploaded.status_code == 201
+    data = uploaded.json()
+    assert data["filename"] == data["original_filename"] == "test.pdf"
+    assert data["content_type"] == "application/pdf"
+    assert data["status"] == "processing"
+    enqueue.assert_awaited_once_with(data["id"], str(admin.workspace_id))
 
 
 async def test_upload_document_unsupported_type(test_client, auth_headers):

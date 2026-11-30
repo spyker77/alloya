@@ -87,7 +87,7 @@ export const calls_handover_teammate_label = (): string => 'Смена спец�
 export const calls_handover_teammate_note = (): string => 'Дальше отвечает другой ассистент';
 export const verify_banner_heading = (): string => 'Подтвердите адрес почты';
 export const verify_banner_body = (p: { email: string }): string =>
-	`Мы отправили письмо на ${p.email}. Пока адрес не подтверждён, звонки на реальные номера, аренда номеров и оплата недоступны.`;
+	`Мы отправили письмо на ${p.email}. Подтвердите почту, чтобы загружать документы, звонить на реальные номера, арендовать номера и оплачивать услуги.`;
 export const verify_banner_cta = (): string => 'Отправить письмо ещё раз';
 export const verify_banner_sending = (): string => 'Отправляем…';
 export const verify_banner_sent = (): string => 'Письмо отправлено — проверьте почту.';

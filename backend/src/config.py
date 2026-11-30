@@ -24,7 +24,6 @@ class Config(BaseSettings):
     YCLIENTS_BASE_URL: str = Field(default="https://api.yclients.com")
     SPEECHKIT_STT_ENDPOINT: str = Field(default="stt.api.cloud.yandex.net:443")
     SPEECHKIT_TLS: bool = Field(default=True)
-    TIMEWEB_AI_API_KEY: str = Field(default="")
     OPENROUTER_API_KEY: str = Field(default="")
     GOOGLE_API_KEY: str = Field(default="")
 

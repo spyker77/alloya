@@ -1,6 +1,5 @@
 import asyncio
 from datetime import timedelta
-from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -19,6 +18,7 @@ from src.infrastructure.storage import (
     save_file,
 )
 from src.utils.time_utils import utcnow
+from tests.e2e.audio import CALLER_RECORDING
 
 
 async def test_init_storage_applies_recording_lifecycle():
@@ -41,8 +41,7 @@ def test_recording_keys_live_under_the_lifecycle_prefix():
 
 async def test_save_and_get_file():
     key = f"{uuid4()}.mp3"
-    test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
-    audio_data = test_audio_path.read_bytes()
+    audio_data = CALLER_RECORDING.read_bytes()
 
     result_key = await save_file(key, audio_data, content_type="audio/mpeg")
     assert result_key == key
@@ -62,8 +61,7 @@ async def test_get_file_not_found():
 
 async def test_get_file_url():
     key = f"{uuid4()}.mp3"
-    test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
-    audio_data = test_audio_path.read_bytes()
+    audio_data = CALLER_RECORDING.read_bytes()
 
     await save_file(key, audio_data, content_type="audio/mpeg")
 
@@ -84,8 +82,7 @@ async def test_get_file_url_not_found():
 
 async def test_delete_file():
     key = f"{uuid4()}.mp3"
-    test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
-    audio_data = test_audio_path.read_bytes()
+    audio_data = CALLER_RECORDING.read_bytes()
 
     await save_file(key, audio_data, content_type="audio/mpeg")
 
@@ -106,8 +103,7 @@ async def test_delete_file_not_found():
 
 async def test_get_file_url_with_custom_expiry():
     key = f"{uuid4()}.mp3"
-    test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
-    audio_data = test_audio_path.read_bytes()
+    audio_data = CALLER_RECORDING.read_bytes()
 
     await save_file(key, audio_data, content_type="audio/mpeg")
 
@@ -120,7 +116,7 @@ async def test_get_file_url_with_custom_expiry():
 
 async def test_get_file_url_is_direct_and_fetchable():
     key = f"{uuid4()}.mp3"
-    audio_data = (Path(__file__).parent.parent / "test-audio.mp3").read_bytes()
+    audio_data = CALLER_RECORDING.read_bytes()
     await save_file(key, audio_data, content_type="audio/mpeg")
 
     url = await get_file_url(key, expires_in=3600)
@@ -139,7 +135,7 @@ async def test_get_file_url_signs_against_public_endpoint(monkeypatch):
     public = "https://storage.example.com"
     monkeypatch.setattr(CONFIG, "STORAGE_PUBLIC_ENDPOINT", public)
     key = f"{uuid4()}.mp3"
-    audio_data = (Path(__file__).parent.parent / "test-audio.mp3").read_bytes()
+    audio_data = CALLER_RECORDING.read_bytes()
     await save_file(key, audio_data, content_type="audio/mpeg")
 
     url = await get_file_url(key, expires_in=3600)
@@ -183,7 +179,7 @@ async def test_presigned_recordings_enforce_signature_expiry_and_method(monkeypa
 
 async def test_recording_seek_returns_exact_ranges_and_content_type():
     key = recording_storage_key(uuid4())
-    data = (Path(__file__).parent.parent / "test-audio.mp3").read_bytes()
+    data = CALLER_RECORDING.read_bytes()
     await save_file(key, data, "audio/mpeg")
     url = await get_file_url(key)
     assert url is not None

@@ -1,7 +1,9 @@
 import array
 import math
 import struct
+from pathlib import Path
 
+CALLER_RECORDING = Path(__file__).with_name("caller-phrase.mp3")
 SAMPLE_RATE = 8000
 FRAME_MS = 20
 VOICE_BASE_HZ = 120

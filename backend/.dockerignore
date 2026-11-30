@@ -2,6 +2,10 @@
 .git/
 .gitignore
 
+# Local configuration
+**/.env
+**/.env.*
+
 # Python
 **/__pycache__/
 **/*.py[cod]

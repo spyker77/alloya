@@ -8,7 +8,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -195,6 +194,7 @@ from tests._transcript import clip_recognizer
 from tests._webhook_receiver import Receiver
 from tests.billing._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
 from tests.billing._money_world import money_inputs
+from tests.e2e.audio import CALLER_RECORDING
 from tests.e2e.fake_speechkit import FakeSynthesizer
 from tests.handlers import _parity, _replay
 from tests.handlers._factories import DrivenClock, drain_handlers, make_assistant_config, make_call_handler
@@ -1065,7 +1065,7 @@ async def create_call(db_session, test_user):
 
         if with_recording:
             recording_key = f"{call.id}.mp3"
-            recording_data = (Path(__file__).parent / "test-audio.mp3").read_bytes()
+            recording_data = CALLER_RECORDING.read_bytes()
             await save_file(recording_key, recording_data, content_type="audio/mpeg")
             call.recording_key = recording_key
             await db_session.commit()

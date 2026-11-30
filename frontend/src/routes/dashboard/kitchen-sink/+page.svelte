@@ -1032,8 +1032,7 @@
 						</p>
 					</div>
 					<NoticeBanner variant="warning" icon={Mail} title="Подтвердите адрес почты">
-						Мы отправили письмо на administrator@example.invalid. Пока адрес не подтверждён, звонки на реальные номера,
-						аренда номеров и оплата недоступны.
+						{m.verify_banner_body({ email: 'administrator@example.invalid' })}
 						{#snippet actions()}
 							<Button variant="outline" size="sm">Отправить письмо ещё раз</Button>
 						{/snippet}

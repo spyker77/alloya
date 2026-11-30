@@ -24,7 +24,7 @@ from collections import Counter
 import orjson
 from pydantic_ai import capture_run_messages
 from pydantic_ai.messages import ModelResponse, ToolCallPart
-from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
+from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.settings import ModelSettings
 
 from src.ai.agents.dedup_agent import dedup_agent
@@ -41,10 +41,10 @@ from src.handlers.call_helpers.messages import ACTION_SUMMARIES, MessageBuilder,
 from src.handlers.call_helpers.readback import CallbackTerms
 from src.infrastructure.generation import build_agent_model
 from src.infrastructure.openrouter import get_openrouter_provider
-from src.infrastructure.timeweb import get_timeweb_provider
 from src.infrastructure.yandex import build_yandex_agent_model
 from src.schemas.call import ActionOutcome
 from src.schemas.role_config import ROLE_CONFIGS
+from tests.manual._agent_model import BASELINE_CHAT_MODEL
 from tests.manual._judge import (
     JUDGE_MODEL,
     JUDGE_VERSION,
@@ -1656,18 +1656,8 @@ def _print_judge_summary() -> None:
 def _build_model(provider: str, model_id: str):
     if provider == "configured":
         return build_agent_model(model_id)
-    settings = ModelSettings(temperature=0.0)
-
     if provider == "openrouter":
-        return OpenAIChatModel(model_id, provider=get_openrouter_provider(), settings=settings)
-
-    if provider == "timeweb":
-        return OpenAIChatModel(
-            model_id,
-            provider=get_timeweb_provider(),
-            settings=OpenAIChatModelSettings(temperature=0.0, openai_reasoning_effort="none"),
-        )
-
+        return OpenAIChatModel(model_id, provider=get_openrouter_provider(), settings=ModelSettings(temperature=0.0))
     return build_yandex_agent_model(model_id)
 
 
@@ -1681,7 +1671,7 @@ async def main():
     )
     parser.add_argument(
         "--provider",
-        choices=["configured", "yandex", "openrouter", "timeweb"],
+        choices=["configured", "yandex", "openrouter"],
         default="configured",
         help="LLM provider for the agents under test (default: configured — serving role models). "
         "Other providers are for cross-model comparison only and require their respective API keys.",
@@ -1691,7 +1681,7 @@ async def main():
         default=None,
         help=f"Model id to test. Configured uses role models: {POST_CALL_MODEL} for post-call, "
         f"{REFLECTION_MODEL} for reflection, {DEDUP_MODEL} for deduplication. Other defaults: "
-        f"{JUDGE_MODEL} (openrouter), yandex/yandexgpt-pro-5.1 (timeweb)",
+        f"{JUDGE_MODEL} (openrouter), {BASELINE_CHAT_MODEL} (yandex)",
     )
     parser.add_argument(
         "--repeats",
@@ -1703,13 +1693,10 @@ async def main():
     args = parser.parse_args()
 
     if args.provider == "openrouter" and not CONFIG.OPENROUTER_API_KEY:
-        print("OPENROUTER_API_KEY not set. Cross-model evals only — add it to backend/.env if you need this provider.")
-        sys.exit(1)
-    if args.provider == "timeweb" and not CONFIG.TIMEWEB_AI_API_KEY:
-        print("TIMEWEB_AI_API_KEY not set. Add it to backend/.env")
+        print("Set OPENROUTER_API_KEY in the repository-root .env to evaluate OpenRouter models.")
         sys.exit(1)
     if args.provider == "yandex" and not (CONFIG.YANDEX_API_KEY and CONFIG.YANDEX_FOLDER_ID):
-        print("YANDEX_API_KEY / YANDEX_FOLDER_ID not set. Add them to backend/.env")
+        print("Set YANDEX_API_KEY and YANDEX_FOLDER_ID in the repository-root .env to evaluate Yandex models.")
         sys.exit(1)
 
     global _JUDGE_ENABLED, _REPEATS
@@ -1720,8 +1707,7 @@ async def main():
 
     default_models = {
         "openrouter": JUDGE_MODEL,
-        "timeweb": "yandex/yandexgpt-pro-5.1",
-        "yandex": "deepseek-v4.1-flash",
+        "yandex": BASELINE_CHAT_MODEL,
         "configured": TEXT_MODEL,
     }
     model_id = args.model or default_models[args.provider]

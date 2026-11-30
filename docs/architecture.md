@@ -1,29 +1,39 @@
 # Architecture reference
 
-Browser audio reaches the FastAPI backend over an authenticated WebSocket. Telephone audio arrives through the LiveKit SIP bridge. One backend instance owns each active conversation. Taskiq workers originate queued calls and handle background work such as document indexing and post-call reflection. PostgreSQL holds workspace and call state. Object storage holds recordings and original uploads. [Deployment topology](../deploy/README.md) · [Why the application is a modular monolith](../README.md#modular-monolith-not-microservices--and-why)
+## Where a call runs
+
+Browser audio enters through an authenticated WebSocket. Telephone audio reaches the same backend through a LiveKit SIP server on a public VM and a private bridge into Kubernetes. One backend instance owns the live conversation. Workers handle document indexing, outbound dialing and optional learning from completed calls. [System diagram](../README.md#tech-stack) · [Call handler](../backend/src/handlers/call.py) · [Media deployment](../deploy/livekit/README.md)
+
+A caller can give a name, phone number or address in any turn. We keep production speech recognition, text generation and synthesis in Russia so that even a provider outage keeps the conversation on the same domestic route. That choice costs more per token than using DeepSeek’s direct API. Russian law restricts database operations when collecting personal data and separately regulates transfers abroad. Keeping inference domestic is how we chose to handle those constraints. [Production data flows](../COMPLIANCE.md#обработчики-персональных-данных-поручение-обработки) · [Configured provider rates](../backend/src/ai/models.py) · [DeepSeek direct pricing](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ## Why a voice cascade
 
-Suppose a caller interrupts “Shall I call you at three?” with “Four instead.” The assistant should yield the floor, read back the revised time and wait for consent before booking. In аллоя, the media connection stays open in both directions throughout. The application decides when a caller turn is ready, which reply may speak and which action may run.
+A caller can change “three o’clock” to “four” while the assistant is speaking. The turn controller listens during playback and can stop the old reply. DeepSeek receives the accepted transcript, so any distinction between a quiet acknowledgment and a correction has to survive recognition. The assistant reads back the revised time and waits for consent before scheduling. [Turn-taking and echo](voice.md#turn-taking-and-echo)
 
 ```mermaid
+---
+config:
+  flowchart:
+    nodeSpacing: 20
+    rankSpacing: 28
+    padding: 10
+---
 flowchart TD
-    media["Browser or SIP caller"] --> turn["Streaming recognition and turn control"]
-    turn -->|Solo| reply["DeepSeek turn decision"]
-    turn -->|Team| roster["Select the answering specialist"]
-    roster -->|Confirmed speaker| reply
-    turn -.->|Prefetch| kb["Knowledge search"]
-    kb -->|Matching evidence| reply
-    reply -->|Admitted speech| playback["LiveTTS and playback"]
-    playback -->|Audio| media
-    reply -->|Validated proposal| action["Callback service or tool dispatcher"]
+    accTitle: How a caller’s turn becomes speech or an action
+    accDescr: SpeechKit recognizes the caller. A solo assistant answers directly. A team first selects a specialist. The backend streams validated answer text to LiveTTS and checks permissions and any required consent before running an action.
+    turn["Speech recognition<br/>and end-of-turn detection"]
+    turn -->|Solo| reply["DeepSeek generates<br/>a reply"]
+    turn -->|Team| route["Select a specialist"]
+    route --> reply
+    reply -->|Validated text| speech["LiveTTS speaks<br/>to the caller"]
+    reply -->|Action request| action["Run the action<br/>if authorized"]
 ```
 
-**Where time is saved.** A document search can start while caller input is being settled. Its result is reusable only for the matching question, assistant and store. For an eligible answer, synthesis can start on the first validated sentence while generation continues. A correction can retire the old reply. On SIP, a small local classifier compares incoming audio with the assistant’s playback. Together with a speech detector it helps the bridge tell a caller’s interruption from its own echo. [Acoustic model and training recipe](../backend/tests/manual/caller_presence/README.md) · [Generation and retrieval](voice.md#native-conversation-runtime) · [Turn-taking and echo](voice.md#turn-taking-and-echo)
+To reduce the wait for an answer, document search can start before the caller’s turn ends. Results are reusable only for the same question, assistant and store. Eligible answers can start synthesis after the first validated sentence. The dispatcher checks a specialist’s permissions before calling an external tool. The callback service handles scheduling separately. [Generation and retrieval](voice.md#native-conversation-runtime) · [Tool execution](actions.md#execution-authority-and-outcomes)
 
-**Why separate speech from actions?** In a September probe of Yandex `speech-realtime-260528`, both forced-search variants produced audio whose transcript narrated `file_search` JSON. A team-call trace also caught a narrated search cut off halfway through its arguments. The old handler suppressed suspect audio and refused narrated writes. With the cascade, the application sends admitted answer text to synthesis and dispatches tool requests separately. [Retired output handler](https://github.com/spyker77/alloya/blob/8e588595b930ae4ff13b6a5b4ae9fcb47144ceba/backend/src/handlers/call_helpers/response_output.py#L308-L367) · [Recorded provider behavior](../backend/tests/manual/PROVIDER_FACTS.md)
+In two forced-search variants, our early Yandex speech-to-speech integration spoke the arguments to `file_search`. In a separate set of 26 search exchanges with Yandex Speech Realtime Max TTS Live, our handler counted a spoken promise to search as the answer and discarded the actual result. In the cascade, only admitted answer text goes to synthesis, and retrieved passages return to the assistant as evidence for its reply. [Retired output handler](https://github.com/spyker77/alloya/blob/8e588595b930ae4ff13b6a5b4ae9fcb47144ceba/backend/src/handlers/call_helpers/response_output.py#L308-L367) · [Provider evidence](../backend/tests/manual/PROVIDER_FACTS.md)
 
-A separate failure involved Yandex Speech Realtime Max TTS Live. In 26 recorded search exchanges, the caller heard a promise to look something up. Our integration counted that speech as the answer and discarded the follow-up containing the result. On 23 November 2026 we compared that archived integration (`8e588595`) with the cascade (`eaf515a1`) on price and callback tasks.
+On 23 November 2026 we replayed price, correction and withdrawal scenarios against the archived Max integration (`8e588595`) and the cascade (`eaf515a1`).
 
 | Matched Russian calls | Cascade | Yandex Max integration |
 | --- | --- | --- |
@@ -31,44 +41,94 @@ A separate failure involved Yandex Speech Realtime Max TTS Live. In 26 recorded 
 | Corrected callback at 16:00 after consent | 4/4 | 0/4 |
 | Callbacks booked after withdrawal | 0/4 | 0/4 |
 
-The comparison covered 24 calls across three scenarios, with two repetitions per system and leg. Two extra attempts were retained outside the comparison. The price was fixed in the instructions. We measured the end of the currency word on the receiver audio, checked simulated receipts on the browser leg and inspected bookings in the internal SIP test database.
+Two repetitions per scenario, system and transport gave 24 matched calls. Two extra attempts were outside the comparison. The instructions supplied the price. We timed the last word of the price on receiver audio and checked the simulated browser receipt or the booking in the internal SIP test database.
 
-**What still costs time.** Recognition, the first useful generated sentence and synthesis can each delay the answer. On the 10 November RU SIP benchmark, useful speech began a median **2.68 s** after the question and the required phrase finished at **5.27 s**. Timing covers 398 of 440 question opportunities, restricted to complete, grounded answers. Across all 380 calls, 323 passed the strict scoring criteria. Loud café speech remained a failure case. [Benchmark data](../frontend/src/lib/data/turn-taking-benchmark.ts) · [How delivery is measured](voice.md#measurement)
+### Call measurements
 
-**Teams add a decision before the answer.** On an ordinary team turn, generation waits for the roster selector even when the current specialist keeps the call. Solo skips that step. On one local dentistry call the elapsed time from caller-turn commit to the recorded handoff was 2.92 s for Вера and 2.98 s for Денис. This includes the work between commit and handoff. In a separate synthetic Chrome comparison, faster hosting for both selection and generation brought the first voice on the price question from 6.94–7.41 s to 5.24–5.54 s across two calls per configuration. The faster route required a QA stream adapter. These browser observations leave RU SIP performance open. [Team routing and authority](voice.md#teams-and-caller-actions)
+On 10 November 2026, 323 of 380 internal SIP calls in the Russian QA environment passed strict scoring. The timing sample covered 398 of 440 question opportunities. For complete, grounded answers, median time from the end of the question to useful speech was **2.68 s** and to the end of the required phrase **5.27 s**. In the loud café condition the caller stayed silent, yet the assistant answered a bystander in 14 of 20 calls. [Benchmark data and denominators](../frontend/src/lib/data/turn-taking-benchmark.ts) · [Measurement method](voice.md#measurement)
 
-**What simultaneous listening buys.** A caller saying «угу» over a price may want the assistant to continue. «Нет, в четыре» changes the request. GPT-Live-1.1 receives the caller’s voice and timing while it speaks. In аллоя the turn controller monitors playback and incoming speech, and the answering model receives the accepted transcript. In a direct synthetic GPT-Live test, the first session promised a transfer without requesting one. A second issued a delegation and the harness opened the specialist’s voice session. Neither run exercised our media handlers or callback service. [OpenAI model description](https://developers.openai.com/api/docs/models/gpt-live-1.1) · [Turn-taking and echo](voice.md#turn-taking-and-echo)
+### Why Python owns the media loop
 
-In two internal SIP replays with read-back echo, SpeechKit recognized «не перезванивайте» as «перезвоните». The first reversal appeared in recognition. The assistant asked for confirmation again and neither call created a callback. The browser replay preserved the withdrawal.
+Python schedules 20 ms audio frames. WebRTC processes noise, ONNX Runtime runs the speech gate and libsoxr resamples audio. Across three synthetic runs on one Linux arm64 Docker CPU, all 22,500 frames at 50 concurrent streams started within one frame period. At 100 streams, 104–115 of 15,000 frames per run started more than 20 ms late. That gives us a workload to profile before moving more code into a native extension. Transport, end-of-turn inference and provider waits were outside this measurement. [Frame benchmark](../backend/tests/manual/bench_frame_processing.py)
+
+Run from the backend directory with its Python dependencies and configured speech-gate model installed.
+
+```sh
+python -m tests.manual.bench_frame_processing --iters 1000 --seconds 3 --levels 50 100
+```
+
+### What makes a team answer faster?
+
+A handoff changes the voice and tool permissions together. In the workshop call, Denis can quote a price and Vera can check the order. The app binds each reply to the specialist and caller turn that started it. If the caller corrects the request before a handoff completes, the old reply loses permission to speak or start a tool call. [Workshop recording and receipts](audio/workshop-call.md) · [Handoff tests on both transports](../backend/tests/handlers/call_helpers/test_control_plane_team_parity.py)
+
+**Why keep a separate specialist selector?** Letting the current specialist answer directly saved 1.98 s on the first correction replayed over SIP in the Russian QA environment. With run order reversed, generation started 1.47 s earlier, yet the caller heard the complete corrected price at 8.44 s versus 8.49 s. The saving at the receiver was too inconsistent to change the routing design. Separate controls also exposed a consent failure under both designs when a bystander agreed to a callback. [Routing comparison](../backend/tests/manual/PROVIDER_FACTS.md) · [Serving contract](voice.md#teams-and-caller-actions)
+
+**What would justify a different runtime?** In a Gemini Live prototype, a new session initially treated its predecessor’s words as its own and omitted Denis’s introduction on both transports. Attributing earlier replies to the previous specialist restored the introduction. In four further matched browser/internal SIP pairs with distinct specialist voices, Gemini delivered the corrected 3,600 ₽ **0.80–1.92 s earlier** than the cascade in every pair. These trials ran on one workstation, with permissions and callback consent still enforced by the application. [Distinct-voice and delegation experiments](../backend/tests/manual/PROVIDER_FACTS.md)
+
+<details>
+<summary>Receiver timings from the continuous-voice and distinct-voice pilots</summary>
+
+On 26 November 2026 we timed the last numeral on receiver audio after the caller asked for two diagnostics and then corrected the quantity to three. Each cell is one browser and one internal SIP observation on the same workstation. The cascade switched voices. The three prototypes kept one voice across roles and used different delegation mechanisms.
+
+| System | First quote, 2,400 ₽ (browser / SIP) | Correction, 3,600 ₽ (browser / SIP) |
+| --- | --- | --- |
+| аллоя cascade | 7.12 / 8.14 s | 10.20 / 9.02 s |
+| GPT-Live-1.1, managed delegation at low reasoning effort | 8.64 / 7.92 s | 7.52 / 6.14 s |
+| Gemini 3.8 Live, direct tool selection | 3.26 / 5.19 s | 2.44 / 3.58 s |
+| Eleven Realtime v1 Mini, direct tool selection | 4.46 / 4.60 s | 4.16 / 4.18 s |
+
+In the 28 November pilot with distinct voices, each cell again represents one browser and one internal SIP observation. The name column measures the end of Denis’s introduction.
+
+| System and history supplied | Name (browser / SIP) | 2,400 ₽ (browser / SIP) | 3,600 ₽ (browser / SIP) |
+| --- | --- | --- | --- |
+| Cascade | 3.91 / 6.28 s | 7.14 / 9.40 s | 5.72 / 7.98 s |
+| Gemini, previous replies attributed to itself | Omitted on both | 5.76 / 5.48 s | 4.44 / 4.90 s |
+| Gemini, previous replies attributed to the other specialist | 3.15 / 3.40 s | 6.64 / 6.35 s | 3.50 / 4.30 s |
+
+</details>
 
 ## How a price list becomes a spoken answer
 
-A repair shop lists a labor price in one paragraph and says “parts cost extra” in another. Retrieving only the price can give the caller a misleading quote even when the number is right.
+A shop can list labor in one paragraph and charge separately for parts in another. Early probes on raw Word and Excel files missed the price condition in all ten attempts for each format. We preserved the original uploads and changed the indexed copies. Word and Excel extraction produces Markdown, where a qualifying line can be placed beside the price. PDFs go to the provider as uploaded so scanned pages retain its OCR path. [Format comparison](decisions.md) · [Indexing](../backend/src/services/knowledge.py) · [Qualifier tests](../backend/tests/ai/agents/test_kb_qualifier_agent.py)
 
-At upload, аллоя preserves the original file. For plain text and successfully extracted Word and Excel documents, it can copy a qualifying line beside the fact it modifies in the indexed copy. PDFs go to the provider as uploaded. Documents become searchable for an assistant after indexing and attachment to its store. [Upload and indexing](../backend/src/services/knowledge.py) · [Qualifier rules and tests](../backend/tests/ai/agents/test_kb_qualifier_agent.py)
+At question time the backend searches the assistant’s own store, removes duplicate paragraphs when space is tight and includes a complete matching section when it fits. In a November replay with a 5,000 ₽ labor quote, callers heard the complete phrase «запчасти оплачиваются отдельно» (“parts cost extra”) at 4.34 s on browser and 4.60 s on internal SIP, measured from the end of the question. [Evidence selection](../backend/src/services/knowledge_backends.py) · [Grounding checks on both transports](../backend/tests/e2e/test_inbound_kb_grounding.py)
 
-During a call the backend searches that assistant’s Yandex store with the caller’s question. Yandex documents a hybrid default combining exact terms such as part numbers with semantic matches such as paraphrases. аллоя packs the ranked excerpts for this reply, sharing identical paragraphs when space is tight. A complete matching section can accompany the excerpts if it fits. The model receives these passages as evidence. For a current appointment slot, the assistant needs an authorized read from the scheduling system. Confirming a new booking requires a successful write. [Yandex search behavior](https://aistudio.yandex.ru/ru/docs/ai-studio/concepts/search/vectorstore) · [Evidence selection](../backend/src/services/knowledge_backends.py) · [Action permissions and outcomes](actions.md#execution-authority-and-outcomes)
+## Why calls and billing share a database
 
-In a November 2026 replay, a workshop uploaded a price list quoting 5,000 ₽ for labor with parts charged separately. The parts condition survived indexing, search and generation on both calls. From the end of the question, the browser caller heard the end of «запчасти оплачиваются отдельно» at 4.34 s and the internal SIP caller at 4.60 s. Following a condition into received audio shows both whether it survived and when the caller learned it. [Knowledge grounding](actions.md#knowledge-grounding) · [Browser and SIP grounding test](../backend/tests/e2e/test_inbound_kb_grounding.py)
+A call can begin on one tariff and finish after the next billing period starts. Under the workspace and subscription locks, the backend records the billable start, tariff and usage cycle together. At settlement, one transaction records the charge and consumes the original cycle’s remaining allowance. A delayed retry therefore cannot price the call at the new rate or spend the new month’s minutes. Tests exercise late settlement across a cycle boundary and two concurrent attempts to settle one call. [Billing implementation](../backend/src/services/billing.py) · [Settlement tests](../backend/tests/services/test_billing.py) · [Billing contract](../backend/BILLING.md#calls-cycles-and-the-spend-cap)
 
-## Architecture you must not break
+What a customer pays and what a call costs to serve are tracked separately. We price recognition, generation and synthesis from usage and estimate carrier charges for the phone legs. Missing model token counts stay visible as unknown costs. [Cost accounting](../backend/BILLING.md#regions-taxes-and-economic-evidence) · [Unit economics model](../backend/tests/manual/sim_unit_economics.py)
 
-The compact working guide is [AGENTS.md](../AGENTS.md). Follow the relevant owners below when changing behavior.
+## Using the voice core
 
-| Change | Contract owner |
+**Turn-taking in another Python process.** `TurnEngine` takes a clock and returns playback decisions. A host forwards the approved audio or stops an interrupted reply. From the repository root, this small interruption check runs with Python 3.14 and its standard library:
+
+```sh
+cd backend
+python3 - <<'PY'
+from time import monotonic
+from src.handlers.call_helpers.turn_engine import ForwardAudio, TruncateResponse, TurnEngine
+
+playback = TurnEngine(monotonic)
+assert playback.on_audio_delta("reply", "AAA=") == [ForwardAudio("AAA=")]
+cut, = playback.on_speech_started()
+assert isinstance(cut, TruncateResponse) and cut.item_id == "reply"
+assert playback.on_audio_delta("reply", "AAA=") == []
+print("Interrupted reply suppressed")
+PY
+```
+
+`CallerTurnEngine` handles incoming speech and endpoint scores. Both turn engines accept a clock so a simulator can replay their decisions on browser and telephone handlers. [Seeded simulator](../backend/tests/manual/README.md#choose-the-next-check) · [Playback policy](../backend/src/handlers/call_helpers/turn_engine.py) · [Caller policy](../backend/src/handlers/call_helpers/caller_turn_engine.py)
+
+For a live conversation from another client, use the authenticated browser WebSocket. It loads the workspace’s assistant and checks billing eligibility before opening the session. Embedding the whole cascade in another application would require implementing its internal `CascadeHost` contract, including conversation history, current speaker, tool authority and usage accounting. [WebSocket entry point](../backend/src/api/playground.py) · [Python QA client](../backend/tests/manual/_web_call.py) · [Session and host protocol](../backend/src/handlers/call_helpers/cascade.py)
+
+## Changing the system
+
+| When changing | Start with |
 | --- | --- |
-| Response authority, playback, interruptions, ASR, endpointing, teams | [Voice and conversation](voice.md) |
-| Tool permissions, outcomes, MCP, connectors, KB, learning | [External actions and evidence](actions.md) |
-| Identity, financial mutations, dialing, sockets, storage, jobs | [Platform and state ownership](platform.md) |
-| Code/copy conventions, UI primitives, timezones | [Conventions](conventions.md) |
-| Fixtures, verification, gates and quality claims | [Quality procedure](quality.md) |
-
-Financial work also starts with [BILLING.md](../backend/BILLING.md) and the [money matrix](../backend/tests/MONEY_MATRIX.md). Caller behavior uses the [behavior matrix](../backend/tests/BEHAVIOUR_MATRIX.md). A guarded scenario is still a contract; do not delete it because its original defect is closed.
-
-## Decisions and evidence
-
-- [Settled decisions](decisions.md) retain rejected alternatives and measured tradeoffs.
-- [Provider facts](../backend/tests/manual/PROVIDER_FACTS.md) distinguish primary contracts from dated experiments.
-- [QA checkpoint archive](history/quality-2026-09-19.md#checkpoint-log) preserves prior runs and their limitations. It is not a release verdict for the current tree.
-
-Keep a contract in its owning reference and link to it elsewhere. Update the relevant matrix for coverage/status; keep new raw run reports in ignored output artifacts. Promote only a durable finding, changed contract or decision into maintained documentation.
+| Speech, playback or team handoffs | [Voice contracts](voice.md) · [Behavior matrix](../backend/tests/BEHAVIOUR_MATRIX.md) |
+| Tools, uploaded knowledge or learning | [Actions and evidence](actions.md) |
+| Identity, data ownership or jobs | [Platform contracts](platform.md) |
+| Billing, phone numbers or payments | [Billing rules](../backend/BILLING.md) · [Money matrix](../backend/tests/MONEY_MATRIX.md) |
+| Dashboard components or copy | [UI conventions](conventions.md) |
+| Tests or provider choices | [QA procedure](quality.md) · [Provider observations](../backend/tests/manual/PROVIDER_FACTS.md) · [Prior decisions](decisions.md) |

@@ -10,8 +10,7 @@ from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from src.handlers.call_helpers.messages import is_meaningful_transcript
 from tests.e2e.actors.corpus import ACTORS_BY_ID
-from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ
-from tests.e2e.caller import CALLER_RECORDING
+from tests.e2e.audio import CALLER_RECORDING, INJECTED_VOICE_HZ, REPLY_VOICE_HZ
 from tests.e2e.fake_yandex import ANSWER, ORDER_TURNS
 from tests.e2e.speaking_participant import (
     CARRIER_ECHO_DELAY_MS,

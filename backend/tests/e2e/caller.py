@@ -3,20 +3,18 @@ import base64
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 import orjson
 from websockets.asyncio.client import ClientConnection
 
 from src.config import CONFIG
-from tests.e2e.audio import FRAME_MS
+from tests.e2e.audio import CALLER_RECORDING, FRAME_MS
 from tests.e2e.speaking_participant import SAMPLE_RATE, decode_to_pcm, speaking_participant
 
 CALLER_SPEECH_MS = 1200
 TRAILING_SILENCE_S = 0.5
 GREETING_SECONDS = 5
 BETWEEN_TURNS_SECONDS = 2
-CALLER_RECORDING = Path(__file__).with_name("caller-phrase.mp3")
 WEB_SAMPLE_RATE = 24000
 WEB_FRAME_BYTES = WEB_SAMPLE_RATE * FRAME_MS // 1000 * 2
 

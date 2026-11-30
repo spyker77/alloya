@@ -17,7 +17,7 @@ alloya is a Russian voice-AI SaaS for SMBs. Founder-led and bootstrapped: favor 
 | Identity, infrastructure, storage, jobs | Relevant [platform contracts](docs/platform.md) |
 | Money, numbers, partners | [BILLING.md](backend/BILLING.md), [money matrix](backend/tests/MONEY_MATRIX.md), [financial mutation owners](docs/platform.md#financial-and-dial-mutations) |
 | UI, copy, components | [Conventions](docs/conventions.md), existing components/kitchen sink, [frontend guide](frontend/README.md) |
-| Fixtures, harnesses, quality claims | [Quality procedure](docs/quality.md), [E2E guide](backend/tests/e2e/README.md), [manual harness guide](backend/tests/manual/README.md) |
+| Fixtures, harnesses, quality claims | [Quality procedure](docs/quality.md), [E2E guide](backend/tests/e2e/README.md), [first voice check and harness selection](backend/tests/manual/README.md#run-a-first-voice-check) |
 | Reconsidering product/provider choices | Relevant [settled decision](docs/decisions.md), [provider facts](backend/tests/manual/PROVIDER_FACTS.md) |
 | Deployment, personal data | [Deployment](deploy/README.md), [compliance](COMPLIANCE.md), relevant legal runbook |
 

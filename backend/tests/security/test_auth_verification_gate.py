@@ -28,6 +28,7 @@ VERIFIED_DEPENDENCIES = {
 }
 
 GATED_ROUTES = [
+    ("POST", "/api/knowledge"),
     ("POST", "/api/calls/dial"),
     ("POST", "/api/calls/test"),
     ("POST", "/api/phone-numbers/rental"),

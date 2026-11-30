@@ -32,11 +32,12 @@ htmlcov/
 # Caches
 .cache/
 
-# Secrets — .env.example / .env.prod.example are the committed templates
+# Local configuration, except examples and the isolated test stack's fixture
 .env
-.env.prod
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+!/.env.test
 
 # Prod secrets live in GitHub Actions Secrets (CI) or a local gitignored file
 helm/secrets-prod.yaml

@@ -58,7 +58,7 @@ help:  ## Show this help
 
 # === Top-level (runs both backend + frontend) ===
 
-all: lint test frontend-build  ## Everything CI runs (lint + test + frontend build, both sides)
+all: lint test frontend-build  ## Local code gates: lint, tests and frontend build
 
 lint: backend-lint check-api frontend-lint frontend-check  ## Lint backend + frontend (+ OpenAPI drift, as CI does)
 
@@ -204,7 +204,7 @@ if grep -q 'PYTEST_EXIT=0' $(e2e_log); then status=0; echo "$@ PASSED:$$verdict 
 exit $$status
 endef
 
-e2e-telephony:  ## Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve). Needs Docker.
+e2e-telephony:  ## Inbound telephony e2e with local LiveKit and fake external providers. Needs Docker.
 	$(e2e-run)
 
 e2e-handoff:  ## Team-handoff e2e: manual speech → timely routing → specialist configuration → idle check-in. Needs Docker.

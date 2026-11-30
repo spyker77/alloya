@@ -18,36 +18,50 @@ FastAPI backend for browser and telephone voice AI calls, using SpeechKit recogn
 
 ## Development
 
+For a first checkout, follow the [dashboard setup](../README.md#development-dashboard) to configure the local environment and seed the database. Run tasks independently from the repository root. To check a backend change with uv and Docker:
+
 ```bash
-# From repo root
-make up              # Start all services
-make backend-test    # Run backend tests
-make backend-lint    # Lint backend (ruff format + ruff check)
-make backend-fix     # Auto-fix backend lint issues
-make e2e-telephony   # Full call e2e: real backend+dispatcher+LiveKit, fake speech and model services (no PSTN)
-make migrate-run     # Apply migrations
-make migrate-gen desc="change"  # Generate migration
-make migrate-check   # Verify no pending migrations
-make seed            # Populate demo data
-make logs            # Tail backend logs
-make shell           # Shell into backend container
+make backend-fix && make backend-lint && make backend-test
 ```
+
+The first target applies formatting and lint fixes. Tests use an isolated stack. Use `make e2e-telephony` for inbound calls over local LiveKit with synthetic providers. On the running development stack, `make shell` opens a backend shell and `make migrate-check` checks model drift. When deliberately changing the schema, `make migrate-gen desc="change"` creates a migration for review. `make migrate-run` applies pending migrations.
+
+### Migrating existing local object storage
+
+When upgrading an existing local MinIO setup, change `STORAGE_ENDPOINT` to `http://storage:9000` and
+remove `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from `.env`. Copy wanted objects through the S3 API
+into the new `storage_data` volume and verify their bytes and metadata before retiring the old
+`alloya_minio_data` volume. The disk formats are not interchangeable; never mount that volume into
+SeaweedFS. Existing local Helm volumes need the same copy-and-verify procedure.
+After copying and verifying the objects, apply the new endpoint and reload Caddy's mounted configuration from the repository root:
+
+```sh
+docker compose up -d backend taskiq-worker && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+```
+
+Keep the old volume until browser playback and file access pass.
 
 ### Dependency management (uv)
 
-Docker uses Python 3.14.10. Dependencies are installed from `uv.lock` in the builder; the serving image omits pip, ensurepip and pre-commit/virtualenv tooling. The runtime stage applies available Debian package updates before installing its OS dependencies. Local development retains the development tools through uv. Rebuild the image to change dependencies. For a security refresh, use `docker build --pull --no-cache` so cached base and package-install layers cannot hide available fixes, then scan the resulting image as well as the lockfiles. Unfixed upstream findings remain visible; a successful dependency-file scan does not clear the image.
+The backend image downloads two speech models at fixed revisions and verifies their SHA-256 digests. Silero VAD detects speech and Smart Turn estimates when the caller has finished speaking. Their upstream licenses ship in the image at `/app/MODEL_NOTICES`. [Model sources and notices](MODEL_NOTICES)
+
+Docker uses Python 3.14.10. The builder installs dependencies from `uv.lock`. The serving image omits pip, ensurepip and pre-commit/virtualenv tooling, and its runtime stage applies available Debian package updates. To review a fresh backend image locally, run from the repository root with Docker and Trivy installed:
+
+```sh
+docker build --pull --no-cache -t alloya-backend:local-audit backend && trivy image alloya-backend:local-audit
+```
+
+This lets you inspect the OS packages and runtime dependencies shipped in the image alongside the lockfile scan.
 
 Sentry reports application errors. Its automatic Pydantic AI integration is disabled because tool validation exceptions can contain the rejected arguments even with AI content collection off. When upgrading croniter from 6.x to 7.x on an existing installation, compare saved campaign schedules first. For example, `59/15 * * * *` now matches only minute 59.
 
-```bash
-# From backend repo
-uv venv                       # Create .venv (first time)
-source .venv/bin/activate     # Activate venv
-uv sync --group dev           # Install deps into venv
-uv add <package>              # Add runtime dependency
-uv add --group dev <package>  # Add dev dependency
-uv lock                       # Update uv.lock after changes
+To install the locked backend dependencies from the repository root:
+
+```sh
+uv sync --project backend --locked --group dev
 ```
+
+For an intentional dependency change, run `uv add PACKAGE` or `uv add --group dev PACKAGE` from `backend/`, substituting the package name. If you edit the manifest directly, run `uv lock` there. Review the manifest and lockfile together.
 
 ## App structure (high level)
 
@@ -61,7 +75,7 @@ uv lock                       # Update uv.lock after changes
 - `src/taskiq/` — Background tasks and crons (renewals, reconcilers, webhooks, email)
 - `src/security/` — JWT, password hashing, request auth dependencies, destination allowlist, disposable-email screening
 
-API docs: `http://localhost/docs`
+Browse the [local OpenAPI reference](http://localhost/docs). A signed-in person uses a JWT. A workspace API key can act on workspace resources according to its assigned role. Account identity operations such as password changes and `/api/users/me` require a personal session. [Identity and roles](../docs/platform.md#identity-and-consent)
 
 ## Back-office scripts (founder runbooks)
 
@@ -80,17 +94,19 @@ statements freeze monthly via `close_partner_statements_task`.
 
 ## Telephony: LiveKit + Exolve (cutover runbook)
 
-LiveKit is the carrier/media transport behind the `TelephonyProvider` seam (`src/handlers/call_helpers/telephony/livekit_*`); `call.py` and the AI engine are unchanged. Self-hosted + carrier-agnostic. On Timeweb the **media edge (`livekit-server` + `livekit-sip`) runs on a public-IP VM** ([`deploy/livekit/`](../deploy/livekit/)) — the managed K8s LoadBalancer can't do UDP, so SIP/RTP terminates on a VM attached to the cluster's VPC, while the dispatcher/bridge/backend stay in k8s. The in-cluster helm `livekit/` chart (server/SIP gated by `livekit.server.inCluster`) is the profile for a **UDP-LB-capable provider** (e.g. Yandex), not Timeweb. Multi-country (RU/BY/KZ) = more SIP trunks, not a re-platform. Dev: the daily AI-tuning loop is the local web-call playground (`tests/manual/check_web_call.py`), a direct backend WebSocket (STT→LLM→TTS) — **no local livekit** (the browser path doesn't use it). The phone path needs Exolve reaching a real media edge, so a real-call check runs against the VM ([`deploy/livekit/`](../deploy/livekit/)), not localhost.
+The Russian deployment terminates SIP signalling and RTP audio on a public-IP VM running LiveKit Server and LiveKit SIP. The dispatcher and backend run in Kubernetes and reach the VM over the private network. A browser microphone call goes straight to `WS /api/playground/web-call`. “Playground” is the internal route name for the **Браузер** option in the assistant profile. [Browser call handler](src/api/playground.py) · [Media topology and provisioning](../deploy/livekit/README.md)
+
+Run `make e2e-telephony` for the local LiveKit path with synthetic providers. To establish that a carrier actually delivers a call, verify the carrier leg and two-way audio on controlled lines.
 
 **Exolve account** — order the **SIP trunk** product (exolve.ru/products/sip), *not* a registration-based SIP account (static-IP, bidirectional). Buy a DID via the **Numbering API**. Do **not** use the Voice API (their TTS/IVR scenarios — replaced by `call.py`). The trunk authorizes by **IP** — register the media VM's stable public SIP IP with Exolve (no SIP login/password; those belong to the registration-based SIP ID, which we don't use). Collect: Exolve SIP server address, its signaling IP(s)/CIDR, the DID. Codec: G.711 A-law (PCMA).
 
-**Provision trunks** — automated + idempotent via [`provision.sh`](../deploy/livekit/) (run by `deploy.sh` after the stack is up; pinned `lk` CLI + `jq`), so a fresh VM or rebuild restores the trunks from code with no manual steps. The VM provisioner owns two named platform trunks: a **catch-all inbound trunk** (`numbers: []` — an empty array is LiveKit's catch-all; `["*"]` is a literal string, not a glob, and matches nothing — Exolve signaling IP in `allowed_addresses`) and the **outbound trunk** (`exolve-outbound` → Exolve SIP server, `numbers: ["*"]` — IP-authorized, no `auth_username`/`password`). The cluster dispatcher reconciles the **individual dispatch rule** with the owned `alloya-call` prefix at startup and the scheduler checks it hourly. For the VM cutover and two-way UDP verification, follow the [media-edge runbook](../deploy/livekit/README.md#private-rtc-port-cutover).
+**Trunk ownership.** The VM provisioner creates the shared Exolve trunks. The in-cluster dispatcher reconciles their dispatch rule. Follow the media-edge runbook to [provision trunks](../deploy/livekit/README.md#provision-the-sip-trunks-automatic-idempotent) or [verify two-way audio after a port change](../deploy/livekit/README.md#private-rtc-port-cutover).
 
 Outbound presents each tenant's own DID as caller-ID via the per-call `sip_number` — set the outbound trunk's `numbers` to `["*"]` so any owned DID works without per-DID trunk edits. Exolve honors a per-call caller-ID as long as it is a number in your Exolve application, so onboarding a DID we rent from Exolve is just `POST /phone-numbers/rental` (source `provider_rented`, no per-number trunk) — no trunk reconfiguration. A customer's own trunk comes in through `POST /phone-numbers/byoc/sip` and dials out on that number's own trunk (`process_call_task` refuses a `byoc_sip` number that has no `sip_provider_resource_id`); `POST /phone-numbers/byoc/forwarding` supplies a receiver for incoming calls. Existing external inbound bindings continue to route to their assigned assistants. New inbound numbers use rental or forwarding. After `v1/Buy` and on reclaim from the pool, `exolve_rental_manager.py:ExolveRentalManager._set_call_forwarding` sets [Exolve type 6 forwarding](https://exolve.ru/docs/ru/api-reference/numbering-api/call-forwarding/) for that DID. One target points to `LIVEKIT_SIP_STATIC_IP:5060`. Exolve derives the called DID from `number_code` and reports it as `did_name` in `v1/GetAttributes`. Deploying this code leaves active DID routes in place. When routing fails the number stays owned — nothing ever calls `v1/Delete` — and the monthly Exolve report reconciles it.
 
 **Carrier-only edge (default)** — firewall UDP 5060 + the RTP range to Exolve's IPs only (cloud security group + the helm `livekit.networkPolicy.egressCidrs`); keep `allowed_addresses` set on the inbound trunk; don't expose livekit-server's 7880; prefer TLS signaling (5061) + SRTP if Exolve supports; rotate `livekitApiSecret` / `livekitWebhookSecret` for prod (not the dev defaults).
 
-**Latency gate (go/no-go)** — baseline the current path first; one-way mouth-to-ear < ~300 ms is natural, > ~400 ms is a problem (measure via `make manual M=check_turn_taking` for caller-perceived latency, or read `turn_latency` off a real call — prod writes it on every call and the UI renders it as «Задержка»); confirm DTMF + barge-in.
+**Cutover audio checks.** Verify two-way audio, DTMF and interruption on a controlled line. Compare the time from the caller finishing a question to hearing the answer against the same call before cutover. The journal’s «Задержка» comes from backend turn events. Measuring one-way media transit requires timestamps at the sending and receiving ends. [Timing definitions](../docs/voice.md#measurement)
 
 **Cutover checklist (Timeweb / VM topology)** — provision the Exolve trunk with the **media VM's** public IP (IP-auth); deploy `livekit-server` + `livekit-sip` from [`deploy/livekit/`](../deploy/livekit/); provide `secrets.livekitApiSecret` + `livekitWebhookSecret` (wire `LIVEKIT_WEBHOOK_SECRET` into the backend pod); `deploy.sh` runs `provision.sh` (idempotent — platform inbound and outbound trunks). Deploy the in-cluster **dispatcher**, which owns the dispatch rule, so the VM's signed `room_started` webhook reaches the narrow `/livekit/webhook` IngressRoute; set `livekit.apiUrl` to the VM VPC address. Leave `livekit.dispatcher.mediaStreamBaseUrl` empty so Helm injects the same private `LIVEKIT_BACKEND_BASE_URL` into backend and dispatcher: attach, disposition and every call's audio WebSocket remain in-cluster, while `PUBLIC_BASE_URL` remains customer-facing. Flipping **`livekit.server.inCluster: true`** moves everything in-cluster + the UDP-LoadBalancer path — the future-migration switch for a UDP-LB-capable provider (e.g. Yandex).
 

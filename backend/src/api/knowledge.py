@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
-from src.dependencies import AssistantSvc, KnowledgeSvc, WorkspaceAdmin, WorkspaceViewer
+from src.dependencies import AssistantSvc, KnowledgeSvc, VerifiedAdmin, WorkspaceAdmin, WorkspaceViewer
 from src.enums.knowledge import KnowledgeSyncStatusEnum
 from src.infrastructure.storage import get_file_url
 from src.schemas.knowledge import (
@@ -33,7 +33,7 @@ async def list_documents(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def upload_document(
-    ws: WorkspaceAdmin,
+    ws: VerifiedAdmin,
     service: KnowledgeSvc,
     file: UploadFile = File(...),
 ) -> KnowledgeDocumentResponse:

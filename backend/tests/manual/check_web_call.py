@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from src.ai.models import VOICE_ANSWER_MODEL
+from tests.e2e.audio import CALLER_RECORDING
 
 from ._helper import (
     API_BASE_URL,
@@ -26,7 +27,6 @@ from ._web_call import (
 )
 
 ASSISTANT_NAME = "Web Call Test"
-DEFAULT_AUDIO = str(Path(__file__).resolve().parents[1] / "test-audio.mp3")
 
 ASSISTANT_CONFIG = {
     "description": "Headless web-call pipeline validation (STT→LLM→TTS).",
@@ -139,7 +139,7 @@ def main() -> None:
     parser.add_argument("--voice", default="sofia")
     parser.add_argument("--system-prompt", help="Override the assistant system prompt (e.g. to probe tool calling).")
     parser.add_argument("--first-message", help="Override the assistant first message.")
-    parser.add_argument("--audio", default=DEFAULT_AUDIO, help="Audio file for the STT leg; 'none' to skip.")
+    parser.add_argument("--audio", default=str(CALLER_RECORDING), help="Audio file for the STT leg; 'none' to skip.")
     parser.add_argument("--max-audio-seconds", type=float, default=15.0)
     parser.add_argument(
         "--require-stt", action="store_true", help="Fail unless STT transcript + response are received."

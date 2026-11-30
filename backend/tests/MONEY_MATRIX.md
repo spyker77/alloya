@@ -9,6 +9,8 @@ Retired cost-report projections do not change historical categories, prices or f
 
 2026-10-22 acquisition measurement candidate: conversion emission moves from residual wallet credit to the existing service-granting settlement transaction. Exact tariff purchases count; excess cash does not inflate price, and top-ups/renewals/failed payments do not count as new purchases. Financial allocation remains MO-31's existing owner. `tests/services/test_payment_settlement.py` and `test_conversion.py` protect persisted events, currency/time, rollback and natural-key dedupe. Legacy goals remain intact; external goal setup and final verification are separate.
 
+New knowledge uploads commit the workspace to storage and provider processing. An admin must confirm their email before the first document is stored or queued, whether using a dashboard session or a workspace key. Existing documents remain readable. See `tests/api/test_knowledge.py:test_upload_requires_verified_admin`.
+
 The conversational domain has [BEHAVIOUR_MATRIX.md](BEHAVIOUR_MATRIX.md); this is its counterpart for money.
 It exists because the money path was rebuilt five times and each rebuild re-derived the rules from the code it
 was replacing. A rule that lives only in prose does not survive a refactor. A rule with a row here, an invariant

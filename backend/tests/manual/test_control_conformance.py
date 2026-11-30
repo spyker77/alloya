@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import RunUsage
 
@@ -12,7 +13,6 @@ from src.ai.models import MODEL_REGISTRY, Unit
 from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from src.infrastructure import yandex
-from src.infrastructure.timeweb import TIMEWEB_BASE_URL
 from tests.manual import _agent_model
 from tests.manual import check_control_conformance as conformance
 from tests.manual._agent_model import BASELINE_AGENT_MODEL
@@ -21,17 +21,11 @@ from tests.manual._control_baseline import BaselineControlOutcome, ControlDecisi
 
 def _isolated_conformance(monkeypatch):
     monkeypatch.setattr(conformance.control_module, "control_agent", control_agent)
-    monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
     monkeypatch.delenv("AGENT_MODEL_OVERRIDE", raising=False)
     monkeypatch.setattr(
         yandex,
         "get_yandex_provider",
         lambda: OpenAIProvider(api_key="test", base_url=CONFIG.YANDEX_BASE_URL),
-    )
-    monkeypatch.setattr(
-        _agent_model,
-        "get_timeweb_provider",
-        lambda: OpenAIProvider(api_key="test", base_url=TIMEWEB_BASE_URL),
     )
     monkeypatch.setattr(control_agent, "model", _agent_model.build_baseline_agent_model())
     monkeypatch.setattr(conformance, "TURN_SAMPLES", [])
@@ -201,16 +195,12 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
     isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     variants = [
-        ("yandex", BASELINE_AGENT_MODEL, "0.009000 RUB"),
-        ("yandex", "yandexgpt-5.1", "0.088000 RUB"),
-        ("timeweb", BASELINE_AGENT_MODEL, "unknown"),
-        ("timeweb", "yandexgpt-5.1", "unknown"),
-        ("timeweb", f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{BASELINE_AGENT_MODEL}", "unknown"),
-        ("yandex", f"{BASELINE_AGENT_MODEL}/latest", "unknown"),
-        ("yandex", "unregistered-model", "unknown"),
+        (BASELINE_AGENT_MODEL, "0.009000 RUB"),
+        ("yandexgpt-5.1", "0.088000 RUB"),
+        (f"{BASELINE_AGENT_MODEL}/latest", "unknown"),
+        ("unregistered-model", "unknown"),
     ]
-    for provider, model_name, expected_cost in variants:
-        monkeypatch.setenv("AGENT_PROVIDER_OVERRIDE", provider)
+    for model_name, expected_cost in variants:
         monkeypatch.setenv("AGENT_MODEL_OVERRIDE", model_name)
         model = _agent_model.build_baseline_agent_model()
         monkeypatch.setattr(control_agent, "model", model)
@@ -221,8 +211,13 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
         asyncio.run(harness.main())
         output = capsys.readouterr().out
         assert output.startswith(f"Historical classifier baseline | model={model.model_name} | base={model.base_url}")
-        assert f"cost/turn: {expected_cost}" in output, (provider, model_name)
+        assert f"cost/turn: {expected_cost}" in output, model_name
         assert f"n={len(harness.SCENARIOS)}" in output
+    same_model_elsewhere = OpenAIChatModel(
+        f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{BASELINE_AGENT_MODEL}",
+        provider=OpenAIProvider(api_key="test", base_url="https://other.invalid/v1"),
+    )
+    assert harness.priced_model(same_model_elsewhere) is None
     foreign_folder = "x" * len(CONFIG.YANDEX_FOLDER_ID)
     model = yandex.YandexChatModel(
         f"gpt://{foreign_folder}/{BASELINE_AGENT_MODEL}",

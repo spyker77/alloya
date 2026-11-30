@@ -33,8 +33,8 @@ from src.enums.telephony import (
     SpeakerEnum,
     TelephonyProviderEnum,
 )
-from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.constants import AUDIO
+from src.handlers.call_helpers.pcm_audio import compute_peaks
 from src.infrastructure.db import async_session_maker, engine
 from src.infrastructure.storage import close_storage, init_storage, recording_storage_key, save_file
 from src.models.assistant import Assistant
@@ -84,7 +84,7 @@ ATTESTED_CAMPAIGN_STATUSES = {
 NUM_CALLS = 90
 NUM_ASSISTANTS = 8
 
-TEST_AUDIO_PATH = Path(__file__).parent.parent / "tests" / "test-audio.mp3"
+TEST_AUDIO_PATH = Path(__file__).parent.parent / "tests" / "e2e" / "caller-phrase.mp3"
 TEST_AUDIO_DATA: bytes | None = None
 TEST_AUDIO_PEAKS: list[float] | None = None
 TEST_AUDIO_DURATION: float | None = None
@@ -119,7 +119,7 @@ if TEST_AUDIO_PATH.exists():
             pcm_data = result.stdout
             TEST_AUDIO_DURATION = len(pcm_data) / (8000 * 2)
 
-            TEST_AUDIO_PEAKS = CallRecorder.compute_peaks(pcm_data, AUDIO.WAVEFORM_PEAKS)
+            TEST_AUDIO_PEAKS = compute_peaks(pcm_data, AUDIO.WAVEFORM_PEAKS)
             print(f"  Computed {len(TEST_AUDIO_PEAKS)} peaks, duration: {TEST_AUDIO_DURATION:.1f}s")
         except Exception as e:
             print(f"  Warning: Could not compute peaks from test audio: {e}")
@@ -669,7 +669,7 @@ def _looped_audio(duration_seconds: int) -> tuple[bytes, list, float] | None:
             check=True,
         ).stdout
 
-        peaks = CallRecorder.compute_peaks(pcm, AUDIO.WAVEFORM_PEAKS)
+        peaks = compute_peaks(pcm, AUDIO.WAVEFORM_PEAKS)
         exact = len(pcm) / (8000 * 2)
         _LOOPED_AUDIO_CACHE[duration_seconds] = (mp3, peaks, exact)
         return _LOOPED_AUDIO_CACHE[duration_seconds]

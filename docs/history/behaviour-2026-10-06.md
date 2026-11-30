@@ -1,6 +1,6 @@
 # Behaviour checkpoints through 2026-10-06
 
-These are verbatim dated blocks relocated from [the behaviour matrix](../../backend/tests/BEHAVIOUR_MATRIX.md). Each block has a matching checkpoint link beside its current contract/status note there. Original dates, denominators, citations, rejected experiments, failed/unstarted attempts and limitations are retained; a historical OPEN, GUARDED or opt-in state is not today's configuration or release verdict.
+These are verbatim dated blocks relocated from [the behaviour matrix](../../backend/tests/BEHAVIOUR_MATRIX.md). The matrix and its [later checkpoint archive](behaviour-2026-11-28.md) link back to the corresponding evidence here. Original dates, denominators, citations, rejected experiments, failed/unstarted attempts and limitations are retained; a historical OPEN, GUARDED or opt-in state is not today's configuration or release verdict.
 
 Start with the matrix's [navigation](../../backend/tests/BEHAVIOUR_MATRIX.md#navigation) and [current priorities](../../backend/tests/BEHAVIOUR_MATRIX.md#current-priorities). Read a specific block for evidence or regression provenance; do not preload this archive for unrelated work. Current procedures are in [quality](../quality.md). Historical STS observations refer to their recorded source; current native contracts and scenario rows remain in the matrix. Ignored run artifacts named below are local evidence, not portable checkout prerequisites.
 

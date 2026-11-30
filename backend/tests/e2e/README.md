@@ -1,7 +1,6 @@
-# Telephony e2e — real-services inbound test
+# End-to-end call tests
 
-Proves the inbound telephony chain end-to-end against the **real** production services with
-**test data and fake provider seams**. No PSTN, no Exolve, no human. Run: `make e2e-telephony`.
+Run `make e2e-handoff` for a single team conversation or `make e2e-telephony` for the inbound telephony suite. Both start an isolated local stack with the application and LiveKit, synthetic callers and fake external providers. The handoff test checks what the specialist was configured to do and what the backend recorded. A carrier call and audio heard on a handset require separate verification.
 
 The full-stack suites in `backend/tests/e2e/` are excluded from the default `make backend-test` by the
 `pytest.mark.e2e` marker (`-m=not e2e` in `pyproject.toml`) — not by location. The heavy stack is the `e2e`
@@ -209,7 +208,7 @@ real-STT accuracy measurement.
 
 Short transport probes also need plausible script lengths. `fake_yandex.py:DEFAULT_CALLER_SCRIPT` fits the 1.2-second caller clip without borrowing trailing silence; `test_fake_yandex.py:test_the_original_single_utterance_marker_still_works` checks that bound. Longer semantic scenarios supply their own speech. Do not relax production transcript plausibility to accommodate an impossible fake utterance.
 
-`caller.py:caller_speech_pcm` decodes the frozen `caller-phrase.mp3` at the transport's rate. Recorded with SpeechKit v1, `filipp`, speed 1.0 on 2026-09-22: «Подскажите стоимость установки системы видеонаблюдения» (4.1055 s after decoding; recognition verified through SpeechKit at 8 kHz). Short transport probes use its opening; carrier talk-over uses the complete phrase. The old storage fixture `tests/test-audio.mp3` is an English whisper/ASMR demo, not a complete Russian caller question. The longer hesitation/echo tapes retain their dedicated recordings. `audio.py:speech_like_pcm` belongs to fake assistant voices, not the caller. Default-suite controls check the caller recording against the fake ASR discriminator at 8 kHz and 24 kHz, including mixed assistant echo.
+`caller.py:caller_speech_pcm` decodes the frozen `caller-phrase.mp3` at the transport's rate. Recorded with SpeechKit v1, `filipp`, speed 1.0 on 2026-09-22: «Подскажите стоимость установки системы видеонаблюдения» (4.1055 s after decoding; recognition verified through SpeechKit at 8 kHz). Short transport probes use its opening; carrier talk-over uses the complete phrase. The local dashboard loops this clip for seeded recordings. The browser-call harness and storage tests use the same file. The longer hesitation/echo tapes retain their dedicated recordings. `audio.py:speech_like_pcm` belongs to fake assistant voices, not the caller. Default-suite controls check the caller recording against the fake ASR discriminator at 8 kHz and 24 kHz, including mixed assistant echo.
 
 The quick-start recording uses the standard SpeechKit voice and a scripted question. Yandex describes permitted uses of generated audio in [the SpeechKit FAQ](https://aistudio.yandex.ru/ru/docs/speechkit/qa/general) and [section 5 of the service terms](https://yandex.ru/legal/cloud_terms_speechkit/ru/).
 

@@ -15,7 +15,7 @@ RUN uv export --frozen --all-groups --format requirements-txt | \
 
 ARG EOU_MODEL_SHA256=ab8dc64b88713f90b571c15b714bd1330e6c883cad8763dacf65c9376dc539be
 ADD --checksum=sha256:${EOU_MODEL_SHA256} \
-    https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-gpu.onnx \
+    https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-gpu.onnx \
     /usr/local/share/alloya/smart-turn-v3.2.onnx
 
 RUN chmod 0644 /usr/local/share/alloya/smart-turn-v3.2.onnx
