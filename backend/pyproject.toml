@@ -62,7 +62,7 @@ dev = [
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "pytest-xdist==3.8.0",
-    "hypothesis==6.170.19",
+    "hypothesis==6.170.28",
     "pydantic-evals==2.76.0",
     "time-machine==3.6.0",
 ]
