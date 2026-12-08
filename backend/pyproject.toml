@@ -9,7 +9,7 @@ dependencies = [
     "fastapi==0.165.0",
     "python-multipart==0.0.34",
     "uvicorn[standard]==0.54.0",
-    "openai==3.60.0",
+    "openai==3.65.0",
     "yandex-ai-studio-sdk==0.22.1",
     "websockets==17.4",
     "httpx2==2.16.2",
